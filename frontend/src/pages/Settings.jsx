@@ -264,7 +264,11 @@ export default function Settings() {
                 <span className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1">Tally address</span>
                 <input data-testid="tally-url" value={tally.tally_url} onChange={(e) => setTally({ ...tally, tally_url: e.target.value })}
                   className="w-full px-3 py-2 rounded-lg border border-[#E5E1DB]" />
-                <span className="block text-xs text-[#6B726C] mt-1">Same computer: http://localhost:9000. Another computer in the shop: http://its-IP-address:9000</span>
+                <span className="block text-xs text-[#6B726C] mt-1">
+                  Same computer: http://localhost:9000. Tally at home or elsewhere: install Tailscale on that computer,
+                  run <b>Tally-Computer-Setup.bat</b> there as administrator, and type the address it shows (http://100.x.x.x:9000).
+                  If Tally is closed, automatic sync just tries again later.
+                </span>
               </label>
               <label>
                 <span className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1">Company name in Tally (optional)</span>
