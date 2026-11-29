@@ -12,6 +12,8 @@ load_dotenv(ROOT_DIR / ".env")
 
 import os
 import io
+import re
+import json
 import csv
 import uuid
 import secrets
@@ -152,6 +154,13 @@ def init_db():
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(SCHEMA)
         # Columns added in later versions (existing shop databases get them automatically)
+        user_cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)")}
+        if "token_version" not in user_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0")
+        med_cols = {r["name"] for r in conn.execute("PRAGMA table_info(medicines)")}
+        if "default_manual" not in med_cols:
+            # 1 = the admin chose this default by hand: imports and Tally sync never change it
+            conn.execute("ALTER TABLE medicines ADD COLUMN default_manual INTEGER NOT NULL DEFAULT 0")
         log_cols = {r["name"] for r in conn.execute("PRAGMA table_info(logs)")}
         for col in ("ordered_supplier_id", "ordered_at", "ordered_by_name", "category", "photo"):
             if col not in log_cols:
@@ -208,15 +217,17 @@ def _load_jwt_secret() -> str:
 
 JWT_SECRET = _load_jwt_secret()
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "false").lower() == "true"
+# A login stays valid until that person's password is changed (or the user is deleted):
+# both sign them out on every phone/computer straight away (token_version check).
+# Optional SESSION_DAYS=<n> in .env makes logins expire after n days instead.
+SESSION_DAYS = max(0, int(os.environ.get("SESSION_DAYS", "0") or 0))
+COOKIE_MAX_AGE = (SESSION_DAYS or 3650) * 86400
 
 
-def create_access_token(user_id: str, role: str) -> str:
-    payload = {
-        "sub": user_id,
-        "role": role,
-        "exp": datetime.now(timezone.utc) + timedelta(hours=12),
-        "type": "access",
-    }
+def create_access_token(user_id: str, role: str, token_version: int = 0) -> str:
+    payload = {"sub": user_id, "role": role, "tv": token_version, "type": "access"}
+    if SESSION_DAYS:
+        payload["exp"] = datetime.now(timezone.utc) + timedelta(days=SESSION_DAYS)
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
 
@@ -243,10 +254,12 @@ def get_current_user(request: Request, conn: sqlite3.Connection = Depends(get_db
     if payload.get("type") != "access":
         raise HTTPException(status_code=401, detail="Invalid token")
     user = row(conn.execute(
-        "SELECT id, username, name, role, created_at FROM users WHERE id = ?", (payload["sub"],)
+        "SELECT id, username, name, role, created_at, token_version FROM users WHERE id = ?", (payload["sub"],)
     ).fetchone())
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
+    if payload.get("tv", 0) != (user.pop("token_version") or 0):
+        raise HTTPException(status_code=401, detail="Signed out — please log in again")
     return user
 
 
@@ -364,10 +377,10 @@ def login(payload: LoginIn, response: Response, conn: sqlite3.Connection = Depen
     user = row(conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone())
     if not user or not verify_password(payload.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Invalid username or password")
-    token = create_access_token(user["id"], user["role"])
+    token = create_access_token(user["id"], user["role"], user.get("token_version") or 0)
     response.set_cookie(
         key="access_token", value=token, httponly=True, secure=COOKIE_SECURE,
-        samesite="lax", max_age=43200, path="/",
+        samesite="lax", max_age=COOKIE_MAX_AGE, path="/",
     )
     return {
         "id": user["id"],
@@ -424,7 +437,8 @@ def create_user(payload: UserCreate, _: dict = Depends(require_admin), conn: sql
 def reset_password(user_id: str, payload: PasswordReset, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     if len(payload.password) < 4:
         raise HTTPException(status_code=400, detail="Password must be at least 4 characters")
-    cur = conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(payload.password), user_id))
+    cur = conn.execute("UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?",
+                       (hash_password(payload.password), user_id))  # signs them out everywhere
     if cur.rowcount == 0:
         raise HTTPException(status_code=404, detail="User not found")
     return {"ok": True}
@@ -594,8 +608,8 @@ def create_medicine(payload: MedicineIn, _: dict = Depends(require_admin), conn:
         raise HTTPException(status_code=400, detail="Name required")
     mid = new_id()
     conn.execute(
-        "INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, ?, ?)",
-        (mid, name, (payload.company or "").strip(), payload.default_supplier_id),
+        "INSERT INTO medicines (id, name, company, default_supplier_id, default_manual) VALUES (?, ?, ?, ?, ?)",
+        (mid, name, (payload.company or "").strip(), payload.default_supplier_id, 1 if payload.default_supplier_id else 0),
     )
     _link_supplier(conn, mid, payload.default_supplier_id)
     return _get_medicine(conn, mid)
@@ -606,12 +620,15 @@ def update_medicine(medicine_id: str, payload: MedicineIn, _: dict = Depends(req
     name = payload.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Name required")
-    cur = conn.execute(
-        "UPDATE medicines SET name = ?, company = ?, default_supplier_id = ? WHERE id = ?",
-        (name, (payload.company or "").strip(), payload.default_supplier_id, medicine_id),
-    )
-    if cur.rowcount == 0:
+    before = conn.execute("SELECT default_supplier_id, default_manual FROM medicines WHERE id = ?", (medicine_id,)).fetchone()
+    if not before:
         raise HTTPException(status_code=404, detail="Not found")
+    # Picking a (different) default by hand pins it, so Tally sync won't change it later
+    manual = before["default_manual"] if payload.default_supplier_id == before["default_supplier_id"] else (1 if payload.default_supplier_id else 0)
+    conn.execute(
+        "UPDATE medicines SET name = ?, company = ?, default_supplier_id = ?, default_manual = ? WHERE id = ?",
+        (name, (payload.company or "").strip(), payload.default_supplier_id, manual, medicine_id),
+    )
     _link_supplier(conn, medicine_id, payload.default_supplier_id)
     return _get_medicine(conn, medicine_id)
 
@@ -836,23 +853,22 @@ def import_tally(
     if not bills and not items:
         raise HTTPException(status_code=400, detail="No purchase bills or stock items were found in this file.")
 
-    new_items = 0
-    for name, _group in items:
-        if not conn.execute("SELECT 1 FROM medicines WHERE name = ? COLLATE NOCASE", (name,)).fetchone():
-            conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, '', NULL)", (new_id(), name))
-            new_items += 1
+    new_items = _add_stock_items(conn, items)
     result = _apply_tally_bills(conn, bills, update_defaults)
     result["new_medicines"] += new_items
     result["stock_items_found"] = len(items)
     return result
 
 
-def _apply_tally_bills(conn: sqlite3.Connection, bills: list, update_defaults: bool = False) -> dict:
+def _new_tally_result() -> dict:
+    return {"bills_found": 0, "bills_new": 0, "bills_already_imported": 0,
+            "new_medicines": 0, "new_suppliers": 0, "links": 0, "defaults_set": 0}
+
+
+def _record_tally_bills(conn: sqlite3.Connection, bills: list, result: dict, touched: set):
     """Record which party each billed item came from. Bills seen before are skipped."""
-    result = {"bills_found": len(bills), "bills_new": 0, "bills_already_imported": 0,
-              "new_medicines": 0, "new_suppliers": 0, "links": 0, "defaults_set": 0}
-    known_suppliers = {r["name"] for r in conn.execute("SELECT name FROM suppliers")}
-    touched = set()
+    result["bills_found"] += len(bills)
+    known_suppliers = {r["name"].lower() for r in conn.execute("SELECT name FROM suppliers")}
     now = datetime.now(timezone.utc).isoformat()
     for bill in bills:
         if conn.execute("SELECT 1 FROM tally_bills WHERE key = ?", (bill.key,)).fetchone():
@@ -860,8 +876,8 @@ def _apply_tally_bills(conn: sqlite3.Connection, bills: list, update_defaults: b
             continue
         conn.execute("INSERT INTO tally_bills (key, imported_at) VALUES (?, ?)", (bill.key, now))
         result["bills_new"] += 1
-        if bill.party not in known_suppliers:
-            known_suppliers.add(bill.party)
+        if bill.party.lower() not in known_suppliers:
+            known_suppliers.add(bill.party.lower())
             result["new_suppliers"] += 1
         sid = _get_or_create_supplier(conn, bill.party)
         for item in bill.items:
@@ -886,30 +902,55 @@ def _apply_tally_bills(conn: sqlite3.Connection, bills: list, update_defaults: b
                 result["links"] += 1
             touched.add(mid)
 
+
+def _choose_defaults(conn: sqlite3.Connection, touched: set, update_defaults: bool, result: dict):
+    """Default supplier = a party that supplied it in the last 12 months if any (years-old
+    suppliers you no longer use don't win just because of old bill counts), most bills first.
+    A default the admin picked by hand is kept unless update_defaults; automatic defaults
+    follow the data (e.g. when you switch to a new supplier)."""
+    recent = (datetime.now().date() - timedelta(days=365)).strftime("%Y-%m-%d")
     for mid in touched:
-        current = conn.execute("SELECT default_supplier_id FROM medicines WHERE id = ?", (mid,)).fetchone()
-        if current["default_supplier_id"] and not update_defaults:
+        current = conn.execute("SELECT default_supplier_id, default_manual FROM medicines WHERE id = ?", (mid,)).fetchone()
+        if not current or (current["default_supplier_id"] and current["default_manual"] and not update_defaults):
             continue
         top = conn.execute(
             "SELECT supplier_id FROM medicine_suppliers WHERE medicine_id = ? "
-            "ORDER BY bills DESC, last_date DESC LIMIT 1", (mid,)
+            "ORDER BY CASE WHEN last_date >= ? THEN 1 ELSE 0 END DESC, bills DESC, last_date DESC LIMIT 1",
+            (mid, recent),
         ).fetchone()
         if top and top["supplier_id"] != current["default_supplier_id"]:
-            conn.execute("UPDATE medicines SET default_supplier_id = ? WHERE id = ?", (top["supplier_id"], mid))
+            conn.execute("UPDATE medicines SET default_supplier_id = ?, default_manual = ? WHERE id = ?",
+                         (top["supplier_id"], 1 if update_defaults and current["default_manual"] else 0, mid))
             result["defaults_set"] += 1
+
+
+def _apply_tally_bills(conn: sqlite3.Connection, bills: list, update_defaults: bool = False) -> dict:
+    result, touched = _new_tally_result(), set()
+    _record_tally_bills(conn, bills, result, touched)
+    _choose_defaults(conn, touched, update_defaults, result)
     return result
+
+
+def _add_stock_items(conn: sqlite3.Connection, items) -> int:
+    added = 0
+    for name, _group in items:
+        if not conn.execute("SELECT 1 FROM medicines WHERE name = ? COLLATE NOCASE", (name,)).fetchone():
+            conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, '', NULL)", (new_id(), name))
+            added += 1
+    return added
 
 
 # ---------- Direct Tally Prime sync ----------
 TALLY_DEFAULTS = {
     "tally_url": "http://localhost:9000",
-    "tally_company": "",
+    "tally_company": "",             # one name per line (or ; separated); empty = the open company
     "tally_auto_minutes": "0",       # 0 = off
     "tally_history_days": "365",     # how far back the first sync reads bills
     "tally_last_sync_date": "",      # YYYY-MM-DD of the last successful sync
     "tally_last_run": "",            # ISO time of the last attempt
     "tally_last_status": "",         # human readable result
     "tally_last_ok": "",             # "1" / "0"
+    "tally_resume": "",              # JSON {company: YYYY-MM-DD} where an interrupted first sync continues
 }
 
 
@@ -933,56 +974,89 @@ class TallySettingsIn(BaseModel):
 
 
 _tally_lock = threading.Lock()
+_tally_progress = {"text": ""}
+
+
+def _tally_companies(value: str) -> list:
+    names = [c.strip() for c in re.split(r"[;\n]", value or "") if c.strip()]
+    return names or [None]
 
 
 def run_tally_sync() -> dict:
-    """Pull new stock items and purchase bills from Tally. Safe to call from a thread."""
+    """Pull new stock items and purchase bills from Tally, month by month, with progress.
+    The first sync reads the chosen history (up to 10 years); if it's interrupted (Tally closed),
+    the next sync continues from where it stopped. Later syncs re-read only the last 7 days."""
     import tally_sync
     if not _tally_lock.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="A Tally sync is already running")
+    result, touched = _new_tally_result(), set()
+    items_total = 0
+    now_iso = datetime.now(timezone.utc).isoformat()
     try:
         with open_db() as conn:
             s = _get_settings(conn, list(TALLY_DEFAULTS))
         url = (s["tally_url"] or TALLY_DEFAULTS["tally_url"]).strip()
-        company = s["tally_company"].strip() or None
         today = datetime.now().date()
-        if s["tally_last_sync_date"]:
-            # re-read a few days: bills are often entered late; duplicates are skipped
-            start = datetime.strptime(s["tally_last_sync_date"], "%Y-%m-%d").date() - timedelta(days=7)
+        first_sync = not s["tally_last_sync_date"]
+        if first_sync:
+            base_start = today - timedelta(days=max(1, int(s["tally_history_days"] or 365)))
         else:
-            start = today - timedelta(days=max(1, int(s["tally_history_days"] or 365)))
-        now_iso = datetime.now(timezone.utc).isoformat()
+            # re-read a few days: bills are often entered late; duplicates are skipped
+            base_start = datetime.strptime(s["tally_last_sync_date"], "%Y-%m-%d").date() - timedelta(days=7)
         try:
-            items = tally_sync.fetch_stock_items(url, company)
-            bills = tally_sync.fetch_purchase_bills(url, start, today, company)
+            resume = json.loads(s["tally_resume"] or "{}")
+        except ValueError:
+            resume = {}
+        companies = _tally_companies(s["tally_company"])
+        try:
+            for company in companies:
+                key = company or ""
+                label = f" ({company})" if company else ""
+                start = base_start
+                if first_sync and resume.get(key):
+                    start = max(start, datetime.strptime(resume[key], "%Y-%m-%d").date())
+                _tally_progress["text"] = f"Reading stock items{label}…"
+                items = tally_sync.fetch_stock_items(url, company)
+                items_total += len(items)
+                with open_db() as conn:
+                    result["new_medicines"] += _add_stock_items(conn, items)
+                months = list(tally_sync.month_ranges(start, today))
+                for i, (a, b) in enumerate(months, 1):
+                    _tally_progress["text"] = f"Reading bills {a:%b %Y}{label} — {i} of {len(months)} months"
+                    bills = tally_sync.fetch_purchase_bills(url, a, b, company)
+                    with open_db() as conn:
+                        _record_tally_bills(conn, bills, result, touched)
+                        if first_sync:
+                            resume[key] = f"{b + timedelta(days=1):%Y-%m-%d}"
+                            _put_settings(conn, {"tally_resume": json.dumps(resume)})
         except tally_sync.TallyError as e:
             with open_db() as conn:
-                _put_settings(conn, {"tally_last_run": now_iso, "tally_last_status": str(e), "tally_last_ok": "0"})
+                _choose_defaults(conn, touched, False, result)
+                done = f" (saved so far: {result['bills_new']} bills, {result['new_medicines']} items; " \
+                       f"the next sync continues from here)" if result["bills_new"] or result["new_medicines"] else ""
+                _put_settings(conn, {"tally_last_run": now_iso, "tally_last_status": str(e) + done, "tally_last_ok": "0"})
             raise HTTPException(status_code=502, detail=str(e))
         with open_db() as conn:
-            new_items = 0
-            for name, _group in items:
-                if not conn.execute("SELECT 1 FROM medicines WHERE name = ? COLLATE NOCASE", (name,)).fetchone():
-                    conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, '', NULL)",
-                                 (new_id(), name))
-                    new_items += 1
-            result = _apply_tally_bills(conn, bills)
-            result["new_medicines"] += new_items
-            result["stock_items_in_tally"] = len(items)
-            result["period"] = f"{start:%d %b %Y} – {today:%d %b %Y}"
+            _choose_defaults(conn, touched, False, result)
+            result["stock_items_in_tally"] = items_total
+            result["period"] = f"{base_start:%d %b %Y} – {today:%d %b %Y}"
             status = (f"OK: {result['new_medicines']} new items, {result['bills_new']} new bills, "
                       f"{result['new_suppliers']} new suppliers")
             _put_settings(conn, {"tally_last_sync_date": f"{today:%Y-%m-%d}", "tally_last_run": now_iso,
-                                 "tally_last_status": status, "tally_last_ok": "1"})
+                                 "tally_last_status": status, "tally_last_ok": "1", "tally_resume": ""})
         logger.info("Tally sync: %s", status)
         return result
     finally:
+        _tally_progress["text"] = ""
         _tally_lock.release()
 
 
 @api_router.get("/tally/settings")
 def get_tally_settings(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    return _get_settings(conn, list(TALLY_DEFAULTS))
+    out = _get_settings(conn, list(TALLY_DEFAULTS))
+    out["tally_running"] = _tally_lock.locked()
+    out["tally_progress"] = _tally_progress["text"]
+    return out
 
 
 @api_router.put("/tally/settings")
@@ -990,18 +1064,43 @@ def put_tally_settings(payload: TallySettingsIn, _: dict = Depends(require_admin
     url = payload.tally_url.strip() or TALLY_DEFAULTS["tally_url"]
     if not url.startswith(("http://", "https://")):
         url = "http://" + url
-    _put_settings(conn, {
+    before = _get_settings(conn, ["tally_url", "tally_company", "tally_history_days"])
+    values = {
         "tally_url": url,
-        "tally_company": payload.tally_company.strip(),
+        "tally_company": "\n".join(c for c in _tally_companies(payload.tally_company) if c),
         "tally_auto_minutes": max(0, min(payload.tally_auto_minutes, 24 * 60)),
-        "tally_history_days": max(1, min(payload.tally_history_days, 3650)),
-    })
-    return _get_settings(conn, list(TALLY_DEFAULTS))
+        "tally_history_days": max(1, min(payload.tally_history_days, 3660)),
+    }
+    # Pointing at a different Tally / company, or asking for more history: read the history again
+    if (values["tally_url"] != before["tally_url"] or values["tally_company"] != before["tally_company"]
+            or int(values["tally_history_days"]) > int(before["tally_history_days"] or 0)):
+        values["tally_last_sync_date"] = ""
+        values["tally_resume"] = ""
+    _put_settings(conn, values)
+    return get_tally_settings({}, conn)
 
 
 @api_router.post("/tally/sync")
-def tally_sync_now(_: dict = Depends(require_admin)):
-    return run_tally_sync()
+def tally_sync_now(wait: bool = False, _: dict = Depends(require_admin)):
+    """Start a sync in the background (the Settings page shows progress). wait=true runs it here."""
+    if wait:
+        return run_tally_sync()
+    if _tally_lock.locked():
+        raise HTTPException(status_code=409, detail="A Tally sync is already running")
+
+    def _bg():
+        try:
+            run_tally_sync()
+        except HTTPException as e:
+            logger.warning("Tally sync: %s", e.detail)
+        except Exception:
+            logger.exception("Tally sync failed")
+            with open_db() as conn:
+                _put_settings(conn, {"tally_last_run": datetime.now(timezone.utc).isoformat(),
+                                     "tally_last_status": "Sync failed unexpectedly — see the Stockbook window", "tally_last_ok": "0"})
+
+    threading.Thread(target=_bg, daemon=True, name="tally-sync").start()
+    return {"started": True}
 
 
 def _tally_auto_loop(stop_event):
@@ -1011,7 +1110,7 @@ def _tally_auto_loop(stop_event):
             with open_db() as conn:
                 s = _get_settings(conn, ["tally_auto_minutes", "tally_last_run"])
             minutes = int(s["tally_auto_minutes"] or 0)
-            if minutes <= 0:
+            if minutes <= 0 or _tally_lock.locked():
                 continue
             last = s["tally_last_run"]
             if last and datetime.now(timezone.utc) - datetime.fromisoformat(last) < timedelta(minutes=minutes):
@@ -1220,11 +1319,11 @@ def assign_log_supplier(log_id: str, payload: LogAssignSupplier, _: dict = Depen
     medicine_id = log["medicine_id"]
     if payload.remember and payload.supplier_id:
         if medicine_id and conn.execute("SELECT 1 FROM medicines WHERE id = ?", (medicine_id,)).fetchone():
-            conn.execute("UPDATE medicines SET default_supplier_id = ? WHERE id = ?", (payload.supplier_id, medicine_id))
+            conn.execute("UPDATE medicines SET default_supplier_id = ?, default_manual = 1 WHERE id = ?", (payload.supplier_id, medicine_id))
         else:
             medicine_id = new_id()
             conn.execute(
-                "INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, ?, ?)",
+                "INSERT INTO medicines (id, name, company, default_supplier_id, default_manual) VALUES (?, ?, ?, ?, 1)",
                 (medicine_id, log["medicine_name"], log["company"] or "", payload.supplier_id),
             )
         _link_supplier(conn, medicine_id, payload.supplier_id)
