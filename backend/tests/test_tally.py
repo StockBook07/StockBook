@@ -109,25 +109,64 @@ def test_tally_import_and_copy(tmp_path, monkeypatch):
         # Bad file
         assert c.post("/api/medicines/import/tally", files={"file": ("x.xml", b"not xml")}, headers=a).status_code == 400
 
-        # Employee notes Dolo -> goes to Kishoram; admin sees Shree as an alternative
+        # Employee notes Dolo -> it goes into EVERY supplier list it comes from (default first)
         log = c.post("/api/logs", json={"medicine_name": "dolo 650", "quantity": "2"}, headers=e).json()
         sups = {s["name"]: s["id"] for s in c.get("/api/suppliers", headers=a).json()}
-        assert "supplier_id" not in log  # employee's own response never shows the supplier
-        assert c.get("/api/logs", headers=a).json()[0]["supplier_id"] == sups["Kishoram Agencies"]
-        admin_logs = c.get("/api/logs", headers=a).json()
-        assert [s["name"] for s in admin_logs[0]["alt_suppliers"]] == ["Shree Medicos"]
-        assert "alt_suppliers" not in c.get("/api/logs", headers=e).json()[0]  # employees never see suppliers
+        assert "supplier_id" not in log and "ordered_supplier_id" not in log  # employee sees no supplier info
+        names = lambda l: [s["name"] for s in l["suppliers"]]
+        admin_log = c.get("/api/logs", headers=a).json()[0]
+        assert names(admin_log) == ["Kishoram Agencies", "Shree Medicos"]
+        assert admin_log["ordered_supplier_id"] is None
+        emp_view = c.get("/api/logs", headers=e).json()[0]
+        assert not any(k in emp_view for k in ("suppliers", "alt_suppliers", "ordered_supplier_id", "supplier_id"))
 
-        # Copy in the same column, and copy straight to another supplier
-        assert c.post(f"/api/logs/{log['id']}/copy", json={}, headers=e).status_code == 403
-        same = c.post(f"/api/logs/{log['id']}/copy", json={}, headers=a).json()
-        assert same["supplier_id"] == sups["Kishoram Agencies"] and same["id"] != log["id"]
-        other = c.post(f"/api/logs/{log['id']}/copy", json={"supplier_id": sups["Shree Medicos"]}, headers=a).json()
-        assert other["supplier_id"] == sups["Shree Medicos"] and other["quantity"] == "2"
-        assert [s["name"] for s in other["alt_suppliers"]] == ["Kishoram Agencies"]
-        assert len(c.get("/api/logs", headers=a).json()) == 3
-        # Copies don't touch the medicine's default
-        dolo = [m for m in c.get("/api/medicines", params={"q": "Dolo"}, headers=a).json()][0]
+        def export(sid=None):
+            return c.get("/api/logs/export/text", params={"supplier_id": sid} if sid else {}, headers=a).json()["text"]
+        assert "Dolo 650" in export(sups["Kishoram Agencies"]) and "Dolo 650" in export(sups["Shree Medicos"])
+
+        # Tick "ordered" in Shree's list -> other lists show it crossed out; export only under Shree
+        assert c.put(f"/api/logs/{log['id']}/order", json={"supplier_id": sups["Shree Medicos"]}, headers=e).status_code == 403
+        o = c.put(f"/api/logs/{log['id']}/order", json={"supplier_id": sups["Shree Medicos"]}, headers=a).json()
+        assert o["ordered_supplier_name"] == "Shree Medicos" and o["ordered_by_name"] == "Admin" and o["ordered_at"]
+        assert "Dolo 650" in export(sups["Shree Medicos"]) and "Dolo 650" not in export(sups["Kishoram Agencies"])
+        full = export()
+        assert full.count("Dolo 650") == 1 and "*Kishoram Agencies*" not in full
+        # Can't tick for a supplier the item isn't listed under
+        assert c.put(f"/api/logs/{log['id']}/order", json={"supplier_id": sups["Manual Choice"]}, headers=a).status_code == 400
+        # Untick -> back in both lists
+        c.put(f"/api/logs/{log['id']}/order", json={"supplier_id": None}, headers=a)
+        assert export().count("Dolo 650") == 2
+
+        # Drag from Kishoram's list to Manual Choice: only that list changes
+        moved = c.put(f"/api/logs/{log['id']}/assign",
+                      json={"supplier_id": sups["Manual Choice"], "from_supplier_id": sups["Kishoram Agencies"]}, headers=a).json()
+        assert names(moved) == ["Manual Choice", "Shree Medicos"]
+        assert [s["name"] for s in moved["alt_suppliers"]] == ["Kishoram Agencies"]
+        # Add it back to Kishoram's list too; never touches the medicine's default
+        added = c.post(f"/api/logs/{log['id']}/suppliers", json={"supplier_id": sups["Kishoram Agencies"]}, headers=a).json()
+        assert names(added) == ["Manual Choice", "Shree Medicos", "Kishoram Agencies"]
+        dolo = c.get("/api/medicines", params={"q": "Dolo"}, headers=a).json()[0]
         assert dolo["default_supplier_name"] == "Kishoram Agencies"
-        text = c.get("/api/logs/export/text", headers=a).json()["text"]
-        assert "*Shree Medicos*" in text and "*Kishoram Agencies*" in text
+
+        # Ordered to Shree, then Shree removed from the list -> tick cleared
+        c.put(f"/api/logs/{log['id']}/order", json={"supplier_id": sups["Shree Medicos"]}, headers=a)
+        r = c.delete(f"/api/logs/{log['id']}/suppliers/{sups['Shree Medicos']}", headers=a).json()
+        assert names(r) == ["Manual Choice", "Kishoram Agencies"] and r["ordered_supplier_id"] is None
+
+        # Clearing one supplier's column only takes items out of that list
+        assert c.delete("/api/logs", params={"supplier_id": sups["Manual Choice"]}, headers=a).json()["deleted"] == 1
+        assert names(c.get("/api/logs", headers=a).json()[0]) == ["Kishoram Agencies"]
+        # Removing it from its last list deletes the item
+        assert c.delete(f"/api/logs/{log['id']}/suppliers/{sups['Kishoram Agencies']}", headers=a).json() == {"deleted": True}
+        assert c.get("/api/logs", headers=a).json() == []
+
+        # Dragging to Unassigned takes it out of every list
+        l2 = c.post("/api/logs", json={"medicine_name": "Dolo 650", "quantity": "1"}, headers=a).json()
+        assert len(l2["suppliers"]) == 2
+        un = c.put(f"/api/logs/{l2['id']}/assign", json={"supplier_id": None, "from_supplier_id": sups["Shree Medicos"]}, headers=a).json()
+        assert un["suppliers"] == [] and un["status"] == "unassigned"
+        # Deleting a supplier removes it from item lists
+        c.post(f"/api/logs/{l2['id']}/suppliers", json={"supplier_id": sups["Shree Medicos"]}, headers=a)
+        c.post(f"/api/logs/{l2['id']}/suppliers", json={"supplier_id": sups["Manual Choice"]}, headers=a)
+        c.delete(f"/api/suppliers/{sups['Shree Medicos']}", headers=a)
+        assert names(c.get("/api/logs", headers=a).json()[0]) == ["Manual Choice"]
