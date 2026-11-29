@@ -216,7 +216,7 @@ export default function MedicineDatabase() {
                   An item bought from several parties is linked to all of them.
                 </p>
                 <div className="mt-4 rounded-2xl bg-[#F9F8F6] border border-[#E5E1DB] p-4 text-sm text-[#2C312E]">
-                  <div className="font-medium mb-2">Easiest: pen drive / आसान तरीका: पेन ड्राइव</div>
+                  <div className="font-medium mb-2">Easiest: pen drive</div>
                   <ol className="list-decimal pl-5 space-y-1 text-[#4A4F4B]">
                     <li>Keep the <b>Tally-Export</b> folder (from the app's download) on a pen drive</li>
                     <li>On the Tally computer, with Tally open: double-click <b>Export-From-Tally.bat</b></li>
@@ -226,15 +226,15 @@ export default function MedicineDatabase() {
                     One-time in Tally: F1 → Settings → Connectivity → Client/Server configuration → "TallyPrime acts as: Both", Port 9000.
                   </div>
                   <details className="mt-3">
-                    <summary className="cursor-pointer text-[#4A5D4E] font-medium">Or export by hand from Tally / या Tally से ख़ुद export करें</summary>
+                    <summary className="cursor-pointer text-[#4A5D4E] font-medium">Or export by hand from Tally</summary>
                     <ol className="list-decimal pl-5 space-y-1 text-[#4A4F4B] mt-2">
-                      <li><b>Gateway of Tally</b> पर <b>Alt+E</b> (Export) दबाएँ → <b>Transactions</b></li>
-                      <li>Voucher type: <b>Purchase</b> (या All Vouchers) / pick Purchase</li>
-                      <li>Period: From – To चुनें (जैसे पूरा साल) / choose the dates</li>
-                      <li><b>File Format</b>: <b>XML (Data Interchange)</b>, folder note कर लें</li>
-                      <li><b>Send</b> दबाएँ, फिर वो <b>.xml</b> file नीचे चुनें / pick that file below</li>
+                      <li>In <b>Gateway of Tally</b>, press <b>Alt+E</b> (Export) → <b>Transactions</b></li>
+                      <li>Voucher type: <b>Purchase</b> (or All Vouchers)</li>
+                      <li>Period: choose the From – To dates (for example the whole year)</li>
+                      <li><b>File Format</b>: <b>XML (Data Interchange)</b>, and note the folder it saves to</li>
+                      <li>Press <b>Send</b>, then choose that <b>.xml</b> file below</li>
                     </ol>
-                    <div className="text-xs text-[#6B726C] mt-2">Day Book का XML export भी चलेगा: सिर्फ़ purchase bills पढ़े जाते हैं, sales वग़ैरह छोड़ दिए जाते हैं।</div>
+                    <div className="text-xs text-[#6B726C] mt-2">A Day Book XML export works too: only purchase bills are read, sales and other vouchers are skipped.</div>
                   </details>
                 </div>
 
