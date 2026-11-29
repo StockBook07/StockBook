@@ -65,42 +65,34 @@ You need:
 1. **Settings → Team accounts:** create a login for your father and one for each employee
    (choose **Employee** for staff).
 2. **Settings → Suppliers:** add your suppliers. *(Optional: importing from Tally creates them automatically.)*
-3. **Medicine Database → Import from Tally:** this learns which item comes from which party
-   using your purchase bills. In Tally Prime: **Gateway of Tally → Alt+E (Export) → Transactions**,
-   choose voucher type **Purchase**, choose the dates, set **File Format: XML (Data Interchange)**, then **Send**.
-   Pick that `.xml` file in the app. If an item comes from several parties, all of them are remembered.
-   The most-used party becomes the default, and the others show as **"Also from"** on the board.
+3. **Medicine Database → Import from Tally:** brings in your Tally stock items and learns which item
+   comes from which party, using your purchase bills (see "Tally kept on another computer" below).
+   If an item comes from several parties, all of them are remembered. The most-used party becomes the default.
    Importing the same file again is safe, because bills are never counted twice.
 4. *(Optional)* **Import CSV/Excel** still works for a plain list with the columns **Name**, **Company** and **Supplier**.
 
-### Keep it up to date with Tally automatically
-Instead of exporting files, the app can read new items and purchase bills straight from Tally Prime:
-1. In Tally Prime: **F1 (Help) → Settings → Connectivity → Client/Server configuration**.
-   Set **TallyPrime acts as: Both** and **Port: 9000**, save with **Ctrl+A**, then restart Tally.
-2. In the app: **Settings → Tally connection**. If Tally is on the same computer, leave the address as
-   `http://localhost:9000`. If it's on another shop computer, use `http://that-computer's-IP:9000`.
-3. Press **Sync now**. Then choose **Sync automatically → Every 30 minutes** (or whatever suits you) and **Save**.
-   Tally must be open with your company loaded when it syncs.
-   New stock items appear in the medicine list, and new purchase bills teach the app which party supplies them.
-
-#### Tally on a different computer (for example at home)
-Only **one** computer runs Stockbook (the one at the shop). Every other laptop and phone just opens its address
+**Only one computer runs Stockbook** (the one at the shop). Every other laptop and phone just opens its address
 in a browser. Don't install and start Stockbook on a second laptop, or you'll end up with two separate sets of data.
 
-To let the shop's Stockbook read Tally from home:
-1. On the **Tally computer**: install **Tailscale** (tailscale.com/download) and sign in with the **same account**
-   as the shop computer.
-2. Copy **`Tally-Computer-Setup.bat`** to the Tally computer, right-click it and choose **Run as administrator**.
-   It opens Tally's port only to your Tailscale devices and shows an address like `http://100.101.102.103:9000`.
-3. In Stockbook at the shop: **Settings → Tally connection → Tally address**: type that address,
-   choose **Sync automatically → Every 30 minutes**, then **Save**.
-4. Whenever Tally is open at home, the shop syncs within 30 minutes. When it's closed, the app just tries again
-   later. Bills are never missed, because each sync re-reads everything since the last successful one.
+### Tally kept on another computer (for example at home) — pen drive, free
+1. One time, in Tally Prime: **F1 (Help) → Settings → Connectivity → Client/Server configuration**.
+   Set **TallyPrime acts as: Both** and **Port: 9000**, save with **Ctrl+A**, then restart Tally.
+2. Copy the **`Tally-Export`** folder from the app's download onto a **pen drive**.
+3. At home, with Tally open: plug in the pen drive and double-click **`Export-From-Tally.bat`** in that folder.
+   It saves a file like `Stockbook-Tally-2026-11-29_2015.zip` on the pen drive. Nothing goes over the internet.
+4. At the shop: **Medicine Database → Import from Tally** → choose that `.zip` file.
+5. Do this once or twice a week. Each export reads only what's new (plus one week, so late entries
+   aren't missed), and Stockbook skips anything it already has.
+
+### If Tally is on the same computer as Stockbook — automatic
+**Settings → Tally connection**: leave the address as `http://localhost:9000`, press **Sync now**, and choose
+**Sync automatically → Every 30 minutes**. Tally must be open with your company loaded when it syncs.
 
 ## Part 6 — Use it from anywhere (home, mobile data)
 
-This uses **Tailscale**, a free program that creates a private, encrypted
-connection between your phones and the shop computer. Tailscale **can't see
+This uses **Tailscale**, a program that creates a private, encrypted
+connection between your phones and the shop computer. Note: Tailscale's free
+"Personal" plan is meant for non-commercial use; for a business it's a paid plan. Tailscale **can't see
 or store your data**. It only helps your devices find each other.
 
 1. On the **shop computer**: go to **tailscale.com/download**, install Tailscale for Windows,

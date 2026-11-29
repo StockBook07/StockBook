@@ -807,15 +807,44 @@ def import_tally(
     only set for items that don't have one yet, unless update_defaults is on;
     then it becomes the party with the most bills.
     """
+    import zipfile
+    from tally_sync import parse_stock_items
+
     raw = file.file.read()
+    # A .zip from Export-From-Tally.bat holds several XML files (stock items + day book months)
+    parts = []
+    if raw[:4] == b"PK\x03\x04":
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                infos = [i for i in z.infolist() if i.filename.lower().endswith(".xml") and not i.is_dir()]
+                if len(infos) > 500 or sum(i.file_size for i in infos) > 500 * 1024 * 1024:
+                    raise HTTPException(status_code=400, detail="This zip file is too large.")
+                parts = [z.read(i) for i in infos]
+        except zipfile.BadZipFile:
+            raise HTTPException(status_code=400, detail="This zip file is damaged. Please export again.")
+    else:
+        parts = [raw]
+
+    bills, items = [], []
     try:
-        bills = list(parse_purchase_bills(raw))
+        for part in parts:
+            bills.extend(parse_purchase_bills(part))
+            items.extend(parse_stock_items(part))
     except Exception as e:  # malformed / not a Tally XML file
         logger.warning("Tally import failed: %s", e)
-        raise HTTPException(status_code=400, detail="Could not read this file. Please export from Tally as XML (Data Interchange).")
-    if not bills:
-        raise HTTPException(status_code=400, detail="No purchase bills with items were found in this file.")
-    return _apply_tally_bills(conn, bills, update_defaults)
+        raise HTTPException(status_code=400, detail="Could not read this file. Please use the file from Export-From-Tally.bat, or export from Tally as XML (Data Interchange).")
+    if not bills and not items:
+        raise HTTPException(status_code=400, detail="No purchase bills or stock items were found in this file.")
+
+    new_items = 0
+    for name, _group in items:
+        if not conn.execute("SELECT 1 FROM medicines WHERE name = ? COLLATE NOCASE", (name,)).fetchone():
+            conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, '', NULL)", (new_id(), name))
+            new_items += 1
+    result = _apply_tally_bills(conn, bills, update_defaults)
+    result["new_medicines"] += new_items
+    result["stock_items_found"] = len(items)
+    return result
 
 
 def _apply_tally_bills(conn: sqlite3.Connection, bills: list, update_defaults: bool = False) -> dict:

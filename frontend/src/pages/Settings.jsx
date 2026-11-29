@@ -265,9 +265,10 @@ export default function Settings() {
                 <input data-testid="tally-url" value={tally.tally_url} onChange={(e) => setTally({ ...tally, tally_url: e.target.value })}
                   className="w-full px-3 py-2 rounded-lg border border-[#E5E1DB]" />
                 <span className="block text-xs text-[#6B726C] mt-1">
-                  Same computer: http://localhost:9000. Tally at home or elsewhere: install Tailscale on that computer,
-                  run <b>Tally-Computer-Setup.bat</b> there as administrator, and type the address it shows (http://100.x.x.x:9000).
-                  If Tally is closed, automatic sync just tries again later.
+                  Use this when Tally is on this same computer: http://localhost:9000.
+                  Tally at home? Use the pen drive instead: run <b>Tally-Export\Export-From-Tally.bat</b> on the Tally computer,
+                  then <b>Medicine Database → Import from Tally</b> here. (Only if both computers are on a private network such as
+                  Tailscale: run <b>Tally-Computer-Setup.bat</b> on the Tally computer and type the address it shows.)
                 </span>
               </label>
               <label>

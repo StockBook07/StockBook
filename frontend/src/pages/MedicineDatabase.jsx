@@ -216,23 +216,34 @@ export default function MedicineDatabase() {
                   An item bought from several parties is linked to all of them.
                 </p>
                 <div className="mt-4 rounded-2xl bg-[#F9F8F6] border border-[#E5E1DB] p-4 text-sm text-[#2C312E]">
-                  <div className="font-medium mb-2">Tally Prime से file कैसे निकालें / How to export:</div>
+                  <div className="font-medium mb-2">Easiest: pen drive / आसान तरीका: पेन ड्राइव</div>
                   <ol className="list-decimal pl-5 space-y-1 text-[#4A4F4B]">
-                    <li><b>Gateway of Tally</b> पर <b>Alt+E</b> (Export) दबाएँ → <b>Transactions</b></li>
-                    <li>Voucher type: <b>Purchase</b> (या All Vouchers) / pick Purchase</li>
-                    <li>Period: From – To चुनें (जैसे पूरा साल) / choose the dates</li>
-                    <li><b>File Format</b>: <b>XML (Data Interchange)</b>, folder note कर लें</li>
-                    <li><b>Send</b> दबाएँ, फिर वो <b>.xml</b> file नीचे चुनें / pick that file below</li>
+                    <li>Keep the <b>Tally-Export</b> folder (from the app's download) on a pen drive</li>
+                    <li>On the Tally computer, with Tally open: double-click <b>Export-From-Tally.bat</b></li>
+                    <li>Choose the <b>Stockbook-Tally-….zip</b> file it saved on the pen drive below</li>
                   </ol>
-                  <div className="text-xs text-[#6B726C] mt-2">Day Book का XML export भी चलेगा: सिर्फ़ purchase bills पढ़े जाते हैं, sales वग़ैरह छोड़ दिए जाते हैं।</div>
+                  <div className="text-xs text-[#6B726C] mt-1">
+                    One-time in Tally: F1 → Settings → Connectivity → Client/Server configuration → "TallyPrime acts as: Both", Port 9000.
+                  </div>
+                  <details className="mt-3">
+                    <summary className="cursor-pointer text-[#4A5D4E] font-medium">Or export by hand from Tally / या Tally से ख़ुद export करें</summary>
+                    <ol className="list-decimal pl-5 space-y-1 text-[#4A4F4B] mt-2">
+                      <li><b>Gateway of Tally</b> पर <b>Alt+E</b> (Export) दबाएँ → <b>Transactions</b></li>
+                      <li>Voucher type: <b>Purchase</b> (या All Vouchers) / pick Purchase</li>
+                      <li>Period: From – To चुनें (जैसे पूरा साल) / choose the dates</li>
+                      <li><b>File Format</b>: <b>XML (Data Interchange)</b>, folder note कर लें</li>
+                      <li><b>Send</b> दबाएँ, फिर वो <b>.xml</b> file नीचे चुनें / pick that file below</li>
+                    </ol>
+                    <div className="text-xs text-[#6B726C] mt-2">Day Book का XML export भी चलेगा: सिर्फ़ purchase bills पढ़े जाते हैं, sales वग़ैरह छोड़ दिए जाते हैं।</div>
+                  </details>
                 </div>
 
                 <label className="mt-5 block">
-                  <span className="block text-xs uppercase tracking-wider text-[#6B726C] mb-2">Tally XML file</span>
+                  <span className="block text-xs uppercase tracking-wider text-[#6B726C] mb-2">File from Tally (.zip or .xml)</span>
                   <input
                     data-testid="tally-file-input"
                     type="file"
-                    accept=".xml"
+                    accept=".zip,.xml"
                     onChange={(e) => setTallyFile(e.target.files?.[0] || null)}
                     className="block w-full text-sm file:mr-3 file:px-4 file:py-2 file:rounded-full file:border-0 file:bg-[#F2EFEB] file:text-[#2C312E]"
                   />
@@ -264,7 +275,9 @@ export default function MedicineDatabase() {
                     {tallyResult.bills_already_imported > 0 && <span className="text-[#6B726C]"> ({tallyResult.bills_already_imported} were already imported earlier, skipped)</span>}
                   </li>
                   <li>New suppliers (parties) added: <b>{tallyResult.new_suppliers}</b></li>
-                  <li>New items added: <b>{tallyResult.new_medicines}</b></li>
+                  <li>New items added: <b>{tallyResult.new_medicines}</b>
+                    {tallyResult.stock_items_found > 0 && <span className="text-[#6B726C]"> (Tally has {tallyResult.stock_items_found} stock items)</span>}
+                  </li>
                   <li>New item–supplier links: <b>{tallyResult.links}</b></li>
                   <li>Default suppliers set: <b>{tallyResult.defaults_set}</b></li>
                 </ul>
