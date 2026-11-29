@@ -23,7 +23,7 @@ from typing import List, Optional
 
 import bcrypt
 import jwt
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, Response, UploadFile, File
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, Response, UploadFile, File, Form
 from fastapi.responses import StreamingResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -34,6 +34,8 @@ from reportlab.lib import colors
 from reportlab.lib.units import cm
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
 from xml.sax.saxutils import escape as xml_escape
+
+from tally_import import parse_purchase_bills
 
 JWT_ALGORITHM = "HS256"
 UNASSIGNED = "unassigned"
@@ -82,6 +84,30 @@ CREATE TABLE IF NOT EXISTS logs (
 );
 CREATE INDEX IF NOT EXISTS idx_logs_date ON logs(date);
 CREATE INDEX IF NOT EXISTS idx_logs_supplier ON logs(supplier_id);
+-- Every supplier a medicine can come from (one medicine may have several).
+-- bills = number of Tally purchase bills seen; the default stays in medicines.default_supplier_id.
+CREATE TABLE IF NOT EXISTS medicine_suppliers (
+    medicine_id TEXT NOT NULL,
+    supplier_id TEXT NOT NULL,
+    bills INTEGER NOT NULL DEFAULT 0,
+    last_date TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (medicine_id, supplier_id)
+);
+CREATE INDEX IF NOT EXISTS idx_medsup_supplier ON medicine_suppliers(supplier_id);
+-- Which supplier lists a noted item appears in (an item can be in several lists).
+-- position 0 = first/default supplier. No rows = Unassigned.
+CREATE TABLE IF NOT EXISTS log_suppliers (
+    log_id TEXT NOT NULL,
+    supplier_id TEXT NOT NULL,
+    position INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (log_id, supplier_id)
+);
+CREATE INDEX IF NOT EXISTS idx_logsup_supplier ON log_suppliers(supplier_id);
+-- Tally bills already imported, so importing the same file twice doesn't double-count.
+CREATE TABLE IF NOT EXISTS tally_bills (
+    key TEXT PRIMARY KEY,
+    imported_at TEXT NOT NULL
+);
 """
 
 
@@ -113,6 +139,22 @@ def init_db():
     with open_db() as conn:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(SCHEMA)
+        # Columns added in later versions (existing shop databases get them automatically)
+        log_cols = {r["name"] for r in conn.execute("PRAGMA table_info(logs)")}
+        for col in ("ordered_supplier_id", "ordered_at", "ordered_by_name"):
+            if col not in log_cols:
+                conn.execute(f"ALTER TABLE logs ADD COLUMN {col} TEXT")
+        # Older entries had a single supplier: put it in the supplier list
+        conn.execute(
+            "INSERT OR IGNORE INTO log_suppliers (log_id, supplier_id, position) "
+            "SELECT id, supplier_id, 0 FROM logs WHERE supplier_id IS NOT NULL "
+            "AND id NOT IN (SELECT log_id FROM log_suppliers)"
+        )
+        # Make sure every existing default supplier is also in the supplier list
+        conn.execute(
+            "INSERT OR IGNORE INTO medicine_suppliers (medicine_id, supplier_id) "
+            "SELECT id, default_supplier_id FROM medicines WHERE default_supplier_id IS NOT NULL"
+        )
 
 
 def row(r: Optional[sqlite3.Row]) -> Optional[dict]:
@@ -231,6 +273,10 @@ class SupplierIn(BaseModel):
     name: str
 
 
+class SupplierMerge(BaseModel):
+    into_id: str  # the supplier to keep
+
+
 class SupplierOut(BaseModel):
     id: str
     name: str
@@ -248,6 +294,8 @@ class MedicineOut(BaseModel):
     company: Optional[str] = ""
     default_supplier_id: Optional[str] = None
     default_supplier_name: Optional[str] = None
+    # Other suppliers this medicine is also bought from (names), e.g. from Tally bills
+    other_suppliers: List[str] = []
 
 
 class LogCreate(BaseModel):
@@ -257,11 +305,23 @@ class LogCreate(BaseModel):
 
 
 class LogAssignSupplier(BaseModel):
-    supplier_id: Optional[str] = None  # None = unassigned
+    supplier_id: Optional[str] = None  # destination; None = Unassigned
+    # The list the card was dragged out of. Omitted = put the item only in the
+    # destination list (used when assigning an Unassigned item).
+    from_supplier_id: Optional[str] = None
     # Off by default: moving a card never changes the medicine database.
     # When True, the chosen supplier is also saved as the medicine's default
     # (creating the medicine if it was a brand-new, unknown item).
     remember: bool = False
+
+
+class LogSupplierAdd(BaseModel):
+    supplier_id: str
+
+
+class LogOrder(BaseModel):
+    # Supplier the item was ordered to; None = not ordered (untick)
+    supplier_id: Optional[str] = None
 
 
 class LogUpdate(BaseModel):
@@ -368,15 +428,24 @@ def delete_user(user_id: str, admin: dict = Depends(require_admin), conn: sqlite
 
 # ---------- Suppliers ----------
 @api_router.get("/suppliers", response_model=List[SupplierOut])
-def list_suppliers(_: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def list_suppliers(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     return rows(conn.execute("SELECT id, name FROM suppliers ORDER BY name COLLATE NOCASE"))
+
+
+def _link_supplier(conn: sqlite3.Connection, medicine_id: Optional[str], supplier_id: Optional[str]):
+    if medicine_id and supplier_id:
+        conn.execute(
+            "INSERT OR IGNORE INTO medicine_suppliers (medicine_id, supplier_id) VALUES (?, ?)",
+            (medicine_id, supplier_id),
+        )
 
 
 def _get_or_create_supplier(conn: sqlite3.Connection, name: str) -> Optional[str]:
     name = (name or "").strip()
     if not name:
         return None
-    existing = conn.execute("SELECT id FROM suppliers WHERE name = ?", (name,)).fetchone()
+    name = " ".join(name.split())
+    existing = conn.execute("SELECT id FROM suppliers WHERE name = ? COLLATE NOCASE", (name,)).fetchone()
     if existing:
         return existing["id"]
     sid = new_id()
@@ -398,9 +467,46 @@ def delete_supplier(supplier_id: str, _: dict = Depends(require_admin), conn: sq
     if cur.rowcount == 0:
         raise HTTPException(status_code=404, detail="Supplier not found")
     conn.execute("UPDATE medicines SET default_supplier_id = NULL WHERE default_supplier_id = ?", (supplier_id,))
-    # Items noted under this supplier move back to Unassigned instead of an orphan column.
+    conn.execute("DELETE FROM medicine_suppliers WHERE supplier_id = ?", (supplier_id,))
+    # Take the supplier out of every item's lists; items left in no list become Unassigned.
+    affected = [r["log_id"] for r in conn.execute("SELECT log_id FROM log_suppliers WHERE supplier_id = ?", (supplier_id,))]
+    for log_id in affected:
+        _set_log_suppliers(conn, log_id, [s for s in _log_supplier_ids(conn, log_id) if s != supplier_id])
     conn.execute("UPDATE logs SET supplier_id = NULL, status = 'unassigned' WHERE supplier_id = ?", (supplier_id,))
     return {"ok": True}
+
+
+@api_router.post("/suppliers/{supplier_id}/merge")
+def merge_supplier(supplier_id: str, payload: SupplierMerge, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Merge two suppliers that are really the same (e.g. an old and a '(NEW)' Tally ledger).
+    Everything under supplier_id moves to into_id, then supplier_id is deleted."""
+    keep = payload.into_id
+    if keep == supplier_id:
+        raise HTTPException(status_code=400, detail="Choose two different suppliers")
+    names = {r["id"]: r["name"] for r in conn.execute(
+        "SELECT id, name FROM suppliers WHERE id IN (?, ?)", (supplier_id, keep))}
+    if supplier_id not in names or keep not in names:
+        raise HTTPException(status_code=404, detail="Supplier not found")
+
+    moved_medicines = conn.execute(
+        "UPDATE medicines SET default_supplier_id = ? WHERE default_supplier_id = ?", (keep, supplier_id)).rowcount
+    # Medicine links: combine bill counts where a medicine was linked to both
+    for r in rows(conn.execute("SELECT medicine_id, bills, last_date FROM medicine_suppliers WHERE supplier_id = ?", (supplier_id,))):
+        if conn.execute("SELECT 1 FROM medicine_suppliers WHERE medicine_id = ? AND supplier_id = ?", (r["medicine_id"], keep)).fetchone():
+            conn.execute(
+                "UPDATE medicine_suppliers SET bills = bills + ?, last_date = MAX(last_date, ?) WHERE medicine_id = ? AND supplier_id = ?",
+                (r["bills"], r["last_date"], r["medicine_id"], keep))
+        else:
+            conn.execute("INSERT INTO medicine_suppliers (medicine_id, supplier_id, bills, last_date) VALUES (?, ?, ?, ?)",
+                         (r["medicine_id"], keep, r["bills"], r["last_date"]))
+    conn.execute("DELETE FROM medicine_suppliers WHERE supplier_id = ?", (supplier_id,))
+    # Noted items: the merged supplier's list becomes the kept one's (no duplicates)
+    conn.execute("UPDATE logs SET ordered_supplier_id = ? WHERE ordered_supplier_id = ?", (keep, supplier_id))
+    log_ids = [r["log_id"] for r in conn.execute("SELECT log_id FROM log_suppliers WHERE supplier_id = ?", (supplier_id,))]
+    for log_id in log_ids:
+        _set_log_suppliers(conn, log_id, [keep if s == supplier_id else s for s in _log_supplier_ids(conn, log_id)])
+    conn.execute("DELETE FROM suppliers WHERE id = ?", (supplier_id,))
+    return {"kept": names[keep], "removed": names[supplier_id], "medicines_moved": moved_medicines, "items_moved": len(log_ids)}
 
 
 # ---------- Medicines ----------
@@ -410,12 +516,35 @@ FROM medicines m LEFT JOIN suppliers s ON s.id = m.default_supplier_id
 """
 
 
+def _supplier_links(conn: sqlite3.Connection, medicine_ids: List[str]) -> dict:
+    """medicine_id -> [{id, name}] of every linked supplier, most-bought first."""
+    out = {}
+    ids = list({i for i in medicine_ids if i})
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        q = ("SELECT ms.medicine_id, s.id, s.name FROM medicine_suppliers ms "
+             "JOIN suppliers s ON s.id = ms.supplier_id "
+             f"WHERE ms.medicine_id IN ({','.join('?' * len(chunk))}) "
+             "ORDER BY ms.bills DESC, ms.last_date DESC, s.name COLLATE NOCASE")
+        for r in conn.execute(q, chunk):
+            out.setdefault(r["medicine_id"], []).append({"id": r["id"], "name": r["name"]})
+    return out
+
+
+def _with_other_suppliers(conn: sqlite3.Connection, meds: List[dict]) -> List[dict]:
+    links = _supplier_links(conn, [m["id"] for m in meds])
+    for m in meds:
+        m["other_suppliers"] = [s["name"] for s in links.get(m["id"], []) if s["id"] != m.get("default_supplier_id")]
+    return meds
+
+
 def _get_medicine(conn: sqlite3.Connection, medicine_id: str) -> Optional[dict]:
-    return row(conn.execute(MEDICINE_SELECT + " WHERE m.id = ?", (medicine_id,)).fetchone())
+    m = row(conn.execute(MEDICINE_SELECT + " WHERE m.id = ?", (medicine_id,)).fetchone())
+    return _with_other_suppliers(conn, [m])[0] if m else None
 
 
 @api_router.get("/medicines", response_model=List[MedicineOut])
-def list_medicines(q: Optional[str] = None, limit: int = 500, _: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def list_medicines(q: Optional[str] = None, limit: int = 500, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     sql, params = MEDICINE_SELECT, []
     if q and q.strip():
         pat = like_pattern(q)
@@ -423,7 +552,7 @@ def list_medicines(q: Optional[str] = None, limit: int = 500, _: dict = Depends(
         params += [pat, pat]
     sql += " ORDER BY m.name COLLATE NOCASE LIMIT ?"
     params.append(max(1, min(limit, 20000)))
-    return rows(conn.execute(sql, params))
+    return _with_other_suppliers(conn, rows(conn.execute(sql, params)))
 
 
 @api_router.get("/medicines/suggest")
@@ -454,6 +583,7 @@ def create_medicine(payload: MedicineIn, _: dict = Depends(require_admin), conn:
         "INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, ?, ?)",
         (mid, name, (payload.company or "").strip(), payload.default_supplier_id),
     )
+    _link_supplier(conn, mid, payload.default_supplier_id)
     return _get_medicine(conn, mid)
 
 
@@ -468,6 +598,7 @@ def update_medicine(medicine_id: str, payload: MedicineIn, _: dict = Depends(req
     )
     if cur.rowcount == 0:
         raise HTTPException(status_code=404, detail="Not found")
+    _link_supplier(conn, medicine_id, payload.default_supplier_id)
     return _get_medicine(conn, medicine_id)
 
 
@@ -476,6 +607,7 @@ def delete_medicine(medicine_id: str, _: dict = Depends(require_admin), conn: sq
     cur = conn.execute("DELETE FROM medicines WHERE id = ?", (medicine_id,))
     if cur.rowcount == 0:
         raise HTTPException(status_code=404, detail="Not found")
+    conn.execute("DELETE FROM medicine_suppliers WHERE medicine_id = ?", (medicine_id,))
     return {"ok": True}
 
 
@@ -483,77 +615,315 @@ def _cell(v) -> str:
     return "" if v is None else str(v).strip()
 
 
-def _import_rows(conn: sqlite3.Connection, data: list) -> dict:
-    """data: list of dicts with keys name/medicine_name, company, supplier/default_supplier."""
-    added, updated, skipped = 0, 0, 0
-    for r in data:
-        name = _cell(r.get("name") or r.get("medicine_name") or r.get("Medicine Name") or r.get("Name"))
+# Column titles we recognise (lower-case, spaces/underscores ignored).
+_NAME_HEADERS = {"name", "medicinename", "medicine", "item", "itemname", "distinctitem", "uniqueitemname",
+                 "stockitem", "stockitemname", "product", "productname", "particulars"}
+_COMPANY_HEADERS = {"company", "companyname", "manufacturer", "mfg", "mfr", "brand"}
+_SUPPLIER_HEADERS = {"supplier", "suppliername", "defaultsupplier", "party", "partyname", "partyledger",
+                     "partyledgername", "vendor", "distributor"}
+
+
+def _norm_header(h) -> str:
+    return "".join(ch for ch in _cell(h).lower() if ch.isalnum())
+
+
+def _header_map(headers: list) -> dict:
+    """Column index for name / company / supplier, or {} if there is no name column."""
+    found = {}
+    for i, h in enumerate(headers):
+        n = _norm_header(h)
+        for key, names in (("name", _NAME_HEADERS), ("company", _COMPANY_HEADERS), ("supplier", _SUPPLIER_HEADERS)):
+            if n in names and key not in found:
+                found[key] = i
+    return found if "name" in found else {}
+
+
+def _table_to_triples(headers: list, data_rows) -> list:
+    """Rows -> [(name, company, supplier)]. A blank supplier cell repeats the one above
+    (lists grouped by supplier often only write the supplier on its first row)."""
+    cols = _header_map(headers)
+    if not cols:
+        return []
+    out, last_supplier = [], ""
+
+    def get(r, key):
+        i = cols.get(key)
+        return _cell(r[i]) if i is not None and i < len(r) else ""
+
+    for r in data_rows:
+        r = list(r or [])
+        name = get(r, "name")
+        supplier = get(r, "supplier") or (last_supplier if "supplier" in cols else "")
+        if "supplier" in cols and get(r, "supplier"):
+            last_supplier = supplier
+        out.append((name, get(r, "company"), supplier))
+    return out
+
+
+def _find_medicine(conn: sqlite3.Connection, name: str, company: str):
+    found = conn.execute(
+        "SELECT id, company, default_supplier_id FROM medicines WHERE name = ? COLLATE NOCASE", (name,)
+    ).fetchall()
+    if not found:
+        return None
+    if company:
+        for m in found:
+            if (m["company"] or "").lower() == company.lower():
+                return m
+        for m in found:
+            if not m["company"]:
+                return m
+        return None  # same name, different company = a different product
+    return found[0]
+
+
+def _import_rows(conn: sqlite3.Connection, triples: list) -> dict:
+    """Import (name, company, supplier) rows. One medicine may appear with several suppliers:
+    all are remembered. Default supplier: the only supplier listed for it, or, when several are
+    listed, the current default if it's among them, else the supplier with the most items in this file."""
+    result = {"added": 0, "updated": 0, "skipped": 0, "suppliers_added": 0, "multi_supplier_items": 0}
+    items = {}  # key -> {"name", "company", "suppliers": [..]}
+    supplier_weight = {}
+    for name, company, supplier in triples:
         if not name:
-            skipped += 1
+            result["skipped"] += 1
             continue
-        company = _cell(r.get("company") or r.get("Company"))
-        sup_name = _cell(r.get("supplier") or r.get("default_supplier") or r.get("Default Supplier") or r.get("Supplier"))
-        supplier_id = _get_or_create_supplier(conn, sup_name) if sup_name else None
-        existing = conn.execute(
-            "SELECT id, default_supplier_id FROM medicines WHERE name = ? AND company = ?", (name, company)
-        ).fetchone()
-        if existing:
-            conn.execute(
-                "UPDATE medicines SET default_supplier_id = ? WHERE id = ?",
-                (supplier_id or existing["default_supplier_id"], existing["id"]),
-            )
-            updated += 1
+        key = (name.lower(), company.lower())
+        it = items.setdefault(key, {"name": name, "company": company, "suppliers": []})
+        if supplier and supplier.lower() not in [s.lower() for s in it["suppliers"]]:
+            it["suppliers"].append(supplier)
+            supplier_weight[supplier.lower()] = supplier_weight.get(supplier.lower(), 0) + 1
+
+    before = conn.execute("SELECT COUNT(*) FROM suppliers").fetchone()[0]
+    sup_ids = {}
+    for it in items.values():
+        for s in it["suppliers"]:
+            if s.lower() not in sup_ids:
+                sup_ids[s.lower()] = _get_or_create_supplier(conn, s)
+    result["suppliers_added"] = conn.execute("SELECT COUNT(*) FROM suppliers").fetchone()[0] - before
+
+    for it in items.values():
+        ids = [sup_ids[s.lower()] for s in it["suppliers"]]
+        if len(ids) > 1:
+            result["multi_supplier_items"] += 1
+        med = _find_medicine(conn, it["name"], it["company"])
+        if med:
+            mid, current = med["id"], med["default_supplier_id"]
+            if it["company"] and not med["company"]:
+                conn.execute("UPDATE medicines SET company = ? WHERE id = ?", (it["company"], mid))
+            result["updated"] += 1
         else:
-            conn.execute(
-                "INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, ?, ?)",
-                (new_id(), name, company, supplier_id),
-            )
-            added += 1
-    return {"added": added, "updated": updated, "skipped": skipped}
+            mid, current = new_id(), None
+            conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, ?, NULL)",
+                         (mid, it["name"], it["company"]))
+            result["added"] += 1
+        for sid in ids:
+            _link_supplier(conn, mid, sid)
+        if len(ids) == 1:
+            new_default = ids[0]
+        elif ids:
+            heaviest = max(it["suppliers"], key=lambda s: supplier_weight[s.lower()])
+            new_default = current if current in ids else sup_ids[heaviest.lower()]
+        else:
+            new_default = current
+        if new_default != current:
+            conn.execute("UPDATE medicines SET default_supplier_id = ? WHERE id = ?", (new_default, mid))
+    return result
 
 
 @api_router.post("/medicines/import/csv")
 def import_csv(file: UploadFile = File(...), _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     text = file.file.read().decode("utf-8-sig", errors="ignore")
-    reader = csv.DictReader(io.StringIO(text))
-    return _import_rows(conn, [dict(r) for r in reader])
+    all_rows = list(csv.reader(io.StringIO(text)))
+    if not all_rows:
+        return _import_rows(conn, [])
+    if not _header_map(all_rows[0]):
+        raise HTTPException(status_code=400, detail="Couldn't find a medicine name column. The first row should have titles like Name / Item, Company, Supplier.")
+    return _import_rows(conn, _table_to_triples(all_rows[0], all_rows[1:]))
 
 
 @api_router.post("/medicines/import/xlsx")
 def import_xlsx(file: UploadFile = File(...), _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Looks through every sheet and uses the best one: a sheet with item + supplier
+    columns if there is one (most rows wins), otherwise a sheet with just item names."""
     from openpyxl import load_workbook
-    wb = load_workbook(filename=io.BytesIO(file.file.read()), data_only=True, read_only=True)
-    ws = wb.active
-    rows_iter = ws.iter_rows(values_only=True)
     try:
-        headers = [_cell(h) for h in next(rows_iter)]
-    except StopIteration:
-        return {"added": 0, "updated": 0, "skipped": 0}
-    data = [{headers[i]: (r[i] if i < len(r) else "") for i in range(len(headers))} for r in rows_iter]
-    return _import_rows(conn, data)
+        wb = load_workbook(filename=io.BytesIO(file.file.read()), data_only=True, read_only=True)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Could not open this Excel file. Please save it as .xlsx and try again.")
+    best, best_score = None, (-1, -1)
+    for ws in wb.worksheets:
+        rows_iter = ws.iter_rows(values_only=True)
+        headers = next(rows_iter, None)
+        if not headers:
+            continue
+        cols = _header_map(list(headers))
+        if not cols:
+            continue
+        data = [r for r in rows_iter if r and any(c is not None and str(c).strip() for c in r)]
+        score = (1 if "supplier" in cols else 0, len(data))
+        if score > best_score:
+            best, best_score = (list(headers), data), score
+    if best is None:
+        raise HTTPException(status_code=400, detail="Couldn't find a medicine name column in any sheet. The first row should have titles like Name / Item, Company, Supplier.")
+    return _import_rows(conn, _table_to_triples(*best))
 
 
 @api_router.post("/medicines/import/paste")
 def import_paste(payload: PasteImport, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     lines = [l for l in payload.text.splitlines() if l.strip()]
     if not lines:
-        return {"added": 0, "updated": 0, "skipped": 0}
+        return _import_rows(conn, [])
     all_rows = list(csv.reader(lines, delimiter=payload.delimiter or ","))
-    header_candidates = [c.lower().strip() for c in all_rows[0]]
-    header_keys = {"name", "medicine name", "medicine_name", "company", "supplier", "default supplier", "default_supplier"}
-    if any(h in header_keys for h in header_candidates):
-        headers = [h.strip() for h in all_rows[0]]
-        data_rows = all_rows[1:]
-    else:
-        headers = ["name", "company", "supplier"]
-        data_rows = all_rows
-    data = [{headers[i]: (r[i] if i < len(r) else "") for i in range(len(headers))} for r in data_rows]
-    return _import_rows(conn, data)
+    if _header_map(all_rows[0]):
+        return _import_rows(conn, _table_to_triples(all_rows[0], all_rows[1:]))
+    return _import_rows(conn, _table_to_triples(["name", "company", "supplier"], all_rows))
+
+
+@api_router.post("/medicines/import/tally")
+def import_tally(
+    file: UploadFile = File(...),
+    update_defaults: bool = Form(False),
+    _: dict = Depends(require_admin),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    """Learn which items come from which party, from Tally Prime purchase bills (XML export).
+
+    Every party an item was bought from is remembered. The default supplier is
+    only set for items that don't have one yet, unless update_defaults is on;
+    then it becomes the party with the most bills.
+    """
+    raw = file.file.read()
+    try:
+        bills = list(parse_purchase_bills(raw))
+    except Exception as e:  # malformed / not a Tally XML file
+        logger.warning("Tally import failed: %s", e)
+        raise HTTPException(status_code=400, detail="Could not read this file. Please export from Tally as XML (Data Interchange).")
+    if not bills:
+        raise HTTPException(status_code=400, detail="No purchase bills with items were found in this file.")
+
+    result = {"bills_found": len(bills), "bills_new": 0, "bills_already_imported": 0,
+              "new_medicines": 0, "new_suppliers": 0, "links": 0, "defaults_set": 0}
+    known_suppliers = {r["name"] for r in conn.execute("SELECT name FROM suppliers")}
+    touched = set()
+    now = datetime.now(timezone.utc).isoformat()
+    for bill in bills:
+        if conn.execute("SELECT 1 FROM tally_bills WHERE key = ?", (bill.key,)).fetchone():
+            result["bills_already_imported"] += 1
+            continue
+        conn.execute("INSERT INTO tally_bills (key, imported_at) VALUES (?, ?)", (bill.key, now))
+        result["bills_new"] += 1
+        if bill.party not in known_suppliers:
+            known_suppliers.add(bill.party)
+            result["new_suppliers"] += 1
+        sid = _get_or_create_supplier(conn, bill.party)
+        for item in bill.items:
+            med = conn.execute("SELECT id FROM medicines WHERE name = ? COLLATE NOCASE LIMIT 1", (item,)).fetchone()
+            if med:
+                mid = med["id"]
+            else:
+                mid = new_id()
+                conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, '', NULL)", (mid, item))
+                result["new_medicines"] += 1
+            existed = conn.execute(
+                "SELECT 1 FROM medicine_suppliers WHERE medicine_id = ? AND supplier_id = ?", (mid, sid)
+            ).fetchone()
+            if existed:
+                conn.execute(
+                    "UPDATE medicine_suppliers SET bills = bills + 1, last_date = MAX(last_date, ?) "
+                    "WHERE medicine_id = ? AND supplier_id = ?", (bill.date, mid, sid))
+            else:
+                conn.execute(
+                    "INSERT INTO medicine_suppliers (medicine_id, supplier_id, bills, last_date) VALUES (?, ?, 1, ?)",
+                    (mid, sid, bill.date))
+                result["links"] += 1
+            touched.add(mid)
+
+    for mid in touched:
+        current = conn.execute("SELECT default_supplier_id FROM medicines WHERE id = ?", (mid,)).fetchone()
+        if current["default_supplier_id"] and not update_defaults:
+            continue
+        top = conn.execute(
+            "SELECT supplier_id FROM medicine_suppliers WHERE medicine_id = ? "
+            "ORDER BY bills DESC, last_date DESC LIMIT 1", (mid,)
+        ).fetchone()
+        if top and top["supplier_id"] != current["default_supplier_id"]:
+            conn.execute("UPDATE medicines SET default_supplier_id = ? WHERE id = ?", (top["supplier_id"], mid))
+            result["defaults_set"] += 1
+    return result
 
 
 # ---------- Logs (daily short-item notes) ----------
+EMPLOYEE_HIDDEN_LOG_FIELDS = ("supplier_id", "status", "ordered_supplier_id", "ordered_at", "ordered_by_name")
+
+
+def _log_supplier_ids(conn: sqlite3.Connection, log_id: str) -> List[str]:
+    return [r["supplier_id"] for r in conn.execute(
+        "SELECT supplier_id FROM log_suppliers WHERE log_id = ? ORDER BY position", (log_id,))]
+
+
+def _set_log_suppliers(conn: sqlite3.Connection, log_id: str, supplier_ids: List[str]):
+    """Replace the supplier lists an item appears in. Keeps logs.supplier_id (first list)
+    and status in sync, and clears the 'ordered' tick if that supplier is no longer listed."""
+    ids = []
+    for s in supplier_ids:
+        if s and s not in ids:
+            ids.append(s)
+    conn.execute("DELETE FROM log_suppliers WHERE log_id = ?", (log_id,))
+    for pos, sid in enumerate(ids):
+        conn.execute("INSERT INTO log_suppliers (log_id, supplier_id, position) VALUES (?, ?, ?)", (log_id, sid, pos))
+    conn.execute(
+        "UPDATE logs SET supplier_id = ?, status = ? WHERE id = ?",
+        (ids[0] if ids else None, "assigned" if ids else "unassigned", log_id),
+    )
+    ordered = conn.execute("SELECT ordered_supplier_id FROM logs WHERE id = ?", (log_id,)).fetchone()
+    if ordered and ordered["ordered_supplier_id"] and ordered["ordered_supplier_id"] not in ids:
+        conn.execute("UPDATE logs SET ordered_supplier_id = NULL, ordered_at = NULL, ordered_by_name = NULL WHERE id = ?", (log_id,))
+
+
+def _decorate_logs(conn: sqlite3.Connection, logs: List[dict]) -> List[dict]:
+    """Admin only. Adds to each log:
+      suppliers        [{id, name}] lists the item appears in (first = default)
+      ordered_supplier_name
+      alt_suppliers    other suppliers this medicine is known to come from, not yet listed
+    """
+    names = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM suppliers")}
+    by_log = {}
+    ids = [l["id"] for l in logs]
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        for r in conn.execute(
+            f"SELECT log_id, supplier_id FROM log_suppliers WHERE log_id IN ({','.join('?' * len(chunk))}) "
+            "ORDER BY position", chunk):
+            if r["supplier_id"] in names:
+                by_log.setdefault(r["log_id"], []).append({"id": r["supplier_id"], "name": names[r["supplier_id"]]})
+    links = _supplier_links(conn, [l["medicine_id"] for l in logs])
+    for l in logs:
+        l["suppliers"] = by_log.get(l["id"], [])
+        listed = {s["id"] for s in l["suppliers"]}
+        l["alt_suppliers"] = [s for s in links.get(l["medicine_id"], []) if s["id"] not in listed]
+        l["ordered_supplier_name"] = names.get(l.get("ordered_supplier_id"))
+    return logs
+
+
 def _get_log(conn: sqlite3.Connection, log_id: str) -> Optional[dict]:
     return row(conn.execute("SELECT * FROM logs WHERE id = ?", (log_id,)).fetchone())
+
+
+def _get_log_decorated(conn: sqlite3.Connection, log_id: str) -> dict:
+    log = _get_log(conn, log_id)
+    if not log:
+        raise HTTPException(status_code=404, detail="Not found")
+    return _decorate_logs(conn, [log])[0]
+
+
+def _delete_logs(conn: sqlite3.Connection, log_ids: List[str]) -> int:
+    for start in range(0, len(log_ids), 500):
+        chunk = log_ids[start:start + 500]
+        marks = ",".join("?" * len(chunk))
+        conn.execute(f"DELETE FROM log_suppliers WHERE log_id IN ({marks})", chunk)
+        conn.execute(f"DELETE FROM logs WHERE id IN ({marks})", chunk)
+    return len(log_ids)
 
 
 @api_router.post("/logs")
@@ -568,8 +938,13 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
         # Try an exact (case-insensitive) name match
         med = conn.execute("SELECT * FROM medicines WHERE name = ? COLLATE NOCASE LIMIT 1", (name,)).fetchone()
     medicine_id, company, supplier_id = None, "", None
+    supplier_ids = []
     if med is not None:
         medicine_id, name, company, supplier_id = med["id"], med["name"], med["company"] or "", med["default_supplier_id"]
+        # The item goes into every supplier list it is known to come from, default first
+        supplier_ids = ([supplier_id] if supplier_id else []) + [
+            s["id"] for s in _supplier_links(conn, [medicine_id]).get(medicine_id, [])]
+        supplier_id = supplier_ids[0] if supplier_ids else None
 
     doc = {
         "id": new_id(),
@@ -586,7 +961,11 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
     }
     cols = ", ".join(doc.keys())
     conn.execute(f"INSERT INTO logs ({cols}) VALUES ({', '.join('?' * len(doc))})", list(doc.values()))
-    return doc
+    _set_log_suppliers(conn, doc["id"], supplier_ids)
+    if user.get("role") != "admin":
+        # Employees never see supplier info
+        return {k: v for k, v in doc.items() if k not in EMPLOYEE_HIDDEN_LOG_FIELDS}
+    return _get_log_decorated(conn, doc["id"])
 
 
 @api_router.get("/logs")
@@ -596,12 +975,10 @@ def list_logs(date: Optional[str] = None, user: dict = Depends(get_current_user)
         sql += " AND added_by_id = ?"
         params.append(user["id"])
     found = rows(conn.execute(sql + " ORDER BY created_at DESC", params))
-    if user.get("role") != "admin":
-        # Employees never see supplier info
-        for f in found:
-            f.pop("supplier_id", None)
-            f.pop("status", None)
-    return found
+    if user.get("role") == "admin":
+        return _decorate_logs(conn, found)
+    # Employees never see supplier info
+    return [{k: v for k, v in f.items() if k not in EMPLOYEE_HIDDEN_LOG_FIELDS} for f in found]
 
 
 @api_router.put("/logs/{log_id}/assign")
@@ -619,11 +996,64 @@ def assign_log_supplier(log_id: str, payload: LogAssignSupplier, _: dict = Depen
                 "INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, ?, ?)",
                 (medicine_id, log["medicine_name"], log["company"] or "", payload.supplier_id),
             )
-    conn.execute(
-        "UPDATE logs SET supplier_id = ?, status = ?, medicine_id = ? WHERE id = ?",
-        (payload.supplier_id, "assigned" if payload.supplier_id else "unassigned", medicine_id, log_id),
-    )
-    return _get_log(conn, log_id)
+        _link_supplier(conn, medicine_id, payload.supplier_id)
+    conn.execute("UPDATE logs SET medicine_id = ? WHERE id = ?", (medicine_id, log_id))
+
+    current = _log_supplier_ids(conn, log_id)
+    dest = payload.supplier_id
+    if dest and not conn.execute("SELECT 1 FROM suppliers WHERE id = ?", (dest,)).fetchone():
+        raise HTTPException(status_code=400, detail="Supplier not found")
+    if dest is None:
+        new = []  # dragged to Unassigned: take it out of every list
+    elif payload.from_supplier_id and payload.from_supplier_id in current:
+        # dragged from one supplier list to another: swap just that list
+        new = [dest if s == payload.from_supplier_id else s for s in current]
+    else:
+        new = [dest]
+    _set_log_suppliers(conn, log_id, new)
+    return _get_log_decorated(conn, log_id)
+
+
+@api_router.post("/logs/{log_id}/suppliers")
+def add_log_supplier(log_id: str, payload: LogSupplierAdd, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Also show this item in another supplier's list. Doesn't change the medicine's default."""
+    if not _get_log(conn, log_id):
+        raise HTTPException(status_code=404, detail="Not found")
+    if not conn.execute("SELECT 1 FROM suppliers WHERE id = ?", (payload.supplier_id,)).fetchone():
+        raise HTTPException(status_code=400, detail="Supplier not found")
+    _set_log_suppliers(conn, log_id, _log_supplier_ids(conn, log_id) + [payload.supplier_id])
+    return _get_log_decorated(conn, log_id)
+
+
+@api_router.delete("/logs/{log_id}/suppliers/{supplier_id}")
+def remove_log_supplier(log_id: str, supplier_id: str, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Take the item out of one supplier's list. If that was its last list, the item is deleted."""
+    if not _get_log(conn, log_id):
+        raise HTTPException(status_code=404, detail="Not found")
+    remaining = [s for s in _log_supplier_ids(conn, log_id) if s != supplier_id]
+    if not remaining:
+        _delete_logs(conn, [log_id])
+        return {"deleted": True}
+    _set_log_suppliers(conn, log_id, remaining)
+    return _get_log_decorated(conn, log_id)
+
+
+@api_router.put("/logs/{log_id}/order")
+def set_log_ordered(log_id: str, payload: LogOrder, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Tick (supplier_id) or untick (null) 'ordered'. In the other supplier lists the
+    item then shows as crossed out with 'ordered to <supplier>'."""
+    if not _get_log(conn, log_id):
+        raise HTTPException(status_code=404, detail="Not found")
+    if payload.supplier_id is None:
+        conn.execute("UPDATE logs SET ordered_supplier_id = NULL, ordered_at = NULL, ordered_by_name = NULL WHERE id = ?", (log_id,))
+    else:
+        if payload.supplier_id not in _log_supplier_ids(conn, log_id):
+            raise HTTPException(status_code=400, detail="This item is not in that supplier's list")
+        conn.execute(
+            "UPDATE logs SET ordered_supplier_id = ?, ordered_at = ?, ordered_by_name = ? WHERE id = ?",
+            (payload.supplier_id, datetime.now(timezone.utc).isoformat(), admin["name"], log_id),
+        )
+    return _get_log_decorated(conn, log_id)
 
 
 @api_router.put("/logs/{log_id}")
@@ -642,51 +1072,71 @@ def update_log(log_id: str, payload: LogUpdate, _: dict = Depends(require_admin)
     cur = conn.execute(f"UPDATE logs SET {sets} WHERE id = ?", list(upd.values()) + [log_id])
     if cur.rowcount == 0:
         raise HTTPException(status_code=404, detail="Not found")
-    return _get_log(conn, log_id)
+    return _get_log_decorated(conn, log_id)
 
 
-def _log_filter(date: Optional[str], supplier_id: Optional[str]):
-    sql, params = "date = ?", [date or today_str()]
-    if supplier_id == UNASSIGNED:
-        sql += " AND supplier_id IS NULL"
-    elif supplier_id:
-        sql += " AND supplier_id = ?"
-        params.append(supplier_id)
-    return sql, params
+def _day_logs_with_suppliers(conn: sqlite3.Connection, date: Optional[str]) -> List[dict]:
+    logs = rows(conn.execute("SELECT * FROM logs WHERE date = ? ORDER BY created_at", (date or today_str(),)))
+    return _decorate_logs(conn, logs)
 
 
 @api_router.delete("/logs")
 def delete_logs_bulk(date: Optional[str] = None, supplier_id: Optional[str] = None, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    """Delete every note for a day, or only those under one supplier
-    (supplier_id='unassigned' targets the Unassigned column)."""
-    where, params = _log_filter(date, supplier_id)
-    cur = conn.execute(f"DELETE FROM logs WHERE {where}", params)
-    return {"deleted": cur.rowcount}
+    """Clear a day: everything, the Unassigned column (supplier_id='unassigned'), or one
+    supplier's list. Clearing a supplier's list removes items from that list only; an item
+    that was in no other list is deleted."""
+    logs = _day_logs_with_suppliers(conn, date)
+    if not supplier_id:
+        return {"deleted": _delete_logs(conn, [l["id"] for l in logs])}
+    if supplier_id == UNASSIGNED:
+        return {"deleted": _delete_logs(conn, [l["id"] for l in logs if not l["suppliers"]])}
+    affected, to_delete = 0, []
+    for l in logs:
+        ids = [s["id"] for s in l["suppliers"]]
+        if supplier_id in ids:
+            affected += 1
+            rest = [s for s in ids if s != supplier_id]
+            if rest:
+                _set_log_suppliers(conn, l["id"], rest)
+            else:
+                to_delete.append(l["id"])
+    _delete_logs(conn, to_delete)
+    return {"deleted": affected}
 
 
 @api_router.delete("/logs/{log_id}")
 def delete_log(log_id: str, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
-    sql, params = "DELETE FROM logs WHERE id = ?", [log_id]
+    sql, params = "SELECT id FROM logs WHERE id = ?", [log_id]
     if user.get("role") != "admin":
         sql += " AND added_by_id = ?"
         params.append(user["id"])
-    if conn.execute(sql, params).rowcount == 0:
+    if not conn.execute(sql, params).fetchone():
         raise HTTPException(status_code=404, detail="Not found")
+    _delete_logs(conn, [log_id])
     return {"ok": True}
 
 
 # ---------- Export ----------
 def _grouped_logs(conn: sqlite3.Connection, date: Optional[str], supplier_id: Optional[str]):
-    where, params = _log_filter(date, supplier_id)
-    logs = rows(conn.execute(f"SELECT * FROM logs WHERE {where} ORDER BY created_at", params))
-    suppliers = {s["id"]: s["name"] for s in rows(conn.execute("SELECT id, name FROM suppliers"))}
-    grouped = {}
+    """[(supplier name, [logs])] for the order lists. An item listed under several suppliers
+    appears under each of them, except once it has been ticked as ordered to one supplier:
+    then it only appears under that one."""
+    logs = _day_logs_with_suppliers(conn, date)
+    groups = {}
     for l in logs:
-        grouped.setdefault(l["supplier_id"] or UNASSIGNED, []).append(l)
-    named = []
-    for sid, items in grouped.items():
-        named.append(("Unassigned" if sid == UNASSIGNED else suppliers.get(sid, "Unknown"), items))
-    return named
+        if not l["suppliers"]:
+            groups.setdefault((UNASSIGNED, "Unassigned"), []).append(l)
+        for s in l["suppliers"]:
+            if l.get("ordered_supplier_id") and l["ordered_supplier_id"] != s["id"]:
+                continue
+            groups.setdefault((s["id"], s["name"]), []).append(l)
+    out = []
+    for (sid, name), items in groups.items():
+        if supplier_id and sid != supplier_id:
+            continue
+        out.append((name, items))
+    out.sort(key=lambda g: (g[0] == "Unassigned", g[0].lower()))
+    return out
 
 
 @api_router.get("/logs/export/text")

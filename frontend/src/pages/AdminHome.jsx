@@ -1,17 +1,23 @@
 import React, { useEffect, useState, useMemo, useCallback } from "react";
 import AppShell from "../components/AppShell";
-import { api, formatApiError, API } from "../lib/api";
+import { api, formatApiError } from "../lib/api";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import { toast } from "sonner";
-import { Download, Copy, Calendar, Trash2, PackageOpen, Pencil, LayoutGrid, List, HelpCircle } from "lucide-react";
+import { Download, Copy, CopyPlus, Calendar, Trash2, PackageOpen, Pencil, LayoutGrid, List, HelpCircle, Plus, Check } from "lucide-react";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
 
 const UNASSIGNED = "unassigned";
+const SEP = "__"; // draggable id = <logId>__<supplierId | unassigned>
+
+const todayLocal = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
 
 export default function AdminHome() {
   const [suppliers, setSuppliers] = useState([]);
   const [logs, setLogs] = useState([]);
-  const [date, setDate] = useState(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; });
+  const [date, setDate] = useState(todayLocal);
   const [loading, setLoading] = useState(true);
 
   // Admin quick add
@@ -22,10 +28,20 @@ export default function AdminHome() {
 
   // Views from the spec: Supplier list (board) / Short item list / Unclassified item list
   const [view, setView] = useState("board");
+  // With many suppliers, show only columns that have items today unless asked
+  const [showAllSuppliers, setShowAllSuppliers] = useState(() => localStorage.getItem("showAllSuppliers") === "1");
+  const toggleShowAll = () => {
+    setShowAllSuppliers((v) => {
+      localStorage.setItem("showAllSuppliers", v ? "0" : "1");
+      return !v;
+    });
+  };
   // Edit dialog
   const [editing, setEditing] = useState(null); // { id, medicine_name, quantity }
   // Pending supplier choice per unclassified row: { [logId]: { supplierId, remember } }
   const [classify, setClassify] = useState({});
+  // Card whose "add to another supplier" picker is open: "<logId>__<supplierId>"
+  const [addingFor, setAddingFor] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -43,36 +59,60 @@ export default function AdminHome() {
 
   useEffect(() => { load(); }, [load]);
 
+  const supplierName = useCallback(
+    (id) => (id ? suppliers.find((s) => s.id === id)?.name || "Unknown" : "Unassigned"),
+    [suppliers]
+  );
+  const replaceLog = (data) => setLogs((prev) => prev.map((l) => (l.id === data.id ? data : l)));
+
+  // One card per (item, supplier list). An item from 3 suppliers shows in 3 columns.
   const columns = useMemo(() => {
     const map = new Map();
     map.set(UNASSIGNED, { id: UNASSIGNED, name: "Unassigned", items: [] });
     suppliers.forEach((s) => map.set(s.id, { id: s.id, name: s.name, items: [] }));
     logs.forEach((l) => {
-      const key = l.supplier_id || UNASSIGNED;
-      if (!map.has(key)) map.set(key, { id: key, name: "Unknown", items: [] });
-      map.get(key).items.push(l);
+      const lists = l.suppliers || [];
+      if (lists.length === 0) map.get(UNASSIGNED).items.push({ log: l, sid: null });
+      lists.forEach((s) => {
+        if (!map.has(s.id)) map.set(s.id, { id: s.id, name: s.name, items: [] });
+        map.get(s.id).items.push({ log: l, sid: s.id });
+      });
     });
-    return Array.from(map.values());
-  }, [logs, suppliers]);
+    const all = Array.from(map.values());
+    all.forEach((c) => {
+      // Items already ordered to another supplier sink to the bottom of the list
+      const crossed = (it) => (it.log.ordered_supplier_id && it.log.ordered_supplier_id !== it.sid ? 1 : 0);
+      c.items.sort((a, b) => crossed(a) - crossed(b));
+      c.active = c.items.filter((it) => !crossed(it)).length;
+    });
+    return showAllSuppliers ? all : all.filter((c) => c.id === UNASSIGNED || c.items.length > 0);
+  }, [logs, suppliers, showAllSuppliers]);
+  const hiddenSupplierCount = suppliers.length + 1 - columns.length;
 
   const onDragEnd = async (result) => {
     if (!result.destination) return;
     const { draggableId, destination, source } = result;
     if (destination.droppableId === source.droppableId) return;
-    const newSupplierId = destination.droppableId === UNASSIGNED ? null : destination.droppableId;
-    // optimistic
-    setLogs((prev) =>
-      prev.map((l) => (l.id === draggableId ? { ...l, supplier_id: newSupplierId, status: newSupplierId ? "assigned" : "unassigned" } : l))
-    );
+    const [logId, fromKey] = draggableId.split(SEP);
+    const from = fromKey === UNASSIGNED ? null : fromKey;
+    const to = destination.droppableId === UNASSIGNED ? null : destination.droppableId;
+    // optimistic: swap just the list it was dragged out of
+    setLogs((prev) => prev.map((l) => {
+      if (l.id !== logId) return l;
+      const cur = l.suppliers || [];
+      let next;
+      if (!to) next = [];
+      else if (from && cur.some((s) => s.id === from)) next = cur.map((s) => (s.id === from ? { id: to, name: supplierName(to) } : s));
+      else next = [{ id: to, name: supplierName(to) }];
+      next = next.filter((s, i, arr) => arr.findIndex((x) => x.id === s.id) === i);
+      return { ...l, suppliers: next };
+    }));
     try {
-      await api.put(`/logs/${draggableId}/assign`, { supplier_id: newSupplierId });
-      if (source.droppableId === UNASSIGNED && newSupplierId) {
-        const sup = suppliers.find((s) => s.id === newSupplierId);
-        toast.success(`Moved to ${sup?.name || "supplier"} for today`, {
-          action: {
-            label: "Always use this supplier",
-            onClick: () => assign(draggableId, newSupplierId, true),
-          },
+      const { data } = await api.put(`/logs/${logId}/assign`, { supplier_id: to, from_supplier_id: from });
+      replaceLog(data);
+      if (!from && to) {
+        toast.success(`Moved to ${supplierName(to)} for today`, {
+          action: { label: "Always use this supplier", onClick: () => assign(logId, to, true) },
         });
       }
     } catch (err) {
@@ -84,8 +124,46 @@ export default function AdminHome() {
   const assign = async (logId, supplierId, remember) => {
     try {
       const { data } = await api.put(`/logs/${logId}/assign`, { supplier_id: supplierId, remember });
-      setLogs((prev) => prev.map((l) => (l.id === logId ? data : l)));
+      replaceLog(data);
       toast.success(remember ? "Saved as default supplier" : "Supplier set for today");
+    } catch (err) {
+      toast.error(formatApiError(err.response?.data?.detail));
+    }
+  };
+
+  // Tick = "ordered to this supplier". Tick again to untick.
+  const toggleOrdered = async (log, sid) => {
+    const target = log.ordered_supplier_id === sid ? null : sid;
+    replaceLog({ ...log, ordered_supplier_id: target, ordered_supplier_name: target ? supplierName(target) : null });
+    try {
+      const { data } = await api.put(`/logs/${log.id}/order`, { supplier_id: target });
+      replaceLog(data);
+    } catch (err) {
+      toast.error(formatApiError(err.response?.data?.detail));
+      load();
+    }
+  };
+
+  const addToSupplier = async (log, supplierId) => {
+    setAddingFor(null);
+    if (!supplierId) return;
+    try {
+      const { data } = await api.post(`/logs/${log.id}/suppliers`, { supplier_id: supplierId });
+      replaceLog(data);
+      toast.success(`Also added to ${supplierName(supplierId)}'s list`);
+    } catch (err) {
+      toast.error(formatApiError(err.response?.data?.detail));
+    }
+  };
+
+  // Trash on a card: take the item out of this supplier's list only
+  // (if it was in no other list, the item is deleted)
+  const removeFromList = async (log, sid) => {
+    if (!sid) return removeLog(log.id);
+    try {
+      const { data } = await api.delete(`/logs/${log.id}/suppliers/${sid}`);
+      if (data.deleted) setLogs((p) => p.filter((l) => l.id !== log.id));
+      else replaceLog(data);
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
     }
@@ -97,7 +175,7 @@ export default function AdminHome() {
         medicine_name: editing.medicine_name,
         quantity: editing.quantity,
       });
-      setLogs((prev) => prev.map((l) => (l.id === data.id ? data : l)));
+      replaceLog(data);
       setEditing(null);
       toast.success("Updated");
     } catch (err) {
@@ -105,21 +183,20 @@ export default function AdminHome() {
     }
   };
 
-  const bulkDelete = async (supplierId = null, label = "all items for this day") => {
-    if (!window.confirm(`Delete ${label}? This cannot be undone.`)) return;
+  const bulkDelete = async (supplierId = null, message = "Delete all items for this day? This cannot be undone.") => {
+    if (!window.confirm(message)) return;
     try {
       const params = { date };
       if (supplierId) params.supplier_id = supplierId;
       const { data } = await api.delete(`/logs`, { params });
-      toast.success(`Deleted ${data.deleted} item${data.deleted === 1 ? "" : "s"}`);
+      toast.success(`${supplierId && supplierId !== UNASSIGNED ? "Removed" : "Deleted"} ${data.deleted} item${data.deleted === 1 ? "" : "s"}`);
       load();
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
     }
   };
 
-  const supplierName = (id) => (id ? suppliers.find((s) => s.id === id)?.name || "Unknown" : "Unassigned");
-  const unassignedLogs = logs.filter((l) => !l.supplier_id);
+  const unassignedLogs = logs.filter((l) => !(l.suppliers || []).length);
 
   const removeLog = async (id) => {
     try { await api.delete(`/logs/${id}`); setLogs((p) => p.filter((l) => l.id !== id)); }
@@ -156,6 +233,129 @@ export default function AdminHome() {
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
 
+  const renderCard = (log, sid, index) => {
+    const key = `${log.id}${SEP}${sid || UNASSIGNED}`;
+    const orderedHere = !!sid && log.ordered_supplier_id === sid;
+    const crossed = !!log.ordered_supplier_id && !orderedHere;
+    const otherLists = (log.suppliers || []).filter((s) => s.id !== sid);
+    const addable = suppliers.filter((s) => !(log.suppliers || []).some((x) => x.id === s.id));
+    return (
+      <Draggable draggableId={key} index={index} key={key}>
+        {(prov, snap) => (
+          <div
+            ref={prov.innerRef}
+            {...prov.draggableProps}
+            {...prov.dragHandleProps}
+            data-testid={`log-card-${key}`}
+            className={`kanban-card ${snap.isDragging ? "is-dragging" : ""} ${crossed ? "bg-[#F6F5F2]" : ""} ${orderedHere ? "ring-1 ring-[#4A5D4E]/40" : ""}`}
+          >
+            <div className="flex items-start gap-2.5">
+              {sid && (
+                <label className="pt-0.5 cursor-pointer" title={orderedHere ? "Ordered to this supplier — click to untick" : "Tick when ordered to this supplier"}>
+                  <input
+                    type="checkbox"
+                    data-testid={`order-check-${key}`}
+                    checked={orderedHere}
+                    onChange={() => toggleOrdered(log, sid)}
+                    className="w-[18px] h-[18px] accent-[#4A5D4E] cursor-pointer"
+                  />
+                </label>
+              )}
+              <div className="min-w-0 flex-1">
+                <div
+                  data-testid={`item-name-${key}`}
+                  className={`font-medium text-[15px] leading-snug ${crossed ? "line-through text-[#A3A8A4] decoration-[#8A908B]" : "text-[#2C312E]"}`}
+                >
+                  {log.medicine_name}
+                </div>
+                {crossed && (
+                  <div className="text-[12px] italic text-[#8A908B] mt-0.5" data-testid={`ordered-elsewhere-${key}`}>
+                    (this item is ordered to {log.ordered_supplier_name || supplierName(log.ordered_supplier_id)})
+                  </div>
+                )}
+                {orderedHere && (
+                  <div className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full bg-[#E7EEE8] text-[#3D4D40] text-[11px] font-medium">
+                    <Check size={11} /> Ordered{log.ordered_by_name ? ` by ${log.ordered_by_name}` : ""}
+                  </div>
+                )}
+                <div className={crossed ? "opacity-60" : ""}>
+                  {log.company && <div className="text-xs text-[#6B726C] mt-0.5">{log.company}</div>}
+                  <div className="flex items-center gap-2 mt-2">
+                    <span className="text-[11px] uppercase tracking-wider text-[#6B726C]">Left</span>
+                    <span className="text-sm text-[#2C312E]">{log.quantity || "—"}</span>
+                  </div>
+                  <div className="text-[11px] text-[#6B726C] mt-1.5">by {log.added_by_name}</div>
+                  {otherLists.length > 0 && !crossed && (
+                    <div className="text-[11px] text-[#6B726C] mt-1">
+                      Also in: {otherLists.map((s) => s.name).join(", ")}
+                    </div>
+                  )}
+                </div>
+                {!crossed && log.alt_suppliers?.length > 0 && (
+                  <div className="mt-2 pt-2 border-t border-[#E5E1DB]/70" data-testid={`alt-suppliers-${key}`}>
+                    <div className="text-[10px] uppercase tracking-wider text-[#6B726C] mb-1">Also available from</div>
+                    <div className="flex flex-wrap gap-1">
+                      {log.alt_suppliers.map((s) => (
+                        <button
+                          key={s.id}
+                          data-testid={`add-to-${key}-${s.id}`}
+                          onClick={() => addToSupplier(log, s.id)}
+                          title={`Also show this item in ${s.name}'s list`}
+                          className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full border border-[#E5E1DB] bg-[#F9F8F6] text-[11px] text-[#4A5D4E] hover:bg-[#4A5D4E] hover:text-white"
+                        >
+                          <Plus size={10} /> {s.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {addingFor === key && (
+                  <select
+                    autoFocus
+                    data-testid={`add-select-${key}`}
+                    defaultValue=""
+                    onChange={(e) => addToSupplier(log, e.target.value)}
+                    onBlur={() => setAddingFor(null)}
+                    className="mt-2 w-full px-2 py-1.5 rounded-lg border border-[#E5E1DB] bg-white text-sm"
+                  >
+                    <option value="">Add to supplier…</option>
+                    {addable.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </select>
+                )}
+              </div>
+              <div className="flex flex-col">
+                <button
+                  data-testid={`add-supplier-${key}`}
+                  onClick={() => setAddingFor(addingFor === key ? null : key)}
+                  className="p-1.5 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-[#F2EFEB]"
+                  title="Copy to another supplier's list"
+                >
+                  <CopyPlus size={14} />
+                </button>
+                <button
+                  data-testid={`edit-log-${key}`}
+                  onClick={() => setEditing({ id: log.id, medicine_name: log.medicine_name, quantity: log.quantity || "" })}
+                  className="p-1.5 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-[#F2EFEB]"
+                  title="Edit"
+                >
+                  <Pencil size={14} />
+                </button>
+                <button
+                  data-testid={`delete-log-${key}`}
+                  onClick={() => removeFromList(log, sid)}
+                  className="p-1.5 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"
+                  title={sid && otherLists.length ? "Remove from this supplier's list" : "Delete"}
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </Draggable>
+    );
+  };
+
   return (
     <AppShell>
       <div className="px-4 md:px-10 py-8">
@@ -163,7 +363,7 @@ export default function AdminHome() {
           <div>
             <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Order board</div>
             <h1 className="font-serif text-4xl md:text-5xl mt-1 text-[#2C312E]">Today's shortlist</h1>
-            <p className="mt-2 text-[#6B726C] text-sm">Drag any medicine between supplier columns. Defaults stay untouched.</p>
+            <p className="mt-2 text-[#6B726C] text-sm">Tick an item when you order it. It gets crossed out in the other suppliers' lists.</p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <div className="relative">
@@ -228,6 +428,18 @@ export default function AdminHome() {
               {t.count !== null && <span className="text-xs opacity-70">({t.count})</span>}
             </button>
           ))}
+          {view === "board" && suppliers.length > 0 && (
+            <button
+              data-testid="toggle-all-suppliers"
+              onClick={toggleShowAll}
+              className="pill-btn ml-auto inline-flex items-center gap-2 px-4 py-2 text-sm border border-dashed border-[#C9C3BA] text-[#4A5D4E] bg-white hover:bg-[#F2EFEB]"
+              title="Show empty supplier columns too, so you can drag items into them"
+            >
+              {showAllSuppliers
+                ? "Hide empty suppliers"
+                : `Show all suppliers${hiddenSupplierCount > 0 ? ` (+${hiddenSupplierCount} empty)` : ""}`}
+            </button>
+          )}
         </div>
 
         {loading ? (
@@ -239,7 +451,8 @@ export default function AdminHome() {
                 <tr>
                   <th className="px-4 py-3">Item name</th>
                   <th className="px-4 py-3">Quantity left</th>
-                  <th className="px-4 py-3">Supplier</th>
+                  <th className="px-4 py-3">Supplier lists</th>
+                  <th className="px-4 py-3">Ordered to</th>
                   <th className="px-4 py-3">Added by</th>
                   <th className="px-4 py-3">Date</th>
                   <th className="px-4 py-3"></th>
@@ -247,7 +460,7 @@ export default function AdminHome() {
               </thead>
               <tbody>
                 {logs.length === 0 && (
-                  <tr><td colSpan={6} className="px-4 py-10 text-center text-[#6B726C]">No items noted on this day.</td></tr>
+                  <tr><td colSpan={7} className="px-4 py-10 text-center text-[#6B726C]">No items noted on this day.</td></tr>
                 )}
                 {logs.map((l) => (
                   <tr key={l.id} className="border-t border-[#E5E1DB]" data-testid={`list-row-${l.id}`}>
@@ -256,7 +469,12 @@ export default function AdminHome() {
                       {l.company && <div className="text-xs text-[#6B726C]">{l.company}</div>}
                     </td>
                     <td className="px-4 py-3">{l.quantity || "—"}</td>
-                    <td className="px-4 py-3">{supplierName(l.supplier_id)}</td>
+                    <td className="px-4 py-3">{(l.suppliers || []).length ? l.suppliers.map((s) => s.name).join(", ") : "Unassigned"}</td>
+                    <td className="px-4 py-3">
+                      {l.ordered_supplier_id
+                        ? <span className="inline-flex items-center gap-1 text-[#3D4D40]"><Check size={13} /> {l.ordered_supplier_name}</span>
+                        : <span className="text-[#6B726C]">—</span>}
+                    </td>
                     <td className="px-4 py-3">{l.added_by_name}</td>
                     <td className="px-4 py-3 whitespace-nowrap">
                       {l.date}
@@ -353,23 +571,31 @@ export default function AdminHome() {
                             <h3 className="font-serif text-xl text-[#2C312E] mt-0.5">{col.name}</h3>
                           </div>
                           <div className="flex items-center gap-2">
-                            <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-white text-[11px] font-medium text-[#4A5D4E] border border-[#E5E1DB]">
-                              {col.items.length}
+                            <span
+                              className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-white text-[11px] font-medium text-[#4A5D4E] border border-[#E5E1DB]"
+                              title={col.active !== col.items.length ? `${col.items.length - col.active} already ordered to another supplier` : undefined}
+                            >
+                              {col.active}{col.active !== col.items.length ? `/${col.items.length}` : ""}
                             </span>
                             <button
                               data-testid={`copy-column-${col.id}`}
                               onClick={() => copyText(col.id)}
                               className="p-1.5 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-white"
-                              title="Copy this column"
+                              title="Copy this supplier's list for WhatsApp"
                             >
                               <Copy size={14} />
                             </button>
                             <button
                               data-testid={`clear-column-${col.id}`}
-                              onClick={() => bulkDelete(col.id, `all ${col.items.length} item(s) under ${col.name}`)}
+                              onClick={() => bulkDelete(
+                                col.id,
+                                col.id === UNASSIGNED
+                                  ? `Delete all ${col.items.length} unassigned item(s)? This cannot be undone.`
+                                  : `Remove all ${col.items.length} item(s) from ${col.name}'s list? Items that are in no other supplier's list will be deleted.`
+                              )}
                               disabled={col.items.length === 0}
                               className="p-1.5 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-white disabled:opacity-30"
-                              title="Delete all items in this column"
+                              title="Clear this column"
                             >
                               <Trash2 size={14} />
                             </button>
@@ -383,48 +609,7 @@ export default function AdminHome() {
                             No items
                           </div>
                         )}
-                        {col.items.map((item, index) => (
-                          <Draggable draggableId={item.id} index={index} key={item.id}>
-                            {(prov, snap) => (
-                              <div
-                                ref={prov.innerRef}
-                                {...prov.draggableProps}
-                                {...prov.dragHandleProps}
-                                data-testid={`log-card-${item.id}`}
-                                className={`kanban-card ${snap.isDragging ? "is-dragging" : ""}`}
-                              >
-                                <div className="flex items-start justify-between gap-2">
-                                  <div className="min-w-0 flex-1">
-                                    <div className="font-medium text-[#2C312E] text-[15px] leading-snug">{item.medicine_name}</div>
-                                    {item.company && <div className="text-xs text-[#6B726C] mt-0.5">{item.company}</div>}
-                                    <div className="flex items-center gap-2 mt-2">
-                                      <span className="text-[11px] uppercase tracking-wider text-[#6B726C]">Left</span>
-                                      <span className="text-sm text-[#2C312E]">{item.quantity || "—"}</span>
-                                    </div>
-                                    <div className="text-[11px] text-[#6B726C] mt-2">by {item.added_by_name}</div>
-                                  </div>
-                                  <div className="flex flex-col">
-                                  <button
-                                    data-testid={`edit-log-${item.id}`}
-                                    onClick={() => setEditing({ id: item.id, medicine_name: item.medicine_name, quantity: item.quantity || "" })}
-                                    className="p-1.5 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-[#F2EFEB]"
-                                    title="Edit"
-                                  >
-                                    <Pencil size={14} />
-                                  </button>
-                                  <button
-                                    data-testid={`delete-log-${item.id}`}
-                                    onClick={() => removeLog(item.id)}
-                                    className="p-1.5 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"
-                                  >
-                                    <Trash2 size={14} />
-                                  </button>
-                                  </div>
-                                </div>
-                              </div>
-                            )}
-                          </Draggable>
-                        ))}
+                        {col.items.map((it, index) => renderCard(it.log, it.sid, index))}
                         {provided.placeholder}
                       </div>
                     </div>

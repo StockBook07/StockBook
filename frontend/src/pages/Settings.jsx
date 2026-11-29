@@ -2,7 +2,20 @@ import React, { useEffect, useState, useCallback } from "react";
 import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { Plus, Trash2, User, KeyRound } from "lucide-react";
+import { Plus, Trash2, User, KeyRound, GitMerge } from "lucide-react";
+
+// "HIND PHARMACEUTICAL TRADERS" and "Hind Pharmaceutical Traders (NEW)" -> same key
+const supplierKey = (name) =>
+  name.toLowerCase().replace(/\(.*?\)/g, " ").replace(/\b(new|old)\b/g, " ").replace(/[^a-z0-9]/g, "");
+
+function likelyDuplicates(suppliers) {
+  const groups = {};
+  suppliers.forEach((s) => {
+    const k = supplierKey(s.name);
+    if (k) (groups[k] = groups[k] || []).push(s);
+  });
+  return Object.values(groups).filter((g) => g.length > 1);
+}
 
 export default function Settings() {
   const [suppliers, setSuppliers] = useState([]);
@@ -31,6 +44,22 @@ export default function Settings() {
   const deleteSupplier = async (id) => {
     if (!window.confirm("Delete this supplier? Medicines will become unassigned.")) return;
     try { await api.delete(`/suppliers/${id}`); load(); } catch { toast.error("Failed"); }
+  };
+
+  const [mergeFrom, setMergeFrom] = useState("");
+  const [mergeInto, setMergeInto] = useState("");
+
+  const mergeSuppliers = async (fromId, intoId) => {
+    const from = suppliers.find((s) => s.id === fromId);
+    const into = suppliers.find((s) => s.id === intoId);
+    if (!from || !into || fromId === intoId) return;
+    if (!window.confirm(`Merge "${from.name}" into "${into.name}"?\n\nAll medicines and today's items under "${from.name}" will move to "${into.name}", and "${from.name}" will be removed.`)) return;
+    try {
+      const { data } = await api.post(`/suppliers/${fromId}/merge`, { into_id: intoId });
+      toast.success(`Merged into ${data.kept}`);
+      setMergeFrom(""); setMergeInto("");
+      load();
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
 
   const addUser = async (e) => {
@@ -82,6 +111,50 @@ export default function Settings() {
                 <Plus size={16} /> Add
               </button>
             </form>
+            {/* Merge suppliers that are the same (e.g. old + "(NEW)" ledger in Tally) */}
+            <div className="mt-5 rounded-2xl border border-[#E5E1DB] bg-[#F9F8F6] p-4" data-testid="merge-suppliers">
+              <div className="flex items-center gap-2 text-[#2C312E] font-medium text-sm">
+                <GitMerge size={15} /> Same supplier, two names?
+              </div>
+              {likelyDuplicates(suppliers).map((group) => (
+                <div key={group.map((s) => s.id).join()} className="mt-3 rounded-xl bg-white border border-[#E5E1DB] p-3 text-sm" data-testid="duplicate-suggestion">
+                  <div className="text-[#6B726C] text-xs mb-2">These look like the same supplier:</div>
+                  <div className="text-[#2C312E]">{group.map((s) => s.name).join("  ·  ")}</div>
+                  <div className="flex flex-wrap gap-2 mt-2">
+                    {group.map((keep) => (
+                      <button
+                        key={keep.id}
+                        data-testid={`keep-${keep.id}`}
+                        onClick={async () => {
+                          for (const other of group.filter((s) => s.id !== keep.id)) await mergeSuppliers(other.id, keep.id);
+                        }}
+                        className="pill-btn px-3 py-1.5 border border-[#4A5D4E] text-[#4A5D4E] text-xs hover:bg-[#4A5D4E] hover:text-white"
+                      >
+                        Keep "{keep.name}"
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              <div className="mt-3 grid gap-2 text-sm">
+                <select data-testid="merge-from" value={mergeFrom} onChange={(e) => setMergeFrom(e.target.value)} className="px-3 py-2 rounded-lg border border-[#E5E1DB] bg-white">
+                  <option value="">Merge this supplier…</option>
+                  {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+                <select data-testid="merge-into" value={mergeInto} onChange={(e) => setMergeInto(e.target.value)} className="px-3 py-2 rounded-lg border border-[#E5E1DB] bg-white">
+                  <option value="">…into this one (keep)</option>
+                  {suppliers.filter((s) => s.id !== mergeFrom).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+                <button
+                  data-testid="merge-btn"
+                  disabled={!mergeFrom || !mergeInto}
+                  onClick={() => mergeSuppliers(mergeFrom, mergeInto)}
+                  className="pill-btn px-4 py-2 bg-[#4A5D4E] text-white text-sm disabled:opacity-40"
+                >
+                  Merge
+                </button>
+              </div>
+            </div>
             <ul className="mt-4 space-y-1.5" data-testid="suppliers-list">
               {suppliers.length === 0 && <li className="text-sm text-[#6B726C] py-4 text-center">No suppliers yet.</li>}
               {suppliers.map((s) => (
