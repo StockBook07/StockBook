@@ -25,6 +25,10 @@ You need:
    Click **Yes** if Windows asks for permission.
    *If Windows shows a blue box saying "Windows protected your PC", click **More info**, then **Run anyway**.*
 3. Follow the questions in the black window:
+   - First it asks **"Is THIS the main Stockbook computer?"**. Press **Y** only on the **shop computer**
+     that stays on 24 hours: it keeps all the data. On any other laptop (for example your personal one)
+     press **N**. That laptop then just installs the app (Part 6) and shows the same data. If you
+     start Stockbook there by mistake, it warns you and doesn't start.
    - If Python is missing, the setup installs it for you. When it says so,
      **close the window and run `1-Setup.bat` as administrator again**.
    - It asks you to create the **admin login** (for you or your father).

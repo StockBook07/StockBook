@@ -18,6 +18,16 @@ if errorlevel 1 (
   exit /b 1
 )
 
+rem ---- Only ONE computer keeps the data ----
+echo  Stockbook keeps ALL its data on ONE main computer - the one at the shop
+echo  that stays on. Every other laptop and phone only installs the app and
+echo  sees the same data. Do not set up a second main computer.
+echo.
+choice /C YN /M "  Is THIS the main Stockbook computer"
+if errorlevel 2 goto :not_main
+if exist "NOT-THE-MAIN-COMPUTER.txt" del "NOT-THE-MAIN-COMPUTER.txt"
+echo.
+
 rem ---- Step 1: find Python ----
 echo  [1/6] Looking for Python...
 set "PY="
@@ -98,6 +108,29 @@ echo  ==========================================================
 echo    SETUP COMPLETE!
 echo    Now double-click "2-Start-Stockbook.bat" to start the app.
 echo  ==========================================================
+pause
+exit /b 0
+
+:not_main
+> "NOT-THE-MAIN-COMPUTER.txt" echo This is NOT the main Stockbook computer. Do not start Stockbook here - open the Stockbook app instead.
+schtasks /Delete /F /TN "Stockbook\Start" >nul 2>&1
+schtasks /Delete /F /TN "Stockbook\Daily backup" >nul 2>&1
+echo.
+echo  ==========================================================
+echo    OK - this computer will only USE Stockbook, not run it.
+echo  ==========================================================
+echo   1. Install Tailscale from tailscale.com/download and sign in
+echo      with the same account as the shop computer.
+echo   2. Open the Stockbook app link in Chrome - it is shown on the
+echo      shop computer, like  https://shop-pc.tail1234.ts.net
+echo   3. Log in and click "Install app" at the top.
+echo.
+if exist "backend\data\stockbook.db" (
+  echo  NOTE: this computer already has Stockbook data from earlier.
+  echo  If that is your real data, copy the folder  backend\data  to the
+  echo  same place on the shop computer BEFORE starting Stockbook there.
+  echo.
+)
 pause
 exit /b 0
 

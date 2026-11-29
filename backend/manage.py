@@ -175,6 +175,12 @@ def main(argv):
         return 0
     cmd = argv[0]
     if cmd == "run":
+        marker = ROOT.parent / "NOT-THE-MAIN-COMPUTER.txt"
+        if marker.exists() and "--force" not in argv:
+            print("WARNING: this is NOT the main Stockbook computer (see NOT-THE-MAIN-COMPUTER.txt).")
+            print("Starting here would create a second, separate set of data. Open the Stockbook app instead.")
+            print("To make this the main computer, run 1-Setup.bat again and answer Y.")
+            return 2
         return cmd_run()
     if cmd == "create-admin":
         return cmd_create_admin()
