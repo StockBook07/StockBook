@@ -22,6 +22,14 @@ export default function AdminHome() {
 
   // Views from the spec: Supplier list (board) / Short item list / Unclassified item list
   const [view, setView] = useState("board");
+  // With many suppliers, show only columns that have items today unless asked
+  const [showAllSuppliers, setShowAllSuppliers] = useState(() => localStorage.getItem("showAllSuppliers") === "1");
+  const toggleShowAll = () => {
+    setShowAllSuppliers((v) => {
+      localStorage.setItem("showAllSuppliers", v ? "0" : "1");
+      return !v;
+    });
+  };
   // Edit dialog
   const [editing, setEditing] = useState(null); // { id, medicine_name, quantity }
   // Pending supplier choice per unclassified row: { [logId]: { supplierId, remember } }
@@ -52,8 +60,10 @@ export default function AdminHome() {
       if (!map.has(key)) map.set(key, { id: key, name: "Unknown", items: [] });
       map.get(key).items.push(l);
     });
-    return Array.from(map.values());
-  }, [logs, suppliers]);
+    const all = Array.from(map.values());
+    return showAllSuppliers ? all : all.filter((c) => c.id === UNASSIGNED || c.items.length > 0);
+  }, [logs, suppliers, showAllSuppliers]);
+  const hiddenSupplierCount = suppliers.length + 1 - columns.length;
 
   const onDragEnd = async (result) => {
     if (!result.destination) return;
@@ -250,6 +260,18 @@ export default function AdminHome() {
               {t.count !== null && <span className="text-xs opacity-70">({t.count})</span>}
             </button>
           ))}
+          {view === "board" && suppliers.length > 0 && (
+            <button
+              data-testid="toggle-all-suppliers"
+              onClick={toggleShowAll}
+              className="pill-btn ml-auto inline-flex items-center gap-2 px-4 py-2 text-sm border border-dashed border-[#C9C3BA] text-[#4A5D4E] bg-white hover:bg-[#F2EFEB]"
+              title="Show empty supplier columns too, so you can drag items into them"
+            >
+              {showAllSuppliers
+                ? "Hide empty suppliers"
+                : `Show all suppliers${hiddenSupplierCount > 0 ? ` (+${hiddenSupplierCount} empty)` : ""}`}
+            </button>
+          )}
         </div>
 
         {loading ? (

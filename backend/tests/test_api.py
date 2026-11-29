@@ -35,7 +35,7 @@ def test_full_flow(tmp_path, monkeypatch):
         ok("me", c.get("/api/auth/me",headers=e).json()["username"]=="ravi")
         ok("emp no users 403", c.get("/api/users",headers=e).status_code==403)
         imp=c.post("/api/medicines/import/paste",json={"text":"name,company,supplier\nDolo 650,Micro Labs,Shree Agencies\nPan 40,Alkem,Mahaveer Pharma\n50%_test,X,"},headers=a).json()
-        ok("paste import "+str(imp), imp=={"added":3,"updated":0,"skipped":0})
+        ok("paste import "+str(imp), {k: imp[k] for k in ("added", "updated", "skipped", "suppliers_added")}=={"added":3,"updated":0,"skipped":0,"suppliers_added":2})
         wb=openpyxl.Workbook(); ws=wb.active; ws.append(["Medicine Name","Company","Supplier"]); ws.append(["Crocin","GSK","Shree Agencies"]); b=io.BytesIO(); wb.save(b)
         ok("xlsx import", c.post("/api/medicines/import/xlsx",files={"file":("m.xlsx",b.getvalue())},headers=a).json()["added"]==1)
         ok("csv import", c.post("/api/medicines/import/csv",files={"file":("m.csv",b"name,company,supplier\nCrocin,GSK,Other\n")},headers=a).json()["updated"]==1)

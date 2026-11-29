@@ -64,10 +64,18 @@ export default function MedicineDatabase() {
       const { data } = await api.post(isXlsx ? "/medicines/import/xlsx" : "/medicines/import/csv", fd, {
         headers: { "Content-Type": "multipart/form-data" },
       });
-      toast.success(`Imported: ${data.added} added, ${data.updated} updated`);
+      toast.success(importSummary(data), { duration: 8000 });
       load();
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
     finally { e.target.value = ""; }
+  };
+
+  const importSummary = (d) => {
+    const parts = [`${d.added} new medicines`, `${d.updated} updated`];
+    if (d.suppliers_added) parts.push(`${d.suppliers_added} new suppliers`);
+    if (d.multi_supplier_items) parts.push(`${d.multi_supplier_items} come from more than one supplier`);
+    if (d.skipped) parts.push(`${d.skipped} empty rows skipped`);
+    return `Imported: ${parts.join(", ")}`;
   };
 
   const openTally = () => { setTallyFile(null); setTallyResult(null); setTallyUpdateDefaults(false); setShowTally(true); };
@@ -90,7 +98,7 @@ export default function MedicineDatabase() {
   const submitPaste = async () => {
     try {
       const { data } = await api.post("/medicines/import/paste", { text: pasteText, delimiter: "," });
-      toast.success(`Imported: ${data.added} added, ${data.updated} updated`);
+      toast.success(importSummary(data), { duration: 8000 });
       setShowPaste(false); setPasteText(""); load();
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };

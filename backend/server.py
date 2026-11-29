@@ -413,7 +413,8 @@ def _get_or_create_supplier(conn: sqlite3.Connection, name: str) -> Optional[str
     name = (name or "").strip()
     if not name:
         return None
-    existing = conn.execute("SELECT id FROM suppliers WHERE name = ?", (name,)).fetchone()
+    name = " ".join(name.split())
+    existing = conn.execute("SELECT id FROM suppliers WHERE name = ? COLLATE NOCASE", (name,)).fetchone()
     if existing:
         return existing["id"]
     sid = new_id()
@@ -547,75 +548,169 @@ def _cell(v) -> str:
     return "" if v is None else str(v).strip()
 
 
-def _import_rows(conn: sqlite3.Connection, data: list) -> dict:
-    """data: list of dicts with keys name/medicine_name, company, supplier/default_supplier."""
-    added, updated, skipped = 0, 0, 0
-    for r in data:
-        name = _cell(r.get("name") or r.get("medicine_name") or r.get("Medicine Name") or r.get("Name"))
+# Column titles we recognise (lower-case, spaces/underscores ignored).
+_NAME_HEADERS = {"name", "medicinename", "medicine", "item", "itemname", "distinctitem", "uniqueitemname",
+                 "stockitem", "stockitemname", "product", "productname", "particulars"}
+_COMPANY_HEADERS = {"company", "companyname", "manufacturer", "mfg", "mfr", "brand"}
+_SUPPLIER_HEADERS = {"supplier", "suppliername", "defaultsupplier", "party", "partyname", "partyledger",
+                     "partyledgername", "vendor", "distributor"}
+
+
+def _norm_header(h) -> str:
+    return "".join(ch for ch in _cell(h).lower() if ch.isalnum())
+
+
+def _header_map(headers: list) -> dict:
+    """Column index for name / company / supplier, or {} if there is no name column."""
+    found = {}
+    for i, h in enumerate(headers):
+        n = _norm_header(h)
+        for key, names in (("name", _NAME_HEADERS), ("company", _COMPANY_HEADERS), ("supplier", _SUPPLIER_HEADERS)):
+            if n in names and key not in found:
+                found[key] = i
+    return found if "name" in found else {}
+
+
+def _table_to_triples(headers: list, data_rows) -> list:
+    """Rows -> [(name, company, supplier)]. A blank supplier cell repeats the one above
+    (lists grouped by supplier often only write the supplier on its first row)."""
+    cols = _header_map(headers)
+    if not cols:
+        return []
+    out, last_supplier = [], ""
+
+    def get(r, key):
+        i = cols.get(key)
+        return _cell(r[i]) if i is not None and i < len(r) else ""
+
+    for r in data_rows:
+        r = list(r or [])
+        name = get(r, "name")
+        supplier = get(r, "supplier") or (last_supplier if "supplier" in cols else "")
+        if "supplier" in cols and get(r, "supplier"):
+            last_supplier = supplier
+        out.append((name, get(r, "company"), supplier))
+    return out
+
+
+def _find_medicine(conn: sqlite3.Connection, name: str, company: str):
+    found = conn.execute(
+        "SELECT id, company, default_supplier_id FROM medicines WHERE name = ? COLLATE NOCASE", (name,)
+    ).fetchall()
+    if not found:
+        return None
+    if company:
+        for m in found:
+            if (m["company"] or "").lower() == company.lower():
+                return m
+        for m in found:
+            if not m["company"]:
+                return m
+        return None  # same name, different company = a different product
+    return found[0]
+
+
+def _import_rows(conn: sqlite3.Connection, triples: list) -> dict:
+    """Import (name, company, supplier) rows. One medicine may appear with several suppliers:
+    all are remembered. Default supplier: the only supplier listed for it, or, when several are
+    listed, the current default if it's among them, else the supplier with the most items in this file."""
+    result = {"added": 0, "updated": 0, "skipped": 0, "suppliers_added": 0, "multi_supplier_items": 0}
+    items = {}  # key -> {"name", "company", "suppliers": [..]}
+    supplier_weight = {}
+    for name, company, supplier in triples:
         if not name:
-            skipped += 1
+            result["skipped"] += 1
             continue
-        company = _cell(r.get("company") or r.get("Company"))
-        sup_name = _cell(r.get("supplier") or r.get("default_supplier") or r.get("Default Supplier") or r.get("Supplier"))
-        supplier_id = _get_or_create_supplier(conn, sup_name) if sup_name else None
-        existing = conn.execute(
-            "SELECT id, default_supplier_id FROM medicines WHERE name = ? AND company = ?", (name, company)
-        ).fetchone()
-        if existing:
-            conn.execute(
-                "UPDATE medicines SET default_supplier_id = ? WHERE id = ?",
-                (supplier_id or existing["default_supplier_id"], existing["id"]),
-            )
-            _link_supplier(conn, existing["id"], supplier_id)
-            updated += 1
+        key = (name.lower(), company.lower())
+        it = items.setdefault(key, {"name": name, "company": company, "suppliers": []})
+        if supplier and supplier.lower() not in [s.lower() for s in it["suppliers"]]:
+            it["suppliers"].append(supplier)
+            supplier_weight[supplier.lower()] = supplier_weight.get(supplier.lower(), 0) + 1
+
+    before = conn.execute("SELECT COUNT(*) FROM suppliers").fetchone()[0]
+    sup_ids = {}
+    for it in items.values():
+        for s in it["suppliers"]:
+            if s.lower() not in sup_ids:
+                sup_ids[s.lower()] = _get_or_create_supplier(conn, s)
+    result["suppliers_added"] = conn.execute("SELECT COUNT(*) FROM suppliers").fetchone()[0] - before
+
+    for it in items.values():
+        ids = [sup_ids[s.lower()] for s in it["suppliers"]]
+        if len(ids) > 1:
+            result["multi_supplier_items"] += 1
+        med = _find_medicine(conn, it["name"], it["company"])
+        if med:
+            mid, current = med["id"], med["default_supplier_id"]
+            if it["company"] and not med["company"]:
+                conn.execute("UPDATE medicines SET company = ? WHERE id = ?", (it["company"], mid))
+            result["updated"] += 1
         else:
-            mid = new_id()
-            conn.execute(
-                "INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, ?, ?)",
-                (mid, name, company, supplier_id),
-            )
-            _link_supplier(conn, mid, supplier_id)
-            added += 1
-    return {"added": added, "updated": updated, "skipped": skipped}
+            mid, current = new_id(), None
+            conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, ?, NULL)",
+                         (mid, it["name"], it["company"]))
+            result["added"] += 1
+        for sid in ids:
+            _link_supplier(conn, mid, sid)
+        if len(ids) == 1:
+            new_default = ids[0]
+        elif ids:
+            heaviest = max(it["suppliers"], key=lambda s: supplier_weight[s.lower()])
+            new_default = current if current in ids else sup_ids[heaviest.lower()]
+        else:
+            new_default = current
+        if new_default != current:
+            conn.execute("UPDATE medicines SET default_supplier_id = ? WHERE id = ?", (new_default, mid))
+    return result
 
 
 @api_router.post("/medicines/import/csv")
 def import_csv(file: UploadFile = File(...), _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     text = file.file.read().decode("utf-8-sig", errors="ignore")
-    reader = csv.DictReader(io.StringIO(text))
-    return _import_rows(conn, [dict(r) for r in reader])
+    all_rows = list(csv.reader(io.StringIO(text)))
+    if not all_rows:
+        return _import_rows(conn, [])
+    if not _header_map(all_rows[0]):
+        raise HTTPException(status_code=400, detail="Couldn't find a medicine name column. The first row should have titles like Name / Item, Company, Supplier.")
+    return _import_rows(conn, _table_to_triples(all_rows[0], all_rows[1:]))
 
 
 @api_router.post("/medicines/import/xlsx")
 def import_xlsx(file: UploadFile = File(...), _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Looks through every sheet and uses the best one: a sheet with item + supplier
+    columns if there is one (most rows wins), otherwise a sheet with just item names."""
     from openpyxl import load_workbook
-    wb = load_workbook(filename=io.BytesIO(file.file.read()), data_only=True, read_only=True)
-    ws = wb.active
-    rows_iter = ws.iter_rows(values_only=True)
     try:
-        headers = [_cell(h) for h in next(rows_iter)]
-    except StopIteration:
-        return {"added": 0, "updated": 0, "skipped": 0}
-    data = [{headers[i]: (r[i] if i < len(r) else "") for i in range(len(headers))} for r in rows_iter]
-    return _import_rows(conn, data)
+        wb = load_workbook(filename=io.BytesIO(file.file.read()), data_only=True, read_only=True)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Could not open this Excel file. Please save it as .xlsx and try again.")
+    best, best_score = None, (-1, -1)
+    for ws in wb.worksheets:
+        rows_iter = ws.iter_rows(values_only=True)
+        headers = next(rows_iter, None)
+        if not headers:
+            continue
+        cols = _header_map(list(headers))
+        if not cols:
+            continue
+        data = [r for r in rows_iter if r and any(c is not None and str(c).strip() for c in r)]
+        score = (1 if "supplier" in cols else 0, len(data))
+        if score > best_score:
+            best, best_score = (list(headers), data), score
+    if best is None:
+        raise HTTPException(status_code=400, detail="Couldn't find a medicine name column in any sheet. The first row should have titles like Name / Item, Company, Supplier.")
+    return _import_rows(conn, _table_to_triples(*best))
 
 
 @api_router.post("/medicines/import/paste")
 def import_paste(payload: PasteImport, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     lines = [l for l in payload.text.splitlines() if l.strip()]
     if not lines:
-        return {"added": 0, "updated": 0, "skipped": 0}
+        return _import_rows(conn, [])
     all_rows = list(csv.reader(lines, delimiter=payload.delimiter or ","))
-    header_candidates = [c.lower().strip() for c in all_rows[0]]
-    header_keys = {"name", "medicine name", "medicine_name", "company", "supplier", "default supplier", "default_supplier"}
-    if any(h in header_keys for h in header_candidates):
-        headers = [h.strip() for h in all_rows[0]]
-        data_rows = all_rows[1:]
-    else:
-        headers = ["name", "company", "supplier"]
-        data_rows = all_rows
-    data = [{headers[i]: (r[i] if i < len(r) else "") for i in range(len(headers))} for r in data_rows]
-    return _import_rows(conn, data)
+    if _header_map(all_rows[0]):
+        return _import_rows(conn, _table_to_triples(all_rows[0], all_rows[1:]))
+    return _import_rows(conn, _table_to_triples(["name", "company", "supplier"], all_rows))
 
 
 @api_router.post("/medicines/import/tally")
