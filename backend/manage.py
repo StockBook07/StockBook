@@ -107,7 +107,17 @@ def cmd_backup():
     old = sorted(backup_dir().glob("stockbook-*.db"))
     for f in old[:-KEEP_BACKUPS] if KEEP_BACKUPS > 0 else []:
         f.unlink()
-    print(f"Backup saved: {dest}")
+    # Medicine photos: keep a copy of every photo in backups/photos (new ones only)
+    photos_src = server.PHOTOS_DIR
+    photos_dst = backup_dir() / "photos"
+    copied = 0
+    if photos_src.is_dir():
+        photos_dst.mkdir(parents=True, exist_ok=True)
+        for f in photos_src.iterdir():
+            if f.is_file() and not (photos_dst / f.name).exists():
+                shutil.copy2(str(f), str(photos_dst / f.name))
+                copied += 1
+    print(f"Backup saved: {dest}" + (f" (+{copied} new photos)" if copied else ""))
     return 0
 
 
@@ -131,6 +141,13 @@ def cmd_restore(path: str):
         if p.exists():
             p.unlink()
     shutil.copyfile(str(src), str(server.DB_PATH))
+    # Bring back any photos that are missing (backups keep every photo in backups/photos)
+    photos_bak = src.parent / "photos"
+    if photos_bak.is_dir():
+        server.PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
+        for f in photos_bak.iterdir():
+            if f.is_file() and not (server.PHOTOS_DIR / f.name).exists():
+                shutil.copy2(str(f), str(server.PHOTOS_DIR / f.name))
     print(f"Restored data from {src}. Start the app again.")
     return 0
 

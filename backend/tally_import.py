@@ -19,6 +19,8 @@ from typing import Iterator, List, Optional
 
 _PREFIX_TAG = re.compile(rb"<(/?)([A-Za-z_][\w.-]*):")
 _CHAR_REF = re.compile(rb"&#(x[0-9a-fA-F]+|[0-9]+);")
+# A bare "&" (e.g. "KESHO RAM & SONS" written without escaping) would break the parser
+_BARE_AMP = re.compile(rb"&(?!#[0-9]+;|#x[0-9a-fA-F]+;|[A-Za-z][A-Za-z0-9]*;)")
 _BAD_RAW = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 
@@ -59,6 +61,7 @@ def _to_utf8(raw: bytes) -> bytes:
 def _clean(raw: bytes) -> bytes:
     data = _to_utf8(raw)
     data = _PREFIX_TAG.sub(rb"<\1\2_", data)
+    data = _BARE_AMP.sub(b"&amp;", data)
     data = _CHAR_REF.sub(_drop_bad_ref, data)
     data = _BAD_RAW.sub(b"", data)
     return data

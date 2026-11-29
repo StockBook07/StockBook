@@ -17,6 +17,7 @@ import uuid
 import secrets
 import sqlite3
 import logging
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional
@@ -47,6 +48,12 @@ logger = logging.getLogger("stockbook")
 DATA_DIR = Path(os.environ.get("STOCKBOOK_DATA_DIR") or (ROOT_DIR / "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "stockbook.db"
+PHOTOS_DIR = DATA_DIR / "photos"  # medicine photos attached to noted items
+PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
+MAX_PHOTO_BYTES = 8 * 1024 * 1024
+PHOTO_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
+# Sections on the employee screen
+CATEGORIES = ("ethical", "generic", "ayurvedic", "veterinary")
 FRONTEND_DIR = Path(os.environ.get("STOCKBOOK_FRONTEND_DIR") or (ROOT_DIR / "static"))
 
 SCHEMA = """
@@ -103,6 +110,11 @@ CREATE TABLE IF NOT EXISTS log_suppliers (
     PRIMARY KEY (log_id, supplier_id)
 );
 CREATE INDEX IF NOT EXISTS idx_logsup_supplier ON log_suppliers(supplier_id);
+-- Simple key/value settings (Tally connection etc.)
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT ''
+);
 -- Tally bills already imported, so importing the same file twice doesn't double-count.
 CREATE TABLE IF NOT EXISTS tally_bills (
     key TEXT PRIMARY KEY,
@@ -141,7 +153,7 @@ def init_db():
         conn.executescript(SCHEMA)
         # Columns added in later versions (existing shop databases get them automatically)
         log_cols = {r["name"] for r in conn.execute("PRAGMA table_info(logs)")}
-        for col in ("ordered_supplier_id", "ordered_at", "ordered_by_name"):
+        for col in ("ordered_supplier_id", "ordered_at", "ordered_by_name", "category", "photo"):
             if col not in log_cols:
                 conn.execute(f"ALTER TABLE logs ADD COLUMN {col} TEXT")
         # Older entries had a single supplier: put it in the supplier list
@@ -302,6 +314,8 @@ class LogCreate(BaseModel):
     medicine_id: Optional[str] = None  # if selected from suggestions
     medicine_name: str  # fallback if new / unknown
     quantity: str
+    # ethical / generic / ayurvedic / veterinary (required for employees)
+    category: Optional[str] = None
 
 
 class LogAssignSupplier(BaseModel):
@@ -801,7 +815,11 @@ def import_tally(
         raise HTTPException(status_code=400, detail="Could not read this file. Please export from Tally as XML (Data Interchange).")
     if not bills:
         raise HTTPException(status_code=400, detail="No purchase bills with items were found in this file.")
+    return _apply_tally_bills(conn, bills, update_defaults)
 
+
+def _apply_tally_bills(conn: sqlite3.Connection, bills: list, update_defaults: bool = False) -> dict:
+    """Record which party each billed item came from. Bills seen before are skipped."""
     result = {"bills_found": len(bills), "bills_new": 0, "bills_already_imported": 0,
               "new_medicines": 0, "new_suppliers": 0, "links": 0, "defaults_set": 0}
     known_suppliers = {r["name"] for r in conn.execute("SELECT name FROM suppliers")}
@@ -851,6 +869,129 @@ def import_tally(
             conn.execute("UPDATE medicines SET default_supplier_id = ? WHERE id = ?", (top["supplier_id"], mid))
             result["defaults_set"] += 1
     return result
+
+
+# ---------- Direct Tally Prime sync ----------
+TALLY_DEFAULTS = {
+    "tally_url": "http://localhost:9000",
+    "tally_company": "",
+    "tally_auto_minutes": "0",       # 0 = off
+    "tally_history_days": "365",     # how far back the first sync reads bills
+    "tally_last_sync_date": "",      # YYYY-MM-DD of the last successful sync
+    "tally_last_run": "",            # ISO time of the last attempt
+    "tally_last_status": "",         # human readable result
+    "tally_last_ok": "",             # "1" / "0"
+}
+
+
+def _get_settings(conn: sqlite3.Connection, keys) -> dict:
+    found = {r["key"]: r["value"] for r in conn.execute(
+        f"SELECT key, value FROM settings WHERE key IN ({','.join('?' * len(keys))})", list(keys))}
+    return {k: found.get(k, TALLY_DEFAULTS.get(k, "")) for k in keys}
+
+
+def _put_settings(conn: sqlite3.Connection, values: dict):
+    for k, v in values.items():
+        conn.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                     (k, "" if v is None else str(v)))
+
+
+class TallySettingsIn(BaseModel):
+    tally_url: str = "http://localhost:9000"
+    tally_company: str = ""
+    tally_auto_minutes: int = 0
+    tally_history_days: int = 365
+
+
+_tally_lock = threading.Lock()
+
+
+def run_tally_sync() -> dict:
+    """Pull new stock items and purchase bills from Tally. Safe to call from a thread."""
+    import tally_sync
+    if not _tally_lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="A Tally sync is already running")
+    try:
+        with open_db() as conn:
+            s = _get_settings(conn, list(TALLY_DEFAULTS))
+        url = (s["tally_url"] or TALLY_DEFAULTS["tally_url"]).strip()
+        company = s["tally_company"].strip() or None
+        today = datetime.now().date()
+        if s["tally_last_sync_date"]:
+            # re-read a few days: bills are often entered late; duplicates are skipped
+            start = datetime.strptime(s["tally_last_sync_date"], "%Y-%m-%d").date() - timedelta(days=7)
+        else:
+            start = today - timedelta(days=max(1, int(s["tally_history_days"] or 365)))
+        now_iso = datetime.now(timezone.utc).isoformat()
+        try:
+            items = tally_sync.fetch_stock_items(url, company)
+            bills = tally_sync.fetch_purchase_bills(url, start, today, company)
+        except tally_sync.TallyError as e:
+            with open_db() as conn:
+                _put_settings(conn, {"tally_last_run": now_iso, "tally_last_status": str(e), "tally_last_ok": "0"})
+            raise HTTPException(status_code=502, detail=str(e))
+        with open_db() as conn:
+            new_items = 0
+            for name, _group in items:
+                if not conn.execute("SELECT 1 FROM medicines WHERE name = ? COLLATE NOCASE", (name,)).fetchone():
+                    conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, '', NULL)",
+                                 (new_id(), name))
+                    new_items += 1
+            result = _apply_tally_bills(conn, bills)
+            result["new_medicines"] += new_items
+            result["stock_items_in_tally"] = len(items)
+            result["period"] = f"{start:%d %b %Y} – {today:%d %b %Y}"
+            status = (f"OK: {result['new_medicines']} new items, {result['bills_new']} new bills, "
+                      f"{result['new_suppliers']} new suppliers")
+            _put_settings(conn, {"tally_last_sync_date": f"{today:%Y-%m-%d}", "tally_last_run": now_iso,
+                                 "tally_last_status": status, "tally_last_ok": "1"})
+        logger.info("Tally sync: %s", status)
+        return result
+    finally:
+        _tally_lock.release()
+
+
+@api_router.get("/tally/settings")
+def get_tally_settings(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    return _get_settings(conn, list(TALLY_DEFAULTS))
+
+
+@api_router.put("/tally/settings")
+def put_tally_settings(payload: TallySettingsIn, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    url = payload.tally_url.strip() or TALLY_DEFAULTS["tally_url"]
+    if not url.startswith(("http://", "https://")):
+        url = "http://" + url
+    _put_settings(conn, {
+        "tally_url": url,
+        "tally_company": payload.tally_company.strip(),
+        "tally_auto_minutes": max(0, min(payload.tally_auto_minutes, 24 * 60)),
+        "tally_history_days": max(1, min(payload.tally_history_days, 3650)),
+    })
+    return _get_settings(conn, list(TALLY_DEFAULTS))
+
+
+@api_router.post("/tally/sync")
+def tally_sync_now(_: dict = Depends(require_admin)):
+    return run_tally_sync()
+
+
+def _tally_auto_loop(stop_event):
+    """Background: sync with Tally every N minutes when auto sync is switched on."""
+    while not stop_event.wait(60):
+        try:
+            with open_db() as conn:
+                s = _get_settings(conn, ["tally_auto_minutes", "tally_last_run"])
+            minutes = int(s["tally_auto_minutes"] or 0)
+            if minutes <= 0:
+                continue
+            last = s["tally_last_run"]
+            if last and datetime.now(timezone.utc) - datetime.fromisoformat(last) < timedelta(minutes=minutes):
+                continue
+            run_tally_sync()
+        except HTTPException as e:
+            logger.warning("Auto Tally sync: %s", e.detail)
+        except Exception:
+            logger.exception("Auto Tally sync failed")
 
 
 # ---------- Logs (daily short-item notes) ----------
@@ -917,13 +1058,67 @@ def _get_log_decorated(conn: sqlite3.Connection, log_id: str) -> dict:
     return _decorate_logs(conn, [log])[0]
 
 
+def _remove_photo_file(filename: Optional[str]):
+    if filename:
+        try:
+            (PHOTOS_DIR / Path(filename).name).unlink()
+        except OSError:
+            pass
+
+
 def _delete_logs(conn: sqlite3.Connection, log_ids: List[str]) -> int:
     for start in range(0, len(log_ids), 500):
         chunk = log_ids[start:start + 500]
         marks = ",".join("?" * len(chunk))
+        photos = [r["photo"] for r in conn.execute(f"SELECT photo FROM logs WHERE id IN ({marks}) AND photo IS NOT NULL", chunk)]
         conn.execute(f"DELETE FROM log_suppliers WHERE log_id IN ({marks})", chunk)
         conn.execute(f"DELETE FROM logs WHERE id IN ({marks})", chunk)
+        for p in photos:
+            _remove_photo_file(p)
     return len(log_ids)
+
+
+def _own_log_or_admin(conn: sqlite3.Connection, log_id: str, user: dict) -> dict:
+    log = _get_log(conn, log_id)
+    if not log or (user.get("role") != "admin" and log["added_by_id"] != user["id"]):
+        raise HTTPException(status_code=404, detail="Not found")
+    return log
+
+
+@api_router.post("/logs/{log_id}/photo")
+def upload_log_photo(log_id: str, file: UploadFile = File(...), user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Attach a photo of the medicine (employees: only to their own entries). Replaces any earlier photo."""
+    log = _own_log_or_admin(conn, log_id, user)
+    ext = PHOTO_TYPES.get((file.content_type or "").lower())
+    if not ext:
+        raise HTTPException(status_code=400, detail="Please attach a photo (JPG, PNG or WebP)")
+    data = file.file.read(MAX_PHOTO_BYTES + 1)
+    if len(data) > MAX_PHOTO_BYTES:
+        raise HTTPException(status_code=400, detail="Photo is too large (max 8 MB)")
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty file")
+    filename = f"{log_id}-{secrets.token_hex(4)}{ext}"
+    (PHOTOS_DIR / filename).write_bytes(data)
+    conn.execute("UPDATE logs SET photo = ? WHERE id = ?", (filename, log_id))
+    _remove_photo_file(log["photo"])
+    return {"ok": True, "photo": filename}
+
+
+@api_router.get("/logs/{log_id}/photo")
+def get_log_photo(log_id: str, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    log = _own_log_or_admin(conn, log_id, user)
+    path = PHOTOS_DIR / Path(log["photo"] or "").name if log["photo"] else None
+    if not path or not path.is_file():
+        raise HTTPException(status_code=404, detail="No photo")
+    return FileResponse(str(path), headers={"Cache-Control": "private, max-age=3600"})
+
+
+@api_router.delete("/logs/{log_id}/photo")
+def delete_log_photo(log_id: str, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    log = _own_log_or_admin(conn, log_id, user)
+    conn.execute("UPDATE logs SET photo = NULL WHERE id = ?", (log_id,))
+    _remove_photo_file(log["photo"])
+    return {"ok": True}
 
 
 @api_router.post("/logs")
@@ -931,6 +1126,11 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
     name = payload.medicine_name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Medicine name required")
+    category = (payload.category or "").strip().lower() or None
+    if category and category not in CATEGORIES:
+        raise HTTPException(status_code=400, detail="Category must be Ethical, Generic, Ayurvedic or Veterinary")
+    if not category and user.get("role") != "admin":
+        raise HTTPException(status_code=400, detail="Please choose Ethical, Generic, Ayurvedic or Veterinary")
     med = None
     if payload.medicine_id:
         med = conn.execute("SELECT * FROM medicines WHERE id = ?", (payload.medicine_id,)).fetchone()
@@ -958,9 +1158,11 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
         "added_by_id": user["id"],
         "added_by_name": user["name"],
         "status": "assigned" if supplier_id else "unassigned",
+        "category": category,
     }
     cols = ", ".join(doc.keys())
     conn.execute(f"INSERT INTO logs ({cols}) VALUES ({', '.join('?' * len(doc))})", list(doc.values()))
+    doc["photo"] = None
     _set_log_suppliers(conn, doc["id"], supplier_ids)
     if user.get("role") != "admin":
         # Employees never see supplier info
@@ -1213,11 +1415,22 @@ def seed_admin():
         logger.info("Created first admin user '%s'%s", username, " — see data/FIRST_LOGIN.txt" if note else "")
 
 
+_stop_background = threading.Event()
+
+
 @app.on_event("startup")
 def on_startup():
     init_db()
     seed_admin()
     logger.info("Data file: %s", DB_PATH)
+    if os.environ.get("STOCKBOOK_NO_BACKGROUND") != "1":
+        _stop_background.clear()
+        threading.Thread(target=_tally_auto_loop, args=(_stop_background,), daemon=True, name="tally-auto-sync").start()
+
+
+@app.on_event("shutdown")
+def on_shutdown():
+    _stop_background.set()
 
 
 app.include_router(api_router)

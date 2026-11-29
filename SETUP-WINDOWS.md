@@ -73,6 +73,30 @@ You need:
    Importing the same file again is safe, because bills are never counted twice.
 4. *(Optional)* **Import CSV/Excel** still works for a plain list with the columns **Name**, **Company** and **Supplier**.
 
+### Keep it up to date with Tally automatically
+Instead of exporting files, the app can read new items and purchase bills straight from Tally Prime:
+1. In Tally Prime: **F1 (Help) → Settings → Connectivity → Client/Server configuration**.
+   Set **TallyPrime acts as: Both** and **Port: 9000**, save with **Ctrl+A**, then restart Tally.
+2. In the app: **Settings → Tally connection**. If Tally is on the same computer, leave the address as
+   `http://localhost:9000`. If it's on another shop computer, use `http://that-computer's-IP:9000`.
+3. Press **Sync now**. Then choose **Sync automatically → Every 30 minutes** (or whatever suits you) and **Save**.
+   Tally must be open with your company loaded when it syncs.
+   New stock items appear in the medicine list, and new purchase bills teach the app which party supplies them.
+
+#### Tally on a different computer (for example at home)
+Only **one** computer runs Stockbook (the one at the shop). Every other laptop and phone just opens its address
+in a browser. Don't install and start Stockbook on a second laptop, or you'll end up with two separate sets of data.
+
+To let the shop's Stockbook read Tally from home:
+1. On the **Tally computer**: install **Tailscale** (tailscale.com/download) and sign in with the **same account**
+   as the shop computer.
+2. Copy **`Tally-Computer-Setup.bat`** to the Tally computer, right-click it and choose **Run as administrator**.
+   It opens Tally's port only to your Tailscale devices and shows an address like `http://100.101.102.103:9000`.
+3. In Stockbook at the shop: **Settings → Tally connection → Tally address**: type that address,
+   choose **Sync automatically → Every 30 minutes**, then **Save**.
+4. Whenever Tally is open at home, the shop syncs within 30 minutes. When it's closed, the app just tries again
+   later. Bills are never missed, because each sync re-reads everything since the last successful one.
+
 ## Part 6 — Use it from anywhere (home, mobile data)
 
 This uses **Tailscale**, a free program that creates a private, encrypted

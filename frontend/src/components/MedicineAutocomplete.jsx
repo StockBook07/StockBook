@@ -1,7 +1,10 @@
 import React, { useState, useEffect, useRef } from "react";
 import { api } from "../lib/api";
 
-export default function MedicineAutocomplete({ value, onChange, onSelect, testid = "medicine-input" }) {
+export default function MedicineAutocomplete({
+  value, onChange, onSelect, testid = "medicine-input",
+  placeholder = "Start typing a medicine or company…", compact = false,
+}) {
   const [suggestions, setSuggestions] = useState([]);
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
@@ -61,8 +64,10 @@ export default function MedicineAutocomplete({ value, onChange, onSelect, testid
         onChange={(e) => onChange(e.target.value)}
         onFocus={() => value && setOpen(suggestions.length > 0)}
         onKeyDown={handleKey}
-        placeholder="Start typing a medicine or company…"
-        className="w-full px-5 py-4 text-lg rounded-2xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40 focus:border-[#4A5D4E]"
+        placeholder={placeholder}
+        className={`w-full bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40 focus:border-[#4A5D4E] ${
+          compact ? "px-4 py-2.5 text-[15px] rounded-xl" : "px-5 py-4 text-lg rounded-2xl"
+        }`}
         autoComplete="off"
       />
       {open && suggestions.length > 0 && (

@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback } from "react";
 import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { Plus, Trash2, User, KeyRound, GitMerge } from "lucide-react";
+import { Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap } from "lucide-react";
 
 // "HIND PHARMACEUTICAL TRADERS" and "Hind Pharmaceutical Traders (NEW)" -> same key
 const supplierKey = (name) =>
@@ -31,6 +31,42 @@ export default function Settings() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  // ---- Tally connection ----
+  const [tally, setTally] = useState(null);
+  const [syncing, setSyncing] = useState(false);
+  const loadTally = useCallback(async () => {
+    try { const { data } = await api.get("/tally/settings"); setTally(data); } catch { /* shown on save */ }
+  }, []);
+  useEffect(() => { loadTally(); }, [loadTally]);
+
+  const saveTally = async (extra = {}) => {
+    const body = {
+      tally_url: tally.tally_url,
+      tally_company: tally.tally_company,
+      tally_auto_minutes: Number(tally.tally_auto_minutes) || 0,
+      tally_history_days: Number(tally.tally_history_days) || 365,
+      ...extra,
+    };
+    const { data } = await api.put("/tally/settings", body);
+    setTally(data);
+    return data;
+  };
+
+  const syncTally = async () => {
+    setSyncing(true);
+    try {
+      await saveTally();
+      const { data } = await api.post("/tally/sync");
+      toast.success(`Synced with Tally: ${data.new_medicines} new items, ${data.bills_new} new bills, ${data.new_suppliers} new suppliers`, { duration: 8000 });
+      load();
+    } catch (err) {
+      toast.error(formatApiError(err.response?.data?.detail), { duration: 10000 });
+    } finally {
+      setSyncing(false);
+      loadTally();
+    }
+  };
 
   const addSupplier = async (e) => {
     e.preventDefault();
@@ -207,6 +243,75 @@ export default function Settings() {
             </ul>
           </div>
         </div>
+
+        {/* Tally Prime connection */}
+        {tally && (
+          <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-6" data-testid="tally-settings">
+            <h2 className="font-serif text-2xl text-[#2C312E] flex items-center gap-2"><PlugZap size={20} /> Tally connection</h2>
+            <p className="text-sm text-[#6B726C] mt-1">
+              Brings new items and purchase bills straight from Tally Prime, so new medicines and their suppliers appear here automatically.
+            </p>
+            <div className="mt-4 rounded-2xl bg-[#F9F8F6] border border-[#E5E1DB] p-4 text-sm text-[#4A4F4B]">
+              <div className="font-medium text-[#2C312E] mb-1">One-time setup in Tally Prime</div>
+              <ol className="list-decimal pl-5 space-y-0.5">
+                <li>Press <b>F1</b> (Help) → <b>Settings</b> → <b>Connectivity</b></li>
+                <li><b>Client/Server configuration</b> → <b>TallyPrime acts as: Both</b>, <b>Port: 9000</b> → save (Ctrl+A)</li>
+                <li>Restart Tally and keep your company open while syncing</li>
+              </ol>
+            </div>
+            <div className="mt-4 grid md:grid-cols-2 gap-3 text-sm">
+              <label>
+                <span className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1">Tally address</span>
+                <input data-testid="tally-url" value={tally.tally_url} onChange={(e) => setTally({ ...tally, tally_url: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-[#E5E1DB]" />
+                <span className="block text-xs text-[#6B726C] mt-1">
+                  Same computer: http://localhost:9000. Tally at home or elsewhere: install Tailscale on that computer,
+                  run <b>Tally-Computer-Setup.bat</b> there as administrator, and type the address it shows (http://100.x.x.x:9000).
+                  If Tally is closed, automatic sync just tries again later.
+                </span>
+              </label>
+              <label>
+                <span className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1">Company name in Tally (optional)</span>
+                <input data-testid="tally-company" value={tally.tally_company} onChange={(e) => setTally({ ...tally, tally_company: e.target.value })}
+                  placeholder="Leave empty to use the open company" className="w-full px-3 py-2 rounded-lg border border-[#E5E1DB]" />
+              </label>
+              <label>
+                <span className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1">Sync automatically</span>
+                <select data-testid="tally-auto" value={String(tally.tally_auto_minutes)} onChange={(e) => setTally({ ...tally, tally_auto_minutes: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-[#E5E1DB] bg-white">
+                  <option value="0">Off (only when I press Sync now)</option>
+                  <option value="15">Every 15 minutes</option>
+                  <option value="30">Every 30 minutes</option>
+                  <option value="60">Every hour</option>
+                  <option value="240">Every 4 hours</option>
+                </select>
+              </label>
+              <label>
+                <span className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1">First sync reads bills from the last</span>
+                <select data-testid="tally-history" value={String(tally.tally_history_days)} onChange={(e) => setTally({ ...tally, tally_history_days: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-[#E5E1DB] bg-white">
+                  <option value="90">3 months</option>
+                  <option value="180">6 months</option>
+                  <option value="365">1 year</option>
+                  <option value="730">2 years</option>
+                </select>
+              </label>
+            </div>
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button data-testid="tally-save" onClick={async () => { try { await saveTally(); toast.success("Tally settings saved"); } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); } }}
+                className="pill-btn px-5 py-2.5 border border-[#E5E1DB] text-sm">Save</button>
+              <button data-testid="tally-sync" onClick={syncTally} disabled={syncing}
+                className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">
+                <RefreshCw size={15} className={syncing ? "animate-spin" : ""} /> {syncing ? "Syncing… (can take a minute)" : "Sync now"}
+              </button>
+              {tally.tally_last_run && (
+                <span data-testid="tally-status" className={`text-sm ${tally.tally_last_ok === "1" ? "text-[#3D4D40]" : "text-[#B04A3A]"}`}>
+                  Last sync {new Date(tally.tally_last_run).toLocaleString()}: {tally.tally_last_status}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </AppShell>
   );
