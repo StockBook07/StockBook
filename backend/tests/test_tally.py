@@ -110,7 +110,7 @@ def test_tally_import_and_copy(tmp_path, monkeypatch):
         assert c.post("/api/medicines/import/tally", files={"file": ("x.xml", b"not xml")}, headers=a).status_code == 400
 
         # Employee notes Dolo -> it goes into EVERY supplier list it comes from (default first)
-        log = c.post("/api/logs", json={"medicine_name": "dolo 650", "quantity": "2"}, headers=e).json()
+        log = c.post("/api/logs", json={"medicine_name": "dolo 650", "quantity": "2", "category": "ethical"}, headers=e).json()
         sups = {s["name"]: s["id"] for s in c.get("/api/suppliers", headers=a).json()}
         assert "supplier_id" not in log and "ordered_supplier_id" not in log  # employee sees no supplier info
         names = lambda l: [s["name"] for s in l["suppliers"]]

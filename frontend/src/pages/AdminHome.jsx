@@ -3,8 +3,10 @@ import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import { toast } from "sonner";
-import { Download, Copy, CopyPlus, Calendar, Trash2, PackageOpen, Pencil, LayoutGrid, List, HelpCircle, Plus, Check } from "lucide-react";
+import { Download, Copy, CopyPlus, Calendar, Trash2, PackageOpen, Pencil, LayoutGrid, List, HelpCircle, Plus, Check, Camera } from "lucide-react";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
+import PhotoViewer from "../components/PhotoViewer";
+import { CATEGORIES, CategoryBadge } from "../lib/categories";
 
 const UNASSIGNED = "unassigned";
 const SEP = "__"; // draggable id = <logId>__<supplierId | unassigned>
@@ -42,6 +44,9 @@ export default function AdminHome() {
   const [classify, setClassify] = useState({});
   // Card whose "add to another supplier" picker is open: "<logId>__<supplierId>"
   const [addingFor, setAddingFor] = useState(null);
+  const [viewing, setViewing] = useState(null); // log whose photo is open
+  const [catFilter, setCatFilter] = useState(""); // "" = all categories
+  const [quickCategory, setQuickCategory] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -65,12 +70,14 @@ export default function AdminHome() {
   );
   const replaceLog = (data) => setLogs((prev) => prev.map((l) => (l.id === data.id ? data : l)));
 
+  const shownLogs = useMemo(() => (catFilter ? logs.filter((l) => l.category === catFilter) : logs), [logs, catFilter]);
+
   // One card per (item, supplier list). An item from 3 suppliers shows in 3 columns.
   const columns = useMemo(() => {
     const map = new Map();
     map.set(UNASSIGNED, { id: UNASSIGNED, name: "Unassigned", items: [] });
     suppliers.forEach((s) => map.set(s.id, { id: s.id, name: s.name, items: [] }));
-    logs.forEach((l) => {
+    shownLogs.forEach((l) => {
       const lists = l.suppliers || [];
       if (lists.length === 0) map.get(UNASSIGNED).items.push({ log: l, sid: null });
       lists.forEach((s) => {
@@ -86,7 +93,7 @@ export default function AdminHome() {
       c.active = c.items.filter((it) => !crossed(it)).length;
     });
     return showAllSuppliers ? all : all.filter((c) => c.id === UNASSIGNED || c.items.length > 0);
-  }, [logs, suppliers, showAllSuppliers]);
+  }, [shownLogs, suppliers, showAllSuppliers]);
   const hiddenSupplierCount = suppliers.length + 1 - columns.length;
 
   const onDragEnd = async (result) => {
@@ -196,7 +203,7 @@ export default function AdminHome() {
     }
   };
 
-  const unassignedLogs = logs.filter((l) => !(l.suppliers || []).length);
+  const unassignedLogs = shownLogs.filter((l) => !(l.suppliers || []).length);
 
   const removeLog = async (id) => {
     try { await api.delete(`/logs/${id}`); setLogs((p) => p.filter((l) => l.id !== id)); }
@@ -226,7 +233,10 @@ export default function AdminHome() {
   const handleSelect = (m) => { setSelected(m); setName(m.name); setQuantity(""); setShowQty(true); };
   const submitAdd = async () => {
     try {
-      await api.post("/logs", { medicine_id: selected?.id || null, medicine_name: selected?.name || name, quantity: quantity.trim() });
+      await api.post("/logs", {
+        medicine_id: selected?.id || null, medicine_name: selected?.name || name,
+        quantity: quantity.trim(), category: quickCategory || null,
+      });
       toast.success("Added");
       setName(""); setSelected(null); setQuantity(""); setShowQty(false);
       load();
@@ -268,6 +278,21 @@ export default function AdminHome() {
                 >
                   {log.medicine_name}
                 </div>
+                {(log.category || log.photo) && (
+                  <div className={`flex flex-wrap items-center gap-1.5 mt-1 ${crossed ? "opacity-60" : ""}`}>
+                    <CategoryBadge id={log.category} />
+                    {log.photo && (
+                      <button
+                        data-testid={`view-photo-${key}`}
+                        onClick={() => setViewing(log)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2C312E] text-white text-[10px] font-semibold uppercase tracking-wider hover:bg-[#4A5D4E]"
+                        title="This item has a photo — click to view"
+                      >
+                        <Camera size={11} /> Photo
+                      </button>
+                    )}
+                  </div>
+                )}
                 {crossed && (
                   <div className="text-[12px] italic text-[#8A908B] mt-0.5" data-testid={`ordered-elsewhere-${key}`}>
                     (this item is ordered to {log.ordered_supplier_name || supplierName(log.ordered_supplier_id)})
@@ -404,14 +429,48 @@ export default function AdminHome() {
         {/* Quick add for admin */}
         <div className="mb-8 max-w-2xl">
           <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C] mb-2">Quick note</div>
-          <MedicineAutocomplete value={name} onChange={setName} onSelect={handleSelect} testid="admin-medicine-input" />
+          <div className="flex gap-2">
+            <div className="flex-1">
+              <MedicineAutocomplete value={name} onChange={setName} onSelect={handleSelect} testid="admin-medicine-input" />
+            </div>
+            <select
+              data-testid="admin-category-select"
+              value={quickCategory}
+              onChange={(e) => setQuickCategory(e.target.value)}
+              className="px-3 rounded-2xl border border-[#E5E1DB] bg-white text-sm text-[#2C312E]"
+              title="Section"
+            >
+              <option value="">No section</option>
+              {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+            </select>
+          </div>
+        </div>
+
+        {/* Section filter */}
+        <div className="flex flex-wrap items-center gap-2 mb-4" data-testid="category-filter">
+          <span className="text-xs uppercase tracking-[0.2em] text-[#6B726C] mr-1">Section</span>
+          {[{ id: "", label: "All", color: "#2C312E", bg: "#F2EFEB" }, ...CATEGORIES].map((c) => {
+            const n = c.id ? logs.filter((l) => l.category === c.id).length : logs.length;
+            const on = catFilter === c.id;
+            return (
+              <button
+                key={c.id || "all"}
+                data-testid={`filter-${c.id || "all"}`}
+                onClick={() => setCatFilter(c.id)}
+                className="pill-btn px-3 py-1.5 text-xs font-medium border"
+                style={on ? { backgroundColor: c.color, color: "white", borderColor: c.color } : { color: c.color, backgroundColor: c.bg, borderColor: "transparent" }}
+              >
+                {c.label} <span className="opacity-75">({n})</span>
+              </button>
+            );
+          })}
         </div>
 
         {/* View tabs */}
         <div className="flex flex-wrap gap-2 mb-6" role="tablist">
           {[
             { id: "board", label: "Supplier list", icon: LayoutGrid, count: null },
-            { id: "list", label: "Short item list", icon: List, count: logs.length },
+            { id: "list", label: "Short item list", icon: List, count: shownLogs.length },
             { id: "unclassified", label: "Unclassified items", icon: HelpCircle, count: unassignedLogs.length },
           ].map((t) => (
             <button
@@ -459,14 +518,22 @@ export default function AdminHome() {
                 </tr>
               </thead>
               <tbody>
-                {logs.length === 0 && (
+                {shownLogs.length === 0 && (
                   <tr><td colSpan={7} className="px-4 py-10 text-center text-[#6B726C]">No items noted on this day.</td></tr>
                 )}
-                {logs.map((l) => (
+                {shownLogs.map((l) => (
                   <tr key={l.id} className="border-t border-[#E5E1DB]" data-testid={`list-row-${l.id}`}>
                     <td className="px-4 py-3">
                       <div className="font-medium text-[#2C312E]">{l.medicine_name}</div>
                       {l.company && <div className="text-xs text-[#6B726C]">{l.company}</div>}
+                      <div className="flex items-center gap-1.5 mt-1">
+                        <CategoryBadge id={l.category} />
+                        {l.photo && (
+                          <button onClick={() => setViewing(l)} className="inline-flex items-center gap-1 text-[11px] text-[#4A5D4E] underline" data-testid={`list-photo-${l.id}`}>
+                            <Camera size={12} /> Photo
+                          </button>
+                        )}
+                      </div>
                     </td>
                     <td className="px-4 py-3">{l.quantity || "—"}</td>
                     <td className="px-4 py-3">{(l.suppliers || []).length ? l.suppliers.map((s) => s.name).join(", ") : "Unassigned"}</td>
@@ -517,6 +584,18 @@ export default function AdminHome() {
                       <td className="px-4 py-3">
                         <div className="font-medium text-[#2C312E]">{l.medicine_name}</div>
                         {!l.medicine_id && <div className="text-[11px] text-[#B04A3A]">Not in medicine database</div>}
+                        <div className="flex items-center gap-1.5 mt-1">
+                          <CategoryBadge id={l.category} />
+                          {l.photo && (
+                            <button
+                              onClick={() => setViewing(l)}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2C312E] text-white text-[10px] font-semibold uppercase tracking-wider"
+                              data-testid={`unclassified-photo-${l.id}`}
+                            >
+                              <Camera size={11} /> Photo
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3">{l.quantity || "—"}</td>
                       <td className="px-4 py-3">{l.added_by_name}</td>
@@ -642,6 +721,7 @@ export default function AdminHome() {
           </div>
         </div>
       )}
+      {viewing && <PhotoViewer log={viewing} onClose={() => setViewing(null)} />}
       {editing && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-4">
           <div className="bg-white rounded-3xl border border-[#E5E1DB] max-w-md w-full p-8" data-testid="edit-log-dialog">

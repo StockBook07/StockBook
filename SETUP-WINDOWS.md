@@ -73,6 +73,16 @@ You need:
    Importing the same file again is safe, because bills are never counted twice.
 4. *(Optional)* **Import CSV/Excel** still works for a plain list with the columns **Name**, **Company** and **Supplier**.
 
+### Keep it up to date with Tally automatically
+Instead of exporting files, the app can read new items and purchase bills straight from Tally Prime:
+1. In Tally Prime: **F1 (Help) → Settings → Connectivity → Client/Server configuration**.
+   Set **TallyPrime acts as: Both** and **Port: 9000**, save with **Ctrl+A**, then restart Tally.
+2. In the app: **Settings → Tally connection**. If Tally is on the same computer, leave the address as
+   `http://localhost:9000`. If it's on another shop computer, use `http://that-computer's-IP:9000`.
+3. Press **Sync now**. Then choose **Sync automatically → Every 30 minutes** (or whatever suits you) and **Save**.
+   Tally must be open with your company loaded when it syncs.
+   New stock items appear in the medicine list, and new purchase bills teach the app which party supplies them.
+
 ## Part 6 — Use it from anywhere (home, mobile data)
 
 This uses **Tailscale**, a free program that creates a private, encrypted
