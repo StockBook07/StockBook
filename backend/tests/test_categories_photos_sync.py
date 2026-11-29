@@ -102,6 +102,42 @@ class FakeTally(BaseHTTPRequestHandler):
         pass
 
 
+def test_import_zip_from_export_script(tmp_path, monkeypatch):
+    """The .zip that Tally-Export/Export-From-Tally.bat writes: stock items + one Day Book file per month."""
+    import zipfile
+    server = make_app(tmp_path, monkeypatch)
+    stock = ("<ENVELOPE><BODY><DATA><COLLECTION>"
+             "<STOCKITEM NAME=\"DOLO 650\"><PARENT>MICRO LABS</PARENT></STOCKITEM>"
+             "<STOCKITEM NAME=\"NEVER BOUGHT SYRUP\"/>"
+             "</COLLECTION></DATA></BODY></ENVELOPE>").encode("utf-16")
+    nov = tally_file([voucher("g1", "Purchase", "20261105", "P1", "KESHO RAM &amp; SONS", ["DOLO 650", "NEW TAB X"])])
+    dec = tally_file([voucher("g2", "Purchase", "20261201", "P2", "SACHDEVA PHARMA", ["DOLO 650"]),
+                      voucher("g3", "Sales", "20261201", "S1", "Customer", ["DOLO 650"])], encoding="utf-8")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("stock-items.xml", stock)
+        z.writestr("daybook-01.xml", nov)
+        z.writestr("daybook-02.xml", dec)
+    data = buf.getvalue()
+
+    with TestClient(server.app) as c:
+        a, _, _ = logins(c)
+        r = c.post("/api/medicines/import/tally", files={"file": ("Stockbook-Tally-2026-12-02.zip", data, "application/zip")}, headers=a)
+        assert r.status_code == 200, r.text
+        res = r.json()
+        assert res["stock_items_found"] == 2 and res["bills_new"] == 2 and res["new_suppliers"] == 2
+        assert res["new_medicines"] == 3  # DOLO 650, NEVER BOUGHT SYRUP, NEW TAB X
+        meds = {m["name"]: m for m in c.get("/api/medicines", headers=a).json()}
+        assert meds["NEW TAB X"]["default_supplier_name"] == "KESHO RAM & SONS"
+        assert set([meds["DOLO 650"]["default_supplier_name"]] + meds["DOLO 650"]["other_suppliers"]) == {"KESHO RAM & SONS", "SACHDEVA PHARMA"}
+        # Next week's export overlaps the last one: nothing double counted
+        again = c.post("/api/medicines/import/tally", files={"file": ("x.zip", data, "application/zip")}, headers=a).json()
+        assert again["bills_new"] == 0 and again["new_medicines"] == 0
+        # Damaged zip / wrong file
+        assert c.post("/api/medicines/import/tally", files={"file": ("x.zip", b"PK\x03\x04garbage", "application/zip")}, headers=a).status_code == 400
+        assert c.post("/api/medicines/import/tally", files={"file": ("x.xml", b"<a/>", "text/xml")}, headers=a).status_code == 400
+
+
 def test_direct_tally_sync(tmp_path, monkeypatch):
     srv = HTTPServer(("127.0.0.1", 0), FakeTally)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
