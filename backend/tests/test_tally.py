@@ -112,7 +112,8 @@ def test_tally_import_and_copy(tmp_path, monkeypatch):
         # Employee notes Dolo -> goes to Kishoram; admin sees Shree as an alternative
         log = c.post("/api/logs", json={"medicine_name": "dolo 650", "quantity": "2"}, headers=e).json()
         sups = {s["name"]: s["id"] for s in c.get("/api/suppliers", headers=a).json()}
-        assert log["supplier_id"] == sups["Kishoram Agencies"]
+        assert "supplier_id" not in log  # employee's own response never shows the supplier
+        assert c.get("/api/logs", headers=a).json()[0]["supplier_id"] == sups["Kishoram Agencies"]
         admin_logs = c.get("/api/logs", headers=a).json()
         assert [s["name"] for s in admin_logs[0]["alt_suppliers"]] == ["Shree Medicos"]
         assert "alt_suppliers" not in c.get("/api/logs", headers=e).json()[0]  # employees never see suppliers

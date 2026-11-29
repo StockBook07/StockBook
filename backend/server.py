@@ -397,7 +397,7 @@ def delete_user(user_id: str, admin: dict = Depends(require_admin), conn: sqlite
 
 # ---------- Suppliers ----------
 @api_router.get("/suppliers", response_model=List[SupplierOut])
-def list_suppliers(_: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def list_suppliers(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     return rows(conn.execute("SELECT id, name FROM suppliers ORDER BY name COLLATE NOCASE"))
 
 
@@ -477,7 +477,7 @@ def _get_medicine(conn: sqlite3.Connection, medicine_id: str) -> Optional[dict]:
 
 
 @api_router.get("/medicines", response_model=List[MedicineOut])
-def list_medicines(q: Optional[str] = None, limit: int = 500, _: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def list_medicines(q: Optional[str] = None, limit: int = 500, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     sql, params = MEDICINE_SELECT, []
     if q and q.strip():
         pat = like_pattern(q)
@@ -829,6 +829,9 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
     }
     cols = ", ".join(doc.keys())
     conn.execute(f"INSERT INTO logs ({cols}) VALUES ({', '.join('?' * len(doc))})", list(doc.values()))
+    if user.get("role") != "admin":
+        # Employees never see supplier info
+        doc = {k: v for k, v in doc.items() if k not in ("supplier_id", "status")}
     return doc
 
 
