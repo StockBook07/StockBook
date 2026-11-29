@@ -153,15 +153,18 @@ So staff can only reach Stockbook (not your home computer or anything else):
 
 - A backup is made **automatically every time the app starts** and **every day at 9:00 PM**
   (if the computer is on).
-- Backups are saved in `C:\Stockbook\backend\backups`. The last 60 are kept.
-- To back up right now, double-click **`Backup-Now.bat`**.
-- **Strongly recommended:** keep backups on a **USB drive or second disk**, so a dead hard
-  disk doesn't take your data with it:
-  1. Plug in the USB drive and note its letter (for example `E:`).
-  2. Open `C:\Stockbook\backend\.env` with Notepad.
-  3. Change the line `# BACKUP_DIR=E:\StockbookBackups` to `BACKUP_DIR=E:\StockbookBackups`
-     (remove the `#`), then save.
-- Your live data is the single file `C:\Stockbook\backend\data\stockbook.db`.
+- Backups are saved in the Stockbook folder under `backend\backups`. The last 60 are kept.
+- To back up right now, double-click **`Backup-Now.bat`**, or press **Backup now** in **Settings → Backups**.
+- **Strongly recommended:** keep an extra copy on **another drive**, so one faulty drive can't take your data:
+  1. In the Stockbook folder, double-click **`Set-Backup-Drive.bat`**.
+  2. It lists your drives and shows which drive Stockbook's data is on. Type a **different** drive letter
+     (for example `E`) and press Enter.
+  3. It makes a first backup straight away to check. From then on every backup goes to both places,
+     and photos are copied too.
+  4. **Settings → Backups** in the app shows when the last backup was made and whether the extra copy worked.
+- Best protection is a drive on a **different physical disk** (second hard disk or a USB drive). Another
+  partition of the same disk protects against Windows problems, but not against the disk itself failing.
+- Your live data is the single file `backend\data\stockbook.db` in the Stockbook folder (plus `backend\data\photos`).
 
 ### Restoring a backup
 1. Close the black Stockbook window.

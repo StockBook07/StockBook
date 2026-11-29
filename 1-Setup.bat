@@ -64,7 +64,7 @@ echo        Done.
 rem ---- Step 3: settings file ----
 if not exist "backend\.env" (
   > "backend\.env" echo # Stockbook settings. Lines starting with # are ignored.
-  >>"backend\.env" echo # To save backups to a USB drive or second disk, remove the # below and set the folder:
+  >>"backend\.env" echo # An extra copy of every backup goes to another drive. Easiest: run Set-Backup-Drive.bat
   >>"backend\.env" echo # BACKUP_DIR=E:\StockbookBackups
   >>"backend\.env" echo # How many backups to keep:
   >>"backend\.env" echo KEEP_BACKUPS=60

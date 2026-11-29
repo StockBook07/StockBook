@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback } from "react";
 import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap } from "lucide-react";
+import { Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive } from "lucide-react";
 
 // "HIND PHARMACEUTICAL TRADERS" and "Hind Pharmaceutical Traders (NEW)" -> same key
 const supplierKey = (name) =>
@@ -31,6 +31,25 @@ export default function Settings() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  // ---- Backups ----
+  const [backupInfo, setBackupInfo] = useState(null);
+  const [backingUp, setBackingUp] = useState(false);
+  const loadBackup = useCallback(async () => {
+    try { const { data } = await api.get("/backup/status"); setBackupInfo(data); } catch { /* not critical */ }
+  }, []);
+  useEffect(() => { loadBackup(); }, [loadBackup]);
+  const backupNow = async () => {
+    setBackingUp(true);
+    try {
+      const { data } = await api.post("/backup/now");
+      if (data.extra_ok === false) toast.error(`Saved on this computer, but not on ${data.extra_dir}: ${data.extra_error}`, { duration: 10000 });
+      else toast.success(data.extra_ok ? `Backup saved on this computer and on ${data.extra_dir}` : "Backup saved on this computer");
+      loadBackup();
+    } catch (err) {
+      toast.error(formatApiError(err.response?.data?.detail));
+    } finally { setBackingUp(false); }
+  };
 
   // ---- Tally connection ----
   const [tally, setTally] = useState(null);
@@ -347,6 +366,40 @@ export default function Settings() {
                 </span>
               )}
             </div>
+          </div>
+        )}
+
+        {/* Backups */}
+        {backupInfo && (
+          <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-6" data-testid="backup-settings">
+            <h2 className="font-serif text-2xl text-[#2C312E] flex items-center gap-2"><HardDrive size={20} /> Backups</h2>
+            <p className="text-sm text-[#6B726C] mt-1">
+              A backup is made every time Stockbook starts and every day at 9 PM — on this computer, plus an extra copy on another drive.
+            </p>
+            <div className="mt-4 grid gap-2 text-sm">
+              <div>
+                <span className="text-[#6B726C]">Last backup: </span>
+                {backupInfo.time
+                  ? <b data-testid="backup-last">{new Date(backupInfo.time).toLocaleString()}</b>
+                  : <span className="text-[#B04A3A]">none yet</span>}
+              </div>
+              <div data-testid="backup-extra">
+                <span className="text-[#6B726C]">Extra copy on another drive: </span>
+                {!backupInfo.extra_dir_setting ? (
+                  <span className="text-[#B04A3A]">not set up — on the shop computer double-click <b>Set-Backup-Drive.bat</b> in the Stockbook folder</span>
+                ) : backupInfo.extra_ok === false ? (
+                  <span className="text-[#B04A3A]">FAILED last time ({backupInfo.extra_error})</span>
+                ) : backupInfo.extra_ok ? (
+                  <span className="text-[#3D4D40]">✓ {backupInfo.extra_dir}</span>
+                ) : (
+                  <span>{backupInfo.extra_dir_setting} (used from the next backup)</span>
+                )}
+              </div>
+            </div>
+            <button data-testid="backup-now" onClick={backupNow} disabled={backingUp}
+              className="mt-4 pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">
+              <HardDrive size={15} /> {backingUp ? "Backing up…" : "Backup now"}
+            </button>
           </div>
         )}
       </div>
