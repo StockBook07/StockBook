@@ -273,6 +273,10 @@ class SupplierIn(BaseModel):
     name: str
 
 
+class SupplierMerge(BaseModel):
+    into_id: str  # the supplier to keep
+
+
 class SupplierOut(BaseModel):
     id: str
     name: str
@@ -470,6 +474,39 @@ def delete_supplier(supplier_id: str, _: dict = Depends(require_admin), conn: sq
         _set_log_suppliers(conn, log_id, [s for s in _log_supplier_ids(conn, log_id) if s != supplier_id])
     conn.execute("UPDATE logs SET supplier_id = NULL, status = 'unassigned' WHERE supplier_id = ?", (supplier_id,))
     return {"ok": True}
+
+
+@api_router.post("/suppliers/{supplier_id}/merge")
+def merge_supplier(supplier_id: str, payload: SupplierMerge, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Merge two suppliers that are really the same (e.g. an old and a '(NEW)' Tally ledger).
+    Everything under supplier_id moves to into_id, then supplier_id is deleted."""
+    keep = payload.into_id
+    if keep == supplier_id:
+        raise HTTPException(status_code=400, detail="Choose two different suppliers")
+    names = {r["id"]: r["name"] for r in conn.execute(
+        "SELECT id, name FROM suppliers WHERE id IN (?, ?)", (supplier_id, keep))}
+    if supplier_id not in names or keep not in names:
+        raise HTTPException(status_code=404, detail="Supplier not found")
+
+    moved_medicines = conn.execute(
+        "UPDATE medicines SET default_supplier_id = ? WHERE default_supplier_id = ?", (keep, supplier_id)).rowcount
+    # Medicine links: combine bill counts where a medicine was linked to both
+    for r in rows(conn.execute("SELECT medicine_id, bills, last_date FROM medicine_suppliers WHERE supplier_id = ?", (supplier_id,))):
+        if conn.execute("SELECT 1 FROM medicine_suppliers WHERE medicine_id = ? AND supplier_id = ?", (r["medicine_id"], keep)).fetchone():
+            conn.execute(
+                "UPDATE medicine_suppliers SET bills = bills + ?, last_date = MAX(last_date, ?) WHERE medicine_id = ? AND supplier_id = ?",
+                (r["bills"], r["last_date"], r["medicine_id"], keep))
+        else:
+            conn.execute("INSERT INTO medicine_suppliers (medicine_id, supplier_id, bills, last_date) VALUES (?, ?, ?, ?)",
+                         (r["medicine_id"], keep, r["bills"], r["last_date"]))
+    conn.execute("DELETE FROM medicine_suppliers WHERE supplier_id = ?", (supplier_id,))
+    # Noted items: the merged supplier's list becomes the kept one's (no duplicates)
+    conn.execute("UPDATE logs SET ordered_supplier_id = ? WHERE ordered_supplier_id = ?", (keep, supplier_id))
+    log_ids = [r["log_id"] for r in conn.execute("SELECT log_id FROM log_suppliers WHERE supplier_id = ?", (supplier_id,))]
+    for log_id in log_ids:
+        _set_log_suppliers(conn, log_id, [keep if s == supplier_id else s for s in _log_supplier_ids(conn, log_id)])
+    conn.execute("DELETE FROM suppliers WHERE id = ?", (supplier_id,))
+    return {"kept": names[keep], "removed": names[supplier_id], "medicines_moved": moved_medicines, "items_moved": len(log_ids)}
 
 
 # ---------- Medicines ----------
