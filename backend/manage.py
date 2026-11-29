@@ -2,7 +2,8 @@
 
     python manage.py run             start the app (also prints the addresses to open)
     python manage.py create-admin    create an admin, or reset the password of an existing user
-    python manage.py backup          save a dated copy of all data
+    python manage.py backup          save a dated copy of all data (also on the USB drive, if set)
+    python manage.py set-backup-dir E   keep an extra copy of every backup on another drive, e.g. E:
     python manage.py restore FILE    replace all data with a backup (stop the app first)
 """
 import os
@@ -19,15 +20,9 @@ sys.path.insert(0, str(ROOT))
 os.chdir(str(ROOT))
 
 import server  # noqa: E402  (loads .env, creates data folder)
+import backup  # noqa: E402
 
 PORT = int(os.environ.get("STOCKBOOK_PORT", "8000"))
-KEEP_BACKUPS = int(os.environ.get("KEEP_BACKUPS", "60"))
-
-
-def backup_dir() -> Path:
-    d = Path(os.environ.get("BACKUP_DIR") or (ROOT / "backups"))
-    d.mkdir(parents=True, exist_ok=True)
-    return d
 
 
 def local_addresses():
@@ -114,28 +109,35 @@ def cmd_create_admin():
 
 def cmd_backup():
     server.init_db()
-    dest = backup_dir() / f"stockbook-{datetime.now():%Y-%m-%d_%H%M%S}.db"
-    src = sqlite3.connect(str(server.DB_PATH))
-    dst = sqlite3.connect(str(dest))
-    with dst:
-        src.backup(dst)  # safe even while the app is running
-    src.close()
-    dst.close()
-    old = sorted(backup_dir().glob("stockbook-*.db"))
-    for f in old[:-KEEP_BACKUPS] if KEEP_BACKUPS > 0 else []:
-        f.unlink()
-    # Medicine photos: keep a copy of every photo in backups/photos (new ones only)
-    photos_src = server.PHOTOS_DIR
-    photos_dst = backup_dir() / "photos"
-    copied = 0
-    if photos_src.is_dir():
-        photos_dst.mkdir(parents=True, exist_ok=True)
-        for f in photos_src.iterdir():
-            if f.is_file() and not (photos_dst / f.name).exists():
-                shutil.copy2(str(f), str(photos_dst / f.name))
-                copied += 1
-    print(f"Backup saved: {dest}" + (f" (+{copied} new photos)" if copied else ""))
+    st = backup.run_backup(server.DB_PATH, server.PHOTOS_DIR, server.DATA_DIR)
+    print(f"Backup saved on this computer: {Path(st['local_dir']) / st['file']}"
+          + (f" (+{st['photos_copied']} new photos)" if st["photos_copied"] else ""))
+    if st["extra_ok"] is True:
+        print(f"Extra copy saved on: {st['extra_dir']}")
+    elif st["extra_ok"] is False:
+        print(f"WARNING: could not save the extra copy to {st['extra_dir']}: {st['extra_error']}")
+        return 3
     return 0
+
+
+def cmd_set_backup_dir(value: str):
+    target = backup.normalize_backup_dir(value)
+    data_drive = Path(server.DATA_DIR).resolve().anchor.upper()
+    if not target.anchor or not Path(target.anchor).exists():
+        print(f"Drive {target.anchor or value} not found. Check the drive letter and try again.")
+        return 1
+    if target.anchor.upper() == data_drive:
+        print(f"WARNING: {target.anchor} is the same drive as the Stockbook data. Pick a DIFFERENT drive, otherwise one fault can lose both.")
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        print(f"Could not create {target}: {e}")
+        return 1
+    backup.set_env_value(ROOT / ".env", "BACKUP_DIR", str(target))
+    os.environ["BACKUP_DIR"] = str(target)
+    print(f"Backups will now also be saved in: {target}")
+    print("Making a first backup to check it works...")
+    return cmd_backup()
 
 
 def cmd_restore(path: str):
@@ -186,6 +188,8 @@ def main(argv):
         return cmd_create_admin()
     if cmd == "backup":
         return cmd_backup()
+    if cmd == "set-backup-dir" and len(argv) == 2:
+        return cmd_set_backup_dir(argv[1])
     if cmd == "restore" and len(argv) == 2:
         return cmd_restore(argv[1])
     print(__doc__)

@@ -39,6 +39,7 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, Tabl
 from xml.sax.saxutils import escape as xml_escape
 
 from tally_import import parse_purchase_bills
+import backup
 
 JWT_ALGORITHM = "HS256"
 UNASSIGNED = "unassigned"
@@ -1519,6 +1520,20 @@ def export_pdf(date: Optional[str] = None, supplier_id: Optional[str] = None, _:
     doc.build(story)
     buf.seek(0)
     return StreamingResponse(buf, media_type="application/pdf", headers={"Content-Disposition": f"attachment; filename=order-list-{d}.pdf"})
+
+
+# ---------- Backups ----------
+@api_router.get("/backup/status")
+def backup_status(_: dict = Depends(require_admin)):
+    st = backup.read_status(DATA_DIR)
+    extra = backup.extra_dir()
+    st["extra_dir_setting"] = str(extra) if extra else ""
+    return st
+
+
+@api_router.post("/backup/now")
+def backup_now(_: dict = Depends(require_admin)):
+    return backup.run_backup(DB_PATH, PHOTOS_DIR, DATA_DIR)
 
 
 # ---------- Startup ----------
