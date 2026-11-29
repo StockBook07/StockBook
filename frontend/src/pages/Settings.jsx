@@ -53,20 +53,45 @@ export default function Settings() {
     return data;
   };
 
+  // Sync runs in the background on the shop computer; poll for progress until it finishes
   const syncTally = async () => {
     setSyncing(true);
     try {
       await saveTally();
-      const { data } = await api.post("/tally/sync");
-      toast.success(`Synced with Tally: ${data.new_medicines} new items, ${data.bills_new} new bills, ${data.new_suppliers} new suppliers`, { duration: 8000 });
-      load();
+      await api.post("/tally/sync");
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail), { duration: 10000 });
-    } finally {
       setSyncing(false);
-      loadTally();
+      return;
     }
+    const poll = async () => {
+      try {
+        const { data } = await api.get("/tally/settings");
+        setTally(data);
+        if (data.tally_running) { setTimeout(poll, 1500); return; }
+        setSyncing(false);
+        if (data.tally_last_ok === "1") toast.success(`Synced with Tally — ${data.tally_last_status.replace(/^OK: /, "")}`, { duration: 8000 });
+        else toast.error(data.tally_last_status, { duration: 12000 });
+        load();
+      } catch { setTimeout(poll, 3000); }
+    };
+    setTimeout(poll, 800);
   };
+
+  // If a sync is already running (e.g. automatic one, or the page was reloaded), show its progress
+  useEffect(() => {
+    if (tally?.tally_running && !syncing) {
+      setSyncing(true);
+      const t = setInterval(async () => {
+        try {
+          const { data } = await api.get("/tally/settings");
+          setTally(data);
+          if (!data.tally_running) { clearInterval(t); setSyncing(false); }
+        } catch { /* keep trying */ }
+      }, 2000);
+      return () => clearInterval(t);
+    }
+  }, [tally?.tally_running]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const addSupplier = async (e) => {
     e.preventDefault();
@@ -265,16 +290,19 @@ export default function Settings() {
                 <input data-testid="tally-url" value={tally.tally_url} onChange={(e) => setTally({ ...tally, tally_url: e.target.value })}
                   className="w-full px-3 py-2 rounded-lg border border-[#E5E1DB]" />
                 <span className="block text-xs text-[#6B726C] mt-1">
-                  Use this when Tally is on this same computer: http://localhost:9000.
-                  Tally at home? Use the pen drive instead: run <b>Tally-Export\Export-From-Tally.bat</b> on the Tally computer,
-                  then <b>Medicine Database → Import from Tally</b> here. (Only if both computers are on a private network such as
-                  Tailscale: run <b>Tally-Computer-Setup.bat</b> on the Tally computer and type the address it shows.)
+                  Tally on this computer: http://localhost:9000. Tally at home (with Tailscale on both computers):
+                  run <b>Tally-Computer-Setup.bat</b> on the Tally computer as administrator and type the address it shows
+                  (http://100.x.x.x:9000). No Tailscale? Use the pen drive: <b>Tally-Export\Export-From-Tally.bat</b>, then
+                  <b>Medicine Database → Import from Tally</b>.
                 </span>
               </label>
               <label>
-                <span className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1">Company name in Tally (optional)</span>
-                <input data-testid="tally-company" value={tally.tally_company} onChange={(e) => setTally({ ...tally, tally_company: e.target.value })}
+                <span className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1">Company name(s) in Tally (optional)</span>
+                <textarea data-testid="tally-company" rows={2} value={tally.tally_company} onChange={(e) => setTally({ ...tally, tally_company: e.target.value })}
                   placeholder="Leave empty to use the open company" className="w-full px-3 py-2 rounded-lg border border-[#E5E1DB]" />
+                <span className="block text-xs text-[#6B726C] mt-1">
+                  If each financial year is a separate company in Tally, write each name on its own line (exactly as in Tally) and keep them open in Tally while syncing.
+                </span>
               </label>
               <label>
                 <span className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1">Sync automatically</span>
@@ -288,14 +316,19 @@ export default function Settings() {
                 </select>
               </label>
               <label>
-                <span className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1">First sync reads bills from the last</span>
+                <span className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1">Read old bills from the last</span>
                 <select data-testid="tally-history" value={String(tally.tally_history_days)} onChange={(e) => setTally({ ...tally, tally_history_days: e.target.value })}
                   className="w-full px-3 py-2 rounded-lg border border-[#E5E1DB] bg-white">
                   <option value="90">3 months</option>
                   <option value="180">6 months</option>
                   <option value="365">1 year</option>
                   <option value="730">2 years</option>
+                  <option value="1825">5 years</option>
+                  <option value="3660">10 years (all old data)</option>
                 </select>
+                <span className="block text-xs text-[#6B726C] mt-1">
+                  Read once, then only new bills. Many years can take several minutes. If Tally closes midway, the next sync continues from there.
+                </span>
               </label>
             </div>
             <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -303,9 +336,12 @@ export default function Settings() {
                 className="pill-btn px-5 py-2.5 border border-[#E5E1DB] text-sm">Save</button>
               <button data-testid="tally-sync" onClick={syncTally} disabled={syncing}
                 className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">
-                <RefreshCw size={15} className={syncing ? "animate-spin" : ""} /> {syncing ? "Syncing… (can take a minute)" : "Sync now"}
+                <RefreshCw size={15} className={syncing ? "animate-spin" : ""} /> {syncing ? "Syncing…" : "Sync now"}
               </button>
-              {tally.tally_last_run && (
+              {syncing && tally.tally_progress && (
+                <span data-testid="tally-progress" className="text-sm text-[#4A5D4E]">{tally.tally_progress}</span>
+              )}
+              {!syncing && tally.tally_last_run && (
                 <span data-testid="tally-status" className={`text-sm ${tally.tally_last_ok === "1" ? "text-[#3D4D40]" : "text-[#B04A3A]"}`}>
                   Last sync {new Date(tally.tally_last_run).toLocaleString()}: {tally.tally_last_status}
                 </span>

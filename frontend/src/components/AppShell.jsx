@@ -3,6 +3,7 @@ import { NavLink, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { LogOut, LayoutDashboard, PillBottle, Settings, Menu } from "lucide-react";
 import { useState } from "react";
+import InstallAppButton from "./InstallAppButton";
 
 const adminNav = [
   { to: "/admin", label: "Today's Board", icon: LayoutDashboard, testid: "nav-admin-home" },
@@ -79,14 +80,17 @@ export default function AppShell({ children }) {
                 <div className="font-serif text-2xl text-[#2C312E]">Welcome, {user?.name}</div>
               </div>
             </div>
+            <div className="flex items-center gap-2">
+            <InstallAppButton />
             <button
               data-testid="logout-btn"
               onClick={handleLogout}
               className="pill-btn inline-flex items-center gap-2 px-5 py-2 border border-[#E5E1DB] bg-white text-[#2C312E] hover:bg-[#F2EFEB]"
             >
               <LogOut size={16} />
-              <span className="text-sm">Logout</span>
+              <span className="text-sm hidden sm:inline">Logout</span>
             </button>
+            </div>
           </div>
         </header>
         <main className="flex-1 min-w-0">{children}</main>

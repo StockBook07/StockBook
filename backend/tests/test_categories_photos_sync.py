@@ -151,7 +151,7 @@ def test_direct_tally_sync(tmp_path, monkeypatch):
                 "tally_auto_minutes": 30, "tally_history_days": 60}).json()
             assert s["tally_url"] == f"http://127.0.0.1:{srv.server_port}" and s["tally_auto_minutes"] == "30"
 
-            r = c.post("/api/tally/sync", headers=a)
+            r = c.post("/api/tally/sync?wait=true", headers=a)
             assert r.status_code == 200, r.text
             res = r.json()
             assert res["stock_items_in_tally"] == 3
@@ -169,7 +169,7 @@ def test_direct_tally_sync(tmp_path, monkeypatch):
 
             # Next sync only re-reads recent days and skips bills already seen
             FakeTally.calls.clear()
-            res2 = c.post("/api/tally/sync", headers=a).json()
+            res2 = c.post("/api/tally/sync?wait=true", headers=a).json()
             assert res2["new_medicines"] == 0 and res2["bills_new"] == 0
             assert sum("Day Book" in b for b in FakeTally.calls) <= 2
 
@@ -185,7 +185,7 @@ def test_direct_tally_sync(tmp_path, monkeypatch):
         a = {"Authorization": "Bearer " + c.post("/api/auth/login", json={"username": "papa", "password": "pw1234"}).json()["token"]}
         c.put("/api/tally/settings", headers=a, json={"tally_url": "http://127.0.0.1:9", "tally_company": "",
                                                       "tally_auto_minutes": 0, "tally_history_days": 30})
-        r = c.post("/api/tally/sync", headers=a)
+        r = c.post("/api/tally/sync?wait=true", headers=a)
         assert r.status_code == 502 and "Tally Prime is open" in r.json()["detail"]
         st = c.get("/api/tally/settings", headers=a).json()
         assert st["tally_last_ok"] == "0"
