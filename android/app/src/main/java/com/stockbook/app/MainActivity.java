@@ -89,14 +89,16 @@ public class MainActivity extends Activity {
         box.addView(title);
 
         TextView info = new TextView(this);
-        info.setText("Enter your Stockbook server address.\nThe admin can see it in the black Stockbook window or in Settings.");
+        info.setText("Enter your Stockbook server address.\n\n"
+                + "On the shop Wi-Fi: the 'Shop Wi-Fi' address from the black Stockbook window, e.g. http://192.168.1.5:8000\n"
+                + "Your own server: e.g. https://myshop.duckdns.org");
         info.setTextSize(15);
         info.setTextColor(Color.parseColor("#6B726C"));
         info.setPadding(0, dp(12), 0, dp(20));
         box.addView(info);
 
         final EditText input = new EditText(this);
-        input.setHint("e.g. https://myshop.duckdns.org");
+        input.setHint("http://192.168.1.5:8000  or  https://myshop.duckdns.org");
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         input.setSingleLine(true);
         String current = prefs().getString(KEY_URL, "");
@@ -124,10 +126,7 @@ public class MainActivity extends Activity {
                 showSetup("Please enter the address.");
                 return;
             }
-            if (!u.startsWith("http://") && !u.startsWith("https://")) {
-                u = "https://" + u;
-            }
-            while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+            u = normalizeAddress(u);
             prefs().edit().putString(KEY_URL, u).apply();
             showWeb(u);
         });
@@ -208,11 +207,41 @@ public class MainActivity extends Activity {
         retry.setOnClickListener(v -> showWeb(url));
         box.addView(retry);
 
+        // A Stockbook computer on the Wi-Fi (192.168..., 10..., 100...) answers on http://, not https://
+        Uri parsed = Uri.parse(url);
+        if ("https".equalsIgnoreCase(parsed.getScheme()) && isIpOrLocal(parsed.getHost())) {
+            final String httpUrl = "http://" + url.substring("https://".length());
+            Button useHttp = new Button(this);
+            useHttp.setText("Try " + httpUrl);
+            useHttp.setOnClickListener(v -> {
+                prefs().edit().putString(KEY_URL, httpUrl).apply();
+                showWeb(httpUrl);
+            });
+            box.addView(useHttp);
+        }
+
         Button change = new Button(this);
         change.setText("Change server address");
         change.setOnClickListener(v -> showSetup(null));
         box.addView(change);
         setContentView(box);
+    }
+
+    /** Adds http:// for Wi-Fi / IP addresses and https:// for names like myshop.duckdns.org. */
+    static String normalizeAddress(String typed) {
+        String u = typed.trim().replace(" ", "");
+        if (!u.startsWith("http://") && !u.startsWith("https://")) {
+            String host = u.split("[/:]", 2)[0];
+            u = (isIpOrLocal(host) ? "http://" : "https://") + u;
+        }
+        while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+        return u;
+    }
+
+    static boolean isIpOrLocal(String host) {
+        if (host == null) return false;
+        String h = host.toLowerCase();
+        return h.equals("localhost") || h.endsWith(".local") || h.matches("\\d{1,3}(\\.\\d{1,3}){3}");
     }
 
     // ---------- Photos: camera or gallery ----------
