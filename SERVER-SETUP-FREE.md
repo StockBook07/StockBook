@@ -55,7 +55,7 @@ This puts Stockbook on a small server of your own that is **on 24 hours** and op
    Type `yes` if it asks about the fingerprint.
 2. On the server, run these two lines (put your own DuckDNS address):
    ```
-   curl -fsSL https://raw.githubusercontent.com/Yatin2505-sketch/Out-Of-stock-Item-s-app/main/server-setup/install.sh -o install.sh
+   curl -fsSL https://raw.githubusercontent.com/StockBook07/Stockbook/main/server-setup/install.sh -o install.sh
    sudo bash install.sh myshopstock.duckdns.org
    ```
 3. At the end it asks you to create the **admin login**. Then it shows:
@@ -77,7 +77,7 @@ After that, the old computer is no longer the main one. Run `1-Setup.bat` there 
 ## 5. Phones: Stockbook app
 On each phone:
 1. Open **Settings → Android app** in Stockbook (or this link) and download **Stockbook.apk**:
-   `https://github.com/Yatin2505-sketch/Out-Of-stock-Item-s-app/releases/latest/download/Stockbook.apk`
+   `https://github.com/StockBook07/Stockbook/releases/latest/download/Stockbook.apk`
 2. Open the file. If asked, allow **Install unknown apps** for Chrome / Files.
 3. Open Stockbook, type the address `https://myshopstock.duckdns.org`, and log in.
    It stays logged in until that person's password is changed.
