@@ -94,3 +94,19 @@ backend/.venv/
 
 # Marker written by 1-Setup.bat on laptops that only use the app
 NOT-THE-MAIN-COMPUTER.txt
+
+# Android build output
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.jks
+*.keystore
+
+# Local settings written by the helper scripts (contain keys)
+Tally-Export/upload-settings.txt
+Tally-Export/*.txt.log
+Tally-Export/last-*.txt
+Tally-Export/upload-*.txt
+Server-Backup/backup-settings.txt
+Server-Backup/backup-log.txt

@@ -20,6 +20,9 @@ import secrets
 import sqlite3
 import logging
 import threading
+import time
+import zipfile
+import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional
@@ -28,6 +31,7 @@ import bcrypt
 import jwt
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, Response, UploadFile, File, Form
 from fastapi.responses import StreamingResponse, FileResponse
+from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -372,12 +376,53 @@ def health():
 
 
 # ---------- Auth ----------
+# ---------- Login protection (important when the server is on the internet) ----------
+LOGIN_WINDOW_SECONDS = 15 * 60
+LOGIN_MAX_PER_USER = 8      # wrong passwords for one username from one address
+LOGIN_MAX_PER_ADDRESS = 30  # wrong passwords from one address, any username
+_login_failures = {}
+_login_lock = threading.Lock()
+
+
+def _client_address(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def _login_check(address: str, username: str):
+    now = time.time()
+    keys = ((address, username.lower()), (address, "*"))
+    with _login_lock:
+        for k in keys:
+            _login_failures[k] = [t for t in _login_failures.get(k, []) if now - t < LOGIN_WINDOW_SECONDS]
+        user_f, addr_f = _login_failures[keys[0]], _login_failures[keys[1]]
+        if len(user_f) >= LOGIN_MAX_PER_USER or len(addr_f) >= LOGIN_MAX_PER_ADDRESS:
+            oldest = min((user_f if len(user_f) >= LOGIN_MAX_PER_USER else addr_f))
+            minutes = max(1, int((LOGIN_WINDOW_SECONDS - (now - oldest)) // 60) + 1)
+            raise HTTPException(status_code=429, detail=f"Too many wrong passwords. Try again in {minutes} minutes.")
+
+
+def _login_failed(address: str, username: str):
+    now = time.time()
+    with _login_lock:
+        for k in ((address, username.lower()), (address, "*")):
+            _login_failures.setdefault(k, []).append(now)
+
+
+def _login_ok(address: str, username: str):
+    with _login_lock:
+        _login_failures.pop((address, username.lower()), None)
+
+
 @api_router.post("/auth/login")
-def login(payload: LoginIn, response: Response, conn: sqlite3.Connection = Depends(get_db)):
+def login(payload: LoginIn, request: Request, response: Response, conn: sqlite3.Connection = Depends(get_db)):
     username = payload.username.strip()
+    address = _client_address(request)
+    _login_check(address, username)
     user = row(conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone())
     if not user or not verify_password(payload.password, user["password_hash"]):
+        _login_failed(address, username)
         raise HTTPException(status_code=401, detail="Invalid username or password")
+    _login_ok(address, username)
     token = create_access_token(user["id"], user["role"], user.get("token_version") or 0)
     response.set_cookie(
         key="access_token", value=token, httponly=True, secure=COOKIE_SECURE,
@@ -825,10 +870,11 @@ def import_tally(
     only set for items that don't have one yet, unless update_defaults is on;
     then it becomes the party with the most bills.
     """
-    import zipfile
-    from tally_sync import parse_stock_items
+    return _import_tally_bytes(conn, file.file.read(), update_defaults)
 
-    raw = file.file.read()
+
+def _import_tally_bytes(conn: sqlite3.Connection, raw: bytes, update_defaults: bool = False, allow_empty: bool = False) -> dict:
+    from tally_sync import parse_stock_items
     # A .zip from Export-From-Tally.bat holds several XML files (stock items + day book months)
     parts = []
     if raw[:4] == b"PK\x03\x04":
@@ -851,7 +897,7 @@ def import_tally(
     except Exception as e:  # malformed / not a Tally XML file
         logger.warning("Tally import failed: %s", e)
         raise HTTPException(status_code=400, detail="Could not read this file. Please use the file from Export-From-Tally.bat, or export from Tally as XML (Data Interchange).")
-    if not bills and not items:
+    if not bills and not items and not allow_empty:
         raise HTTPException(status_code=400, detail="No purchase bills or stock items were found in this file.")
 
     new_items = _add_stock_items(conn, items)
@@ -1520,6 +1566,147 @@ def export_pdf(date: Optional[str] = None, supplier_id: Optional[str] = None, _:
     doc.build(story)
     buf.seek(0)
     return StreamingResponse(buf, media_type="application/pdf", headers={"Content-Disposition": f"attachment; filename=order-list-{d}.pdf"})
+
+
+# ---------- Keys for other computers (Tally upload, backup download) ----------
+INTEGRATION_KEYS = {
+    "tally_push_key": "Lets the Tally computer send items and purchase bills (Tally-Export/Setup-Auto-Upload.bat)",
+    "backup_key": "Lets the shop laptop download a full backup every day (Server-Backup/Setup-Backup-Download.bat)",
+}
+
+
+def _integration_key(conn: sqlite3.Connection, name: str) -> str:
+    found = conn.execute("SELECT value FROM settings WHERE key = ?", (name,)).fetchone()
+    if found and found["value"]:
+        return found["value"]
+    value = secrets.token_urlsafe(24)
+    _put_settings(conn, {name: value})
+    return value
+
+
+def _key_matches(conn: sqlite3.Connection, name: str, given: Optional[str]) -> bool:
+    if not given:
+        return False
+    found = conn.execute("SELECT value FROM settings WHERE key = ?", (name,)).fetchone()
+    return bool(found and found["value"]) and secrets.compare_digest(found["value"], given.strip())
+
+
+@api_router.get("/keys")
+def get_keys(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    return {name: {"key": _integration_key(conn, name), "about": about} for name, about in INTEGRATION_KEYS.items()}
+
+
+@api_router.post("/keys/{name}/new")
+def new_key(name: str, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Make a new key; the old one stops working (e.g. if it was shared by mistake)."""
+    if name not in INTEGRATION_KEYS:
+        raise HTTPException(status_code=404, detail="Unknown key")
+    _put_settings(conn, {name: secrets.token_urlsafe(24)})
+    return {"key": _integration_key(conn, name)}
+
+
+def _tally_push_sync(raw: bytes, key: Optional[str]) -> dict:
+    with open_db() as conn:
+        if not _key_matches(conn, "tally_push_key", key):
+            raise HTTPException(status_code=401, detail="Wrong or missing Tally upload key")
+        if not raw:
+            raise HTTPException(status_code=400, detail="Empty upload")
+        if len(raw) > 200 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Upload too large")
+        result = _import_tally_bytes(conn, raw, allow_empty=True)
+        _put_settings(conn, {"tally_last_run": datetime.now(timezone.utc).isoformat(), "tally_last_ok": "1",
+                             "tally_last_status": f"Upload from Tally computer: {result['new_medicines']} new items, "
+                                                  f"{result['bills_new']} new bills"})
+        return result
+
+
+@api_router.post("/tally/push")
+async def tally_push(request: Request):
+    """The Tally computer sends a Tally XML export (or a zip of them) here, using the Tally upload key.
+    Works when Stockbook runs on an internet server that can't reach Tally itself."""
+    raw = await request.body()
+    return await run_in_threadpool(_tally_push_sync, raw, request.headers.get("X-Stockbook-Key"))
+
+
+def _full_backup_zip() -> bytes:
+    """A zip with the whole database (consistent copy) and all medicine photos."""
+    with tempfile.TemporaryDirectory() as tmp:
+        db_copy = Path(tmp) / "stockbook.db"
+        src = sqlite3.connect(str(DB_PATH))
+        dst = sqlite3.connect(str(db_copy))
+        with dst:
+            src.backup(dst)
+        src.close()
+        dst.close()
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(db_copy, "stockbook.db")
+            if PHOTOS_DIR.is_dir():
+                for f in PHOTOS_DIR.iterdir():
+                    if f.is_file():
+                        z.write(f, f"photos/{f.name}")
+        return buf.getvalue()
+
+
+@api_router.get("/backup/download")
+def backup_download(request: Request, conn: sqlite3.Connection = Depends(get_db)):
+    """Full backup (.zip). Allowed for an admin, or with the backup key (for the daily download script)."""
+    key = request.headers.get("X-Stockbook-Key")
+    if key:
+        if not _key_matches(conn, "backup_key", key):
+            raise HTTPException(status_code=401, detail="Wrong backup key")
+    else:
+        user = get_current_user(request, conn)
+        if user.get("role") != "admin":
+            raise HTTPException(status_code=403, detail="Admin only")
+    data = _full_backup_zip()
+    name = f"stockbook-full-backup-{datetime.now():%Y-%m-%d_%H%M}.zip"
+    return Response(content=data, media_type="application/zip",
+                    headers={"Content-Disposition": f"attachment; filename={name}"})
+
+
+@api_router.post("/backup/restore")
+def backup_restore(file: UploadFile = File(...), _: dict = Depends(require_admin)):
+    """Replace ALL data with a backup (.zip from 'Download full backup', or a .db backup file).
+    A safety backup of the current data is made first. Everyone has to log in again afterwards."""
+    raw = file.file.read()
+    with tempfile.TemporaryDirectory() as tmp:
+        db_file = Path(tmp) / "restore.db"
+        photos = {}
+        if raw[:4] == b"PK\x03\x04":
+            try:
+                with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                    if "stockbook.db" not in z.namelist():
+                        raise HTTPException(status_code=400, detail="This zip is not a Stockbook backup.")
+                    db_file.write_bytes(z.read("stockbook.db"))
+                    for n in z.namelist():
+                        if n.startswith("photos/") and not n.endswith("/"):
+                            photos[Path(n).name] = z.read(n)
+            except zipfile.BadZipFile:
+                raise HTTPException(status_code=400, detail="This zip file is damaged.")
+        else:
+            db_file.write_bytes(raw)
+        try:
+            c = sqlite3.connect(str(db_file))
+            c.execute("SELECT count(*) FROM users").fetchone()
+            c.execute("SELECT count(*) FROM logs").fetchone()
+            c.close()
+        except sqlite3.Error:
+            raise HTTPException(status_code=400, detail="This file is not a Stockbook backup.")
+        backup.run_backup(DB_PATH, PHOTOS_DIR, DATA_DIR)  # safety copy of the current data
+        src = sqlite3.connect(str(db_file))
+        dst = connect()
+        with dst:
+            src.backup(dst)
+        src.close()
+        dst.close()
+    PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
+    for name, data in photos.items():
+        target = PHOTOS_DIR / Path(name).name
+        if not target.exists():
+            target.write_bytes(data)
+    init_db()  # bring an older backup up to date
+    return {"ok": True, "photos": len(photos)}
 
 
 # ---------- Backups ----------

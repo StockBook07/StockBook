@@ -12,7 +12,13 @@ their order list (WhatsApp text or PDF).
 Everything runs on your own computer. All data is in one file
 (`backend/data/stockbook.db`). No external database, analytics or cloud service.
 
-**Setting it up on the shop's Windows computer:** see [SETUP-WINDOWS.md](SETUP-WINDOWS.md).
+**Two ways to run it:**
+- On the shop's Windows computer: [SETUP-WINDOWS.md](SETUP-WINDOWS.md)
+- On your own free internet server (Oracle Cloud Always Free, ₹0), reachable from anywhere:
+  [SERVER-SETUP-FREE.md](SERVER-SETUP-FREE.md)
+
+**Android app:** [download Stockbook.apk](https://github.com/Yatin2505-sketch/Out-Of-stock-Item-s-app/releases/latest/download/Stockbook.apk)
+(built automatically from `android/` by GitHub Actions).
 
 ## For developers
 - Backend: FastAPI + SQLite (`backend/server.py`), maintenance commands in `backend/manage.py`.

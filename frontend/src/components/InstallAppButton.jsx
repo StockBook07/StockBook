@@ -23,7 +23,7 @@ export default function InstallAppButton() {
     };
   }, []);
 
-  if (installed) return null;
+  if (installed || /StockbookApp/.test(window.navigator.userAgent)) return null;
   const ios = isIOS() && window.isSecureContext;
   if (!canInstall && !ios) return null;
 
