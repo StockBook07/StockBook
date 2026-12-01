@@ -18,7 +18,7 @@ function likelyDuplicates(suppliers) {
 }
 
 // Always the newest Android app, built automatically on GitHub
-const APK_URL = "https://github.com/Yatin2505-sketch/Out-Of-stock-Item-s-app/releases/latest/download/Stockbook.apk";
+const APK_URL = "https://github.com/StockBook07/Stockbook/releases/latest/download/Stockbook.apk";
 
 export default function Settings() {
   const [suppliers, setSuppliers] = useState([]);

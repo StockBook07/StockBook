@@ -2,7 +2,7 @@
 # Stockbook - install on your own Linux server (e.g. Oracle Cloud "Always Free", Ubuntu 22.04/24.04).
 #
 # Run on the server:
-#   curl -fsSL https://raw.githubusercontent.com/Yatin2505-sketch/Out-Of-stock-Item-s-app/main/server-setup/install.sh -o install.sh
+#   curl -fsSL https://raw.githubusercontent.com/StockBook07/Stockbook/main/server-setup/install.sh -o install.sh
 #   sudo bash install.sh yourshop.duckdns.org
 #
 # It installs Stockbook as a service that starts by itself, gets a free https certificate for
@@ -11,7 +11,7 @@
 set -euo pipefail
 
 DOMAIN="${1:-}"
-REPO="https://github.com/Yatin2505-sketch/Out-Of-stock-Item-s-app.git"
+REPO="${STOCKBOOK_REPO:-https://github.com/StockBook07/Stockbook.git}"
 APP_DIR="/opt/stockbook"
 DATA_DIR="/var/lib/stockbook"
 SERVICE_USER="stockbook"

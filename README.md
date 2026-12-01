@@ -17,7 +17,7 @@ Everything runs on your own computer. All data is in one file
 - On your own free internet server (Oracle Cloud Always Free, ₹0), reachable from anywhere:
   [SERVER-SETUP-FREE.md](SERVER-SETUP-FREE.md)
 
-**Android app:** [download Stockbook.apk](https://github.com/Yatin2505-sketch/Out-Of-stock-Item-s-app/releases/latest/download/Stockbook.apk)
+**Android app:** [download Stockbook.apk](https://github.com/StockBook07/Stockbook/releases/latest/download/Stockbook.apk)
 (built automatically from `android/` by GitHub Actions).
 
 ## For developers
