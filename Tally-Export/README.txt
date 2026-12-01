@@ -1,5 +1,15 @@
 STOCKBOOK - TALLY EXPORT (for the computer where Tally Prime is installed)
 
+A) STOCKBOOK ON AN INTERNET SERVER (e.g. https://myshop.duckdns.org): AUTOMATIC
+  1. Copy this folder to the Tally computer's disk, e.g. C:\Stockbook-Tally
+  2. One-time in Tally Prime: F1 > Settings > Connectivity > Client/Server configuration
+     TallyPrime acts as: Both   Port: 9000   (Ctrl+A, restart Tally)
+  3. Double-click Setup-Auto-Upload.bat and enter the server address and the
+     Tally upload key (Stockbook > Settings > Keys for other computers).
+  It then sends new items and bills every 30 minutes while Tally is open.
+
+B) PEN DRIVE (when the Stockbook computer can't be reached over the internet)
+
 Keep this whole "Tally-Export" folder on your pen drive.
 
 ONE-TIME SETUP IN TALLY PRIME

@@ -1,0 +1,335 @@
+package com.stockbook.app;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.MediaStore;
+import android.text.InputType;
+import android.util.Base64;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.core.content.FileProvider;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Stockbook Android app: shows the Stockbook server (the shop computer or your own
+ * server) full screen, remembers the login, and adds phone features: camera photos,
+ * sharing order lists to WhatsApp, and opening PDFs.
+ */
+public class MainActivity extends Activity {
+
+    private static final String PREFS = "stockbook";
+    private static final String KEY_URL = "server_url";
+    private static final int REQ_FILE = 41;
+
+    private WebView web;
+    private ValueCallback<Uri[]> fileCallback;
+    private Uri cameraUri;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        String url = prefs().getString(KEY_URL, null);
+        if (url == null || url.isEmpty()) {
+            showSetup(null);
+        } else {
+            showWeb(url);
+        }
+    }
+
+    private SharedPreferences prefs() {
+        return getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    // ---------- First screen: which server to connect to ----------
+    private void showSetup(String error) {
+        web = null;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(28), dp(56), dp(28), dp(28));
+        box.setBackgroundColor(Color.parseColor("#F9F8F6"));
+
+        TextView title = new TextView(this);
+        title.setText("Stockbook");
+        title.setTextSize(34);
+        title.setTypeface(Typeface.SERIF);
+        title.setTextColor(Color.parseColor("#4A5D4E"));
+        box.addView(title);
+
+        TextView info = new TextView(this);
+        info.setText("Enter your Stockbook server address.\nThe admin can see it in the black Stockbook window or in Settings.");
+        info.setTextSize(15);
+        info.setTextColor(Color.parseColor("#6B726C"));
+        info.setPadding(0, dp(12), 0, dp(20));
+        box.addView(info);
+
+        final EditText input = new EditText(this);
+        input.setHint("e.g. https://myshop.duckdns.org");
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        input.setSingleLine(true);
+        String current = prefs().getString(KEY_URL, "");
+        input.setText(current);
+        box.addView(input, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        if (error != null) {
+            TextView err = new TextView(this);
+            err.setText(error);
+            err.setTextColor(Color.parseColor("#B04A3A"));
+            err.setPadding(0, dp(10), 0, 0);
+            box.addView(err);
+        }
+
+        Button save = new Button(this);
+        save.setText("Connect");
+        save.setTextColor(Color.WHITE);
+        save.setBackgroundColor(Color.parseColor("#4A5D4E"));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
+        lp.topMargin = dp(20);
+        box.addView(save, lp);
+        save.setOnClickListener(v -> {
+            String u = input.getText().toString().trim();
+            if (u.isEmpty()) {
+                showSetup("Please enter the address.");
+                return;
+            }
+            if (!u.startsWith("http://") && !u.startsWith("https://")) {
+                u = "https://" + u;
+            }
+            while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+            prefs().edit().putString(KEY_URL, u).apply();
+            showWeb(u);
+        });
+        setContentView(box);
+    }
+
+    // ---------- The app itself ----------
+    private void showWeb(String url) {
+        web = new WebView(this);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);          // keeps the login (until the password changes)
+        s.setDatabaseEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setSupportZoom(false);
+        s.setUserAgentString(s.getUserAgentString() + " StockbookApp/" + BuildConfigHolder.version(this));
+        web.addJavascriptInterface(new Bridge(), "StockbookAndroid");
+
+        final String base = url;
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri u = request.getUrl();
+                Uri b = Uri.parse(base);
+                if (u.getHost() != null && u.getHost().equalsIgnoreCase(b.getHost())) return false;
+                // Other links (e.g. WhatsApp) open in their own app
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, u));
+                } catch (ActivityNotFoundException ignored) {
+                }
+                return true;
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request.isForMainFrame()) showOffline(base, String.valueOf(error.getDescription()));
+            }
+        });
+
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (fileCallback != null) fileCallback.onReceiveValue(null);
+                fileCallback = callback;
+                openPhotoPicker();
+                return true;
+            }
+        });
+
+        setContentView(web);
+        web.loadUrl(url);
+    }
+
+    private void showOffline(String url, String reason) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(dp(28), dp(28), dp(28), dp(28));
+        box.setBackgroundColor(Color.parseColor("#F9F8F6"));
+
+        TextView t = new TextView(this);
+        t.setText("Can't reach Stockbook");
+        t.setTextSize(24);
+        t.setTypeface(Typeface.SERIF);
+        t.setTextColor(Color.parseColor("#2C312E"));
+        t.setGravity(Gravity.CENTER);
+        box.addView(t);
+
+        TextView d = new TextView(this);
+        d.setText("Check the internet connection and that the Stockbook server is on.\n\n" + url + "\n(" + reason + ")");
+        d.setTextColor(Color.parseColor("#6B726C"));
+        d.setGravity(Gravity.CENTER);
+        d.setPadding(0, dp(12), 0, dp(20));
+        box.addView(d);
+
+        Button retry = new Button(this);
+        retry.setText("Try again");
+        retry.setOnClickListener(v -> showWeb(url));
+        box.addView(retry);
+
+        Button change = new Button(this);
+        change.setText("Change server address");
+        change.setOnClickListener(v -> showSetup(null));
+        box.addView(change);
+        setContentView(box);
+    }
+
+    // ---------- Photos: camera or gallery ----------
+    private void openPhotoPicker() {
+        Intent gallery = new Intent(Intent.ACTION_GET_CONTENT);
+        gallery.addCategory(Intent.CATEGORY_OPENABLE);
+        gallery.setType("image/*");
+
+        List<Intent> extra = new ArrayList<>();
+        try {
+            File photo = new File(getCacheDir(), "photo-" + System.currentTimeMillis() + ".jpg");
+            cameraUri = FileProvider.getUriForFile(this, "com.stockbook.app.files", photo);
+            Intent camera = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            camera.putExtra(MediaStore.EXTRA_OUTPUT, cameraUri);
+            camera.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            extra.add(camera);
+        } catch (Exception e) {
+            cameraUri = null;
+        }
+
+        Intent chooser = Intent.createChooser(gallery, "Add a photo");
+        chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, extra.toArray(new Intent[0]));
+        try {
+            startActivityForResult(chooser, REQ_FILE);
+        } catch (ActivityNotFoundException e) {
+            if (fileCallback != null) fileCallback.onReceiveValue(null);
+            fileCallback = null;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_FILE || fileCallback == null) return;
+        Uri[] result = null;
+        if (resultCode == RESULT_OK) {
+            if (data != null && data.getData() != null) {
+                result = new Uri[]{data.getData()};
+            } else if (data != null && data.getClipData() != null && data.getClipData().getItemCount() > 0) {
+                result = new Uri[]{data.getClipData().getItemAt(0).getUri()};
+            } else if (cameraUri != null) {
+                result = new Uri[]{cameraUri};
+            }
+        }
+        fileCallback.onReceiveValue(result);
+        fileCallback = null;
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (web != null && web.canGoBack()) {
+            web.goBack();
+            return;
+        }
+        if (web != null) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Stockbook")
+                    .setItems(new String[]{"Close the app", "Change server address", "Cancel"}, (d, which) -> {
+                        if (which == 0) finish();
+                        else if (which == 1) showSetup(null);
+                    })
+                    .show();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    // ---------- Called from the web app ----------
+    private class Bridge {
+        @JavascriptInterface
+        public void shareText(String text) {
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_TEXT, text);
+            Intent chooser = Intent.createChooser(send, "Send order list");
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(chooser);
+        }
+
+        @JavascriptInterface
+        public void copyText(String text) {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Stockbook", text));
+        }
+
+        @JavascriptInterface
+        public void saveFile(String base64, String filename, String mime) {
+            try {
+                String safe = filename.replaceAll("[^A-Za-z0-9._-]", "_");
+                File out = new File(getCacheDir(), safe);
+                try (FileOutputStream fos = new FileOutputStream(out)) {
+                    fos.write(Base64.decode(base64, Base64.DEFAULT));
+                }
+                Uri uri = FileProvider.getUriForFile(MainActivity.this, "com.stockbook.app.files", out);
+                Intent view = new Intent(Intent.ACTION_VIEW);
+                view.setDataAndType(uri, mime);
+                view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(Intent.createChooser(view, "Open " + safe).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "Couldn't open the file: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        }
+
+        @JavascriptInterface
+        public void changeServer() {
+            runOnUiThread(() -> showSetup(null));
+        }
+    }
+
+    /** App version for the user agent, without needing generated BuildConfig. */
+    static class BuildConfigHolder {
+        static String version(Context c) {
+            try {
+                return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
+            } catch (Exception e) {
+                return "1";
+            }
+        }
+    }
+}

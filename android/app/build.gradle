@@ -1,0 +1,46 @@
+plugins {
+    id "com.android.application"
+}
+
+// Release signing comes from GitHub Actions secrets (never stored in this public repo).
+def ks = System.getenv("STOCKBOOK_KEYSTORE_FILE")
+
+android {
+    namespace "com.stockbook.app"
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.stockbook.app"
+        minSdk 24
+        targetSdk 34
+        versionCode Integer.parseInt(System.getenv("STOCKBOOK_VERSION_CODE") ?: "1")
+        versionName System.getenv("STOCKBOOK_VERSION_NAME") ?: "1.0"
+    }
+
+    signingConfigs {
+        release {
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv("STOCKBOOK_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("STOCKBOOK_KEY_ALIAS")
+                keyPassword System.getenv("STOCKBOOK_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig ks ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation "androidx.core:core:1.13.1"
+}

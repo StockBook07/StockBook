@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback } from "react";
 import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive } from "lucide-react";
+import { Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload } from "lucide-react";
 
 // "HIND PHARMACEUTICAL TRADERS" and "Hind Pharmaceutical Traders (NEW)" -> same key
 const supplierKey = (name) =>
@@ -16,6 +16,9 @@ function likelyDuplicates(suppliers) {
   });
   return Object.values(groups).filter((g) => g.length > 1);
 }
+
+// Always the newest Android app, built automatically on GitHub
+const APK_URL = "https://github.com/Yatin2505-sketch/Out-Of-stock-Item-s-app/releases/latest/download/Stockbook.apk";
 
 export default function Settings() {
   const [suppliers, setSuppliers] = useState([]);
@@ -49,6 +52,57 @@ export default function Settings() {
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
     } finally { setBackingUp(false); }
+  };
+
+  // ---- Keys for other computers ----
+  const [keys, setKeys] = useState(null);
+  const loadKeys = useCallback(async () => {
+    try { const { data } = await api.get("/keys"); setKeys(data); } catch { /* not critical */ }
+  }, []);
+  useEffect(() => { loadKeys(); }, [loadKeys]);
+  const copy = async (text, what) => {
+    try {
+      if (window.StockbookAndroid) window.StockbookAndroid.copyText(text);
+      else await navigator.clipboard.writeText(text);
+      toast.success(`${what} copied`);
+    } catch { toast.error("Couldn't copy — select it and copy by hand"); }
+  };
+  const renewKey = async (name) => {
+    if (!window.confirm("Make a new key? The old key stops working, so you'll have to enter the new one on that computer.")) return;
+    try { await api.post(`/keys/${name}/new`); loadKeys(); toast.success("New key made"); }
+    catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+
+  // ---- Full backup download / restore ----
+  const downloadFullBackup = async () => {
+    try {
+      const res = await api.get("/backup/download", { responseType: "blob" });
+      const name = `stockbook-full-backup-${new Date().toISOString().slice(0, 10)}.zip`;
+      if (window.StockbookAndroid) {
+        const b64 = await new Promise((resolve, reject) => {
+          const r = new FileReader(); r.onload = () => resolve(String(r.result).split(",")[1]); r.onerror = reject; r.readAsDataURL(res.data);
+        });
+        window.StockbookAndroid.saveFile(b64, name, "application/zip");
+        return;
+      }
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement("a"); a.href = url; a.download = name; a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) { toast.error("Backup download failed"); }
+  };
+  const restoreBackup = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!window.confirm(`Replace ALL data here with "${file.name}"?\n\nA safety copy of the current data is made first. Everyone will need to log in again.`)) return;
+    const fd = new FormData(); fd.append("file", file);
+    try {
+      await api.post("/backup/restore", fd, { headers: { "Content-Type": "multipart/form-data" } });
+      alert("Restored. Please log in again.");
+      try { await api.post("/auth/logout"); } catch { /* fine */ }
+      localStorage.removeItem("access_token");
+      window.location.href = "/login";
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
 
   // ---- Tally connection ----
@@ -369,6 +423,56 @@ export default function Settings() {
           </div>
         )}
 
+        {/* Keys for other computers */}
+        {keys && (
+          <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-6" data-testid="keys-settings">
+            <h2 className="font-serif text-2xl text-[#2C312E] flex items-center gap-2"><KeyRound size={20} /> Keys for other computers</h2>
+            <p className="text-sm text-[#6B726C] mt-1">Type these into the helper scripts on the Tally computer and the shop laptop. Keep them private, like passwords.</p>
+            <div className="mt-4 space-y-3 text-sm">
+              <div className="rounded-xl bg-[#F9F8F6] border border-[#E5E1DB] p-3">
+                <div className="text-xs uppercase tracking-wider text-[#6B726C]">Server address</div>
+                <div className="flex items-center justify-between gap-2 mt-1">
+                  <code className="break-all">{window.location.origin}</code>
+                  <button onClick={() => copy(window.location.origin, "Address")} className="p-2 rounded-full hover:bg-white" title="Copy"><Copy size={14} /></button>
+                </div>
+              </div>
+              {[["tally_push_key", "Tally upload key"], ["backup_key", "Backup key"]].map(([name, label]) => (
+                <div key={name} className="rounded-xl bg-[#F9F8F6] border border-[#E5E1DB] p-3" data-testid={`key-${name}`}>
+                  <div className="text-xs uppercase tracking-wider text-[#6B726C]">{label}</div>
+                  <div className="text-xs text-[#6B726C]">{keys[name]?.about}</div>
+                  <div className="flex items-center justify-between gap-2 mt-1">
+                    <code className="break-all">{keys[name]?.key}</code>
+                    <div className="flex shrink-0">
+                      <button onClick={() => copy(keys[name]?.key, label)} className="p-2 rounded-full hover:bg-white" title="Copy"><Copy size={14} /></button>
+                      <button onClick={() => renewKey(name)} className="p-2 rounded-full hover:bg-white" title="Make a new key"><RefreshCw size={14} /></button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Android app */}
+        <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-6" data-testid="android-app">
+          <h2 className="font-serif text-2xl text-[#2C312E] flex items-center gap-2"><Smartphone size={20} /> Android app</h2>
+          <ol className="mt-3 list-decimal pl-5 space-y-1.5 text-sm text-[#4A4F4B]">
+            <li>
+              On the phone, download the app:{" "}
+              <a className="text-[#4A5D4E] underline break-all" href={APK_URL} target="_blank" rel="noreferrer" data-testid="apk-link">{APK_URL}</a>
+            </li>
+            <li>Open the downloaded <b>Stockbook.apk</b>. If the phone asks, allow "Install unknown apps" for Chrome / Files.</li>
+            <li>
+              Open Stockbook and type this server address:{" "}
+              <b className="break-all" data-testid="server-address">{window.location.origin}</b>
+            </li>
+          </ol>
+          <p className="text-xs text-[#6B726C] mt-2">
+            New features reach the app automatically from the server; the APK itself rarely needs updating.
+            If a newer APK ever says "App not installed", uninstall the old one first — no data is lost.
+          </p>
+        </div>
+
         {/* Backups */}
         {backupInfo && (
           <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-6" data-testid="backup-settings">
@@ -396,10 +500,23 @@ export default function Settings() {
                 )}
               </div>
             </div>
-            <button data-testid="backup-now" onClick={backupNow} disabled={backingUp}
-              className="mt-4 pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">
-              <HardDrive size={15} /> {backingUp ? "Backing up…" : "Backup now"}
-            </button>
+            <div className="mt-4 flex flex-wrap gap-3">
+              <button data-testid="backup-now" onClick={backupNow} disabled={backingUp}
+                className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">
+                <HardDrive size={15} /> {backingUp ? "Backing up…" : "Backup now"}
+              </button>
+              <button data-testid="backup-download" onClick={downloadFullBackup}
+                className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#E5E1DB] text-sm">
+                <Download size={15} /> Download full backup
+              </button>
+              <label className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#E5E1DB] text-sm cursor-pointer text-[#B04A3A]">
+                <Upload size={15} /> Restore from a backup file
+                <input data-testid="backup-restore" type="file" accept=".zip,.db" className="hidden" onChange={restoreBackup} />
+              </label>
+            </div>
+            <p className="text-xs text-[#6B726C] mt-2">
+              Moving to a new server or computer: "Download full backup" on the old one, then "Restore from a backup file" on the new one.
+            </p>
           </div>
         )}
       </div>

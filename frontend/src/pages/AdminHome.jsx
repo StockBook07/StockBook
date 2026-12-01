@@ -213,6 +213,17 @@ export default function AdminHome() {
   const downloadPDF = async () => {
     try {
       const res = await api.get(`/logs/export/pdf`, { params: { date }, responseType: "blob" });
+      if (window.StockbookAndroid) {
+        // Android app: hand the PDF to the phone so it opens in a PDF viewer / can be shared
+        const b64 = await new Promise((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => resolve(String(r.result).split(",")[1]);
+          r.onerror = reject;
+          r.readAsDataURL(res.data);
+        });
+        window.StockbookAndroid.saveFile(b64, `order-list-${date}.pdf`, "application/pdf");
+        return;
+      }
       const url = window.URL.createObjectURL(new Blob([res.data], { type: "application/pdf" }));
       const a = document.createElement("a");
       a.href = url; a.download = `order-list-${date}.pdf`; a.click();
@@ -225,6 +236,12 @@ export default function AdminHome() {
       const params = { date };
       if (supplierId) params.supplier_id = supplierId;
       const { data } = await api.get(`/logs/export/text`, { params });
+      if (window.StockbookAndroid) {
+        // Android app: copy, and open the share menu so it can go straight to WhatsApp
+        window.StockbookAndroid.copyText(data.text);
+        window.StockbookAndroid.shareText(data.text);
+        return;
+      }
       await navigator.clipboard.writeText(data.text);
       toast.success("Copied — paste into WhatsApp");
     } catch { toast.error("Copy failed"); }

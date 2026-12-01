@@ -1,0 +1,64 @@
+name: Build Stockbook APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - ".github/workflows/android-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Signing key (from repository secrets)
+        env:
+          KEYSTORE_B64: ${{ secrets.STOCKBOOK_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/stockbook.jks"
+            echo "STOCKBOOK_KEYSTORE_FILE=$RUNNER_TEMP/stockbook.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No signing key secret - building with a debug key (updates will need uninstalling first)"
+          fi
+
+      - name: Build APK
+        env:
+          STOCKBOOK_KEYSTORE_PASSWORD: ${{ secrets.STOCKBOOK_KEYSTORE_PASSWORD }}
+          STOCKBOOK_KEY_ALIAS: ${{ secrets.STOCKBOOK_KEY_ALIAS }}
+          STOCKBOOK_VERSION_CODE: ${{ github.run_number }}
+          STOCKBOOK_VERSION_NAME: 1.${{ github.run_number }}
+        run: |
+          gradle -p android assembleRelease --no-daemon
+          cp android/app/build/outputs/apk/release/app-release.apk Stockbook.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Stockbook-apk
+          path: Stockbook.apk
+
+      - name: Publish as the latest app download
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-latest
+          name: Stockbook Android app
+          make_latest: true
+          body: |
+            Download **Stockbook.apk** below and open it on the phone to install.
+            Build ${{ github.run_number }} from ${{ github.sha }}.
+          files: Stockbook.apk

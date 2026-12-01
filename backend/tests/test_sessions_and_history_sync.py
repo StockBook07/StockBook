@@ -59,8 +59,9 @@ class YearsOfTally(BaseHTTPRequestHandler):
             ym = body.split("<SVFROMDATE>")[1][:6]
             company = "OLD" if "Old Books" in body else "NEW"
             # Old supplier for years (many bills); we switched to a new supplier in the last 12 months
+            # (old supplier's last bill is 13+ months ago, clearly outside the "last 12 months")
             t = date.today()
-            k = t.year * 12 + t.month - 1 - 11
+            k = t.year * 12 + t.month - 1 - 13
             cutoff = f"{k // 12}{k % 12 + 1:02d}"
             party = "NEW AGENCY" if ym >= cutoff else "OLD AGENCY"
             xml = tally_file([voucher(f"{company}-{ym}", "Purchase", ym + "01", "P" + ym, party, ["DOLO 650"])])
