@@ -216,7 +216,9 @@ function Remember-Full-Read([string]$co) {
 
 function Progress($cfg, [string]$text) {
     Write-Host "  $text"
-    try { $null = Agent-Event $cfg "progress" $text } catch {}
+    $ans = ""
+    try { $ans = Agent-Event $cfg "progress" $text } catch {}
+    if ($ans -match '"stop"\s*:\s*true') { throw "STOPPED" }   # "Stop" pressed in Stockbook
 }
 
 # Names of the companies open in Tally right now (empty if Tally can't tell)
@@ -405,6 +407,11 @@ try {
     exit 0
 } catch {
     $msg = $_.Exception.Message
+    if ($msg -eq "STOPPED") {
+        Log ("Stopped from Stockbook ({0} new bills were saved)" -f $script:BillsSent)
+        try { $null = Agent-Event $cfg "error" ("Stopped. {0} new bills were saved before it stopped." -f $script:BillsSent) } catch {}
+        exit 0
+    }
     if ($msg -eq "TALLY_CLOSED") {
         if ($script:Requested -or $script:BillsSent -gt 0) {
             Log ("Tally is not open - will try again next time ({0} new bills sent so far this run)" -f $script:BillsSent)

@@ -2157,12 +2157,17 @@ def tally_agent(payload: TallyAgentEvent, request: Request, conn: sqlite3.Connec
     if payload.event == "check":
         req = _get_settings(conn, ["tally_agent_request"])["tally_agent_request"]
         out["request"] = req or None
+        values["tally_agent_stop"] = ""  # a new run: an old "stop" no longer applies
         if req:
             values["tally_agent_request"] = ""
     elif payload.event == "start":
-        values.update({"tally_agent_running": "1", "tally_agent_started": now, "tally_agent_progress": payload.text[:300]})
+        values.update({"tally_agent_running": "1", "tally_agent_started": now, "tally_agent_progress": payload.text[:300],
+                       "tally_agent_stop": ""})
     elif payload.event == "progress":
-        values["tally_agent_progress"] = payload.text[:300]
+        if _get_settings(conn, ["tally_agent_stop"])["tally_agent_stop"] == "1":
+            out["stop"] = True  # someone pressed "Stop" in Stockbook
+        else:
+            values["tally_agent_progress"] = payload.text[:300]
     elif payload.event in ("done", "error"):
         values.update({"tally_agent_running": "", "tally_agent_progress": "", "tally_last_run": now,
                        "tally_last_status": payload.text[:500] or ("Done" if payload.event == "done" else "Failed"),
@@ -2177,6 +2182,17 @@ def tally_agent(payload: TallyAgentEvent, request: Request, conn: sqlite3.Connec
             pass
     _put_settings(conn, values)
     return out
+
+
+@api_router.post("/tally/stop-sync")
+def tally_stop_sync(admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Stop the sync on the Tally computer. It stops after the step it is on (a month of bills);
+    what was already sent is kept. Stockbook shows it as stopped at once."""
+    _put_settings(conn, {"tally_agent_stop": "1", "tally_agent_request": "", "tally_agent_running": "",
+                         "tally_agent_progress": "", "tally_last_run": datetime.now(timezone.utc).isoformat(),
+                         "tally_last_status": f"Stopped by {admin.get('name') or 'admin'}", "tally_last_ok": "0"})
+    log_activity(conn, admin, "Stopped the Tally sync")
+    return {"stopped": True, **_agent_state(conn)}
 
 
 @api_router.post("/tally/request-sync")

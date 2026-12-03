@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback } from "react";
 import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock } from "lucide-react";
+import { Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square } from "lucide-react";
 import { askNotificationPermission, notificationsSupported, notify } from "../lib/device";
 
 // "HIND PHARMACEUTICAL TRADERS" and "Hind Pharmaceutical Traders (NEW)" -> same key
@@ -248,6 +248,16 @@ export default function Settings() {
       toast.success(agentOnline ? "Sent to the shop computer — it starts within about 2 minutes" : "Saved. It starts when the shop computer with Tally is on.");
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
+  const stopSync = async () => {
+    if (!window.confirm("Stop the Tally sync?\n\nIt stops after the step it is on. Bills already sent are kept.")) return;
+    try {
+      const { data } = await api.post("/tally/stop-sync");
+      waitingRef.current = false;
+      setTally((t) => ({ ...t, ...data, tally_last_status: data.tally_last_status ?? t.tally_last_status }));
+      toast.success("Stopped. The shop computer stops after the step it is on.");
+      api.get("/tally/settings").then((r) => setTally(r.data)).catch(() => {});
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
   useEffect(() => {
     if (!agentMode) return;
     const t = setInterval(async () => {
@@ -482,6 +492,12 @@ export default function Settings() {
                     className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#E5E1DB] text-sm disabled:opacity-50">
                     <Download size={15} /> Read all old bills
                   </button>
+                  {agentBusy && (
+                    <button data-testid="tally-stop" onClick={stopSync}
+                      className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#EBCFC7] bg-[#FBEFEC] text-[#B04A3A] text-sm hover:bg-[#F7E3DE]">
+                      <Square size={13} fill="currentColor" /> Stop sync
+                    </button>
+                  )}
                 </div>
                 <div className="mt-3 text-sm" aria-live="polite">
                   {tally.tally_agent_running ? (
