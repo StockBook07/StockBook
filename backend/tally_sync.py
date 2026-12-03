@@ -74,14 +74,8 @@ def _check_error(raw: bytes):
 
 def parse_stock_items(raw: bytes) -> List[Tuple[str, str]]:
     """[(item name, stock group)] from a stock item collection export."""
-    out = []
-    for _event, el in ET.iterparse(io.BytesIO(_clean(raw)), events=("end",)):
-        if el.tag == "STOCKITEM":
-            name = (el.get("NAME") or _text(el.find("NAME")) or "").strip()
-            if name:
-                out.append((name, _text(el.find("PARENT"))))
-            el.clear()
-    return out
+    from tally_import import parse_tally_stream
+    return parse_tally_stream(io.BytesIO(raw))[1]
 
 
 def fetch_stock_items(url: str, company: Optional[str] = None) -> List[Tuple[str, str]]:

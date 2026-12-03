@@ -13,6 +13,7 @@ Tally XML quirks handled here:
 """
 import io
 import re
+import codecs
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from typing import Iterator, List, Optional
@@ -68,6 +69,112 @@ def _clean(raw: bytes) -> bytes:
     return data
 
 
+class TooLarge(ValueError):
+    pass
+
+
+def iter_clean_chunks(stream, chunk_size: int = 1 << 20, limit: int = 0) -> Iterator[bytes]:
+    """Like _clean(), but a piece at a time, so a 200 MB Tally answer never sits in memory whole
+    (the server may have only 1 GB). limit > 0: stop with TooLarge after that many bytes read."""
+    head = stream.read(4)
+    total = len(head)
+    if head.startswith(b"\xff\xfe") or head.startswith(b"\xfe\xff"):
+        enc = "utf-16"
+    elif head.startswith(b"\xef\xbb\xbf"):
+        enc = "utf-8-sig"
+    elif len(head) > 1 and head[1:2] == b"\x00":
+        enc = "utf-16-le"
+    elif head[:1] == b"\x00":
+        enc = "utf-16-be"
+    else:
+        enc = "utf-8"
+    errors = "strict" if enc == "utf-8" else "replace"
+    dec = codecs.getincrementaldecoder(enc)(errors=errors)
+    pending, first, data = "", True, head
+    while True:
+        if limit and total > limit:
+            raise TooLarge("too large")
+        last = not data
+        try:
+            text = dec.decode(data, final=last)
+        except UnicodeDecodeError:  # not UTF-8 after all: old Windows text
+            dec = codecs.getincrementaldecoder("cp1252")(errors="replace")
+            text = dec.decode(data, final=last)
+        text = pending + text
+        if first and (len(text) > 200 or last):
+            text = re.sub(r"^\s*<\?xml[^>]*\?>", "", text, count=1)
+            first = False
+        if first:
+            pending = text
+        else:
+            # Cut just after a ">": none of the fixes below can span it
+            cut = len(text) if last else text.rfind(">") + 1
+            ready, pending = text[:cut], text[cut:]
+            if ready:
+                b = ready.encode("utf-8")
+                b = _PREFIX_TAG.sub(rb"<\1\2_", b)
+                b = _BARE_AMP.sub(b"&amp;", b)
+                b = _CHAR_REF.sub(_drop_bad_ref, b)
+                yield _BAD_RAW.sub(b"", b)
+        if last:
+            if pending:
+                yield pending.encode("utf-8")
+            return
+        data = stream.read(chunk_size)
+        total += len(data)
+
+
+def iter_elements(stream, tags, limit: int = 0) -> Iterator[ET.Element]:
+    """Yield finished elements with these tags from a (possibly huge) Tally XML stream.
+    The caller must not keep them: they are cleared right after."""
+    parser = ET.XMLPullParser(events=("end",))
+    for piece in iter_clean_chunks(stream, limit=limit):
+        parser.feed(piece)
+        for _event, el in parser.read_events():
+            if el.tag in tags:
+                yield el
+                el.clear()
+    parser.close()
+    for _event, el in parser.read_events():
+        if el.tag in tags:
+            yield el
+            el.clear()
+
+
+def _bill_from(el: ET.Element) -> Optional["PurchaseBill"]:
+    if not _is_purchase(el):
+        return None
+    party = _party(el)
+    items = []
+    for si in el.iter("STOCKITEMNAME"):
+        name = _text(si)
+        if name and name not in items:
+            items.append(name)
+    if not (party and items):
+        return None
+    guid = _text(el.find("GUID")) or el.get("REMOTEID") or ""
+    date = _date(el)
+    number = _text(el.find("VOUCHERNUMBER"))
+    alter = _text(el.find("ALTERID"))
+    return PurchaseBill(key=guid or f"{date}|{number}|{party}", date=date, party=party, items=items,
+                        alter_id=int(alter) if alter.isdigit() else 0)
+
+
+def parse_tally_stream(stream, limit: int = 0):
+    """One pass over a Tally export: (purchase bills, [(stock item, group)])."""
+    bills, items = [], []
+    for el in iter_elements(stream, {"VOUCHER", "STOCKITEM"}, limit=limit):
+        if el.tag == "VOUCHER":
+            b = _bill_from(el)
+            if b:
+                bills.append(b)
+        else:
+            name = (el.get("NAME") or _text(el.find("NAME")) or "").strip()
+            if name:
+                items.append((name, _text(el.find("PARENT"))))
+    return bills, items
+
+
 def _text(el: Optional[ET.Element]) -> str:
     return (el.text or "").strip() if el is not None else ""
 
@@ -106,23 +213,7 @@ def _date(v: ET.Element) -> str:
 
 def parse_purchase_bills(raw: bytes) -> Iterator[PurchaseBill]:
     """Yield one PurchaseBill per purchase voucher in a Tally XML export."""
-    data = _clean(raw)
-    for _event, el in ET.iterparse(io.BytesIO(data), events=("end",)):
-        if el.tag != "VOUCHER":
-            continue
-        if _is_purchase(el):
-            party = _party(el)
-            items = []
-            for si in el.iter("STOCKITEMNAME"):
-                name = _text(si)
-                if name and name not in items:
-                    items.append(name)
-            if party and items:
-                guid = _text(el.find("GUID")) or el.get("REMOTEID") or ""
-                date = _date(el)
-                number = _text(el.find("VOUCHERNUMBER"))
-                key = guid or f"{date}|{number}|{party}"
-                alter = _text(el.find("ALTERID"))
-                yield PurchaseBill(key=key, date=date, party=party, items=items,
-                                   alter_id=int(alter) if alter.isdigit() else 0)
-        el.clear()  # keep memory low on big files
+    for el in iter_elements(io.BytesIO(raw), {"VOUCHER"}):
+        b = _bill_from(el)
+        if b:
+            yield b

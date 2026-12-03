@@ -1062,46 +1062,43 @@ def import_tally(
     return _import_tally_bytes(conn, file.file.read(), update_defaults)
 
 
-def _has_tag(data: bytes, tag: str) -> bool:
-    t = "<" + tag
-    return t.encode() in data or t.encode("utf-16-le") in data or t.encode("utf-16-be") in data
-
-
 def _import_tally_bytes(conn: sqlite3.Connection, raw: bytes, update_defaults: bool = False, allow_empty: bool = False) -> dict:
-    from tally_sync import parse_stock_items
-    # A .zip from Export-From-Tally.bat holds several XML files (stock items + day book months)
-    parts = []
+    from tally_import import parse_tally_stream, TooLarge
+    limit = 500 * 1024 * 1024
+    # Read a piece at a time: one Tally answer can be ~200 MB and the server may have only 1 GB.
+    zf = None
     if raw[:2] == b"\x1f\x8b":  # gzip-compressed upload from the Tally computer
+        openers = [lambda: gzip.GzipFile(fileobj=io.BytesIO(raw))]
+    elif raw[:4] == b"PK\x03\x04":  # a .zip from Export-From-Tally.bat (stock items + months)
         try:
-            with gzip.GzipFile(fileobj=io.BytesIO(raw)) as g:
-                raw = g.read(500 * 1024 * 1024 + 1)
-        except (OSError, EOFError):
-            raise HTTPException(status_code=400, detail="The compressed upload is damaged. It will be sent again.")
-        if len(raw) > 500 * 1024 * 1024:
-            raise HTTPException(status_code=400, detail="Upload too large")
-    if raw[:4] == b"PK\x03\x04":
-        try:
-            with zipfile.ZipFile(io.BytesIO(raw)) as z:
-                infos = [i for i in z.infolist() if i.filename.lower().endswith(".xml") and not i.is_dir()]
-                if len(infos) > 500 or sum(i.file_size for i in infos) > 500 * 1024 * 1024:
-                    raise HTTPException(status_code=400, detail="This zip file is too large.")
-                parts = [z.read(i) for i in infos]
+            zf = zipfile.ZipFile(io.BytesIO(raw))
         except zipfile.BadZipFile:
             raise HTTPException(status_code=400, detail="This zip file is damaged. Please export again.")
+        infos = [i for i in zf.infolist() if i.filename.lower().endswith(".xml") and not i.is_dir()]
+        if len(infos) > 500 or sum(i.file_size for i in infos) > limit:
+            raise HTTPException(status_code=400, detail="This zip file is too large.")
+        openers = [lambda i=i: zf.open(i) for i in infos]
     else:
-        parts = [raw]
+        openers = [lambda: io.BytesIO(raw)]
 
     bills, items = [], []
     try:
-        for part in parts:
-            # Big uploads (hundreds of MB): only read a part for what it can contain
-            if _has_tag(part, "VOUCHER"):
-                bills.extend(parse_purchase_bills(part))
-            if _has_tag(part, "STOCKITEM"):
-                items.extend(parse_stock_items(part))
+        for open_part in openers:
+            with open_part() as stream:
+                b, it = parse_tally_stream(stream, limit=limit)
+            bills.extend(b)
+            items.extend(it)
+    except TooLarge:
+        raise HTTPException(status_code=400, detail="Upload too large")
+    except (OSError, EOFError, zipfile.BadZipFile) as e:
+        logger.warning("Tally upload damaged: %s", e)
+        raise HTTPException(status_code=400, detail="The compressed upload is damaged. It will be sent again.")
     except Exception as e:  # malformed / not a Tally XML file
         logger.warning("Tally import failed: %s", e)
         raise HTTPException(status_code=400, detail="Could not read this file. Please use the file from Export-From-Tally.bat, or export from Tally as XML (Data Interchange).")
+    finally:
+        if zf is not None:
+            zf.close()
     if not bills and not items and not allow_empty:
         raise HTTPException(status_code=400, detail="No purchase bills or stock items were found in this file.")
 
@@ -2167,16 +2164,17 @@ def tally_agent(payload: TallyAgentEvent, request: Request, conn: sqlite3.Connec
     elif payload.event == "progress":
         values["tally_agent_progress"] = payload.text[:300]
     elif payload.event in ("done", "error"):
-        for company, value in (payload.alters or {}).items():
-            try:
-                _save_alter(conn, str(company).strip(), int(value))
-            except (TypeError, ValueError):
-                pass
         values.update({"tally_agent_running": "", "tally_agent_progress": "", "tally_last_run": now,
                        "tally_last_status": payload.text[:500] or ("Done" if payload.event == "done" else "Failed"),
                        "tally_last_ok": "1" if payload.event == "done" else "0"})
     else:
         raise HTTPException(status_code=400, detail="Unknown event")
+    # A company read in full: from now on only its new bills are asked for
+    for company, value in (payload.alters or {}).items():
+        try:
+            _save_alter(conn, str(company).strip(), int(value))
+        except (TypeError, ValueError):
+            pass
     _put_settings(conn, values)
     return out
 

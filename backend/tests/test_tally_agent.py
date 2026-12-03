@@ -71,6 +71,10 @@ def test_sync_now_through_tally_computer(tmp_path, monkeypatch):
         # ...and an old company's numbers never change the main one's
         assert c.get("/api/tally/push-state?company=Shop (2019-20)", headers=k).json()["max_alter_id"] == 700
 
+        # A company finished in the middle of a run is remembered right away
+        c.post("/api/tally/agent", json={"event": "progress", "text": "Read all bills", "alters": {"Shop (2020-21)": 1200}}, headers=k)
+        assert c.get("/api/tally/push-state?company=Shop (2020-21)", headers=k).json()["max_alter_id"] == 1200
+
         # A problem on the Tally computer is shown
         c.post("/api/tally/agent", json={"event": "error", "text": "Tally is not open"}, headers=k)
         st = c.get("/api/tally/settings", headers=a).json()
