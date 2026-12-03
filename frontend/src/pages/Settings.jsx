@@ -316,7 +316,9 @@ export default function Settings() {
   // ---- Tally on the shop computer ("Sync now" from anywhere) ----
   const agentMode = !!tally?.tally_agent_seen;
   const agentOnline = agentMode && Date.now() - new Date(tally.tally_agent_seen).getTime() < 6 * 60 * 1000;
-  const agentBusy = !!(tally?.tally_agent_running || tally?.tally_agent_request);
+  const agentConnecting = tally?.tally_agent_request === "connect";
+  const agentBusy = !!(tally?.tally_agent_running || (tally?.tally_agent_request && !agentConnecting));
+  const tallyCheck = tally?.tally_agent_tally;
   const timeAgo = (iso) => {
     const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
     if (m < 1) return "just now";
@@ -332,6 +334,15 @@ export default function Settings() {
       setTally((t) => ({ ...t, ...data }));
       waitingRef.current = true;
       toast.success(agentOnline ? "Sent to the shop computer — it starts within about 2 minutes" : "Saved. It starts when the shop computer with Tally is on.");
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+  const connectRef = React.useRef(null);
+  const connectTally = async () => {
+    try {
+      const { data } = await api.post("/tally/connect");
+      setTally((t) => ({ ...t, ...data }));
+      connectRef.current = data.tally_agent_requested_at || new Date().toISOString();
+      toast.success(agentOnline ? "Asking the shop computer — the answer comes within about 2 minutes" : "Saved. The shop computer answers when it is on.");
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
   const stopSync = async () => {
@@ -350,6 +361,12 @@ export default function Settings() {
       try {
         const { data } = await api.get("/tally/settings");
         setTally(data);
+        const chk = data.tally_agent_tally;
+        if (connectRef.current && chk && chk.at >= connectRef.current) {
+          connectRef.current = null;
+          if (chk.open) toast.success(chk.text || "Tally is open", { duration: 10000 });
+          else toast.error(chk.text || "Tally is not open", { duration: 15000 });
+        }
         if (waitingRef.current && !data.tally_agent_running && !data.tally_agent_request) {
           waitingRef.current = false;
           if (data.tally_last_ok === "1") toast.success(`Synced with Tally — ${data.tally_last_status.replace(/^OK: /, "")}`, { duration: 10000 });
@@ -357,9 +374,9 @@ export default function Settings() {
           load();
         }
       } catch { /* keep trying */ }
-    }, agentBusy ? 3000 : 30000);
+    }, agentBusy || agentConnecting ? 3000 : 30000);
     return () => clearInterval(t);
-  }, [agentMode, agentBusy, load]);
+  }, [agentMode, agentBusy, agentConnecting, load]);
 
   const addSupplier = async (e) => {
     e.preventDefault();
@@ -536,8 +553,17 @@ export default function Settings() {
                     Last checked in {timeAgo(tally.tally_agent_seen)}.
                     {!agentOnline && " Is that computer on, with Tally open? It checks in every 2 minutes."}
                   </div>
+                  {tallyCheck && (
+                    <div data-testid="tally-check" className={`text-xs mt-1 ${tallyCheck.open ? "text-[#3D4D40]" : "text-[#B04A3A]"}`}>
+                      {tallyCheck.text || (tallyCheck.open ? "Tally is open" : "Tally is not open")} (checked {timeAgo(tallyCheck.at)})
+                    </div>
+                  )}
                 </div>
                 <div className="mt-4 flex flex-wrap items-center gap-3">
+                  <button data-testid="tally-connect" onClick={connectTally} disabled={agentBusy || agentConnecting}
+                    className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#E5E1DB] text-sm disabled:opacity-50">
+                    <PlugZap size={15} className={agentConnecting ? "animate-pulse" : ""} /> {agentConnecting ? "Connecting…" : "Connect to Tally"}
+                  </button>
                   <button data-testid="tally-sync" onClick={() => requestSync("new")} disabled={agentBusy}
                     className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">
                     <RefreshCw size={15} className={agentBusy ? "animate-spin" : ""} /> {agentBusy ? "Syncing…" : "Sync now"}
@@ -556,6 +582,8 @@ export default function Settings() {
                 <div className="mt-3 text-sm" aria-live="polite">
                   {tally.tally_agent_running ? (
                     <span data-testid="tally-progress" className="text-[#4A5D4E]">{tally.tally_agent_progress || "Syncing on the shop computer…"}</span>
+                  ) : agentConnecting ? (
+                    <span data-testid="tally-connecting" className="text-[#4A5D4E]">Asking the shop computer whether Tally is open (within about 2 minutes). Nothing is synced.</span>
                   ) : tally.tally_agent_request ? (
                     <span data-testid="tally-waiting" className="text-[#4A5D4E]">Waiting for the shop computer to start (within about 2 minutes)…</span>
                   ) : tally.tally_last_run ? (
@@ -565,9 +593,11 @@ export default function Settings() {
                   ) : null}
                 </div>
                 <p className="text-xs text-[#6B726C] mt-3">
+                  <b>Connect to Tally</b> only checks that Tally is open and which companies, without syncing.<br />
                   <b>Sync now</b> brings new items and bills. It also runs by itself every 30 minutes.<br />
                   <b>Read all old bills</b> gives suppliers to more medicines: first open every company in Tally on the shop
-                  computer (older years too, with F3), then press it. It can take a while; bills already here are skipped.
+                  computer (older years too, with F3), then press it. It reads gently so this website stays quick, and can run
+                  all night; if something goes wrong it goes on by itself. Bills already here are skipped.
                 </p>
               </>
             ) : (

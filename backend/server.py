@@ -26,6 +26,8 @@ import hmac
 import hashlib
 import base64
 import gzip
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
@@ -35,7 +37,6 @@ import bcrypt
 import jwt
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, Response, UploadFile, File, Form
 from fastapi.responses import StreamingResponse, FileResponse
-from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -1183,7 +1184,8 @@ def import_tally(
     return _import_tally_bytes(conn, file.file.read(), update_defaults)
 
 
-def _import_tally_bytes(conn: sqlite3.Connection, raw: bytes, update_defaults: bool = False, allow_empty: bool = False) -> dict:
+def _import_tally_bytes(conn: sqlite3.Connection, raw: bytes, update_defaults: bool = False, allow_empty: bool = False,
+                        gentle: bool = False) -> dict:
     from tally_import import parse_tally_stream, TooLarge
     limit = 500 * 1024 * 1024
     # Read a piece at a time: one Tally answer can be ~200 MB and the server may have only 1 GB.
@@ -1223,8 +1225,8 @@ def _import_tally_bytes(conn: sqlite3.Connection, raw: bytes, update_defaults: b
     if not bills and not items and not allow_empty:
         raise HTTPException(status_code=400, detail="No purchase bills or stock items were found in this file.")
 
-    new_items = _add_stock_items(conn, items)
-    result = _apply_tally_bills(conn, bills, update_defaults)
+    new_items = _add_stock_items(conn, items, gentle)
+    result = _apply_tally_bills(conn, bills, update_defaults, gentle)
     result["new_medicines"] += new_items
     result["stock_items_found"] = len(items)
     dates = [b.date for b in bills if b.date]
@@ -1301,20 +1303,39 @@ def _choose_defaults(conn: sqlite3.Connection, touched: set, update_defaults: bo
             result["defaults_set"] += 1
 
 
-def _apply_tally_bills(conn: sqlite3.Connection, bills: list, update_defaults: bool = False) -> dict:
-    result, touched = _new_tally_result(), set()
-    _record_tally_bills(conn, bills, result, touched)
-    _choose_defaults(conn, touched, update_defaults, result)
+# Uploads from the Tally computer are saved a small batch at a time with a short rest in between,
+# so people using Stockbook (adding items, opening pages) never wait behind a big sync.
+GENTLE_BATCH_BILLS = 100
+GENTLE_BATCH_ITEMS = 500
+GENTLE_PAUSE_SECONDS = 0.15
+
+
+def _rest(conn: sqlite3.Connection):
+    conn.commit()  # let other people's saves through
+    time.sleep(GENTLE_PAUSE_SECONDS)
+
+
+def _apply_tally_bills(conn: sqlite3.Connection, bills: list, update_defaults: bool = False, gentle: bool = False) -> dict:
+    result = _new_tally_result()
+    step = GENTLE_BATCH_BILLS if gentle else max(len(bills), 1)
+    for i in range(0, len(bills), step):
+        touched = set()
+        _record_tally_bills(conn, bills[i:i + step], result, touched)
+        _choose_defaults(conn, touched, update_defaults, result)
+        if gentle:
+            _rest(conn)
     return result
 
 
-def _add_stock_items(conn: sqlite3.Connection, items) -> int:
+def _add_stock_items(conn: sqlite3.Connection, items, gentle: bool = False) -> int:
     added = 0
-    for name, _group in items:
+    for n, (name, _group) in enumerate(items, 1):
         name = clean_med_name(name)
         if name and not conn.execute("SELECT 1 FROM medicines WHERE name = ? COLLATE NOCASE", (name,)).fetchone():
             conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, '', NULL)", (new_id(), name))
             added += 1
+        if gentle and n % GENTLE_BATCH_ITEMS == 0:
+            _rest(conn)
     return added
 
 
@@ -2194,7 +2215,7 @@ def _tally_push_sync(raw: bytes, key: Optional[str], company: str = "", no_alter
             raise HTTPException(status_code=400, detail="Empty upload")
         if len(raw) > 200 * 1024 * 1024:
             raise HTTPException(status_code=400, detail="Upload too large")
-        result = _import_tally_bytes(conn, raw, allow_empty=True)
+        result = _import_tally_bytes(conn, raw, allow_empty=True, gentle=True)
         # During a full read (month by month) the change number is saved only at the end,
         # otherwise an interrupted read would skip the months it hadn't reached.
         if not no_alter:
@@ -2244,12 +2265,14 @@ def tally_push_state(request: Request, company: str = "", single: bool = False, 
 
 # ---------- "Sync now" from anywhere: the Tally computer checks in every 2 minutes ----------
 AGENT_KEYS = ["tally_agent_seen", "tally_agent_request", "tally_agent_requested_at", "tally_agent_running",
-              "tally_agent_progress", "tally_agent_started"]
+              "tally_agent_progress", "tally_agent_started", "tally_agent_tally"]
 
 
 class TallyAgentEvent(BaseModel):
-    event: str                      # check | start | progress | done | error
+    event: str                      # check | start | progress | done | error | tally
     text: str = ""
+    tally_open: bool = False        # tally: is Tally open on that computer
+    companies: list = []            # tally: companies open in Tally
     alters: dict = {}               # done: {company: highest AlterID read in full}
     version: str = ""
 
@@ -2267,7 +2290,12 @@ def _agent_state(conn: sqlite3.Connection) -> dict:
                 running = False
         except ValueError:
             pass
+    try:
+        tally = json.loads(st["tally_agent_tally"]) if st["tally_agent_tally"] else None
+    except ValueError:
+        tally = None
     return {"tally_agent_seen": st["tally_agent_seen"], "tally_agent_request": st["tally_agent_request"],
+            "tally_agent_tally": tally,
             "tally_agent_requested_at": st["tally_agent_requested_at"], "tally_agent_running": running,
             "tally_agent_progress": st["tally_agent_progress"] if running else ""}
 
@@ -2293,6 +2321,10 @@ def tally_agent(payload: TallyAgentEvent, request: Request, conn: sqlite3.Connec
             out["stop"] = True  # someone pressed "Stop" in Stockbook
         else:
             values["tally_agent_progress"] = payload.text[:300]
+    elif payload.event == "tally":  # answer to "Connect to Tally": nothing is synced
+        values["tally_agent_tally"] = json.dumps({
+            "open": bool(payload.tally_open), "at": now, "text": payload.text[:300],
+            "companies": [str(c)[:200] for c in (payload.companies or [])[:20]]})
     elif payload.event in ("done", "error"):
         values.update({"tally_agent_running": "", "tally_agent_progress": "", "tally_last_run": now,
                        "tally_last_status": payload.text[:500] or ("Done" if payload.event == "done" else "Failed"),
@@ -2320,6 +2352,16 @@ def tally_stop_sync(admin: dict = Depends(require_admin), conn: sqlite3.Connecti
     return {"stopped": True, **_agent_state(conn)}
 
 
+@api_router.post("/tally/connect")
+def tally_connect(admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Ask the shop computer to check that Tally is open (and which companies) without syncing."""
+    state = _agent_state(conn)
+    if state["tally_agent_running"] or state["tally_agent_request"] in ("new", "all"):
+        raise HTTPException(status_code=409, detail="The shop computer is already syncing with Tally")
+    _put_settings(conn, {"tally_agent_request": "connect", "tally_agent_requested_at": datetime.now(timezone.utc).isoformat()})
+    return {"queued": True, **_agent_state(conn)}
+
+
 @api_router.post("/tally/request-sync")
 def tally_request_sync(payload: TallySyncRequest, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     mode = "all" if payload.mode == "all" else "new"
@@ -2331,6 +2373,18 @@ def tally_request_sync(payload: TallySyncRequest, admin: dict = Depends(require_
     return {"queued": True, "mode": mode, **_agent_state(conn)}
 
 
+def _low_priority_thread():
+    """Uploads from Tally are worked on at low priority: the website always comes first."""
+    try:
+        os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 15)
+    except (AttributeError, OSError):
+        pass
+
+
+# One upload at a time, in its own low-priority worker
+_tally_push_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tally-push", initializer=_low_priority_thread)
+
+
 @api_router.post("/tally/push")
 async def tally_push(request: Request):
     """The Tally computer sends a Tally XML export (or a zip of them) here, using the Tally upload key.
@@ -2339,7 +2393,8 @@ async def tally_push(request: Request):
     from urllib.parse import unquote
     company = unquote(request.headers.get("X-Stockbook-Company", "")).strip()
     no_alter = request.headers.get("X-Stockbook-No-Alter") == "1"
-    return await run_in_threadpool(_tally_push_sync, raw, request.headers.get("X-Stockbook-Key"), company, no_alter)
+    return await asyncio.get_running_loop().run_in_executor(
+        _tally_push_pool, _tally_push_sync, raw, request.headers.get("X-Stockbook-Key"), company, no_alter)
 
 
 def _full_backup_zip() -> bytes:

@@ -8,6 +8,7 @@
 #   server=https://yourshop.duckdns.org
 #   key=<Tally upload key from Stockbook > Settings > Keys for other computers>
 #   years=10          (how far back a full read goes)
+#   pause=4           (seconds to rest between months, so the Stockbook website stays quick)
 # If Tally is closed it simply tries again next time. A log is kept in upload-log.txt.
 #
 # Only PURCHASE bills are asked from Tally (not the whole Day Book with thousands of sales
@@ -23,6 +24,7 @@ $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Settings = Join-Path $Here "upload-settings.txt"
 $LastRunFile = Join-Path $Here "last-sync-time.txt"
 $FullTriesFile = Join-Path $Here "full-read-tries.txt"   # company|time of the last full read attempt
+$ResumeFile = Join-Path $Here "full-read-resume.txt"     # company|month where an unfinished full read goes on
 $AutoEveryMinutes = 30
 $Log = Join-Path $Here "upload-log.txt"
 $script:UseDaybook = $false
@@ -34,6 +36,7 @@ $script:NoAlter = $false     # full read in progress: the server saves the chang
 $script:MaxAlter = 0
 $script:ItemsNew = 0
 $script:Requested = $false
+$script:FullCo = $null       # company whose full read is in progress
 $SampleFile = Join-Path $Here "tally-sample.xml"
 
 function Log($msg) {
@@ -51,6 +54,7 @@ function Read-Settings {
     if (-not $s["server"] -or -not $s["key"]) { throw "upload-settings.txt needs server= and key= lines." }
     $s["server"] = $s["server"].TrimEnd("/")
     if (-not $s["years"]) { $s["years"] = "10" }
+    if (-not ($s["pause"] -match "^\d+$")) { $s["pause"] = "4" }
     return $s
 }
 
@@ -185,9 +189,18 @@ function Get-ServerAlterId($cfg, [bool]$single) {
 
 # Tell the Stockbook server what is happening (shown under Settings > Tally connection)
 function Agent-Event($cfg, [string]$kind, [string]$text = "", $alters = $null) {
-    $body = @{ event = $kind; text = $text; version = "2" }
+    $body = @{ event = $kind; text = $text; version = "3" }
     if ($alters) { $body["alters"] = $alters }
     $json = ConvertTo-Json $body -Compress
+    $wc = New-Object System.Net.WebClient
+    $wc.Encoding = [System.Text.Encoding]::UTF8
+    $wc.Headers.Add("X-Stockbook-Key", $cfg["key"])
+    $wc.Headers.Add("Content-Type", "application/json; charset=utf-8")
+    return $wc.UploadString("$($cfg['server'])/api/tally/agent", "POST", $json)
+}
+
+function Agent-Event-Tally($cfg, [bool]$open, [string]$text, $companies) {
+    $json = ConvertTo-Json @{ event = "tally"; tally_open = $open; text = $text; companies = @($companies); version = "3" } -Compress
     $wc = New-Object System.Net.WebClient
     $wc.Encoding = [System.Text.Encoding]::UTF8
     $wc.Headers.Add("X-Stockbook-Key", $cfg["key"])
@@ -205,6 +218,31 @@ function Full-Read-Allowed([string]$co) {
         }
     }
     return $true
+}
+
+function Forget-Full-Read([string]$co) {
+    if (-not (Test-Path $FullTriesFile)) { return }
+    $lines = @(Get-Content $FullTriesFile | Where-Object { -not $_.StartsWith("$co|") })
+    if ($lines.Count) { Set-Content -Path $FullTriesFile -Value $lines } else { Remove-Item $FullTriesFile -ErrorAction SilentlyContinue }
+}
+
+# Where an unfinished full read of a company goes on (so a problem at night doesn't start it over)
+function Get-Resume([string]$co) {
+    if (-not (Test-Path $ResumeFile)) { return $null }
+    foreach ($l in Get-Content $ResumeFile) {
+        $p = $l -split "\|", 2
+        if ($p.Count -eq 2 -and $p[0] -eq $co) {
+            try { return [datetime]::ParseExact($p[1], "yyyy-MM-dd", $null) } catch { return $null }
+        }
+    }
+    return $null
+}
+
+function Set-Resume([string]$co, $when) {
+    $lines = @()
+    if (Test-Path $ResumeFile) { $lines = @(Get-Content $ResumeFile | Where-Object { -not $_.StartsWith("$co|") }) }
+    if ($when) { $lines += ("{0}|{1:yyyy-MM-dd}" -f $co, $when) }
+    if ($lines.Count) { Set-Content -Path $ResumeFile -Value $lines } else { Remove-Item $ResumeFile -ErrorAction SilentlyContinue }
 }
 
 function Remember-Full-Read([string]$co) {
@@ -321,11 +359,25 @@ try {
     $mode = $null
     try {
         $ans = Agent-Event $cfg "check"
-        if ($ans -match '"request"\s*:\s*"(new|all)"') { $mode = $Matches[1] }
+        if ($ans -match '"request"\s*:\s*"(new|all|connect)"') { $mode = $Matches[1] }
     } catch {
         $we = Find-WebException $_.Exception
         if ($we -and $we.Response -and [int]$we.Response.StatusCode -eq 401) { throw "the Tally upload key is wrong (copy it again from Stockbook > Settings)" }
         # older server without "Sync now": just keep the 30-minute rhythm
+    }
+    if ($mode -eq "connect") {
+        # "Connect to Tally" in Stockbook: only check that Tally is open, sync nothing
+        try {
+            $open = @(Get-Companies)
+            $txt = if ($open.Count) { "Tally is open with: " + ($open -join ", ") } else { "Tally is open" }
+            $null = Agent-Event-Tally $cfg $true $txt $open
+            Log "Connect check: $txt"
+        } catch {
+            $txt = if ($_.Exception.Message -eq "TALLY_CLOSED") { "Tally is not open on the shop computer" } else { "Tally did not answer: $($_.Exception.Message)" }
+            try { $null = Agent-Event-Tally $cfg $false $txt @() } catch {}
+            Log "Connect check: $txt"
+        }
+        exit 0
     }
     $due = $true
     if (Test-Path $LastRunFile) {
@@ -338,6 +390,11 @@ try {
     $script:Requested = [bool]$mode
     if (-not $mode) { $mode = "new" }
     Set-Content -Path $LastRunFile -Value ("{0:yyyy-MM-dd HH:mm:ss}" -f (Get-Date))
+    # Keep the computer awake while this sync runs (e.g. all night); it can sleep again afterwards
+    try {
+        Add-Type -Namespace Stockbook -Name Awake -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint esFlags);'
+        $null = [Stockbook.Awake]::SetThreadExecutionState([uint32]"0x80000001")
+    } catch {}
 
     $today = (Get-Date).Date
     $list = @(Get-Companies)
@@ -377,11 +434,20 @@ try {
             $script:MaxAlter = 0
             $script:PeriodIgnored = $false
             $before = $script:BillsSent
+            $script:FullCo = $coKey
             $cur = $today.AddDays(-365 * [int]$cfg["years"]).Date
+            $start = $cur
+            $resume = Get-Resume $coKey
+            if ($resume -and $resume -gt $cur -and $resume -le $today) {
+                $cur = $resume
+                Log ("Going on with the full read{0} from {1:MMM yyyy}" -f $label, $cur)
+            }
             $total = 0
-            $c = $cur
+            $c = $start
             while ($c -le $today) { $total++; $c = (Get-Date -Year $c.Year -Month $c.Month -Day 1).Date.AddMonths(1) }
             $i = 0
+            $c = $start
+            while ($c -lt $cur) { $i++; $c = (Get-Date -Year $c.Year -Month $c.Month -Day 1).Date.AddMonths(1) }
             while ($cur -le $today) {
                 $i++
                 $monthEnd = (Get-Date -Year $cur.Year -Month $cur.Month -Day 1).Date.AddMonths(1).AddDays(-1)
@@ -390,7 +456,11 @@ try {
                 Send-Period $cfg $cur $monthEnd
                 $cur = $monthEnd.AddDays(1)
                 if ($script:PeriodIgnored) { break }  # Tally sent all years in one answer
+                Set-Resume $coKey $cur
+                Start-Sleep -Seconds ([int]$cfg["pause"])  # rest, so the website stays quick
             }
+            Set-Resume $coKey $null
+            $script:FullCo = $null
             $script:NoAlter = $false
             if ($script:MaxAlter -gt 0) {
                 # Save it now, so a later problem doesn't make this company be read in full again
@@ -407,6 +477,9 @@ try {
     exit 0
 } catch {
     $msg = $_.Exception.Message
+    # A full read that hit a problem goes on by itself at the next run (about 30 minutes later),
+    # from the month it reached. Not when someone pressed Stop.
+    if ($script:FullCo -ne $null -and $msg -ne "STOPPED") { try { Forget-Full-Read $script:FullCo } catch {} }
     if ($msg -eq "STOPPED") {
         Log ("Stopped from Stockbook ({0} new bills were saved)" -f $script:BillsSent)
         try { $null = Agent-Event $cfg "error" ("Stopped. {0} new bills were saved before it stopped." -f $script:BillsSent) } catch {}

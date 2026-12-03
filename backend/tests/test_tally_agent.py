@@ -92,3 +92,40 @@ def test_sync_now_through_tally_computer(tmp_path, monkeypatch):
         c.post("/api/tally/agent", json={"event": "error", "text": "Tally is not open"}, headers=k)
         st = c.get("/api/tally/settings", headers=a).json()
         assert st["tally_last_ok"] == "0" and st["tally_last_status"] == "Tally is not open"
+
+
+def test_connect_to_tally_without_syncing(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, e, _ = logins(c)
+        k = {"X-Stockbook-Key": c.get("/api/keys", headers=a).json()["tally_push_key"]["key"]}
+        assert c.post("/api/tally/connect", headers=e).status_code == 403
+        r = c.post("/api/tally/connect", headers=a).json()
+        assert r["queued"] and r["tally_agent_request"] == "connect" and r["tally_agent_running"] is False
+        assert c.post("/api/tally/agent", json={"event": "check"}, headers=k).json()["request"] == "connect"
+        c.post("/api/tally/agent", json={"event": "tally", "tally_open": True, "text": "Tally is open",
+                                         "companies": ["NEW\\GARG", "OLD (from 1-Apr-17)"]}, headers=k)
+        st = c.get("/api/tally/settings", headers=a).json()
+        assert st["tally_agent_tally"]["open"] is True
+        assert st["tally_agent_tally"]["companies"] == ["NEW\\GARG", "OLD (from 1-Apr-17)"]
+        assert st["tally_agent_running"] is False and st["tally_last_run"] == ""  # nothing synced
+        # Can't "connect" in the middle of a sync
+        c.post("/api/tally/request-sync", json={"mode": "all"}, headers=a)
+        assert c.post("/api/tally/connect", headers=a).status_code == 409
+
+
+def test_big_upload_saved_in_small_batches(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    monkeypatch.setattr(server, "GENTLE_PAUSE_SECONDS", 0)
+    monkeypatch.setattr(server, "GENTLE_BATCH_BILLS", 7)
+    rests = []
+    real_rest = server._rest
+    monkeypatch.setattr(server, "_rest", lambda conn: (rests.append(1), real_rest(conn)))
+    with TestClient(server.app) as c:
+        a, _, _ = logins(c)
+        k = {"X-Stockbook-Key": c.get("/api/keys", headers=a).json()["tally_push_key"]["key"]}
+        data = xml(*[bill(f"g{i}", "20260101", 100 + i, f"AGENCY {i % 3}", f"ITEM {i}") for i in range(50)])
+        r = c.post("/api/tally/push", content=data, headers=k).json()
+        assert r["bills_new"] == 50 and r["new_medicines"] == 50
+        assert len(rests) == 8  # 50 bills, 7 at a time
+        assert c.post("/api/tally/push", content=data, headers=k).json()["bills_already_imported"] == 50
