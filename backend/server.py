@@ -22,6 +22,9 @@ import logging
 import threading
 import time
 import zipfile
+import hmac
+import hashlib
+import base64
 import gzip
 import tempfile
 from contextlib import contextmanager
@@ -187,6 +190,9 @@ def init_db():
         user_cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)")}
         if "token_version" not in user_cols:
             conn.execute("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0")
+        if "password_view" not in user_cols:
+            # The password an admin set, kept so admins can look it up (sealed with the server's key)
+            conn.execute("ALTER TABLE users ADD COLUMN password_view TEXT")
         med_cols = {r["name"] for r in conn.execute("PRAGMA table_info(medicines)")}
         if "default_manual" not in med_cols:
             # 1 = the admin chose this default by hand: imports and Tally sync never change it
@@ -262,6 +268,48 @@ def _load_jwt_secret() -> str:
 
 
 JWT_SECRET = _load_jwt_secret()
+
+
+# Passwords set by an admin are also kept sealed, so an admin can see them later (eye icon).
+# Sealed with a key made from the server's secret; unreadable without this server's data folder.
+def _pw_key() -> bytes:
+    return hashlib.sha256(b"stockbook-password-view:" + JWT_SECRET.encode()).digest()
+
+
+def _keystream(key: bytes, nonce: bytes, n: int) -> bytes:
+    out, i = b"", 0
+    while len(out) < n:
+        out += hmac.new(key, nonce + i.to_bytes(4, "big"), hashlib.sha256).digest()
+        i += 1
+    return out[:n]
+
+
+def seal_password(password: str) -> str:
+    key, nonce, data = _pw_key(), secrets.token_bytes(16), password.encode("utf-8")
+    ct = bytes(a ^ b for a, b in zip(data, _keystream(key, nonce, len(data))))
+    tag = hmac.new(key, nonce + ct, hashlib.sha256).digest()[:16]
+    return base64.urlsafe_b64encode(nonce + tag + ct).decode()
+
+
+def unseal_password(sealed: Optional[str]) -> Optional[str]:
+    if not sealed:
+        return None
+    try:
+        raw = base64.urlsafe_b64decode(sealed.encode())
+        nonce, tag, ct = raw[:16], raw[16:32], raw[32:]
+        key = _pw_key()
+        if not hmac.compare_digest(tag, hmac.new(key, nonce + ct, hashlib.sha256).digest()[:16]):
+            return None
+        return bytes(a ^ b for a, b in zip(ct, _keystream(key, nonce, len(ct)))).decode("utf-8")
+    except Exception:
+        return None
+
+
+def set_user_password(conn: sqlite3.Connection, user_id: str, password: str) -> int:
+    """New password (signs that person out everywhere). Returns rows changed."""
+    return conn.execute(
+        "UPDATE users SET password_hash = ?, password_view = ?, token_version = token_version + 1 WHERE id = ?",
+        (hash_password(password), seal_password(password), user_id)).rowcount
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "false").lower() == "true"
 # A login stays valid until that person's password is changed (or the user is deleted):
 # both sign them out on every phone/computer straight away (token_version check).
@@ -338,6 +386,7 @@ class UserOut(BaseModel):
     name: str
     role: str
     created_at: str
+    password_saved: bool = False
 
 
 class SupplierIn(BaseModel):
@@ -504,7 +553,8 @@ def me(user: dict = Depends(get_current_user)):
 @api_router.get("/users", response_model=List[UserOut])
 def list_users(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     return rows(conn.execute(
-        "SELECT id, username, name, role, created_at FROM users ORDER BY name COLLATE NOCASE"
+        "SELECT id, username, name, role, created_at, password_view IS NOT NULL AS password_saved "
+        "FROM users ORDER BY name COLLATE NOCASE"
     ))
 
 
@@ -525,24 +575,42 @@ def create_user(payload: UserCreate, admin: dict = Depends(require_admin), conn:
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     conn.execute(
-        "INSERT INTO users (id, username, name, role, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-        (doc["id"], doc["username"], doc["name"], doc["role"], hash_password(payload.password), doc["created_at"]),
+        "INSERT INTO users (id, username, name, role, password_hash, password_view, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (doc["id"], doc["username"], doc["name"], doc["role"], hash_password(payload.password),
+         seal_password(payload.password), doc["created_at"]),
     )
     log_activity(conn, admin, "Added user", f"{doc['name']} ({doc['username']}, {doc['role']})")
-    return doc
+    return {**doc, "password_saved": True}
+
+
+@api_router.get("/users/{user_id}/password")
+def view_password(user_id: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """The password an admin set for this login (eye icon). None if it was set before this existed."""
+    u = conn.execute("SELECT name, password_view FROM users WHERE id = ?", (user_id,)).fetchone()
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+    password = unseal_password(u["password_view"])
+    log_activity(conn, admin, "Looked at a password", u["name"])
+    return {"password": password}
 
 
 @api_router.put("/users/{user_id}/password")
-def reset_password(user_id: str, payload: PasswordReset, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def reset_password(user_id: str, payload: PasswordReset, response: Response, admin: dict = Depends(require_admin),
+                   conn: sqlite3.Connection = Depends(get_db)):
     if len(payload.password) < 4:
         raise HTTPException(status_code=400, detail="Password must be at least 4 characters")
-    cur = conn.execute("UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?",
-                       (hash_password(payload.password), user_id))  # signs them out everywhere
-    if cur.rowcount == 0:
+    if set_user_password(conn, user_id, payload.password) == 0:  # signs them out everywhere
         raise HTTPException(status_code=404, detail="User not found")
-    who = conn.execute("SELECT name FROM users WHERE id = ?", (user_id,)).fetchone()
+    who = conn.execute("SELECT name, role, token_version FROM users WHERE id = ?", (user_id,)).fetchone()
     log_activity(conn, admin, "Changed password", who["name"] if who else "")
-    return {"ok": True}
+    out = {"ok": True}
+    if user_id == admin["id"]:
+        # Your own password: stay logged in on this device (other devices are signed out)
+        token = create_access_token(user_id, who["role"], who["token_version"] or 0)
+        response.set_cookie(key="access_token", value=token, httponly=True, secure=COOKIE_SECURE,
+                            samesite="lax", max_age=COOKIE_MAX_AGE, path="/")
+        out["token"] = token
+    return out
 
 
 @api_router.delete("/users/{user_id}")
@@ -2328,8 +2396,8 @@ def seed_admin():
                 "Stockbook first admin login (delete this file after you change the password)\n" + note
             )
         conn.execute(
-            "INSERT INTO users (id, username, name, role, password_hash, created_at) VALUES (?, ?, ?, 'admin', ?, ?)",
-            (new_id(), username, "Admin", hash_password(password), datetime.now(timezone.utc).isoformat()),
+            "INSERT INTO users (id, username, name, role, password_hash, password_view, created_at) VALUES (?, ?, ?, 'admin', ?, ?, ?)",
+            (new_id(), username, "Admin", hash_password(password), seal_password(password), datetime.now(timezone.utc).isoformat()),
         )
         logger.info("Created first admin user '%s'%s", username, " — see data/FIRST_LOGIN.txt" if note else "")
 
