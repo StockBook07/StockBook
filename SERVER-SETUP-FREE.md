@@ -34,9 +34,13 @@ This puts Stockbook on a small server of your own that is **on 24 hours** and op
    - **Name:** `stockbook`
    - **Image:** click *Change image* → **Canonical Ubuntu 22.04**
    - **Shape:** click *Change shape* → **Ampere → VM.Standard.A1.Flex**, **1 OCPU, 6 GB memory**
-     (marked *Always Free eligible*). If it says "out of capacity", choose **VM.Standard.E2.1.Micro** instead,
-     or try again later.
-   - **Networking:** leave the defaults (new network, public subnet, **Assign a public IPv4 address: Yes**).
+     (marked *Always Free eligible*). If **Create** later says **"Out of capacity"** (common in Mumbai), go back and
+     choose **Specialty and previous generation → VM.Standard.E2.1.Micro** (also Always Free; 1 GB memory is enough,
+     the installer adds swap). Check the image is still **Canonical Ubuntu 22.04**.
+   - **Networking:** choose **Create new virtual cloud network** + **Create new public subnet**, and turn on
+     **Automatically assign public IPv4 address**. If the switch stays grey, first create the network with
+     **Networking → Virtual cloud networks → Start VCN Wizard → Create VCN with Internet Connectivity**, then pick
+     that VCN and its **public subnet** here. Leave IPv6 off.
    - **Add SSH keys:** choose **Generate a key pair for me** and click **Save private key**. Keep this file safe.
    - Click **Create**. Wait until it shows **Running**, then copy the **Public IP address**.
 3. Back on **duckdns.org**: paste that IP into **current ip** next to your domain and click **update ip**.
