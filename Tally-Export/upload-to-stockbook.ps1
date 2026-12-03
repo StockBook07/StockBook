@@ -202,10 +202,15 @@ function Send-Period($cfg, [datetime]$from, [datetime]$to) {
     if (-not $script:Sample -or $bytes.Length -gt $script:Sample.Length) { $script:Sample = $bytes }
     Write-Host (" {0:N1} MB from Tally," -f ($bytes.Length / 1MB)) -NoNewline
     $text = Send-ToStockbook $cfg $bytes
-    # If Tally sent bills from long before this period, it ignored the dates and sent everything at once.
+    # If Tally sent bills from well before or after this period, it ignored the dates and sent
+    # everything at once - then the other months are not needed.
     if ($text -match '"first_bill_date"\s*:\s*"(\d{4}-\d{2}-\d{2})"') {
         $firstBill = [datetime]::ParseExact($Matches[1], "yyyy-MM-dd", $null)
         if ($firstBill -lt $from.AddDays(-40)) { $script:PeriodIgnored = $true }
+    }
+    if ($text -match '"last_bill_date"\s*:\s*"(\d{4}-\d{2}-\d{2})"') {
+        $lastBill = [datetime]::ParseExact($Matches[1], "yyyy-MM-dd", $null)
+        if ($lastBill -gt $to.AddDays(40)) { $script:PeriodIgnored = $true }
     }
 }
 
