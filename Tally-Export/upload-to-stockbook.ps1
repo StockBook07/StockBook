@@ -1,11 +1,14 @@
 # Stockbook - send new items and purchase bills from Tally Prime to your Stockbook server.
-# Runs on the Tally computer, every 30 minutes (set up by Setup-Auto-Upload.bat).
+# Runs on the Tally computer every 2 minutes (set up by Setup-Auto-Upload.bat). Each time it
+# asks the server whether someone pressed "Sync now" in Stockbook (from any phone or computer);
+# if so it syncs at once, otherwise it syncs by itself every 30 minutes.
+# "Read all old bills" in Stockbook reads every bill of every company open in Tally (older years
+# kept as separate companies too), so more medicines get their supplier.
 # Settings are in upload-settings.txt next to this script:
 #   server=https://yourshop.duckdns.org
 #   key=<Tally upload key from Stockbook > Settings > Keys for other computers>
-#   years=10          (how far back the FIRST upload reads)
-# If Tally is closed it simply tries again next time; an interrupted first upload continues
-# where it stopped. A log is kept in upload-log.txt.
+#   years=10          (how far back a full read goes)
+# If Tally is closed it simply tries again next time. A log is kept in upload-log.txt.
 #
 # Only PURCHASE bills are asked from Tally (not the whole Day Book with thousands of sales
 # bills), so Tally answers quickly. If Tally is still slow, the period is split into smaller
@@ -18,13 +21,18 @@ $TallyUrl = "http://localhost:9000"
 $TallyTimeoutMs = 20 * 60 * 1000
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Settings = Join-Path $Here "upload-settings.txt"
-$LastFile = Join-Path $Here "last-upload-date.txt"
-$ResumeFile = Join-Path $Here "upload-resume-date.txt"
+$LastRunFile = Join-Path $Here "last-sync-time.txt"
+$AutoEveryMinutes = 30
 $Log = Join-Path $Here "upload-log.txt"
 $script:UseDaybook = $false
 $script:BillsSent = 0
 $script:Sample = $null
 $script:PeriodIgnored = $false
+$script:Company = $null      # Tally company to read (null = the active one)
+$script:NoAlter = $false     # full read in progress: the server saves the change number at the end
+$script:MaxAlter = 0
+$script:ItemsNew = 0
+$script:Requested = $false
 $SampleFile = Join-Path $Here "tally-sample.xml"
 
 function Log($msg) {
@@ -97,6 +105,8 @@ function Send-ToStockbook($cfg, [byte[]]$bytes) {
         $req.Method = "POST"
         $req.ContentType = "application/gzip"
         $req.Headers.Add("X-Stockbook-Key", $cfg["key"])
+        if ($script:Company) { $req.Headers.Add("X-Stockbook-Company", [Uri]::EscapeDataString($script:Company)) }
+        if ($script:NoAlter) { $req.Headers.Add("X-Stockbook-No-Alter", "1") }
         $req.Timeout = 30 * 60 * 1000
         $req.ReadWriteTimeout = 30 * 60 * 1000
         $req.ContentLength = $body.Length
@@ -108,6 +118,8 @@ function Send-ToStockbook($cfg, [byte[]]$bytes) {
         $text = $sr.ReadToEnd()
         $resp.Close()
         if ($text -match '"bills_new"\s*:\s*(\d+)') { $script:BillsSent += [int]$Matches[1] }
+        if ($text -match '"new_medicines"\s*:\s*(\d+)') { $script:ItemsNew += [int]$Matches[1] }
+        if ($text -match '"max_alter_id"\s*:\s*(\d+)') { if ([long]$Matches[1] -gt $script:MaxAlter) { $script:MaxAlter = [long]$Matches[1] } }
         return $text
     } catch {
         $detail = $_.Exception.Message
@@ -131,6 +143,11 @@ function Save-Sample {
     [System.IO.File]::WriteAllBytes($SampleFile, $part)
 }
 
+function Sv-Company {
+    if (-not $script:Company) { return "" }
+    return "<SVCURRENTCOMPANY>" + [System.Security.SecurityElement]::Escape($script:Company) + "</SVCURRENTCOMPANY>"
+}
+
 function Purchase-Request($from, $to, [long]$sinceAlter = 0) {
     # Only purchase vouchers, with the party and the stock items.
     # $sinceAlter > 0: only bills made or changed after that Tally AlterID (does not depend on dates,
@@ -144,7 +161,7 @@ function Purchase-Request($from, $to, [long]$sinceAlter = 0) {
     }
     return "<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE>" +
            "<ID>StockbookPurchases</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>`$`$SysName:XML</SVEXPORTFORMAT>" +
-           ("<SVFROMDATE>{0:yyyyMMdd}</SVFROMDATE><SVTODATE>{1:yyyyMMdd}</SVTODATE>" -f $from, $to) +
+           ("<SVFROMDATE>{0:yyyyMMdd}</SVFROMDATE><SVTODATE>{1:yyyyMMdd}</SVTODATE>" -f $from, $to) + (Sv-Company) +
            "</STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION NAME=`"StockbookPurchases`" ISMODIFY=`"No`">" +
            "<TYPE>Voucher</TYPE><FETCH>Date,VoucherTypeName,VoucherNumber,PartyLedgerName,GUID,AlterID,IsCancelled,IsOptional," +
            "AllInventoryEntries,InventoryEntries</FETCH><FILTER>$filter</FILTER></COLLECTION>" +
@@ -152,28 +169,69 @@ function Purchase-Request($from, $to, [long]$sinceAlter = 0) {
            $formula + "</TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>"
 }
 
-function Get-ServerAlterId($cfg) {
-    # The highest Tally AlterID of purchase bills the server already has (0 = unknown / older server)
+function Get-ServerAlterId($cfg, [bool]$single) {
+    # The highest Tally AlterID of this company's purchase bills the server already has (0 = read in full)
     try {
         $wc = New-Object System.Net.WebClient
         $wc.Headers.Add("X-Stockbook-Key", $cfg["key"])
-        $text = $wc.DownloadString("$($cfg['server'])/api/tally/push-state")
+        $q = "?single=" + $(if ($single) { "true" } else { "false" })
+        if ($script:Company) { $q += "&company=" + [Uri]::EscapeDataString($script:Company) }
+        $text = $wc.DownloadString("$($cfg['server'])/api/tally/push-state$q")
         if ($text -match '"max_alter_id"\s*:\s*(\d+)') { return [long]$Matches[1] }
     } catch {}
     return 0
 }
 
+# Tell the Stockbook server what is happening (shown under Settings > Tally connection)
+function Agent-Event($cfg, [string]$kind, [string]$text = "", $alters = $null) {
+    $body = @{ event = $kind; text = $text; version = "2" }
+    if ($alters) { $body["alters"] = $alters }
+    $json = ConvertTo-Json $body -Compress
+    $wc = New-Object System.Net.WebClient
+    $wc.Encoding = [System.Text.Encoding]::UTF8
+    $wc.Headers.Add("X-Stockbook-Key", $cfg["key"])
+    $wc.Headers.Add("Content-Type", "application/json; charset=utf-8")
+    return $wc.UploadString("$($cfg['server'])/api/tally/agent", "POST", $json)
+}
+
+function Progress($cfg, [string]$text) {
+    Write-Host "  $text"
+    try { $null = Agent-Event $cfg "progress" $text } catch {}
+}
+
+# Names of the companies open in Tally right now (empty if Tally can't tell)
+function Get-Companies {
+    $req = "<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE>" +
+        "<ID>StockbookCompanies</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>`$`$SysName:XML</SVEXPORTFORMAT>" +
+        "</STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION NAME=`"StockbookCompanies`" ISMODIFY=`"No`">" +
+        "<TYPE>Company</TYPE><FETCH>Name</FETCH></COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>"
+    $names = @()
+    try { $bytes = Invoke-Tally $req } catch {
+        if ($_.Exception.Message -eq "TALLY_CLOSED") { throw }
+        return $names
+    }
+    $text = [System.Text.Encoding]::UTF8.GetString($bytes)
+    if ($bytes.Length -gt 1 -and $bytes[1] -eq 0) { $text = [System.Text.Encoding]::Unicode.GetString($bytes) }
+    foreach ($m in [regex]::Matches($text, '<COMPANY NAME="([^"]+)"')) {
+        $n = [System.Net.WebUtility]::HtmlDecode($m.Groups[1].Value).Trim()
+        if ($n -and ($names -notcontains $n)) { $names += $n }
+    }
+    return $names
+}
+
 function Daybook-Request($from, $to) {
     return "<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Data</TYPE>" +
            "<ID>Day Book</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>`$`$SysName:XML</SVEXPORTFORMAT>" +
-           ("<SVFROMDATE>{0:yyyyMMdd}</SVFROMDATE><SVTODATE>{1:yyyyMMdd}</SVTODATE>" -f $from, $to) +
+           ("<SVFROMDATE>{0:yyyyMMdd}</SVFROMDATE><SVTODATE>{1:yyyyMMdd}</SVTODATE>" -f $from, $to) + (Sv-Company) +
            "</STATICVARIABLES></DESC></BODY></ENVELOPE>"
 }
 
-$StockItemsRequest = "<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE>" +
-    "<ID>StockbookStockItems</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>`$`$SysName:XML</SVEXPORTFORMAT>" +
-    "</STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION NAME=`"StockbookStockItems`" ISMODIFY=`"No`">" +
-    "<TYPE>StockItem</TYPE><FETCH>Name,Parent</FETCH></COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>"
+function StockItems-Request {
+    return "<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE>" +
+        "<ID>StockbookStockItems</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>`$`$SysName:XML</SVEXPORTFORMAT>" +
+        (Sv-Company) + "</STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION NAME=`"StockbookStockItems`" ISMODIFY=`"No`">" +
+        "<TYPE>StockItem</TYPE><FETCH>Name,Parent</FETCH></COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>"
+}
 
 # Send the bills of one period. If Tally is too slow, split the period in two and try again.
 function Send-Period($cfg, [datetime]$from, [datetime]$to) {
@@ -225,78 +283,108 @@ try {
             Write-Host "  OK  Stockbook server reachable: $($cfg['server'])" -ForegroundColor Green
         } catch { Write-Host "  !!  Can't reach the Stockbook server at $($cfg['server'])" -ForegroundColor Red }
         try {
-            $null = Invoke-Tally $StockItemsRequest
+            $null = Invoke-Tally (StockItems-Request)
             Write-Host "  OK  Tally Prime is answering on this computer" -ForegroundColor Green
         } catch { Write-Host "  !!  Tally is not answering. Open Tally Prime (F1 > Settings > Connectivity: Both, port 9000)." -ForegroundColor Red }
         exit 0
     }
 
-    # Only one upload at a time (the 30-minute task may start while a long first upload still runs)
+    # Only one upload at a time (the 2-minute task may start while a long read still runs)
     $script:Mutex = New-Object System.Threading.Mutex($false, "StockbookTallyUpload")
     $got = $false
     try { $got = $script:Mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $got = $true }
-    if (-not $got) { Write-Host "  Another upload is already running."; exit 0 }
+    if (-not $got) { exit 0 }
+
+    # Did someone press "Sync now" / "Read all old bills" in Stockbook?
+    $mode = $null
+    try {
+        $ans = Agent-Event $cfg "check"
+        if ($ans -match '"request"\s*:\s*"(new|all)"') { $mode = $Matches[1] }
+    } catch {
+        $we = Find-WebException $_.Exception
+        if ($we -and $we.Response -and [int]$we.Response.StatusCode -eq 401) { throw "the Tally upload key is wrong (copy it again from Stockbook > Settings)" }
+        # older server without "Sync now": just keep the 30-minute rhythm
+    }
+    $due = $true
+    if (Test-Path $LastRunFile) {
+        try {
+            $last = [datetime]::ParseExact((Get-Content $LastRunFile | Select-Object -First 1).Trim(), "yyyy-MM-dd HH:mm:ss", $null)
+            $due = ((Get-Date) - $last).TotalMinutes -ge ($AutoEveryMinutes - 2)
+        } catch {}
+    }
+    if (-not $mode -and -not $due) { exit 0 }
+    $script:Requested = [bool]$mode
+    if (-not $mode) { $mode = "new" }
+    Set-Content -Path $LastRunFile -Value ("{0:yyyy-MM-dd HH:mm:ss}" -f (Get-Date))
 
     $today = (Get-Date).Date
-    $first = -not (Test-Path $LastFile)
-    if ($first) {
-        $from = $today.AddDays(-365 * [int]$cfg["years"])
-        if (Test-Path $ResumeFile) { $from = [datetime]::ParseExact((Get-Content $ResumeFile | Select-Object -First 1).Trim(), "yyyy-MM-dd", $null) }
-    } else {
-        $from = [datetime]::ParseExact((Get-Content $LastFile | Select-Object -First 1).Trim(), "yyyy-MM-dd", $null).AddDays(-7)
-    }
-
-    $null = Send-ToStockbook $cfg (Invoke-Tally $StockItemsRequest)
-
-    # After the first upload: ask Tally only for bills made or changed since the last upload
-    if (-not $first) {
-        $alter = Get-ServerAlterId $cfg
+    $list = @(Get-Companies)
+    if ($list.Count -eq 0) { $list = @($null) }   # Tally didn't say: use the company that is open
+    try { $null = Agent-Event $cfg "start" $(if ($mode -eq "all") { "Reading all old bills from Tally..." } else { "Syncing with Tally..." }) } catch {}
+    $alters = @{}
+    $done = @()
+    foreach ($co in $list) {
+        $script:Company = $co
+        $label = if ($co) { " - $co" } else { "" }
+        Progress $cfg "Reading stock items$label"
+        try { $items = Invoke-Tally (StockItems-Request) } catch {
+            $m = $_.Exception.Message
+            if ($co -and $m -like "TALLY_ERROR:*") { Log "Company '$co' is not open in Tally - skipped"; continue }
+            throw
+        }
+        $script:NoAlter = $false
+        $null = Send-ToStockbook $cfg $items
+        $alter = 0
+        if ($mode -ne "all") { $alter = Get-ServerAlterId $cfg ($list.Count -eq 1) }
         if ($alter -gt 0) {
-            Write-Host ("  Sending new bills (after Tally change number {0})..." -f $alter) -NoNewline
+            # Only bills made or changed since the last time (fast)
+            Progress $cfg "Reading new bills$label"
+            $before = $script:BillsSent
             $bytes = Invoke-Tally (Purchase-Request $today.AddDays(-3650) $today $alter)
-            Write-Host (" {0:N1} MB from Tally," -f ($bytes.Length / 1MB)) -NoNewline
             $null = Send-ToStockbook $cfg $bytes
-            Write-Host (" {0} bills" -f $script:BillsSent)
-            Set-Content -Path $LastFile -Value ("{0:yyyy-MM-dd}" -f $today)
-            Log ("OK - sent stock items and {0} new purchase bills ({1:N1} MB from Tally)" -f $script:BillsSent, ($bytes.Length / 1MB))
-            exit 0
+            $done += ("{0} new bills{1}" -f ($script:BillsSent - $before), $label)
+        } else {
+            # Every bill, month by month (first time for this company, or "Read all old bills")
+            $script:NoAlter = $true
+            $script:MaxAlter = 0
+            $script:PeriodIgnored = $false
+            $before = $script:BillsSent
+            $cur = $today.AddDays(-365 * [int]$cfg["years"]).Date
+            $total = 0
+            $c = $cur
+            while ($c -le $today) { $total++; $c = (Get-Date -Year $c.Year -Month $c.Month -Day 1).Date.AddMonths(1) }
+            $i = 0
+            while ($cur -le $today) {
+                $i++
+                $monthEnd = (Get-Date -Year $cur.Year -Month $cur.Month -Day 1).Date.AddMonths(1).AddDays(-1)
+                if ($monthEnd -gt $today) { $monthEnd = $today }
+                Progress $cfg ("Reading bills {0:MMM yyyy}{1} ({2} of {3} months, {4} new bills so far)" -f $cur, $label, $i, $total, ($script:BillsSent - $before))
+                Send-Period $cfg $cur $monthEnd
+                $cur = $monthEnd.AddDays(1)
+                if ($script:PeriodIgnored) { break }  # Tally sent all years in one answer
+            }
+            $script:NoAlter = $false
+            if ($script:MaxAlter -gt 0) { $alters[$(if ($co) { $co } else { "" })] = $script:MaxAlter }
+            $done += ("{0} new bills{1} (all bills read)" -f ($script:BillsSent - $before), $label)
         }
     }
-
-    $cur = $from.Date
-    $months = 0
-    while ($cur -le $today) {
-        $monthEnd = (Get-Date -Year $cur.Year -Month $cur.Month -Day 1).Date.AddMonths(1).AddDays(-1)
-        if ($monthEnd -gt $today) { $monthEnd = $today }
-        $before = $script:BillsSent
-        Write-Host ("  Sending bills {0:MMM yyyy}..." -f $cur) -NoNewline
-        Send-Period $cfg $cur $monthEnd
-        Write-Host (" {0} bills" -f ($script:BillsSent - $before))
-        $months++
-        $cur = $monthEnd.AddDays(1)
-        if ($first) { Set-Content -Path $ResumeFile -Value ("{0:yyyy-MM-dd}" -f $cur) }
-        if ($script:PeriodIgnored) {
-            Log "Tally sent the bills of all years in one answer, so the remaining months are not needed."
-            break
-        }
-    }
-    Set-Content -Path $LastFile -Value ("{0:yyyy-MM-dd}" -f $today)
-    if (Test-Path $ResumeFile) { Remove-Item $ResumeFile }
-    Log ("OK - sent stock items and {0} month(s): {1} new purchase bills" -f $months, $script:BillsSent)
-    if ($first -and $script:BillsSent -eq 0 -and $script:Sample) {
-        # Nothing was recognised: keep a piece of Tally's biggest answer so it can be checked.
-        Save-Sample
-        Log "No purchase bills were found in Tally's answers. A sample was saved in tally-sample.xml - send it for checking."
-    }
+    $summary = "OK: {0} new items, {1}" -f $script:ItemsNew, ($done -join "; ")
+    Log $summary
+    try { $null = Agent-Event $cfg "done" $summary $alters } catch {}
+    if ($script:BillsSent -eq 0 -and $mode -eq "all" -and $script:Sample) { Save-Sample }
     exit 0
 } catch {
     $msg = $_.Exception.Message
     if ($msg -eq "TALLY_CLOSED") {
-        Log ("Tally is not open - will try again next time ({0} new bills sent so far this run)" -f $script:BillsSent)
+        if ($script:Requested -or $script:BillsSent -gt 0) {
+            Log ("Tally is not open - will try again next time ({0} new bills sent so far this run)" -f $script:BillsSent)
+            try { $null = Agent-Event $cfg "error" ("Tally is not open on the shop computer. Open Tally with your company and press Sync again. ({0} new bills sent before it stopped)" -f $script:BillsSent) } catch {}
+        }
         exit 0
     }
     Write-Host ""
     Log ("PROBLEM: {0} ({1} new bills sent before this)" -f $msg, $script:BillsSent)
+    try { $null = Agent-Event $cfg "error" ("Problem on the shop computer: {0} ({1} new bills sent before this)" -f $msg, $script:BillsSent) } catch {}
     try { Save-Sample } catch {}
     exit 1
 }

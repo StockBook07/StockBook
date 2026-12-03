@@ -6,7 +6,12 @@ A) STOCKBOOK ON AN INTERNET SERVER (e.g. https://myshop.duckdns.org): AUTOMATIC
      TallyPrime acts as: Both   Port: 9000   (Ctrl+A, restart Tally)
   3. Double-click Setup-Auto-Upload.bat and enter the server address and the
      Tally upload key (Stockbook > Settings > Keys for other computers).
-  It then sends new items and bills every 30 minutes while Tally is open.
+  It then sends new items and bills every 30 minutes while Tally is open, and
+  "Sync now" in Stockbook (Settings > Tally connection) works from any phone or
+  computer within about 2 minutes.
+  "Read all old bills" there reads every bill of every company open in Tally.
+  If older years are separate companies, open them all in Tally first (F3),
+  so more medicines get their supplier.
 
 B) PEN DRIVE (when the Stockbook computer can't be reached over the internet)
 

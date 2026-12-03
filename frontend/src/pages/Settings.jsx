@@ -227,6 +227,44 @@ export default function Settings() {
     }
   }, [tally?.tally_running]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ---- Tally on the shop computer ("Sync now" from anywhere) ----
+  const agentMode = !!tally?.tally_agent_seen;
+  const agentOnline = agentMode && Date.now() - new Date(tally.tally_agent_seen).getTime() < 6 * 60 * 1000;
+  const agentBusy = !!(tally?.tally_agent_running || tally?.tally_agent_request);
+  const timeAgo = (iso) => {
+    const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+    if (m < 1) return "just now";
+    if (m < 60) return `${m} min ago`;
+    if (m < 48 * 60) return `${Math.round(m / 60)} h ago`;
+    return new Date(iso).toLocaleString();
+  };
+  const waitingRef = React.useRef(false);
+  const requestSync = async (mode) => {
+    if (mode === "all" && !window.confirm("Read ALL old bills from Tally?\n\nFirst open every company in Tally on the shop computer (older years too). It can take a while.")) return;
+    try {
+      const { data } = await api.post("/tally/request-sync", { mode });
+      setTally((t) => ({ ...t, ...data }));
+      waitingRef.current = true;
+      toast.success(agentOnline ? "Sent to the shop computer — it starts within about 2 minutes" : "Saved. It starts when the shop computer with Tally is on.");
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+  useEffect(() => {
+    if (!agentMode) return;
+    const t = setInterval(async () => {
+      try {
+        const { data } = await api.get("/tally/settings");
+        setTally(data);
+        if (waitingRef.current && !data.tally_agent_running && !data.tally_agent_request) {
+          waitingRef.current = false;
+          if (data.tally_last_ok === "1") toast.success(`Synced with Tally — ${data.tally_last_status.replace(/^OK: /, "")}`, { duration: 10000 });
+          else toast.error(data.tally_last_status, { duration: 15000 });
+          load();
+        }
+      } catch { /* keep trying */ }
+    }, agentBusy ? 3000 : 30000);
+    return () => clearInterval(t);
+  }, [agentMode, agentBusy, load]);
+
   const addSupplier = async (e) => {
     e.preventDefault();
     if (!supplierName.trim()) return;
@@ -420,8 +458,62 @@ export default function Settings() {
           <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-6" data-testid="tally-settings">
             <h2 className="font-serif text-2xl text-[#2C312E] flex items-center gap-2"><PlugZap size={20} /> Tally connection</h2>
             <p className="text-sm text-[#6B726C] mt-1">
-              Brings new items and purchase bills straight from Tally Prime, so new medicines and their suppliers appear here automatically.
+              Brings new items and purchase bills from Tally Prime, so new medicines and their suppliers appear here automatically.
             </p>
+
+            {agentMode ? (
+              <>
+                <div className={`mt-4 rounded-2xl border p-4 text-sm ${agentOnline ? "bg-[#EEF3EE] border-[#CFDCCF]" : "bg-[#FBEFEC] border-[#EBCFC7]"}`} data-testid="tally-agent-state">
+                  <div className="font-medium text-[#2C312E] flex items-center gap-2">
+                    <span className={`inline-block w-2.5 h-2.5 rounded-full ${agentOnline ? "bg-[#4A8A55]" : "bg-[#B04A3A]"}`} />
+                    Shop computer (Tally): {agentOnline ? "connected" : "not connected right now"}
+                  </div>
+                  <div className="text-xs text-[#6B726C] mt-1">
+                    Last checked in {timeAgo(tally.tally_agent_seen)}.
+                    {!agentOnline && " Is that computer on, with Tally open? It checks in every 2 minutes."}
+                  </div>
+                </div>
+                <div className="mt-4 flex flex-wrap items-center gap-3">
+                  <button data-testid="tally-sync" onClick={() => requestSync("new")} disabled={agentBusy}
+                    className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">
+                    <RefreshCw size={15} className={agentBusy ? "animate-spin" : ""} /> {agentBusy ? "Syncing…" : "Sync now"}
+                  </button>
+                  <button data-testid="tally-sync-all" onClick={() => requestSync("all")} disabled={agentBusy}
+                    className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#E5E1DB] text-sm disabled:opacity-50">
+                    <Download size={15} /> Read all old bills
+                  </button>
+                </div>
+                <div className="mt-3 text-sm" aria-live="polite">
+                  {tally.tally_agent_running ? (
+                    <span data-testid="tally-progress" className="text-[#4A5D4E]">{tally.tally_agent_progress || "Syncing on the shop computer…"}</span>
+                  ) : tally.tally_agent_request ? (
+                    <span data-testid="tally-waiting" className="text-[#4A5D4E]">Waiting for the shop computer to start (within about 2 minutes)…</span>
+                  ) : tally.tally_last_run ? (
+                    <span data-testid="tally-status" className={tally.tally_last_ok === "1" ? "text-[#3D4D40]" : "text-[#B04A3A]"}>
+                      Last sync {new Date(tally.tally_last_run).toLocaleString()}: {tally.tally_last_status}
+                    </span>
+                  ) : null}
+                </div>
+                <p className="text-xs text-[#6B726C] mt-3">
+                  <b>Sync now</b> brings new items and bills. It also runs by itself every 30 minutes.<br />
+                  <b>Read all old bills</b> gives suppliers to more medicines: first open every company in Tally on the shop
+                  computer (older years too, with F3), then press it. It can take a while; bills already here are skipped.
+                </p>
+              </>
+            ) : (
+              <div className="mt-4 rounded-2xl bg-[#F9F8F6] border border-[#E5E1DB] p-4 text-sm text-[#4A4F4B]" data-testid="tally-agent-setup">
+                <div className="font-medium text-[#2C312E] mb-1">Connect the shop computer (where Tally is)</div>
+                <ol className="list-decimal pl-5 space-y-0.5">
+                  <li>Copy the <b>Tally-Export</b> folder to that computer, e.g. C:\Stockbook-Tally</li>
+                  <li>In Tally: <b>F1</b> → Settings → Connectivity → TallyPrime acts as <b>Both</b>, port <b>9000</b></li>
+                  <li>Double-click <b>Setup-Auto-Upload.bat</b> and enter this server's address and the Tally upload key (below)</li>
+                </ol>
+                <div className="text-xs text-[#6B726C] mt-2">Then Sync now works here from any phone or computer.</div>
+              </div>
+            )}
+
+            <details className="mt-5" open={!agentMode}>
+              <summary className="cursor-pointer text-sm text-[#6B726C]">Tally on this same computer as Stockbook (advanced)</summary>
             <div className="mt-4 rounded-2xl bg-[#F9F8F6] border border-[#E5E1DB] p-4 text-sm text-[#4A4F4B]">
               <div className="font-medium text-[#2C312E] mb-1">One-time setup in Tally Prime</div>
               <ol className="list-decimal pl-5 space-y-0.5">
@@ -481,7 +573,7 @@ export default function Settings() {
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <button data-testid="tally-save" onClick={async () => { try { await saveTally(); toast.success("Tally settings saved"); } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); } }}
                 className="pill-btn px-5 py-2.5 border border-[#E5E1DB] text-sm">Save</button>
-              <button data-testid="tally-sync" onClick={syncTally} disabled={syncing}
+              <button data-testid="tally-sync-direct" onClick={syncTally} disabled={syncing}
                 className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">
                 <RefreshCw size={15} className={syncing ? "animate-spin" : ""} /> {syncing ? "Syncing…" : "Sync now"}
               </button>
@@ -494,6 +586,7 @@ export default function Settings() {
                 </span>
               )}
             </div>
+            </details>
           </div>
         )}
 
