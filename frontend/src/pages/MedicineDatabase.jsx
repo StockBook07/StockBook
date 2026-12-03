@@ -1,8 +1,10 @@
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
 import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { Plus, Search, Upload, ClipboardPaste, Pencil, Trash2, X, FileUp } from "lucide-react";
+import { Plus, Search, Upload, ClipboardPaste, Pencil, Trash2, X, FileUp, CheckSquare } from "lucide-react";
+
+const PAGE = 500;
 
 export default function MedicineDatabase() {
   const [medicines, setMedicines] = useState([]);
@@ -19,22 +21,127 @@ export default function MedicineDatabase() {
   const [tallyBusy, setTallyBusy] = useState(false);
   const [tallyResult, setTallyResult] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [show, setShow] = useState("all"); // all | unassigned | assigned
+  const [total, setTotal] = useState(0);
+  const [counts, setCounts] = useState(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  // Selection: picked ids, or "every item matching the search/filter" (Select all)
+  const [selected, setSelected] = useState(() => new Set());
+  const [allMatching, setAllMatching] = useState(false);
+  const lastClicked = useRef(null);
+  const [bulkSupplier, setBulkSupplier] = useState("");
+
+  const params = useCallback((offset = 0) => ({
+    q: q || undefined, show: show === "all" ? undefined : show, limit: PAGE, offset,
+  }), [q, show]);
+
+  const clearSelection = () => { setSelected(new Set()); setAllMatching(false); lastClicked.current = null; };
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [m, s] = await Promise.all([
-        api.get("/medicines", { params: { q: q || undefined } }),
+      const [m, s, c] = await Promise.all([
+        api.get("/medicines", { params: params(0) }),
         api.get("/suppliers"),
+        api.get("/medicines/counts"),
       ]);
-      setMedicines(m.data); setSuppliers(s.data);
+      setMedicines(m.data); setSuppliers(s.data); setCounts(c.data);
+      setTotal(Number(m.headers["x-total-count"] || m.data.length));
     } finally { setLoading(false); }
-  }, [q]);
+  }, [params]);
+
+  const loadMore = async () => {
+    setLoadingMore(true);
+    try {
+      const m = await api.get("/medicines", { params: params(medicines.length) });
+      setMedicines((prev) => [...prev, ...m.data]);
+    } finally { setLoadingMore(false); }
+  };
 
   useEffect(() => {
     const t = setTimeout(load, 250);
     return () => clearTimeout(t);
   }, [load]);
+
+  // A new search or filter starts a new selection
+  useEffect(() => { clearSelection(); }, [q, show]);
+
+  // Like a file list: click = only this one, Ctrl+click = add/remove, Shift+click = everything in between
+  const clickRow = (e, index, id) => {
+    if (e.target.closest("button, a, input, select")) return;
+    pick(e, index, id, false);
+  };
+  const pick = (e, index, id, fromCheckbox) => {
+    setAllMatching(false);
+    setSelected((prev) => {
+      let next;
+      if (e.shiftKey && lastClicked.current !== null) {
+        next = (e.ctrlKey || e.metaKey || fromCheckbox) ? new Set(prev) : new Set();
+        const [a, b] = [Math.min(lastClicked.current, index), Math.max(lastClicked.current, index)];
+        for (let i = a; i <= b; i++) next.add(medicines[i].id);
+      } else if (e.ctrlKey || e.metaKey || fromCheckbox) {
+        next = new Set(prev);
+        if (next.has(id)) next.delete(id); else next.add(id);
+        lastClicked.current = index;
+      } else {
+        next = (prev.size === 1 && prev.has(id)) ? new Set() : new Set([id]);
+        lastClicked.current = index;
+      }
+      return next;
+    });
+  };
+  const allLoadedSelected = medicines.length > 0 && medicines.every((m) => selected.has(m.id));
+  const selectAllLoaded = () => { setAllMatching(false); setSelected(new Set(medicines.map((m) => m.id))); };
+  const toggleAll = () => { if (allLoadedSelected || allMatching) clearSelection(); else selectAllLoaded(); };
+  const selectedCount = allMatching ? total : selected.size;
+
+  // Ctrl+A selects all (when not typing in a box), Esc clears
+  useEffect(() => {
+    const onKey = (e) => {
+      const typing = e.target.closest && e.target.closest("input, textarea, select, [contenteditable=true]");
+      if (typing || showForm || showPaste || showTally) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); selectAllLoaded(); }
+      else if (e.key === "Escape") clearSelection();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  });
+
+  const selectionBody = () => allMatching
+    ? { all_matching: true, q: q || null, show: show === "all" ? null : show }
+    : { ids: [...selected] };
+
+  const bulkDelete = async () => {
+    if (!selectedCount) return;
+    if (!window.confirm(`Delete ${selectedCount} medicine${selectedCount === 1 ? "" : "s"} from the database?\n\nYou can undo this for a short while.`)) return;
+    try {
+      const { data } = await api.post("/medicines/bulk-delete", selectionBody());
+      clearSelection();
+      load();
+      toast.success(`${data.deleted} deleted`, {
+        duration: 20000,
+        action: {
+          label: "Undo",
+          onClick: async () => {
+            try { const r = await api.post("/medicines/undo-delete", { undo_token: data.undo_token }); toast.success(`${r.data.restored} brought back`); load(); }
+            catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+          },
+        },
+      });
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+
+  const bulkSetSupplier = async () => {
+    if (!selectedCount || bulkSupplier === "") return;
+    const supplierId = bulkSupplier === "none" ? null : bulkSupplier;
+    const name = supplierId ? suppliers.find((s) => s.id === supplierId)?.name : "Unassigned";
+    if (!window.confirm(`Set the default supplier of ${selectedCount} medicine${selectedCount === 1 ? "" : "s"} to ${name}?`)) return;
+    try {
+      const { data } = await api.post("/medicines/bulk-supplier", { ...selectionBody(), supplier_id: supplierId });
+      toast.success(`${data.updated} updated`);
+      setBulkSupplier(""); clearSelection(); load();
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
 
   const openNew = () => { setEditing(null); setForm({ name: "", company: "", default_supplier_id: "" }); setShowForm(true); };
   const openEdit = (m) => { setEditing(m); setForm({ name: m.name, company: m.company || "", default_supplier_id: m.default_supplier_id || "" }); setShowForm(true); };
@@ -152,10 +259,40 @@ export default function MedicineDatabase() {
           />
         </div>
 
+        <div className="flex flex-wrap items-center gap-2 mb-4" data-testid="medicine-filter">
+          {[["all", "All", counts?.total], ["unassigned", "Unassigned", counts?.unassigned], ["assigned", "With supplier", counts?.assigned]].map(([k, label, n]) => (
+            <button key={k} data-testid={`filter-${k}`} onClick={() => setShow(k)}
+              className={`pill-btn px-4 py-1.5 text-sm border ${show === k ? "bg-[#4A5D4E] text-white border-[#4A5D4E]" : "bg-white border-[#E5E1DB] text-[#2C312E] hover:bg-[#F2EFEB]"}`}>
+              {label}{n != null && <span className="ml-1 opacity-75">({n.toLocaleString()})</span>}
+            </button>
+          ))}
+          <span className="text-xs text-[#6B726C] ml-1 hidden md:inline">
+            Tip: click a row to select it, Ctrl+click to add more, Shift+click for a range, Ctrl+A for all.
+          </span>
+        </div>
+
+        {(allLoadedSelected || allMatching) && total > medicines.length && (
+          <div className="mb-3 rounded-xl bg-[#F2EFEB] px-4 py-2 text-sm text-[#2C312E]" data-testid="select-all-banner">
+            {allMatching ? (
+              <>All <b>{total.toLocaleString()}</b> matching medicines are selected.{" "}
+                <button className="underline text-[#4A5D4E]" onClick={clearSelection}>Clear selection</button></>
+            ) : (
+              <>All <b>{medicines.length.toLocaleString()}</b> shown are selected.{" "}
+                <button data-testid="select-all-matching" className="underline text-[#4A5D4E] font-medium" onClick={() => setAllMatching(true)}>
+                  Select all {total.toLocaleString()} matching medicines</button></>
+            )}
+          </div>
+        )}
+
         <div className="bg-white rounded-2xl border border-[#E5E1DB] overflow-hidden">
           <table className="w-full">
             <thead className="bg-[#F2EFEB] text-left">
               <tr>
+                <th className="pl-4 pr-1 py-3 w-8">
+                  <input type="checkbox" data-testid="select-all" aria-label="Select all"
+                    checked={allMatching || allLoadedSelected} onChange={toggleAll}
+                    className="w-4 h-4 accent-[#4A5D4E] cursor-pointer" />
+                </th>
                 <th className="px-6 py-3 text-xs uppercase tracking-wider text-[#6B726C] font-medium">Medicine</th>
                 <th className="px-6 py-3 text-xs uppercase tracking-wider text-[#6B726C] font-medium">Company</th>
                 <th className="px-6 py-3 text-xs uppercase tracking-wider text-[#6B726C] font-medium">Default supplier</th>
@@ -164,14 +301,24 @@ export default function MedicineDatabase() {
             </thead>
             <tbody data-testid="medicines-table">
               {loading ? (
-                <tr><td colSpan={4} className="px-6 py-10 text-center text-[#6B726C]">Loading…</td></tr>
+                <tr><td colSpan={5} className="px-6 py-10 text-center text-[#6B726C]">Loading…</td></tr>
               ) : medicines.length === 0 ? (
-                <tr><td colSpan={4} className="px-6 py-14 text-center text-[#6B726C]">
-                  No medicines yet. Import from Tally or add one manually.
+                <tr><td colSpan={5} className="px-6 py-14 text-center text-[#6B726C]">
+                  {q || show !== "all" ? "Nothing matches." : "No medicines yet. Import from Tally or add one manually."}
                 </td></tr>
               ) : (
-                medicines.map((m) => (
-                  <tr key={m.id} className="border-t border-[#E5E1DB] hover:bg-[#F9F8F6]" data-testid={`medicine-row-${m.id}`}>
+                medicines.map((m, i) => {
+                  const isSel = allMatching || selected.has(m.id);
+                  return (
+                  <tr key={m.id} data-testid={`medicine-row-${m.id}`}
+                    onClick={(e) => clickRow(e, i, m.id)}
+                    onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }}
+                    className={`border-t border-[#E5E1DB] cursor-default select-none ${isSel ? "bg-[#E8EEE9]" : "hover:bg-[#F9F8F6]"}`}>
+                    <td className="pl-4 pr-1 py-3">
+                      <input type="checkbox" checked={isSel} aria-label={`Select ${m.name}`} data-testid={`select-${m.id}`}
+                        onChange={() => {}} onClick={(e) => { e.stopPropagation(); pick(e, i, m.id, true); }}
+                        className="w-4 h-4 accent-[#4A5D4E] cursor-pointer" />
+                    </td>
                     <td className="px-6 py-3 text-[#2C312E] font-medium">{m.name}</td>
                     <td className="px-6 py-3 text-[#6B726C]">{m.company || "—"}</td>
                     <td className="px-6 py-3 text-[#2C312E]">
@@ -191,12 +338,49 @@ export default function MedicineDatabase() {
                       </button>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
+        {!loading && medicines.length > 0 && (
+          <div className="mt-3 flex items-center justify-between text-sm text-[#6B726C]" data-testid="medicine-count">
+            <span>Showing {medicines.length.toLocaleString()} of {total.toLocaleString()}</span>
+            {medicines.length < total && (
+              <button data-testid="load-more" onClick={loadMore} disabled={loadingMore}
+                className="pill-btn px-5 py-2 border border-[#E5E1DB] bg-white text-[#2C312E] hover:bg-[#F2EFEB] disabled:opacity-50">
+                {loadingMore ? "Loading…" : `Show ${Math.min(PAGE, total - medicines.length).toLocaleString()} more`}
+              </button>
+            )}
+          </div>
+        )}
+        {selectedCount > 0 && <div className="h-24" />}
       </div>
+
+      {selectedCount > 0 && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-2rem)] max-w-3xl bg-white border border-[#E5E1DB] shadow-lg rounded-2xl px-4 py-3 flex flex-wrap items-center gap-3" data-testid="bulk-bar">
+          <span className="inline-flex items-center gap-2 text-sm font-medium text-[#2C312E]">
+            <CheckSquare size={16} className="text-[#4A5D4E]" /> {selectedCount.toLocaleString()} selected
+          </span>
+          <div className="flex items-center gap-2 ml-auto flex-wrap">
+            <select data-testid="bulk-supplier-select" value={bulkSupplier} onChange={(e) => setBulkSupplier(e.target.value)}
+              className="text-sm border border-[#E5E1DB] rounded-full px-3 py-2 bg-white max-w-[12rem]">
+              <option value="">Set supplier…</option>
+              <option value="none">— Unassigned —</option>
+              {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+            {bulkSupplier !== "" && (
+              <button data-testid="bulk-supplier-apply" onClick={bulkSetSupplier} className="pill-btn px-4 py-2 text-sm bg-[#4A5D4E] text-white">Apply</button>
+            )}
+            <button data-testid="bulk-delete" onClick={bulkDelete}
+              className="pill-btn inline-flex items-center gap-1.5 px-4 py-2 text-sm bg-[#B04A3A] text-white hover:bg-[#963E30]">
+              <Trash2 size={14} /> Delete
+            </button>
+            <button data-testid="bulk-clear" onClick={clearSelection} className="p-2 rounded-full hover:bg-[#F2EFEB]" aria-label="Clear selection"><X size={16} /></button>
+          </div>
+        </div>
+      )}
 
       {showTally && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-4 overflow-y-auto py-8">

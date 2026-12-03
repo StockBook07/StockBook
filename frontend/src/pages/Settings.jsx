@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback } from "react";
 import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload } from "lucide-react";
+import { Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles } from "lucide-react";
 
 // "HIND PHARMACEUTICAL TRADERS" and "Hind Pharmaceutical Traders (NEW)" -> same key
 const supplierKey = (name) =>
@@ -52,6 +52,41 @@ export default function Settings() {
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
     } finally { setBackingUp(false); }
+  };
+
+  // ---- Update Stockbook (server) ----
+  const [version, setVersion] = useState(null);
+  const [checking, setChecking] = useState(false);
+  const [updating, setUpdating] = useState("");
+  const loadVersion = useCallback(async (check = false) => {
+    if (check) setChecking(true);
+    try { const { data } = await api.get("/system/version", { params: { check } }); setVersion(data); return data; }
+    catch { return null; }
+    finally { if (check) setChecking(false); }
+  }, []);
+  useEffect(() => { loadVersion(true); }, [loadVersion]);
+  const updateNow = async () => {
+    if (!window.confirm("Update Stockbook now?\n\nA safety backup is made first. The app is unavailable for about a minute while it restarts.")) return;
+    const before = version?.commit;
+    try { await api.post("/system/update"); }
+    catch (err) { toast.error(formatApiError(err.response?.data?.detail), { duration: 10000 }); return; }
+    setUpdating("Starting…");
+    const started = Date.now();
+    const poll = async () => {
+      let data = null;
+      try { data = (await api.get("/system/version")).data; } catch { /* restarting */ }
+      if (data?.update?.error) { setUpdating(""); toast.error(`Update failed: ${data.update.error}`, { duration: 15000 }); return; }
+      if (data && data.commit && data.commit !== before && !data.update?.running) {
+        setUpdating(""); toast.success("Stockbook is updated. Reloading…");
+        setTimeout(() => window.location.reload(), 1500);
+        return;
+      }
+      if (data?.update?.step) setUpdating(data.update.step + "…");
+      else if (!data) setUpdating("Restarting…");
+      if (Date.now() - started > 10 * 60 * 1000) { setUpdating(""); toast.error("The update is taking long. Open Settings again in a few minutes."); return; }
+      setTimeout(poll, 3000);
+    };
+    setTimeout(poll, 2000);
   };
 
   // ---- Keys for other computers ----
@@ -451,6 +486,41 @@ export default function Settings() {
                 </div>
               ))}
             </div>
+          </div>
+        )}
+
+        {/* Update Stockbook */}
+        {version && (
+          <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-6" data-testid="update-card">
+            <h2 className="font-serif text-2xl text-[#2C312E] flex items-center gap-2"><Sparkles size={20} /> Update Stockbook</h2>
+            <p className="text-sm text-[#6B726C] mt-1">
+              Version: <b data-testid="version-commit">{version.commit || "unknown"}</b>
+              {version.date && <> · {version.date}</>}
+              {version.subject && <span className="block text-xs mt-0.5">Last change: {version.subject}</span>}
+            </p>
+            {version.can_update ? (
+              <>
+                <div className="mt-3 text-sm" data-testid="update-status">
+                  {updating ? <span className="text-[#4A5D4E] font-medium">Updating: {updating}</span>
+                    : version.update_available ? <span className="text-[#B04A3A] font-medium">A new version is available.</span>
+                    : version.latest ? <span className="text-[#3D4D40]">✓ This is the newest version.</span>
+                    : <span className="text-[#6B726C]">Couldn't check for a new version right now.</span>}
+                </div>
+                <div className="mt-4 flex flex-wrap gap-3">
+                  <button data-testid="update-now" onClick={updateNow} disabled={!!updating}
+                    className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">
+                    <Sparkles size={15} /> {updating ? "Updating…" : "Update now"}
+                  </button>
+                  <button data-testid="update-check" onClick={() => loadVersion(true)} disabled={checking || !!updating}
+                    className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#E5E1DB] text-sm disabled:opacity-50">
+                    <RefreshCw size={15} className={checking ? "animate-spin" : ""} /> Check again
+                  </button>
+                </div>
+                <p className="text-xs text-[#6B726C] mt-2">Works from a phone too. A safety backup is made first; your data is kept.</p>
+              </>
+            ) : (
+              <p className="text-xs text-[#6B726C] mt-2">{version.reason}</p>
+            )}
           </div>
         )}
 
