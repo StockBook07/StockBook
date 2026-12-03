@@ -345,6 +345,14 @@ export default function Settings() {
       toast.success(agentOnline ? "Asking the shop computer — the answer comes within about 2 minutes" : "Saved. The shop computer answers when it is on.");
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
+  const cancelConnect = async () => {
+    try {
+      const { data } = await api.post("/tally/cancel-connect");
+      connectRef.current = null;
+      setTally((t) => ({ ...t, ...data }));
+      toast.success("Stopped connecting");
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
   const stopSync = async () => {
     if (!window.confirm("Stop the Tally sync?\n\nIt stops after the step it is on. Bills already sent are kept.")) return;
     try {
@@ -564,6 +572,12 @@ export default function Settings() {
                     className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#E5E1DB] text-sm disabled:opacity-50">
                     <PlugZap size={15} className={agentConnecting ? "animate-pulse" : ""} /> {agentConnecting ? "Connecting…" : "Connect to Tally"}
                   </button>
+                  {agentConnecting && (
+                    <button data-testid="tally-connect-cancel" onClick={cancelConnect}
+                      className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#EBCFC7] bg-[#FBEFEC] text-[#B04A3A] text-sm hover:bg-[#F7E3DE]">
+                      <Square size={13} fill="currentColor" /> Stop connecting
+                    </button>
+                  )}
                   <button data-testid="tally-sync" onClick={() => requestSync("new")} disabled={agentBusy}
                     className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">
                     <RefreshCw size={15} className={agentBusy ? "animate-spin" : ""} /> {agentBusy ? "Syncing…" : "Sync now"}
