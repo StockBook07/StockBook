@@ -45,3 +45,20 @@ def test_board_teaches_suppliers(tmp_path, monkeypatch):
         # Moving to Unassigned teaches nothing
         r = c.put(f"/api/logs/{d['id']}/assign", json={"supplier_id": None}, headers=a).json()
         assert r["learned"] is False and med(has_default["id"])["default_supplier_id"] == beta
+
+
+def test_first_list_is_default_others_are_also_from(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, _, _ = logins(c)
+        ids = {n: c.post("/api/suppliers", json={"name": n}, headers=a).json()["id"] for n in ("FIRST", "SECOND", "THIRD")}
+        log = c.post("/api/logs", json={"medicine_name": "PAN 40", "quantity": "1", "category": "Ethical"}, headers=a).json()
+        assert c.put(f"/api/logs/{log['id']}/assign", json={"supplier_id": ids["FIRST"]}, headers=a).json()["learned"] is True
+        assert c.post(f"/api/logs/{log['id']}/suppliers", json={"supplier_id": ids["SECOND"]}, headers=a).json()["learned"] is False
+        assert c.post(f"/api/logs/{log['id']}/suppliers", json={"supplier_id": ids["THIRD"]}, headers=a).json()["learned"] is False
+        m = c.get("/api/medicines", params={"q": "pan 40"}, headers=a).json()[0]
+        assert m["default_supplier_name"] == "FIRST"
+        assert sorted(m["other_suppliers"]) == ["SECOND", "THIRD"]
+        # Next time: in all three lists, the first one first
+        again = c.post("/api/logs", json={"medicine_name": "PAN 40", "medicine_id": m["id"], "quantity": "1", "category": "Ethical"}, headers=a).json()
+        assert [s["name"] for s in again["suppliers"]][0] == "FIRST" and len(again["suppliers"]) == 3
