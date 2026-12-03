@@ -874,6 +874,11 @@ def import_tally(
     return _import_tally_bytes(conn, file.file.read(), update_defaults)
 
 
+def _has_tag(data: bytes, tag: str) -> bool:
+    t = "<" + tag
+    return t.encode() in data or t.encode("utf-16-le") in data or t.encode("utf-16-be") in data
+
+
 def _import_tally_bytes(conn: sqlite3.Connection, raw: bytes, update_defaults: bool = False, allow_empty: bool = False) -> dict:
     from tally_sync import parse_stock_items
     # A .zip from Export-From-Tally.bat holds several XML files (stock items + day book months)
@@ -901,8 +906,11 @@ def _import_tally_bytes(conn: sqlite3.Connection, raw: bytes, update_defaults: b
     bills, items = [], []
     try:
         for part in parts:
-            bills.extend(parse_purchase_bills(part))
-            items.extend(parse_stock_items(part))
+            # Big uploads (hundreds of MB): only read a part for what it can contain
+            if _has_tag(part, "VOUCHER"):
+                bills.extend(parse_purchase_bills(part))
+            if _has_tag(part, "STOCKITEM"):
+                items.extend(parse_stock_items(part))
     except Exception as e:  # malformed / not a Tally XML file
         logger.warning("Tally import failed: %s", e)
         raise HTTPException(status_code=400, detail="Could not read this file. Please use the file from Export-From-Tally.bat, or export from Tally as XML (Data Interchange).")
@@ -916,6 +924,7 @@ def _import_tally_bytes(conn: sqlite3.Connection, raw: bytes, update_defaults: b
     dates = [b.date for b in bills if b.date]
     result["first_bill_date"] = min(dates) if dates else ""
     result["last_bill_date"] = max(dates) if dates else ""
+    result["max_alter_id"] = max([b.alter_id for b in bills] or [0])
     return result
 
 
@@ -1626,10 +1635,23 @@ def _tally_push_sync(raw: bytes, key: Optional[str]) -> dict:
         if len(raw) > 200 * 1024 * 1024:
             raise HTTPException(status_code=400, detail="Upload too large")
         result = _import_tally_bytes(conn, raw, allow_empty=True)
+        known = _get_settings(conn, ["tally_push_alter_id"]).get("tally_push_alter_id") or "0"
+        if result["max_alter_id"] > int(known or 0):
+            _put_settings(conn, {"tally_push_alter_id": str(result["max_alter_id"])})
         _put_settings(conn, {"tally_last_run": datetime.now(timezone.utc).isoformat(), "tally_last_ok": "1",
                              "tally_last_status": f"Upload from Tally computer: {result['new_medicines']} new items, "
                                                   f"{result['bills_new']} new bills"})
         return result
+
+
+@api_router.get("/tally/push-state")
+def tally_push_state(request: Request, conn: sqlite3.Connection = Depends(get_db)):
+    """For the Tally computer: the highest Tally AlterID of purchase bills received so far,
+    so the next upload only asks Tally for bills made or changed after that."""
+    if not _key_matches(conn, "tally_push_key", request.headers.get("X-Stockbook-Key")):
+        raise HTTPException(status_code=401, detail="Wrong or missing Tally upload key")
+    value = _get_settings(conn, ["tally_push_alter_id"]).get("tally_push_alter_id") or "0"
+    return {"max_alter_id": int(value) if value.isdigit() else 0}
 
 
 @api_router.post("/tally/push")

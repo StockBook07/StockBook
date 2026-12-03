@@ -37,6 +37,7 @@ class PurchaseBill:
     date: str  # YYYY-MM-DD or ""
     party: str
     items: List[str] = field(default_factory=list)
+    alter_id: int = 0  # Tally's change counter for the voucher (grows with every new/edited voucher)
 
 
 def _to_utf8(raw: bytes) -> bytes:
@@ -121,5 +122,7 @@ def parse_purchase_bills(raw: bytes) -> Iterator[PurchaseBill]:
                 date = _date(el)
                 number = _text(el.find("VOUCHERNUMBER"))
                 key = guid or f"{date}|{number}|{party}"
-                yield PurchaseBill(key=key, date=date, party=party, items=items)
+                alter = _text(el.find("ALTERID"))
+                yield PurchaseBill(key=key, date=date, party=party, items=items,
+                                   alter_id=int(alter) if alter.isdigit() else 0)
         el.clear()  # keep memory low on big files
