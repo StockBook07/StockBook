@@ -42,31 +42,14 @@ def local_addresses():
     return sorted(a for a in addrs if not a.startswith("127."))
 
 
-def tailscale_app_link():
-    """https://<computer>.<tailnet>.ts.net when Tailscale is installed (set up by 3-Setup-Phone-App.bat)."""
-    import json
-    import subprocess
-    exe = shutil.which("tailscale") or r"C:\Program Files\Tailscale\tailscale.exe"
-    try:
-        out = subprocess.run([exe, "status", "--json"], capture_output=True, text=True, timeout=5).stdout
-        name = (json.loads(out).get("Self") or {}).get("DNSName", "").rstrip(".")
-        return f"https://{name}" if name else None
-    except Exception:
-        return None
-
-
 def cmd_run():
     import uvicorn
     print("=" * 60)
     print(" Stockbook is starting. Keep this window open.")
-    link = tailscale_app_link()
-    if link:
-        print(f" PHONE APP (install from here):  {link}")
     print(" Open one of these addresses in a phone or computer browser:")
     print(f"   On this computer:  http://localhost:{PORT}")
     for a in local_addresses():
-        label = "Tailscale (anywhere)" if a.startswith("100.") else "Shop Wi-Fi"
-        print(f"   {label + ':':20s} http://{a}:{PORT}")
+        print(f"   {'Shop Wi-Fi:':20s} http://{a}:{PORT}")
     print(f" Data file: {server.DB_PATH}")
     print("=" * 60)
     uvicorn.run(server.app, host="0.0.0.0", port=PORT, log_level="warning")

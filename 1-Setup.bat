@@ -119,11 +119,11 @@ echo.
 echo  ==========================================================
 echo    OK - this computer will only USE Stockbook, not run it.
 echo  ==========================================================
-echo   1. Install Tailscale from tailscale.com/download and sign in
-echo      with the same account as the shop computer.
-echo   2. Open the Stockbook app link in Chrome - it is shown on the
-echo      shop computer, like  https://shop-pc.tail1234.ts.net
-echo   3. Log in and click "Install app" at the top.
+echo   1. Open your Stockbook address in Chrome, for example
+echo      https://myshop.duckdns.org  - see SERVER-SETUP-FREE.md
+echo      On the shop Wi-Fi you can also use the "Shop Wi-Fi" address
+echo      shown in the black window on the main computer.
+echo   2. Log in and click "Install app" at the top.
 echo.
 if exist "backend\data\stockbook.db" (
   echo  NOTE: this computer already has Stockbook data from earlier.
