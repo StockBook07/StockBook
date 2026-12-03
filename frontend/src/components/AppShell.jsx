@@ -1,7 +1,7 @@
-import React from "react";
-import { NavLink, useNavigate } from "react-router-dom";
+import React, { useEffect } from "react";
+import { NavLink, useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { LogOut, LayoutDashboard, PillBottle, Settings, Menu, History, ScrollText } from "lucide-react";
+import { LogOut, LayoutDashboard, PillBottle, Settings, Menu, History, ScrollText, X } from "lucide-react";
 import { useState } from "react";
 import InstallAppButton from "./InstallAppButton";
 import AdminAlerts from "./AdminAlerts";
@@ -18,6 +18,17 @@ export default function AppShell({ children }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const location = useLocation();
+  useEffect(() => { setOpen(false); }, [location.pathname]);
+  // Phone menu open: the page behind doesn't scroll, Back/Escape closes it
+  useEffect(() => {
+    if (!open) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => { document.body.style.overflow = prev; window.removeEventListener("keydown", onKey); };
+  }, [open]);
 
   const handleLogout = async () => {
     await logout();
@@ -29,12 +40,23 @@ export default function AppShell({ children }) {
   return (
     <div className="min-h-screen bg-[#F9F8F6] text-[#2C312E] flex flex-col md:flex-row">
       {isAdmin && <AdminAlerts />}
-      {/* Sidebar (admin) */}
+      {/* Sidebar (admin). On phones it slides in from the left over the page. */}
+      {isAdmin && open && (
+        <div className="fixed inset-0 z-40 bg-black/30 md:hidden" onClick={() => setOpen(false)} data-testid="menu-backdrop" />
+      )}
       {isAdmin && (
-        <aside className={`${open ? "block" : "hidden"} md:block md:w-64 md:min-h-screen border-r border-[#E5E1DB] bg-[#F2EFEB]/60 backdrop-blur-sm px-6 py-8`}>
-          <div className="mb-10">
-            <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Pharmacy</div>
-            <h1 className="font-serif text-3xl mt-1 text-[#4A5D4E]">Stockbook</h1>
+        <aside data-testid="side-menu"
+          className={`fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] overflow-y-auto bg-[#F2EFEB] shadow-xl transition-transform duration-200 ease-out
+            ${open ? "translate-x-0" : "-translate-x-full"}
+            md:sticky md:top-0 md:h-screen md:w-64 md:max-w-none md:translate-x-0 md:shadow-none md:bg-[#F2EFEB]/60 md:backdrop-blur-sm
+            border-r border-[#E5E1DB] px-6 py-8`}>
+          <div className="mb-10 flex items-start justify-between">
+            <div>
+              <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Pharmacy</div>
+              <h1 className="font-serif text-3xl mt-1 text-[#4A5D4E]">Stockbook</h1>
+            </div>
+            <button onClick={() => setOpen(false)} aria-label="Close menu" data-testid="menu-close"
+              className="md:hidden p-2 -mr-2 rounded-full text-[#6B726C] hover:bg-[#E5E1DB]"><X size={20} /></button>
           </div>
           <nav className="space-y-1">
             {adminNav.map((n) => {
@@ -65,23 +87,24 @@ export default function AppShell({ children }) {
 
       {/* Main */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="border-b border-[#E5E1DB] bg-[#F9F8F6]/80 backdrop-blur-md sticky top-0 z-30">
-          <div className="flex items-center justify-between px-4 md:px-10 py-4">
+        <header className="border-b border-[#E5E1DB] bg-[#F9F8F6]/95 backdrop-blur-md sticky top-0 z-30">
+          <div className="flex items-center justify-between gap-2 px-3 sm:px-4 md:px-10 py-3 md:py-4">
             <div className="flex items-center gap-3">
               {isAdmin && (
                 <button
                   data-testid="menu-toggle"
                   onClick={() => setOpen((v) => !v)}
-                  className="md:hidden p-2 rounded-full hover:bg-[#E5E1DB]"
+                  aria-label="Menu"
+                  className="md:hidden p-2.5 rounded-full bg-[#F2EFEB] hover:bg-[#E5E1DB]"
                 >
                   <Menu size={20} />
                 </button>
               )}
-              <div>
+              <div className="min-w-0">
                 <div className="text-xs uppercase tracking-[0.2em] text-[#6B726C]">
                   {isAdmin ? "Admin" : "Team"}
                 </div>
-                <div className="font-serif text-2xl text-[#2C312E]">Welcome, {user?.name}</div>
+                <div className="font-serif text-xl md:text-2xl text-[#2C312E] truncate">Welcome, {user?.name}</div>
               </div>
             </div>
             <div className="flex items-center gap-2">

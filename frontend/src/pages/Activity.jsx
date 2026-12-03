@@ -4,6 +4,7 @@ import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
 import { Search, RotateCcw, Trash2, ListChecks, AlertTriangle } from "lucide-react";
 import { CategoryBadge } from "../lib/categories";
+import { smartMatch } from "../lib/search";
 
 const when = (s) => {
   try { return new Date(s).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }); }
@@ -86,7 +87,7 @@ function Trash() {
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
 
-  const shown = (items || []).filter((it) => !q.trim() || (it.medicine_name || "").toLowerCase().includes(q.trim().toLowerCase()));
+  const shown = (items || []).filter((it) => smartMatch(it.medicine_name, q));
   return (
     <>
       <p className="text-sm text-[#6B726C] mb-3">Deleted items stay here for 30 days. Bring one back if it was deleted by mistake.</p>
@@ -134,7 +135,7 @@ export default function ActivityPage() {
   const [tab, setTab] = useState("activity");
   return (
     <AppShell>
-      <div className="px-4 md:px-10 py-8 max-w-6xl">
+      <div className="px-3 sm:px-4 md:px-10 py-6 md:py-8 max-w-6xl">
         <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Records</div>
         <h1 className="font-serif text-4xl md:text-5xl mt-1 text-[#2C312E]">Activity & trash</h1>
         <p className="mt-2 text-[#6B726C] text-sm">Who changed what, and deleted items you can bring back.</p>

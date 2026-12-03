@@ -151,7 +151,7 @@ export default function HistoryPage() {
 
   return (
     <AppShell>
-      <div className="px-4 md:px-10 py-8 max-w-6xl">
+      <div className="px-3 sm:px-4 md:px-10 py-6 md:py-8 max-w-6xl">
         <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Records</div>
         <h1 className="font-serif text-4xl md:text-5xl mt-1 text-[#2C312E]">History & reports</h1>
         <p className="mt-2 text-[#6B726C] text-sm">Everything the team noted, what was ordered and from whom.</p>
