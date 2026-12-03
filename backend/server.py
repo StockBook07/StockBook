@@ -46,7 +46,7 @@ from reportlab.lib.units import cm
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
 from xml.sax.saxutils import escape as xml_escape
 
-from tally_import import parse_purchase_bills
+from tally_import import parse_purchase_bills, clean_med_name
 import backup
 import updater
 
@@ -222,6 +222,59 @@ def init_db():
             "INSERT OR IGNORE INTO medicine_suppliers (medicine_id, supplier_id) "
             "SELECT id, default_supplier_id FROM medicines WHERE default_supplier_id IS NOT NULL"
         )
+        _remove_hash_from_names(conn)
+
+
+def _merge_medicine(conn: sqlite3.Connection, old_id: str, keep_id: str):
+    """Move everything of one medicine onto another (same medicine, two names) and remove it."""
+    old = conn.execute("SELECT * FROM medicines WHERE id = ?", (old_id,)).fetchone()
+    keep = conn.execute("SELECT * FROM medicines WHERE id = ?", (keep_id,)).fetchone()
+    if not old or not keep or old_id == keep_id:
+        return
+    for ms in conn.execute("SELECT supplier_id, bills, last_date FROM medicine_suppliers WHERE medicine_id = ?", (old_id,)).fetchall():
+        if conn.execute("SELECT 1 FROM medicine_suppliers WHERE medicine_id = ? AND supplier_id = ?", (keep_id, ms["supplier_id"])).fetchone():
+            conn.execute("UPDATE medicine_suppliers SET bills = bills + ?, last_date = MAX(COALESCE(last_date, ''), ?) "
+                         "WHERE medicine_id = ? AND supplier_id = ?", (ms["bills"] or 0, ms["last_date"] or "", keep_id, ms["supplier_id"]))
+        else:
+            conn.execute("UPDATE medicine_suppliers SET medicine_id = ? WHERE medicine_id = ? AND supplier_id = ?",
+                         (keep_id, old_id, ms["supplier_id"]))
+    conn.execute("DELETE FROM medicine_suppliers WHERE medicine_id = ?", (old_id,))
+    if not keep["default_supplier_id"] and old["default_supplier_id"]:
+        conn.execute("UPDATE medicines SET default_supplier_id = ?, default_manual = ? WHERE id = ?",
+                     (old["default_supplier_id"], old["default_manual"] or 0, keep_id))
+    if not (keep["company"] or "").strip() and (old["company"] or "").strip():
+        conn.execute("UPDATE medicines SET company = ? WHERE id = ?", (old["company"], keep_id))
+    conn.execute("UPDATE logs SET medicine_id = ? WHERE medicine_id = ?", (keep_id, old_id))
+    conn.execute("UPDATE barcodes SET medicine_id = ?, medicine_name = ? WHERE medicine_id = ?", (keep_id, keep["name"], old_id))
+    conn.execute("DELETE FROM medicines WHERE id = ?", (old_id,))
+
+
+def _remove_hash_from_names(conn: sqlite3.Connection):
+    """Medicine names without "#": "##DOLO 650" becomes "DOLO 650". If "DOLO 650" already
+    exists, the two are joined (suppliers, entries and barcodes kept)."""
+    found = conn.execute("SELECT id, name FROM medicines WHERE name LIKE '%#%'").fetchall()
+    if not found:
+        return
+    renamed = merged = 0
+    for m in found:
+        new = clean_med_name(m["name"])
+        if not new:
+            continue
+        other = conn.execute("SELECT id FROM medicines WHERE name = ? COLLATE NOCASE AND id != ?", (new, m["id"])).fetchone()
+        if other:
+            _merge_medicine(conn, m["id"], other["id"])
+            merged += 1
+        else:
+            conn.execute("UPDATE medicines SET name = ? WHERE id = ?", (new, m["id"]))
+            renamed += 1
+    for table in ("logs", "barcodes"):
+        for r in conn.execute(f"SELECT rowid, medicine_name FROM {table} WHERE medicine_name LIKE '%#%'").fetchall():
+            new = clean_med_name(r["medicine_name"])
+            if new:
+                conn.execute(f"UPDATE {table} SET medicine_name = ? WHERE rowid = ?", (new, r["rowid"]))
+    log_activity(conn, {"name": "Stockbook"}, "Removed # from medicine names",
+                 f"{renamed} renamed, {merged} joined with the same medicine without #")
+    logger.info("Removed # from medicine names: %s renamed, %s joined", renamed, merged)
 
 
 def row(r: Optional[sqlite3.Row]) -> Optional[dict]:
@@ -902,7 +955,7 @@ def suggest_medicines(q: str = "", user: dict = Depends(get_current_user), conn:
 
 @api_router.post("/medicines", response_model=MedicineOut)
 def create_medicine(payload: MedicineIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    name = payload.name.strip()
+    name = clean_med_name(payload.name)
     if not name:
         raise HTTPException(status_code=400, detail="Name required")
     mid = new_id()
@@ -917,7 +970,7 @@ def create_medicine(payload: MedicineIn, admin: dict = Depends(require_admin), c
 
 @api_router.put("/medicines/{medicine_id}", response_model=MedicineOut)
 def update_medicine(medicine_id: str, payload: MedicineIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    name = payload.name.strip()
+    name = clean_med_name(payload.name)
     if not name:
         raise HTTPException(status_code=400, detail="Name required")
     before = conn.execute("SELECT default_supplier_id, default_manual FROM medicines WHERE id = ?", (medicine_id,)).fetchone()
@@ -986,7 +1039,7 @@ def _table_to_triples(headers: list, data_rows) -> list:
 
     for r in data_rows:
         r = list(r or [])
-        name = get(r, "name")
+        name = clean_med_name(get(r, "name"))
         supplier = get(r, "supplier") or (last_supplier if "supplier" in cols else "")
         if "supplier" in cols and get(r, "supplier"):
             last_supplier = supplier
@@ -1202,6 +1255,9 @@ def _record_tally_bills(conn: sqlite3.Connection, bills: list, result: dict, tou
             result["new_suppliers"] += 1
         sid = _get_or_create_supplier(conn, bill.party)
         for item in bill.items:
+            item = clean_med_name(item)
+            if not item:
+                continue
             med = conn.execute("SELECT id FROM medicines WHERE name = ? COLLATE NOCASE LIMIT 1", (item,)).fetchone()
             if med:
                 mid = med["id"]
@@ -1255,7 +1311,8 @@ def _apply_tally_bills(conn: sqlite3.Connection, bills: list, update_defaults: b
 def _add_stock_items(conn: sqlite3.Connection, items) -> int:
     added = 0
     for name, _group in items:
-        if not conn.execute("SELECT 1 FROM medicines WHERE name = ? COLLATE NOCASE", (name,)).fetchone():
+        name = clean_med_name(name)
+        if name and not conn.execute("SELECT 1 FROM medicines WHERE name = ? COLLATE NOCASE", (name,)).fetchone():
             conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, '', NULL)", (new_id(), name))
             added += 1
     return added
@@ -1593,7 +1650,7 @@ def delete_log_photo(log_id: str, user: dict = Depends(get_current_user), conn: 
 
 @api_router.post("/logs")
 def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
-    name = payload.medicine_name.strip()
+    name = clean_med_name(payload.medicine_name)
     if not name:
         raise HTTPException(status_code=400, detail="Medicine name required")
     client_id = (payload.client_id or "").strip()[:80] or None

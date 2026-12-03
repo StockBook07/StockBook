@@ -21,7 +21,7 @@ def test_filters_bulk_delete_undo_and_bulk_supplier(tmp_path, monkeypatch):
         a, e, _ = logins(c)
         sup = c.post("/api/suppliers", json={"name": "KESHO RAM"}, headers=a).json()
         for i in range(12):
-            add(c, a, f"#OLD ITEM {i:02d}")
+            add(c, a, f"OLD ITEM {i:02d}")
         dolo = add(c, a, "DOLO 650", sup["id"])
         add(c, a, "PAN 40", sup["id"])
 
@@ -35,8 +35,8 @@ def test_filters_bulk_delete_undo_and_bulk_supplier(tmp_path, monkeypatch):
         assert [m["name"] for m in assigned] == ["DOLO 650", "PAN 40"]
 
         # Select all matching "#OLD" -> delete -> undo
-        assert c.post("/api/medicines/bulk-delete", json={"all_matching": True, "q": "#OLD"}, headers=e).status_code == 403
-        r = c.post("/api/medicines/bulk-delete", json={"all_matching": True, "q": "#OLD"}, headers=a).json()
+        assert c.post("/api/medicines/bulk-delete", json={"all_matching": True, "q": "OLD ITEM"}, headers=e).status_code == 403
+        r = c.post("/api/medicines/bulk-delete", json={"all_matching": True, "q": "OLD ITEM"}, headers=a).json()
         assert r["deleted"] == 12
         assert c.get("/api/medicines/counts", headers=a).json()["total"] == 2
         assert c.post("/api/medicines/undo-delete", json={"undo_token": r["undo_token"]}, headers=a).json() == {"restored": 12}
