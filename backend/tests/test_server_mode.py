@@ -48,6 +48,18 @@ def test_tally_push_with_key(tmp_path, monkeypatch):
         assert r.status_code == 200, r.text
         assert r.json()["bills_new"] == 1 and r.json()["first_bill_date"] == "2026-11-06"
         assert c.post("/api/tally/push", content=b"\x1f\x8bjunk", headers={"X-Stockbook-Key": key}).status_code == 400
+        # The Tally computer asks which bills the server already has (Tally AlterID)
+        assert c.get("/api/tally/push-state").status_code == 401
+        assert c.get("/api/tally/push-state", headers={"X-Stockbook-Key": key}).json() == {"max_alter_id": 0}
+        coll = (b'<ENVELOPE><BODY><DATA><COLLECTION>'
+                b'<VOUCHER><DATE>20190412</DATE><GUID>g-a</GUID><ALTERID> 5120</ALTERID><VOUCHERTYPENAME>Purchase</VOUCHERTYPENAME>'
+                b'<PARTYLEDGERNAME>OLD AGENCY</PARTYLEDGERNAME><ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>AZEE 500</STOCKITEMNAME></ALLINVENTORYENTRIES.LIST></VOUCHER>'
+                b'<VOUCHER><DATE>20260101</DATE><GUID>g-b</GUID><ALTERID>9001</ALTERID><VOUCHERTYPENAME>Purchase</VOUCHERTYPENAME>'
+                b'<PARTYLEDGERNAME>OLD AGENCY</PARTYLEDGERNAME><ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>AZEE 500</STOCKITEMNAME></ALLINVENTORYENTRIES.LIST></VOUCHER>'
+                b'</COLLECTION></DATA></BODY></ENVELOPE>')
+        r = c.post("/api/tally/push", content=coll.decode().encode("utf-16"), headers={"X-Stockbook-Key": key}).json()
+        assert r["bills_new"] == 2 and r["max_alter_id"] == 9001 and r["first_bill_date"] == "2019-04-12"
+        assert c.get("/api/tally/push-state", headers={"X-Stockbook-Key": key}).json() == {"max_alter_id": 9001}
         # A month with no purchase bills is fine (the agent sends every month)
         empty = tally_file([voucher("s1", "Sales", "20261106", "S1", "Customer", ["DOLO 650"])])
         assert c.post("/api/tally/push", content=empty, headers={"X-Stockbook-Key": key}).json()["bills_new"] == 0

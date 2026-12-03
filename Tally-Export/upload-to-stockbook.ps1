@@ -131,17 +131,36 @@ function Save-Sample {
     [System.IO.File]::WriteAllBytes($SampleFile, $part)
 }
 
-function Purchase-Request($from, $to) {
-    # Only purchase vouchers of the period, with the party and the stock items.
+function Purchase-Request($from, $to, [long]$sinceAlter = 0) {
+    # Only purchase vouchers, with the party and the stock items.
+    # $sinceAlter > 0: only bills made or changed after that Tally AlterID (does not depend on dates,
+    # which some Tally setups ignore in this request).
+    if ($sinceAlter -gt 0) {
+        $filter = "StockbookIsPurchase,StockbookNewer"
+        $formula = "<SYSTEM TYPE=`"Formulae`" NAME=`"StockbookNewer`">`$AlterID &gt; $sinceAlter</SYSTEM>"
+    } else {
+        $filter = "StockbookIsPurchase,StockbookInPeriod"
+        $formula = "<SYSTEM TYPE=`"Formulae`" NAME=`"StockbookInPeriod`">`$Date &gt;= ##SVFromDate AND `$Date &lt;= ##SVToDate</SYSTEM>"
+    }
     return "<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE>" +
            "<ID>StockbookPurchases</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>`$`$SysName:XML</SVEXPORTFORMAT>" +
            ("<SVFROMDATE>{0:yyyyMMdd}</SVFROMDATE><SVTODATE>{1:yyyyMMdd}</SVTODATE>" -f $from, $to) +
            "</STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION NAME=`"StockbookPurchases`" ISMODIFY=`"No`">" +
-           "<TYPE>Voucher</TYPE><FETCH>Date,VoucherTypeName,VoucherNumber,PartyLedgerName,GUID,IsCancelled,IsOptional," +
-           "AllInventoryEntries,InventoryEntries</FETCH><FILTER>StockbookIsPurchase,StockbookInPeriod</FILTER></COLLECTION>" +
+           "<TYPE>Voucher</TYPE><FETCH>Date,VoucherTypeName,VoucherNumber,PartyLedgerName,GUID,AlterID,IsCancelled,IsOptional," +
+           "AllInventoryEntries,InventoryEntries</FETCH><FILTER>$filter</FILTER></COLLECTION>" +
            "<SYSTEM TYPE=`"Formulae`" NAME=`"StockbookIsPurchase`">`$`$IsPurchase:`$VoucherTypeName</SYSTEM>" +
-           "<SYSTEM TYPE=`"Formulae`" NAME=`"StockbookInPeriod`">`$Date &gt;= ##SVFromDate AND `$Date &lt;= ##SVToDate</SYSTEM>" +
-           "</TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>"
+           $formula + "</TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>"
+}
+
+function Get-ServerAlterId($cfg) {
+    # The highest Tally AlterID of purchase bills the server already has (0 = unknown / older server)
+    try {
+        $wc = New-Object System.Net.WebClient
+        $wc.Headers.Add("X-Stockbook-Key", $cfg["key"])
+        $text = $wc.DownloadString("$($cfg['server'])/api/tally/push-state")
+        if ($text -match '"max_alter_id"\s*:\s*(\d+)') { return [long]$Matches[1] }
+    } catch {}
+    return 0
 }
 
 function Daybook-Request($from, $to) {
@@ -223,6 +242,22 @@ try {
     }
 
     $null = Send-ToStockbook $cfg (Invoke-Tally $StockItemsRequest)
+
+    # After the first upload: ask Tally only for bills made or changed since the last upload
+    if (-not $first) {
+        $alter = Get-ServerAlterId $cfg
+        if ($alter -gt 0) {
+            Write-Host ("  Sending new bills (after Tally change number {0})..." -f $alter) -NoNewline
+            $bytes = Invoke-Tally (Purchase-Request $today.AddDays(-3650) $today $alter)
+            Write-Host (" {0:N1} MB from Tally," -f ($bytes.Length / 1MB)) -NoNewline
+            $null = Send-ToStockbook $cfg $bytes
+            Write-Host (" {0} bills" -f $script:BillsSent)
+            Set-Content -Path $LastFile -Value ("{0:yyyy-MM-dd}" -f $today)
+            Log ("OK - sent stock items and {0} new purchase bills ({1:N1} MB from Tally)" -f $script:BillsSent, ($bytes.Length / 1MB))
+            exit 0
+        }
+    }
+
     $cur = $from.Date
     $months = 0
     while ($cur -le $today) {
