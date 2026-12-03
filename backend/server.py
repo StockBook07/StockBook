@@ -22,6 +22,7 @@ import logging
 import threading
 import time
 import zipfile
+import gzip
 import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
@@ -877,6 +878,14 @@ def _import_tally_bytes(conn: sqlite3.Connection, raw: bytes, update_defaults: b
     from tally_sync import parse_stock_items
     # A .zip from Export-From-Tally.bat holds several XML files (stock items + day book months)
     parts = []
+    if raw[:2] == b"\x1f\x8b":  # gzip-compressed upload from the Tally computer
+        try:
+            with gzip.GzipFile(fileobj=io.BytesIO(raw)) as g:
+                raw = g.read(500 * 1024 * 1024 + 1)
+        except (OSError, EOFError):
+            raise HTTPException(status_code=400, detail="The compressed upload is damaged. It will be sent again.")
+        if len(raw) > 500 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Upload too large")
     if raw[:4] == b"PK\x03\x04":
         try:
             with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -904,6 +913,9 @@ def _import_tally_bytes(conn: sqlite3.Connection, raw: bytes, update_defaults: b
     result = _apply_tally_bills(conn, bills, update_defaults)
     result["new_medicines"] += new_items
     result["stock_items_found"] = len(items)
+    dates = [b.date for b in bills if b.date]
+    result["first_bill_date"] = min(dates) if dates else ""
+    result["last_bill_date"] = max(dates) if dates else ""
     return result
 
 
