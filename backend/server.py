@@ -45,6 +45,7 @@ from xml.sax.saxutils import escape as xml_escape
 
 from tally_import import parse_purchase_bills
 import backup
+import updater
 
 JWT_ALGORITHM = "HS256"
 UNASSIGNED = "unassigned"
@@ -618,16 +619,105 @@ def _get_medicine(conn: sqlite3.Connection, medicine_id: str) -> Optional[dict]:
     return _with_other_suppliers(conn, [m])[0] if m else None
 
 
-@api_router.get("/medicines", response_model=List[MedicineOut])
-def list_medicines(q: Optional[str] = None, limit: int = 500, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    sql, params = MEDICINE_SELECT, []
+def _medicine_where(q: Optional[str], show: Optional[str]) -> tuple:
+    """WHERE clause for the medicine list: search text and All / Unassigned / With supplier."""
+    parts, params = [], []
     if q and q.strip():
         pat = like_pattern(q)
-        sql += " WHERE m.name LIKE ? ESCAPE '\\' OR m.company LIKE ? ESCAPE '\\'"
+        parts.append("(m.name LIKE ? ESCAPE '\\' OR m.company LIKE ? ESCAPE '\\')")
         params += [pat, pat]
-    sql += " ORDER BY m.name COLLATE NOCASE LIMIT ?"
-    params.append(max(1, min(limit, 20000)))
-    return _with_other_suppliers(conn, rows(conn.execute(sql, params)))
+    if show == "unassigned":
+        parts.append("m.default_supplier_id IS NULL")
+    elif show == "assigned":
+        parts.append("m.default_supplier_id IS NOT NULL")
+    return (" WHERE " + " AND ".join(parts)) if parts else "", params
+
+
+@api_router.get("/medicines", response_model=List[MedicineOut])
+def list_medicines(response: Response, q: Optional[str] = None, show: Optional[str] = None, limit: int = 500, offset: int = 0,
+                   _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    where, params = _medicine_where(q, show)
+    total = conn.execute("SELECT COUNT(*) FROM medicines m" + where, params).fetchone()[0]
+    response.headers["X-Total-Count"] = str(total)
+    sql = MEDICINE_SELECT + where + " ORDER BY m.name COLLATE NOCASE LIMIT ? OFFSET ?"
+    return _with_other_suppliers(conn, rows(conn.execute(sql, params + [max(1, min(limit, 20000)), max(0, offset)])))
+
+
+@api_router.get("/medicines/counts")
+def medicine_counts(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    r = conn.execute("SELECT COUNT(*), SUM(default_supplier_id IS NULL) FROM medicines").fetchone()
+    return {"total": r[0] or 0, "unassigned": r[1] or 0, "assigned": (r[0] or 0) - (r[1] or 0)}
+
+
+class MedicineSelection(BaseModel):
+    """Either a list of ids, or every medicine matching a search/filter (Select all)."""
+    ids: List[str] = []
+    all_matching: bool = False
+    q: Optional[str] = None
+    show: Optional[str] = None
+    supplier_id: Optional[str] = None  # for bulk supplier change
+
+
+def _selected_ids(conn: sqlite3.Connection, sel: MedicineSelection) -> List[str]:
+    if sel.all_matching:
+        where, params = _medicine_where(sel.q, sel.show)
+        return [r[0] for r in conn.execute("SELECT m.id FROM medicines m" + where, params)]
+    return list(dict.fromkeys(i for i in sel.ids if i))
+
+
+# Recently deleted medicines, so a bulk delete can be undone (kept in memory, last few only)
+_UNDO: dict = {}
+_UNDO_KEEP = 5
+
+
+@api_router.post("/medicines/bulk-delete")
+def bulk_delete_medicines(sel: MedicineSelection, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    ids = _selected_ids(conn, sel)
+    meds, links = [], []
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        marks = ",".join("?" * len(chunk))
+        meds += rows(conn.execute(f"SELECT * FROM medicines WHERE id IN ({marks})", chunk))
+        links += rows(conn.execute(f"SELECT * FROM medicine_suppliers WHERE medicine_id IN ({marks})", chunk))
+        conn.execute(f"DELETE FROM medicine_suppliers WHERE medicine_id IN ({marks})", chunk)
+        conn.execute(f"DELETE FROM medicines WHERE id IN ({marks})", chunk)
+    token = secrets.token_urlsafe(12)
+    _UNDO[token] = (meds, links)
+    while len(_UNDO) > _UNDO_KEEP:
+        _UNDO.pop(next(iter(_UNDO)))
+    return {"deleted": len(meds), "undo_token": token}
+
+
+class UndoIn(BaseModel):
+    undo_token: str
+
+
+@api_router.post("/medicines/undo-delete")
+def undo_delete_medicines(payload: UndoIn, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    saved = _UNDO.pop(payload.undo_token, None)
+    if not saved:
+        raise HTTPException(status_code=404, detail="Too late to undo (the server was restarted or newer deletes happened)")
+    meds, links = saved
+    for m in meds:
+        cols = list(m.keys())
+        conn.execute(f"INSERT OR IGNORE INTO medicines ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", [m[c] for c in cols])
+    for l in links:
+        cols = list(l.keys())
+        conn.execute(f"INSERT OR IGNORE INTO medicine_suppliers ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", [l[c] for c in cols])
+    return {"restored": len(meds)}
+
+
+@api_router.post("/medicines/bulk-supplier")
+def bulk_set_supplier(sel: MedicineSelection, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Set the default supplier of many medicines at once (kept by later Tally syncs)."""
+    if sel.supplier_id and not conn.execute("SELECT 1 FROM suppliers WHERE id = ?", (sel.supplier_id,)).fetchone():
+        raise HTTPException(status_code=404, detail="Supplier not found")
+    ids = _selected_ids(conn, sel)
+    for mid in ids:
+        conn.execute("UPDATE medicines SET default_supplier_id = ?, default_manual = ? WHERE id = ?",
+                     (sel.supplier_id, 1 if sel.supplier_id else 0, mid))
+        _link_supplier(conn, mid, sel.supplier_id)
+    return {"updated": len(ids)}
 
 
 @api_router.get("/medicines/suggest")
@@ -1642,6 +1732,26 @@ def _tally_push_sync(raw: bytes, key: Optional[str]) -> dict:
                              "tally_last_status": f"Upload from Tally computer: {result['new_medicines']} new items, "
                                                   f"{result['bills_new']} new bills"})
         return result
+
+
+# ---------- Update Stockbook from Settings ----------
+@api_router.get("/system/version")
+def system_version(check: bool = False, _: dict = Depends(require_admin)):
+    info = updater.current_version()
+    if check and info["commit"]:
+        latest = updater.latest_commit()
+        info["latest"] = latest
+        info["update_available"] = bool(latest) and latest != info["commit"]
+    info["update"] = dict(updater.status)
+    return info
+
+
+@api_router.post("/system/update")
+def system_update(_: dict = Depends(require_admin)):
+    err = updater.start(lambda: backup.run_backup(DB_PATH, PHOTOS_DIR, DATA_DIR))
+    if err:
+        raise HTTPException(status_code=400, detail=err)
+    return {"started": True}
 
 
 @api_router.get("/tally/push-state")
