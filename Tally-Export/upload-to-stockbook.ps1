@@ -35,6 +35,7 @@ $script:Company = $null      # Tally company to read (null = the active one)
 $script:NoAlter = $false     # full read in progress: the server saves the change number at the end
 $script:MaxAlter = 0
 $script:ItemsNew = 0
+$script:BillsFound = 0       # bills the server found in what Tally sent (new or already there)
 $script:Requested = $false
 $script:FullCo = $null       # company whose full read is in progress
 $SampleFile = Join-Path $Here "tally-sample.xml"
@@ -123,6 +124,7 @@ function Send-ToStockbook($cfg, [byte[]]$bytes) {
         $text = $sr.ReadToEnd()
         $resp.Close()
         if ($text -match '"bills_new"\s*:\s*(\d+)') { $script:BillsSent += [int]$Matches[1] }
+        if ($text -match '"bills_found"\s*:\s*(\d+)') { $script:BillsFound += [int]$Matches[1] }
         if ($text -match '"new_medicines"\s*:\s*(\d+)') { $script:ItemsNew += [int]$Matches[1] }
         if ($text -match '"max_alter_id"\s*:\s*(\d+)') { if ([long]$Matches[1] -gt $script:MaxAlter) { $script:MaxAlter = [long]$Matches[1] } }
         return $text
@@ -156,8 +158,8 @@ function Sv-Company {
 function Purchase-Request($from, $to, [long]$sinceAlter = 0) {
     # Only purchase vouchers, with the party and the stock items.
     # $sinceAlter > 0: only bills made or changed after that Tally AlterID (does not depend on dates,
-    # which some Tally setups ignore in this request).
-    if ($sinceAlter -gt 0) {
+    # which some Tally setups ignore in this request). -1: every bill of the company at once.
+    if ($sinceAlter -ne 0) {
         $filter = "StockbookIsPurchase,StockbookNewer"
         $formula = "<SYSTEM TYPE=`"Formulae`" NAME=`"StockbookNewer`">`$AlterID &gt; $sinceAlter</SYSTEM>"
     } else {
@@ -445,6 +447,7 @@ try {
             $total = 0
             $c = $start
             while ($c -le $today) { $total++; $c = (Get-Date -Year $c.Year -Month $c.Month -Day 1).Date.AddMonths(1) }
+            $foundBefore = $script:BillsFound
             $i = 0
             $c = $start
             while ($c -lt $cur) { $i++; $c = (Get-Date -Year $c.Year -Month $c.Month -Day 1).Date.AddMonths(1) }
@@ -458,6 +461,41 @@ try {
                 if ($script:PeriodIgnored) { break }  # Tally sent all years in one answer
                 Set-Resume $coKey $cur
                 Start-Sleep -Seconds ([int]$cfg["pause"])  # rest, so the website stays quick
+            }
+            if ($script:BillsFound -eq $foundBefore -and -not $script:PeriodIgnored) {
+                # Some Tally companies send nothing when asked month by month: ask for all bills at once
+                Progress $cfg ("No bills came month by month{0}; asking Tally for all its bills at once" -f $label)
+                try {
+                    $bytes = Invoke-Tally (Purchase-Request $start $today -1)
+                    Write-Host (" {0:N1} MB from Tally," -f ($bytes.Length / 1MB)) -NoNewline
+                    if (-not $script:Sample -or $bytes.Length -gt $script:Sample.Length) { $script:Sample = $bytes }
+                    $null = Send-ToStockbook $cfg $bytes
+                } catch {
+                    if ($_.Exception.Message -in @("TALLY_CLOSED", "STOPPED")) { throw }
+                    Log ("Asking for all bills at once{0} did not work: {1}" -f $label, $_.Exception.Message)
+                }
+            }
+            if ($script:BillsFound -eq $foundBefore -and -not $script:PeriodIgnored) {
+                # Last try: Tally's Day Book (all vouchers; only purchases are used), month by month
+                Log ("Still no bills{0}; trying the Day Book" -f $label)
+                $script:UseDaybook = $true
+                $d = $start
+                $j = 0
+                while ($d -le $today) {
+                    $j++
+                    $dEnd = (Get-Date -Year $d.Year -Month $d.Month -Day 1).Date.AddMonths(1).AddDays(-1)
+                    if ($dEnd -gt $today) { $dEnd = $today }
+                    Progress $cfg ("Reading Day Book {0:MMM yyyy}{1} ({2} of {3} months, {4} new bills so far)" -f $d, $label, $j, $total, ($script:BillsSent - $before))
+                    Send-Period $cfg $d $dEnd
+                    $d = $dEnd.AddDays(1)
+                    if ($script:PeriodIgnored) { break }
+                    Start-Sleep -Seconds ([int]$cfg["pause"])
+                }
+                $script:UseDaybook = $false
+            }
+            if ($script:BillsFound -eq $foundBefore) {
+                Log ("Tally sent no purchase bills at all{0}" -f $label)
+                $done += ("no purchase bills came from Tally{0} - is the right company open?" -f $label)
             }
             Set-Resume $coKey $null
             $script:FullCo = $null
