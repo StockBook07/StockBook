@@ -24,6 +24,9 @@ if not defined KEY goto :missing
 > "upload-settings.txt" echo server=%SERVER%
 >> "upload-settings.txt" echo key=%KEY%
 >> "upload-settings.txt" echo years=10
+rem Start the history upload from the beginning (bills already on the server are skipped there)
+if exist "last-upload-date.txt" del "last-upload-date.txt"
+if exist "upload-resume-date.txt" del "upload-resume-date.txt"
 
 echo.
 echo  Checking the connection...
