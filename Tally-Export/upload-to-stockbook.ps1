@@ -22,6 +22,7 @@ $TallyTimeoutMs = 20 * 60 * 1000
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Settings = Join-Path $Here "upload-settings.txt"
 $LastRunFile = Join-Path $Here "last-sync-time.txt"
+$FullTriesFile = Join-Path $Here "full-read-tries.txt"   # company|time of the last full read attempt
 $AutoEveryMinutes = 30
 $Log = Join-Path $Here "upload-log.txt"
 $script:UseDaybook = $false
@@ -194,6 +195,25 @@ function Agent-Event($cfg, [string]$kind, [string]$text = "", $alters = $null) {
     return $wc.UploadString("$($cfg['server'])/api/tally/agent", "POST", $json)
 }
 
+# A full read of a company is heavy: when nobody asked for it, try it at most every 12 hours
+function Full-Read-Allowed([string]$co) {
+    if (-not (Test-Path $FullTriesFile)) { return $true }
+    foreach ($l in Get-Content $FullTriesFile) {
+        $p = $l -split "\|", 2
+        if ($p.Count -eq 2 -and $p[0] -eq $co) {
+            try { return ((Get-Date) - [datetime]::ParseExact($p[1], "yyyy-MM-dd HH:mm", $null)).TotalHours -ge 12 } catch { return $true }
+        }
+    }
+    return $true
+}
+
+function Remember-Full-Read([string]$co) {
+    $lines = @()
+    if (Test-Path $FullTriesFile) { $lines = @(Get-Content $FullTriesFile | Where-Object { -not $_.StartsWith("$co|") }) }
+    $lines += ("{0}|{1:yyyy-MM-dd HH:mm}" -f $co, (Get-Date))
+    Set-Content -Path $FullTriesFile -Value $lines
+}
+
 function Progress($cfg, [string]$text) {
     Write-Host "  $text"
     try { $null = Agent-Event $cfg "progress" $text } catch {}
@@ -345,6 +365,12 @@ try {
             $done += ("{0} new bills{1}" -f ($script:BillsSent - $before), $label)
         } else {
             # Every bill, month by month (first time for this company, or "Read all old bills")
+            $coKey = if ($co) { $co } else { "" }
+            if (-not $script:Requested -and -not (Full-Read-Allowed $coKey)) {
+                $done += ("waiting to read all bills{0} (tried in the last 12 hours)" -f $label)
+                continue
+            }
+            Remember-Full-Read $coKey
             $script:NoAlter = $true
             $script:MaxAlter = 0
             $script:PeriodIgnored = $false
@@ -364,7 +390,11 @@ try {
                 if ($script:PeriodIgnored) { break }  # Tally sent all years in one answer
             }
             $script:NoAlter = $false
-            if ($script:MaxAlter -gt 0) { $alters[$(if ($co) { $co } else { "" })] = $script:MaxAlter }
+            if ($script:MaxAlter -gt 0) {
+                # Save it now, so a later problem doesn't make this company be read in full again
+                $alters[$coKey] = $script:MaxAlter
+                try { $null = Agent-Event $cfg "progress" ("Read all bills{0}" -f $label) @{ $coKey = $script:MaxAlter } } catch {}
+            }
             $done += ("{0} new bills{1} (all bills read)" -f ($script:BillsSent - $before), $label)
         }
     }
