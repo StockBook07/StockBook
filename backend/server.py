@@ -159,9 +159,29 @@ CREATE TABLE IF NOT EXISTS tally_bills (
 """
 
 
+def search_key(text: Optional[str]) -> str:
+    """Letters and digits only, small letters: "ARIP-MT 2 (TAB)" -> "aripmt2tab"."""
+    return "".join(ch for ch in (text or "").lower() if ch.isalnum())
+
+
+def search_words(q: Optional[str]) -> list:
+    """The words typed, as search keys: "Arip Mt-2" -> ["arip", "mt", "2"]."""
+    return [w for w in (search_key(p) for p in re.split(r"[\W_]+", q or "")) if w]
+
+
+def smart_match(column: str, q: str) -> tuple:
+    """SQL that finds a name however it is typed: spaces, dashes, brackets and capitals don't
+    matter, and every typed word must be somewhere in the name ("Arip Mt 2" finds "ARIP-MT 2 (TAB)")."""
+    words = search_words(q)
+    if not words:
+        return "0", []
+    return " AND ".join(f"instr(sbkey({column}), ?) > 0" for _ in words), words
+
+
 def connect() -> sqlite3.Connection:
     conn = sqlite3.connect(str(DB_PATH), timeout=15, check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    conn.create_function("sbkey", 1, search_key, deterministic=True)
     return conn
 
 
@@ -833,7 +853,12 @@ def _get_medicine(conn: sqlite3.Connection, medicine_id: str) -> Optional[dict]:
 def _medicine_where(q: Optional[str], show: Optional[str]) -> tuple:
     """WHERE clause for the medicine list: search text and All / Unassigned / With supplier."""
     parts, params = [], []
-    if q and q.strip():
+    if q and search_words(q):
+        by_name, p1 = smart_match("m.name", q)
+        by_company, p2 = smart_match("m.company", q)
+        parts.append(f"(({by_name}) OR ({by_company}))")
+        params += p1 + p2
+    elif q and q.strip():
         pat = like_pattern(q)
         parts.append("(m.name LIKE ? ESCAPE '\\' OR m.company LIKE ? ESCAPE '\\')")
         params += [pat, pat]
@@ -940,12 +965,16 @@ def bulk_set_supplier(sel: MedicineSelection, admin: dict = Depends(require_admi
 def suggest_medicines(q: str = "", user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
     if not q.strip():
         return []
-    pat = like_pattern(q)
+    by_name, p1 = smart_match("name", q)
+    by_company, p2 = smart_match("company", q)
+    whole = search_key(q)
+    # Best first: names starting with what was typed, then containing it, then shorter names
     found = rows(conn.execute(
         "SELECT id, name, company, default_supplier_id FROM medicines "
-        "WHERE name LIKE ? ESCAPE '\\' OR company LIKE ? ESCAPE '\\' "
-        "ORDER BY name COLLATE NOCASE LIMIT 15",
-        (pat, pat),
+        f"WHERE ({by_name}) OR ({by_company}) "
+        "ORDER BY (instr(sbkey(name), ?) = 1) DESC, (instr(sbkey(name), ?) > 0) DESC, "
+        "length(sbkey(name)), name COLLATE NOCASE LIMIT 15",
+        p1 + p2 + [whole, whole],
     ))
     # Employees never see supplier info
     if user.get("role") != "admin":
@@ -1953,8 +1982,9 @@ def _history_where(date_from: Optional[str], date_to: Optional[str], q: Optional
     if date_to:
         parts.append("l.date <= ?"); params.append(date_to)
     if q and q.strip():
-        parts.append("(l.medicine_name LIKE ? ESCAPE '\\' OR l.added_by_name LIKE ? ESCAPE '\\')")
-        pat = like_pattern(q); params += [pat, pat]
+        by_name, p1 = smart_match("l.medicine_name", q)
+        parts.append(f"(({by_name}) OR l.added_by_name LIKE ? ESCAPE '\\')")
+        params += p1 + [like_pattern(q)]
     if status == "ordered":
         parts.append("l.ordered_supplier_id IS NOT NULL")
     elif status == "pending":

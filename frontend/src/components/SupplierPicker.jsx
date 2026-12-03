@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Search, X } from "lucide-react";
+import { smartMatch } from "../lib/search";
 
 /** Type-to-search supplier dropdown (instead of a long list of every supplier). */
 export default function SupplierPicker({ suppliers, value, onChange, placeholder = "Search supplier…", exclude, testid }) {
@@ -13,7 +14,7 @@ export default function SupplierPicker({ suppliers, value, onChange, placeholder
   const matches = useMemo(() => {
     const t = q.trim().toLowerCase();
     return suppliers
-      .filter((s) => s.id !== exclude && (!t || s.name.toLowerCase().includes(t)))
+      .filter((s) => s.id !== exclude && (!t || smartMatch(s.name, t)))
       .slice(0, 60);
   }, [suppliers, q, exclude]);
 
@@ -36,13 +37,17 @@ export default function SupplierPicker({ suppliers, value, onChange, placeholder
   };
 
   return (
-    <div ref={box} className="relative" data-testid={testid}>
+    <div ref={box} className="relative scroll-mt-24" data-testid={testid}>
       <div className="flex items-center gap-2 px-3 py-2 rounded-xl border border-[#E5E1DB] bg-white focus-within:ring-2 focus-within:ring-[#4A5D4E]/30">
         <Search size={15} strokeWidth={1.75} className="text-[#9AA09B] shrink-0" />
         <input
           value={open ? q : selected?.name || ""}
           onChange={(e) => { setQ(e.target.value); setOpen(true); }}
-          onFocus={() => { setQ(""); setOpen(true); }}
+          onFocus={() => {
+            setQ(""); setOpen(true);
+            // Phones: move the box to the top so the list isn't hidden behind the keyboard
+            if (window.innerWidth < 768) setTimeout(() => box.current?.scrollIntoView({ block: "start", behavior: "smooth" }), 300);
+          }}
           onKeyDown={onKey}
           placeholder={selected ? selected.name : placeholder}
           className="flex-1 min-w-0 bg-transparent text-sm text-[#2C312E] placeholder:text-[#9AA09B] focus:outline-none"
@@ -55,13 +60,13 @@ export default function SupplierPicker({ suppliers, value, onChange, placeholder
         )}
       </div>
       {open && (
-        <ul ref={listRef} className="absolute z-30 mt-1 w-full max-h-64 overflow-auto rounded-xl border border-[#E5E1DB] bg-white shadow-lg py-1 text-sm">
+        <ul ref={listRef} className="absolute z-40 mt-1 w-full max-h-[45vh] md:max-h-64 overflow-auto overscroll-contain rounded-xl border border-[#E5E1DB] bg-white shadow-lg py-1 text-sm">
           {matches.length === 0 && <li className="px-3 py-2 text-[#6B726C]">No supplier found</li>}
           {matches.map((s, i) => (
             <li key={s.id}
               onMouseDown={(e) => { e.preventDefault(); pick(s); }}
               onMouseEnter={() => setHi(i)}
-              className={`px-3 py-2 cursor-pointer ${i === hi ? "bg-[#EEF3EE]" : ""} ${s.id === value ? "font-medium text-[#3D4D40]" : "text-[#2C312E]"}`}>
+              className={`px-3 py-2.5 md:py-2 cursor-pointer break-words ${i === hi ? "bg-[#EEF3EE]" : ""} ${s.id === value ? "font-medium text-[#3D4D40]" : "text-[#2C312E]"}`}>
               {s.name}
             </li>
           ))}

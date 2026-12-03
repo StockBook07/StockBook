@@ -4,8 +4,8 @@ import SupplierPicker from "../components/SupplierPicker";
 import { useAuth } from "../context/AuthContext";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square, Eye, EyeOff } from "lucide-react";
-import { askNotificationPermission, notificationsSupported, notify } from "../lib/device";
+import { Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square, Eye, EyeOff, Contact } from "lucide-react";
+import { askNotificationPermission, notificationsSupported, notify, canPickContact, pickContact } from "../lib/device";
 
 // "HIND PHARMACEUTICAL TRADERS" and "Hind Pharmaceutical Traders (NEW)" -> same key
 const supplierKey = (name) =>
@@ -124,14 +124,22 @@ export default function Settings() {
 
   // ---- Supplier WhatsApp numbers ----
   const [phoneEdit, setPhoneEdit] = useState({}); // id -> text being typed
-  const savePhone = async (s) => {
-    const phone = (phoneEdit[s.id] ?? s.phone ?? "").trim();
+  const savePhone = async (s, typed) => {
+    const phone = (typed ?? phoneEdit[s.id] ?? s.phone ?? "").trim();
     try {
       const { data } = await api.put(`/suppliers/${s.id}`, { phone });
       setSuppliers((p) => p.map((x) => (x.id === s.id ? { ...x, ...data } : x)));
       setPhoneEdit((p) => { const n = { ...p }; delete n[s.id]; return n; });
       toast.success(phone ? `WhatsApp number saved for ${s.name}` : "Number removed");
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+  const phoneFromContacts = async (s) => {
+    try {
+      const c = await pickContact();
+      if (!c) return;
+      if (!c.phone) { toast.error(`${c.name || "That contact"} has no phone number`); return; }
+      await savePhone(s, c.phone);
+    } catch (err) { toast.error("Couldn't open the contacts: " + (err?.message || "not allowed")); }
   };
 
   // ---- Board: carry unordered items to the next day ----
@@ -433,14 +441,14 @@ export default function Settings() {
 
   return (
     <AppShell>
-      <div className="px-4 md:px-10 py-8 max-w-5xl">
-        <div className="mb-10">
+      <div className="px-3 sm:px-4 md:px-10 py-6 md:py-8 max-w-5xl">
+        <div className="mb-6 md:mb-10">
           <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Configuration</div>
           <h1 className="font-serif text-4xl md:text-5xl mt-1 text-[#2C312E]">Settings</h1>
         </div>
 
         {/* Team accounts */}
-        <div className="bg-white rounded-2xl border border-[#E5E1DB] p-6" data-testid="team-card">
+        <div className="bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="team-card">
           <h2 className="font-serif text-2xl text-[#2C312E]">Team accounts</h2>
           <p className="text-sm text-[#6B726C] mt-1">Logins for father, staff and yourself. Tap the eye to see a password, or change it.</p>
           <ul className="mt-5 space-y-2" data-testid="users-list">
@@ -464,7 +472,7 @@ export default function Settings() {
         </div>
 
         {/* Suppliers */}
-        <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-6" data-testid="suppliers-card">
+        <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="suppliers-card">
           <h2 className="font-serif text-2xl text-[#2C312E]">Suppliers</h2>
           <p className="text-sm text-[#6B726C] mt-1">Columns on the daily board · {suppliers.length.toLocaleString()} suppliers.</p>
           <div className="mt-5 grid md:grid-cols-2 gap-4">
@@ -476,14 +484,20 @@ export default function Settings() {
                 if (!s) return <div className="text-xs text-[#6B726C] mt-2">Pick one to add its WhatsApp number or delete it.</div>;
                 return (
                   <div className="mt-3 rounded-xl bg-[#F9F8F6] border border-[#E5E1DB] p-3" data-testid={`supplier-${s.id}`}>
-                    <div className="text-[#2C312E] font-medium">{s.name}</div>
+                    <div className="text-[#2C312E] font-medium break-words">{s.name}</div>
                     <div className="mt-2 flex flex-wrap items-center gap-2">
                       <Phone size={14} strokeWidth={1.75} className={s.phone ? "text-[#3D4D40]" : "text-[#B9B4AC]"} />
                       <input value={phoneEdit[s.id] ?? s.phone ?? ""} inputMode="tel" placeholder="WhatsApp number"
                         data-testid={`supplier-phone-${s.id}`}
                         onChange={(e) => setPhoneEdit((p) => ({ ...p, [s.id]: e.target.value }))}
                         onKeyDown={(e) => { if (e.key === "Enter") savePhone(s); }}
-                        className="w-44 px-3 py-1.5 rounded-lg border border-[#E5E1DB] bg-white text-sm" />
+                        className="flex-1 min-w-[8rem] max-w-[14rem] px-3 py-1.5 rounded-lg border border-[#E5E1DB] bg-white text-sm" />
+                      {canPickContact() && (
+                        <button type="button" onClick={() => phoneFromContacts(s)} data-testid={`contact-${s.id}`} title="Pick from contacts"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E5E1DB] bg-white text-xs text-[#4A5D4E] hover:bg-[#F2EFEB]">
+                          <Contact size={14} strokeWidth={1.75} /> Contacts
+                        </button>
+                      )}
                       {phoneEdit[s.id] !== undefined && phoneEdit[s.id] !== (s.phone || "") && (
                         <button onClick={() => savePhone(s)} data-testid={`save-phone-${s.id}`}
                           className="pill-btn px-4 py-1.5 text-xs bg-[#4A5D4E] text-white">Save</button>
@@ -544,7 +558,7 @@ export default function Settings() {
 
         {/* Tally Prime connection */}
         {tally && (
-          <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-6" data-testid="tally-settings">
+          <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="tally-settings">
             <h2 className="font-serif text-2xl text-[#2C312E] flex items-center gap-2"><PlugZap size={20} /> Tally connection</h2>
             <p className="text-sm text-[#6B726C] mt-1">
               Brings new items and purchase bills from Tally Prime, so new medicines and their suppliers appear here automatically.
@@ -706,7 +720,7 @@ export default function Settings() {
 
         {/* Keys for other computers */}
         {keys && (
-          <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-6" data-testid="keys-settings">
+          <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="keys-settings">
             <h2 className="font-serif text-2xl text-[#2C312E] flex items-center gap-2"><KeyRound size={20} /> Keys for other computers</h2>
             <p className="text-sm text-[#6B726C] mt-1">Type these into the helper scripts on the Tally computer and the shop laptop. Keep them private, like passwords.</p>
             <div className="mt-4 space-y-3 text-sm">
@@ -735,7 +749,7 @@ export default function Settings() {
         )}
 
         {/* Daily board + alerts */}
-        <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-6" data-testid="board-settings">
+        <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="board-settings">
           <h2 className="font-serif text-2xl text-[#2C312E] flex items-center gap-2"><CalendarClock size={20} /> Daily list & alerts</h2>
           {carry !== null && (
             <label className="mt-4 flex items-start gap-3 cursor-pointer">
@@ -760,7 +774,7 @@ export default function Settings() {
 
         {/* Update Stockbook */}
         {version && (
-          <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-6" data-testid="update-card">
+          <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="update-card">
             <h2 className="font-serif text-2xl text-[#2C312E] flex items-center gap-2"><Sparkles size={20} /> Update Stockbook</h2>
             <p className="text-sm text-[#6B726C] mt-1">
               Version: <b data-testid="version-commit">{version.commit || "unknown"}</b>
@@ -794,7 +808,7 @@ export default function Settings() {
         )}
 
         {/* Android app */}
-        <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-6" data-testid="android-app">
+        <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="android-app">
           <h2 className="font-serif text-2xl text-[#2C312E] flex items-center gap-2"><Smartphone size={20} /> Android app</h2>
           <ol className="mt-3 list-decimal pl-5 space-y-1.5 text-sm text-[#4A4F4B]">
             <li>
@@ -815,7 +829,7 @@ export default function Settings() {
 
         {/* Backups */}
         {backupInfo && (
-          <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-6" data-testid="backup-settings">
+          <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="backup-settings">
             <h2 className="font-serif text-2xl text-[#2C312E] flex items-center gap-2"><HardDrive size={20} /> Backups</h2>
             <p className="text-sm text-[#6B726C] mt-1">
               A backup is made every time Stockbook starts and every day at 9 PM — on this computer, plus an extra copy on another drive.

@@ -8,12 +8,16 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Build;
+import android.provider.ContactsContract;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.speech.RecognizerIntent;
 import android.webkit.CookieManager;
 import android.text.InputType;
@@ -22,6 +26,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -61,6 +66,9 @@ public class MainActivity extends Activity {
     private static final int REQ_FILE = 41;
     private static final int REQ_VOICE = 42;
     private static final int REQ_NOTIFY = 43;
+    private static final int REQ_WEB_PERMS = 44;
+    private static final int REQ_CAMERA_PHOTO = 45;
+    private static final int REQ_CONTACT = 46;
 
     /** True while the app is on screen (the background check then stays quiet). */
     static volatile boolean visible = false;
@@ -68,6 +76,7 @@ public class MainActivity extends Activity {
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
     private Uri cameraUri;
+    private PermissionRequest pendingWebPermission;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -211,8 +220,35 @@ public class MainActivity extends Activity {
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
                 fileCallback = callback;
-                openPhotoPicker();
+                // Taking a photo needs the camera permission (asked once)
+                if (!has(android.Manifest.permission.CAMERA)) {
+                    requestPermissions(new String[]{android.Manifest.permission.CAMERA}, REQ_CAMERA_PHOTO);
+                } else {
+                    openPhotoPicker();
+                }
                 return true;
+            }
+
+            /** The page asks for the camera (barcode scanner) or microphone (voice): ask Android, then allow it. */
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                runOnUiThread(() -> {
+                    List<String> need = new ArrayList<>();
+                    for (String r : request.getResources()) {
+                        if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r) && !has(android.Manifest.permission.CAMERA)) {
+                            need.add(android.Manifest.permission.CAMERA);
+                        } else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r) && !has(android.Manifest.permission.RECORD_AUDIO)) {
+                            need.add(android.Manifest.permission.RECORD_AUDIO);
+                        }
+                    }
+                    if (need.isEmpty()) {
+                        grantAllowed(request);
+                        return;
+                    }
+                    if (pendingWebPermission != null) pendingWebPermission.deny();
+                    pendingWebPermission = request;
+                    requestPermissions(need.toArray(new String[0]), REQ_WEB_PERMS);
+                });
             }
         });
 
@@ -284,6 +320,50 @@ public class MainActivity extends Activity {
         return h.equals("localhost") || h.endsWith(".local") || h.matches("\\d{1,3}(\\.\\d{1,3}){3}");
     }
 
+    private boolean has(String permission) {
+        return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** Allow the page only what Android allowed (camera and/or microphone). */
+    private void grantAllowed(PermissionRequest request) {
+        List<String> ok = new ArrayList<>();
+        for (String r : request.getResources()) {
+            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r) && has(android.Manifest.permission.CAMERA)) ok.add(r);
+            else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r) && has(android.Manifest.permission.RECORD_AUDIO)) ok.add(r);
+        }
+        if (ok.isEmpty()) request.deny();
+        else request.grant(ok.toArray(new String[0]));
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        boolean deniedForGood = false;
+        for (int i = 0; i < permissions.length; i++) {
+            if (results.length > i && results[i] != PackageManager.PERMISSION_GRANTED
+                    && !shouldShowRequestPermissionRationale(permissions[i])) deniedForGood = true;
+        }
+        if (requestCode == REQ_WEB_PERMS && pendingWebPermission != null) {
+            grantAllowed(pendingWebPermission);
+            pendingWebPermission = null;
+        } else if (requestCode == REQ_CAMERA_PHOTO) {
+            openPhotoPicker();  // with the camera if allowed, otherwise the gallery only
+        }
+        if (deniedForGood && (requestCode == REQ_WEB_PERMS || requestCode == REQ_CAMERA_PHOTO)) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Permission needed")
+                    .setMessage("Stockbook needs the camera / microphone for this. Open the app settings, tap Permissions and allow them.")
+                    .setPositiveButton("Open settings", (d, w) -> {
+                        try {
+                            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+                        } catch (Exception ignored) {
+                        }
+                    })
+                    .setNegativeButton("Not now", null)
+                    .show();
+        }
+    }
+
     // ---------- Photos: camera or gallery ----------
     private void openPhotoPicker() {
         Intent gallery = new Intent(Intent.ACTION_GET_CONTENT);
@@ -291,7 +371,8 @@ public class MainActivity extends Activity {
         gallery.setType("image/*");
 
         List<Intent> extra = new ArrayList<>();
-        try {
+        cameraUri = null;
+        if (has(android.Manifest.permission.CAMERA)) try {
             File photo = new File(getCacheDir(), "photo-" + System.currentTimeMillis() + ".jpg");
             cameraUri = FileProvider.getUriForFile(this, "com.stockbook.app.files", photo);
             Intent camera = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
@@ -315,6 +396,25 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_CONTACT) {
+            String json = null;
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                try (Cursor c = getContentResolver().query(data.getData(), new String[]{
+                        ContactsContract.CommonDataKinds.Phone.NUMBER,
+                        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME}, null, null, null)) {
+                    if (c != null && c.moveToFirst()) {
+                        JSONObject o = new JSONObject();
+                        o.put("phone", c.getString(0) == null ? "" : c.getString(0));
+                        o.put("name", c.getString(1) == null ? "" : c.getString(1));
+                        json = o.toString();
+                    }
+                } catch (Exception e) {
+                    Toast.makeText(this, "Couldn't read that contact", Toast.LENGTH_LONG).show();
+                }
+            }
+            callJs("__stockbookContact", json);
+            return;
+        }
         if (requestCode == REQ_VOICE) {
             String said = "";
             if (resultCode == RESULT_OK && data != null) {
@@ -429,6 +529,20 @@ public class MainActivity extends Activity {
                 } catch (ActivityNotFoundException e) {
                     Toast.makeText(MainActivity.this, "Voice typing is not available on this phone", Toast.LENGTH_LONG).show();
                     callJs("__stockbookVoice", "");
+                }
+            });
+        }
+
+        /** Opens the phone's contact list to pick a number; answers window.__stockbookContact(json or null). */
+        @JavascriptInterface
+        public void pickContact() {
+            runOnUiThread(() -> {
+                Intent i = new Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI);
+                try {
+                    startActivityForResult(i, REQ_CONTACT);
+                } catch (ActivityNotFoundException e) {
+                    Toast.makeText(MainActivity.this, "No contacts app on this phone", Toast.LENGTH_LONG).show();
+                    callJs("__stockbookContact", null);
                 }
             });
         }

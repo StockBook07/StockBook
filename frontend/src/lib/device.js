@@ -45,6 +45,29 @@ export function listen(lang = "en-IN") {
   });
 }
 
+// ---- Contacts: pick a contact's phone number ----
+const browserContacts = () => typeof navigator !== "undefined" && "contacts" in navigator && typeof navigator.contacts?.select === "function";
+export const canPickContact = () => hasAndroid("pickContact") || browserContacts();
+
+/** Opens the phone's contact list. Resolves with { name, phone } or null if cancelled. */
+export async function pickContact() {
+  if (hasAndroid("pickContact")) {
+    return new Promise((resolve) => {
+      window.__stockbookContact = (json) => {
+        window.__stockbookContact = null;
+        try { resolve(json ? JSON.parse(json) : null); } catch { resolve(null); }
+      };
+      try { android().pickContact(); } catch { resolve(null); }
+    });
+  }
+  if (browserContacts()) {
+    const [c] = await navigator.contacts.select(["name", "tel"], { multiple: false });
+    if (!c) return null;
+    return { name: (c.name || [])[0] || "", phone: (c.tel || [])[0] || "" };
+  }
+  return null;
+}
+
 // ---- Notifications ----
 export function notificationsSupported() {
   return hasAndroid("notify") || (typeof window !== "undefined" && "Notification" in window);

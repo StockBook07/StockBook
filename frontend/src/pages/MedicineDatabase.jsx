@@ -212,7 +212,7 @@ export default function MedicineDatabase() {
 
   return (
     <AppShell>
-      <div className="px-4 md:px-10 py-8 max-w-6xl">
+      <div className="px-3 sm:px-4 md:px-10 py-6 md:py-8 max-w-6xl">
         <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-8">
           <div>
             <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Records</div>
@@ -285,18 +285,19 @@ export default function MedicineDatabase() {
         )}
 
         <div className="bg-white rounded-2xl border border-[#E5E1DB] overflow-hidden">
-          <table className="w-full">
+          <table className="w-full table-fixed md:table-auto">
             <thead className="bg-[#F2EFEB] text-left">
               <tr>
-                <th className="pl-4 pr-1 py-3 w-8">
+                <th className="pl-3 md:pl-4 pr-1 py-3 w-9 md:w-8">
                   <input type="checkbox" data-testid="select-all" aria-label="Select all"
                     checked={allMatching || allLoadedSelected} onChange={toggleAll}
                     className="w-4 h-4 accent-[#4A5D4E] cursor-pointer" />
                 </th>
-                <th className="px-6 py-3 text-xs uppercase tracking-wider text-[#6B726C] font-medium">Medicine</th>
-                <th className="px-6 py-3 text-xs uppercase tracking-wider text-[#6B726C] font-medium">Company</th>
-                <th className="px-6 py-3 text-xs uppercase tracking-wider text-[#6B726C] font-medium">Default supplier</th>
-                <th className="px-6 py-3"></th>
+                <th className="px-2 md:px-6 py-3 text-xs uppercase tracking-wider text-[#6B726C] font-medium">Medicine</th>
+                <th className="hidden md:table-cell px-6 py-3 text-xs uppercase tracking-wider text-[#6B726C] font-medium">Company</th>
+                <th className="px-2 md:px-6 py-3 text-xs uppercase tracking-wider text-[#6B726C] font-medium">
+                  <span className="md:hidden">Supplier</span><span className="hidden md:inline">Default supplier</span></th>
+                <th className="w-12 md:w-auto px-1 md:px-6 py-3"></th>
               </tr>
             </thead>
             <tbody data-testid="medicines-table">
@@ -314,14 +315,17 @@ export default function MedicineDatabase() {
                     onClick={(e) => clickRow(e, i, m.id)}
                     onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }}
                     className={`border-t border-[#E5E1DB] cursor-default select-none ${isSel ? "bg-[#E8EEE9]" : "hover:bg-[#F9F8F6]"}`}>
-                    <td className="pl-4 pr-1 py-3">
+                    <td className="pl-3 md:pl-4 pr-1 py-3">
                       <input type="checkbox" checked={isSel} aria-label={`Select ${m.name}`} data-testid={`select-${m.id}`}
                         onChange={() => {}} onClick={(e) => { e.stopPropagation(); pick(e, i, m.id, true); }}
                         className="w-4 h-4 accent-[#4A5D4E] cursor-pointer" />
                     </td>
-                    <td className="px-6 py-3 text-[#2C312E] font-medium">{m.name}</td>
-                    <td className="px-6 py-3 text-[#6B726C]">{m.company || "—"}</td>
-                    <td className="px-6 py-3 text-[#2C312E]">
+                    <td className="px-2 md:px-6 py-3 text-[#2C312E] font-medium break-words text-sm md:text-base">
+                      {m.name}
+                      {m.company && <div className="md:hidden text-xs font-normal text-[#6B726C] mt-0.5">{m.company}</div>}
+                    </td>
+                    <td className="hidden md:table-cell px-6 py-3 text-[#6B726C]">{m.company || "—"}</td>
+                    <td className="px-2 md:px-6 py-3 text-[#2C312E] break-words text-sm md:text-base">
                       {m.default_supplier_name || <span className="text-[#B04A3A]">Unassigned</span>}
                       {m.other_suppliers?.length > 0 && (
                         <div className="text-xs text-[#6B726C] mt-0.5" data-testid={`other-suppliers-${m.id}`}>
@@ -329,13 +333,15 @@ export default function MedicineDatabase() {
                         </div>
                       )}
                     </td>
-                    <td className="px-6 py-3 text-right">
+                    <td className="px-1 md:px-6 py-3 text-right">
+                      <div className="flex flex-col md:flex-row md:justify-end items-end md:items-center">
                       <button data-testid={`edit-medicine-${m.id}`} onClick={() => openEdit(m)} className="p-2 rounded-full text-[#6B726C] hover:bg-[#F2EFEB]">
                         <Pencil size={14} />
                       </button>
                       <button data-testid={`delete-medicine-${m.id}`} onClick={() => remove(m.id)} className="p-2 rounded-full text-[#6B726C] hover:bg-[#F7E9E4] hover:text-[#B04A3A]">
                         <Trash2 size={14} />
                       </button>
+                      </div>
                     </td>
                   </tr>
                   );
