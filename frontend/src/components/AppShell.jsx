@@ -1,13 +1,16 @@
 import React from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { LogOut, LayoutDashboard, PillBottle, Settings, Menu } from "lucide-react";
+import { LogOut, LayoutDashboard, PillBottle, Settings, Menu, History, ScrollText } from "lucide-react";
 import { useState } from "react";
 import InstallAppButton from "./InstallAppButton";
+import AdminAlerts from "./AdminAlerts";
 
 const adminNav = [
   { to: "/admin", label: "Today's Board", icon: LayoutDashboard, testid: "nav-admin-home" },
   { to: "/admin/medicines", label: "Medicine Database", icon: PillBottle, testid: "nav-medicines" },
+  { to: "/admin/history", label: "History & Reports", icon: History, testid: "nav-history" },
+  { to: "/admin/activity", label: "Activity & Trash", icon: ScrollText, testid: "nav-activity" },
   { to: "/admin/settings", label: "Settings", icon: Settings, testid: "nav-settings" },
 ];
 
@@ -25,6 +28,7 @@ export default function AppShell({ children }) {
 
   return (
     <div className="min-h-screen bg-[#F9F8F6] text-[#2C312E] flex flex-col md:flex-row">
+      {isAdmin && <AdminAlerts />}
       {/* Sidebar (admin) */}
       {isAdmin && (
         <aside className={`${open ? "block" : "hidden"} md:block md:w-64 md:min-h-screen border-r border-[#E5E1DB] bg-[#F2EFEB]/60 backdrop-blur-sm px-6 py-8`}>

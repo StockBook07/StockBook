@@ -12,7 +12,10 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Build;
 import android.provider.MediaStore;
+import android.speech.RecognizerIntent;
+import android.webkit.CookieManager;
 import android.text.InputType;
 import android.util.Base64;
 import android.view.Gravity;
@@ -34,6 +37,13 @@ import android.widget.Toast;
 
 import androidx.core.content.FileProvider;
 
+import com.google.mlkit.vision.barcode.common.Barcode;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanner;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions;
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning;
+
+import org.json.JSONObject;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
@@ -49,6 +59,11 @@ public class MainActivity extends Activity {
     private static final String PREFS = "stockbook";
     private static final String KEY_URL = "server_url";
     private static final int REQ_FILE = 41;
+    private static final int REQ_VOICE = 42;
+    private static final int REQ_NOTIFY = 43;
+
+    /** True while the app is on screen (the background check then stays quiet). */
+    static volatile boolean visible = false;
 
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
@@ -63,6 +78,31 @@ public class MainActivity extends Activity {
         } else {
             showWeb(url);
         }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        visible = true;
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        visible = false;
+        try {
+            CookieManager.getInstance().flush();
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Calls window.<fn>(value) in the web app. */
+    private void callJs(String fn, String value) {
+        runOnUiThread(() -> {
+            if (web == null) return;
+            String arg = value == null ? "null" : JSONObject.quote(value);
+            web.evaluateJavascript("window." + fn + " && window." + fn + "(" + arg + ")", null);
+        });
     }
 
     private SharedPreferences prefs() {
@@ -275,6 +315,15 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_VOICE) {
+            String said = "";
+            if (resultCode == RESULT_OK && data != null) {
+                ArrayList<String> res = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                if (res != null && !res.isEmpty()) said = res.get(0);
+            }
+            callJs("__stockbookVoice", said);
+            return;
+        }
         if (requestCode != REQ_FILE || fileCallback == null) return;
         Uri[] result = null;
         if (resultCode == RESULT_OK) {
@@ -343,6 +392,87 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(MainActivity.this, "Couldn't open the file: " + e.getMessage(), Toast.LENGTH_LONG).show());
             }
+        }
+
+        /** Opens the phone's barcode scanner (Google Play services); answers window.__stockbookBarcode(code). */
+        @JavascriptInterface
+        public void scanBarcode() {
+            runOnUiThread(() -> {
+                try {
+                    GmsBarcodeScannerOptions options = new GmsBarcodeScannerOptions.Builder()
+                            .setBarcodeFormats(Barcode.FORMAT_ALL_FORMATS).build();
+                    GmsBarcodeScanner scanner = GmsBarcodeScanning.getClient(MainActivity.this, options);
+                    scanner.startScan()
+                            .addOnSuccessListener(b -> callJs("__stockbookBarcode", b.getRawValue()))
+                            .addOnCanceledListener(() -> callJs("__stockbookBarcode", null))
+                            .addOnFailureListener(e -> {
+                                Toast.makeText(MainActivity.this, "Scanner not ready yet - try again in a minute", Toast.LENGTH_LONG).show();
+                                callJs("__stockbookBarcode", null);
+                            });
+                } catch (Exception e) {
+                    callJs("__stockbookBarcode", null);
+                }
+            });
+        }
+
+        /** Phone voice typing; lang e.g. "en-IN" or "hi-IN". Answers window.__stockbookVoice(text). */
+        @JavascriptInterface
+        public void voiceInput(String lang) {
+            runOnUiThread(() -> {
+                Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang == null || lang.isEmpty() ? "en-IN" : lang);
+                i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Say the medicine name");
+                i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+                try {
+                    startActivityForResult(i, REQ_VOICE);
+                } catch (ActivityNotFoundException e) {
+                    Toast.makeText(MainActivity.this, "Voice typing is not available on this phone", Toast.LENGTH_LONG).show();
+                    callJs("__stockbookVoice", "");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void notify(String title, String text) {
+            Alerts.show(MainActivity.this, title, text);
+        }
+
+        @JavascriptInterface
+        public void requestNotifications() {
+            runOnUiThread(() -> {
+                Alerts.ensureChannel(MainActivity.this);
+                if (Build.VERSION.SDK_INT >= 33
+                        && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIFY);
+                }
+            });
+        }
+
+        /** Admins: keep checking for URGENT items every ~15 minutes, even when the app is closed. */
+        @JavascriptInterface
+        public void setBackgroundAlerts(boolean on) {
+            runOnUiThread(() -> {
+                String server = prefs().getString(KEY_URL, null);
+                String cookie = null;
+                try {
+                    if (server != null) cookie = CookieManager.getInstance().getCookie(server);
+                } catch (Exception ignored) {
+                }
+                SharedPreferences.Editor ed = prefs().edit();
+                boolean enable = on && cookie != null && !cookie.isEmpty();
+                if (enable && !cookie.equals(prefs().getString(FeedWorker.KEY_COOKIE, ""))) {
+                    ed.remove(FeedWorker.KEY_ME); // someone else may have logged in
+                }
+                ed.putBoolean(FeedWorker.KEY_ON, enable);
+                if (enable) ed.putString(FeedWorker.KEY_COOKIE, cookie);
+                else ed.remove(FeedWorker.KEY_COOKIE);
+                ed.apply();
+                try {
+                    FeedWorker.schedule(MainActivity.this, enable);
+                } catch (Exception ignored) {
+                }
+            });
         }
 
         @JavascriptInterface

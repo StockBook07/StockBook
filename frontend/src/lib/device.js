@@ -1,0 +1,95 @@
+// Phone features: barcode scan, speaking a medicine name, notifications.
+// In the Stockbook Android app these use the phone's own scanner / voice typing /
+// notifications; in a browser they use what the browser offers (Chrome mostly).
+
+const android = () => (typeof window !== "undefined" ? window.StockbookAndroid : null);
+const hasAndroid = (fn) => !!(android() && typeof android()[fn] === "function");
+
+// ---- Barcode ----
+export const canNativeScan = () => hasAndroid("scanBarcode");
+export const canBrowserScan = () =>
+  typeof window !== "undefined" && "BarcodeDetector" in window && !!navigator.mediaDevices?.getUserMedia;
+export const canScan = () => canNativeScan() || canBrowserScan();
+
+/** Android app: opens the phone's scanner. Resolves with the code, or null if cancelled. */
+export function nativeScan() {
+  return new Promise((resolve) => {
+    window.__stockbookBarcode = (code) => { window.__stockbookBarcode = null; resolve(code || null); };
+    try { android().scanBarcode(); } catch { resolve(null); }
+  });
+}
+
+// ---- Voice ----
+const SpeechRec = typeof window !== "undefined" ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
+export const canVoice = () => hasAndroid("voiceInput") || !!SpeechRec;
+
+/** Listen once and resolve with what was said ("" if nothing). lang e.g. "en-IN" or "hi-IN". */
+export function listen(lang = "en-IN") {
+  if (hasAndroid("voiceInput")) {
+    return new Promise((resolve) => {
+      window.__stockbookVoice = (text) => { window.__stockbookVoice = null; resolve(text || ""); };
+      try { android().voiceInput(lang); } catch { resolve(""); }
+    });
+  }
+  return new Promise((resolve, reject) => {
+    if (!SpeechRec) { reject(new Error("Voice typing is not available here")); return; }
+    const rec = new SpeechRec();
+    rec.lang = lang;
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    let done = false;
+    rec.onresult = (e) => { done = true; resolve(e.results?.[0]?.[0]?.transcript || ""); };
+    rec.onerror = (e) => { if (!done) { done = true; reject(new Error(e.error === "not-allowed" ? "Allow the microphone for this site" : "Didn't catch that")); } };
+    rec.onend = () => { if (!done) resolve(""); };
+    rec.start();
+  });
+}
+
+// ---- Notifications ----
+export function notificationsSupported() {
+  return hasAndroid("notify") || (typeof window !== "undefined" && "Notification" in window);
+}
+
+export async function askNotificationPermission() {
+  if (hasAndroid("requestNotifications")) { android().requestNotifications(); return true; }
+  if (!("Notification" in window)) return false;
+  if (Notification.permission === "granted") return true;
+  return (await Notification.requestPermission()) === "granted";
+}
+
+export function notify(title, body) {
+  if (hasAndroid("notify")) { try { android().notify(title, body); } catch { /* ignore */ } return; }
+  if ("Notification" in window && Notification.permission === "granted") {
+    try { new Notification(title, { body, icon: "/icons/icon-192.png", tag: "stockbook" }); } catch { /* ignore */ }
+  }
+}
+
+/** Tell the Android app which server/login to check in the background (admins only). */
+export function setBackgroundAlerts(on) {
+  if (hasAndroid("setBackgroundAlerts")) { try { android().setBackgroundAlerts(!!on); } catch { /* ignore */ } }
+}
+
+export function beep() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    const ctx = new Ctx();
+    [0, 0.25].forEach((t) => {
+      const o = ctx.createOscillator(); const g = ctx.createGain();
+      o.frequency.value = 880; o.connect(g); g.connect(ctx.destination);
+      g.gain.setValueAtTime(0.25, ctx.currentTime + t);
+      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + t + 0.2);
+      o.start(ctx.currentTime + t); o.stop(ctx.currentTime + t + 0.2);
+    });
+  } catch { /* no sound */ }
+}
+
+/** WhatsApp link with the text filled in (phone = digits with country code, or "" to pick a chat). */
+export function whatsappUrl(phone, text) {
+  const t = encodeURIComponent(text);
+  return phone ? `https://wa.me/${phone}?text=${t}` : `https://wa.me/?text=${t}`;
+}
+
+export function openExternal(url) {
+  if (android()) { window.location.href = url; return; } // the app opens WhatsApp itself
+  window.open(url, "_blank", "noopener");
+}

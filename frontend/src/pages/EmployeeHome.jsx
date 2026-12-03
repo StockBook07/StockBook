@@ -2,14 +2,16 @@ import React, { useEffect, useState, useCallback, useRef } from "react";
 import AppShell from "../components/AppShell";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
 import PhotoViewer from "../components/PhotoViewer";
+import ScanVoice from "../components/ScanVoice";
+import { newClientId, enqueue, flush, pending, isNetworkError, blobToDataUrl } from "../lib/offlineQueue";
 import { api, formatApiError } from "../lib/api";
 import { CATEGORIES, categoryById } from "../lib/categories";
 import { shrinkPhoto, uploadLogPhoto } from "../lib/photo";
 import { toast } from "sonner";
-import { Check, Trash2, PackageOpen, Camera, ImagePlus, X } from "lucide-react";
+import { Check, Trash2, PackageOpen, Camera, ImagePlus, X, AlertTriangle, CloudOff } from "lucide-react";
 
 // One section of the employee screen: Ethical / Generic / Ayurvedic / Veterinary
-function CategoryColumn({ cat, logs, onPick, onRemove, onViewPhoto }) {
+function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onScan, onToggleUrgent }) {
   const [name, setName] = useState("");
   return (
     <section className="bg-white rounded-2xl border border-[#E5E1DB] flex flex-col min-h-[360px]" data-testid={`category-column-${cat.id}`}>
@@ -18,14 +20,19 @@ function CategoryColumn({ cat, logs, onPick, onRemove, onViewPhoto }) {
         <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-white/70" style={{ color: cat.color }}>{logs.length}</span>
       </header>
       <div className="p-3 space-y-2">
-        <MedicineAutocomplete
-          value={name}
-          onChange={setName}
-          onSelect={(m) => { onPick(cat.id, m, m.name); setName(""); }}
-          testid={`employee-medicine-input-${cat.id}`}
-          placeholder={`Add ${cat.label.toLowerCase()} medicine…`}
-          compact
-        />
+        <div className="flex items-center gap-1.5">
+          <div className="flex-1 min-w-0">
+            <MedicineAutocomplete
+              value={name}
+              onChange={setName}
+              onSelect={(m) => { onPick(cat.id, m, m.name); setName(""); }}
+              testid={`employee-medicine-input-${cat.id}`}
+              placeholder={`Add ${cat.label.toLowerCase()} medicine…`}
+              compact
+            />
+          </div>
+          <ScanVoice onText={setName} onCode={(code) => onScan(cat.id, code)} size={15} testid={`-${cat.id}`} />
+        </div>
         {name.trim() && (
           <button
             data-testid={`add-new-medicine-btn-${cat.id}`}
@@ -38,7 +45,18 @@ function CategoryColumn({ cat, logs, onPick, onRemove, onViewPhoto }) {
         )}
       </div>
       <ul className="px-3 pb-3 space-y-2 flex-1" data-testid={`employee-logs-${cat.id}`}>
-        {logs.length === 0 && (
+        {waiting.map((w, i) => (
+          <li key={`w${i}`} data-testid="waiting-log" className="flex items-center justify-between gap-2 border border-dashed border-[#C9C3BA] rounded-xl px-3 py-2.5 bg-[#F9F8F6]">
+            <div className="min-w-0">
+              <div className="font-medium text-[#2C312E] text-sm leading-snug break-words">{w.body.medicine_name}</div>
+              <div className="text-xs text-[#6B726C] mt-0.5">Qty left: {w.body.quantity || "—"}</div>
+            </div>
+            <span className="inline-flex items-center gap-1 text-[10px] text-[#8A6D3B] shrink-0" title="Saved on this phone. It will be sent when the internet is back.">
+              <CloudOff size={13} /> Waiting
+            </span>
+          </li>
+        ))}
+        {logs.length === 0 && waiting.length === 0 && (
           <li className="text-xs text-[#6B726C] text-center py-6 opacity-70">
             <PackageOpen size={18} className="mx-auto mb-1" /> Nothing noted yet
           </li>
@@ -46,10 +64,21 @@ function CategoryColumn({ cat, logs, onPick, onRemove, onViewPhoto }) {
         {logs.map((l) => (
           <li key={l.id} data-testid={`log-${l.id}`} className="flex items-center justify-between gap-2 border border-[#E5E1DB] rounded-xl px-3 py-2.5">
             <div className="min-w-0">
-              <div className="font-medium text-[#2C312E] text-sm leading-snug break-words">{l.medicine_name}</div>
+              <div className="font-medium text-[#2C312E] text-sm leading-snug break-words">
+                {l.urgent ? <span className="inline-block mr-1.5 px-1.5 py-0.5 rounded bg-[#B04A3A] text-white text-[9px] font-bold uppercase tracking-wider align-middle">Urgent</span> : null}
+                {l.medicine_name}
+              </div>
               <div className="text-xs text-[#6B726C] mt-0.5">Qty left: <span className="text-[#2C312E]">{l.quantity || "—"}</span></div>
             </div>
             <div className="flex items-center shrink-0">
+              <button
+                data-testid={`urgent-log-${l.id}`}
+                onClick={() => onToggleUrgent(l)}
+                className={`p-2 rounded-full hover:bg-[#F7E9E4] ${l.urgent ? "text-[#B04A3A]" : "text-[#C9C3BA]"}`}
+                title={l.urgent ? "Urgent — tap to make it normal" : "Mark as urgent"}
+              >
+                <AlertTriangle size={15} />
+              </button>
               {l.photo && (
                 <button
                   data-testid={`view-photo-${l.id}`}
@@ -86,6 +115,8 @@ export default function EmployeeHome() {
   const [photoPreview, setPhotoPreview] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [viewing, setViewing] = useState(null);
+  const [urgent, setUrgent] = useState(false);
+  const [waiting, setWaiting] = useState(pending);
   const fileRef = useRef(null);
 
   const loadLogs = useCallback(async () => {
@@ -100,29 +131,70 @@ export default function EmployeeHome() {
 
   useEffect(() => { loadLogs(); }, [loadLogs]);
 
+  // Entries saved while offline: send them as soon as the internet is back
+  useEffect(() => {
+    const refresh = () => setWaiting(pending());
+    const tryFlush = async () => {
+      if (!pending().length) return;
+      const sent = await flush();
+      refresh();
+      if (sent) { toast.success(`${sent} saved entr${sent === 1 ? "y" : "ies"} sent`); loadLogs(); }
+    };
+    tryFlush();
+    const t = setInterval(tryFlush, 20000);
+    window.addEventListener("online", tryFlush);
+    window.addEventListener("stockbook-queue", refresh);
+    return () => { clearInterval(t); window.removeEventListener("online", tryFlush); window.removeEventListener("stockbook-queue", refresh); };
+  }, [loadLogs]);
+
   const setPhotoFile = (file) => {
     if (photoPreview) URL.revokeObjectURL(photoPreview);
     setPhoto(file || null);
     setPhotoPreview(file ? URL.createObjectURL(file) : null);
   };
 
-  const openEntry = (category, medicine, name) => {
-    setEntry({ category, medicine, name });
+  const openEntry = (category, medicine, name, barcode = null) => {
+    setEntry({ category, medicine, name, barcode });
     setQuantity("");
+    setUrgent(false);
     setPhotoFile(null);
+  };
+
+  // A scanned pack: known barcode -> that medicine; new barcode -> type the name once
+  const [scanned, setScanned] = useState(null); // { category, code }
+  const [scannedName, setScannedName] = useState("");
+  const onScan = async (category, code) => {
+    try {
+      const { data } = await api.get(`/barcodes/${encodeURIComponent(code)}`);
+      openEntry(category, data.medicine_id ? { id: data.medicine_id, name: data.medicine_name } : null, data.medicine_name, code);
+    } catch (err) {
+      if (err.response?.status === 404) { setScanned({ category, code }); setScannedName(""); }
+      else toast.error("Couldn't look up the barcode. Type the name instead.");
+    }
+  };
+
+  const toggleUrgent = async (l) => {
+    try {
+      const { data } = await api.put(`/logs/${l.id}/urgent`, { urgent: !l.urgent });
+      setLogs((prev) => prev.map((x) => (x.id === l.id ? { ...x, urgent: data.urgent } : x)));
+    } catch { toast.error("Couldn't change it — check the internet"); }
   };
 
   const closeEntry = () => { setEntry(null); setPhotoFile(null); };
 
   const submit = async () => {
     setSubmitting(true);
+    const body = {
+      medicine_id: entry.medicine?.id || null,
+      medicine_name: entry.medicine?.name || entry.name,
+      quantity: quantity.trim(),
+      category: entry.category,
+      urgent,
+      barcode: entry.barcode || null,
+      client_id: newClientId(),
+    };
     try {
-      const { data } = await api.post("/logs", {
-        medicine_id: entry.medicine?.id || null,
-        medicine_name: entry.medicine?.name || entry.name,
-        quantity: quantity.trim(),
-        category: entry.category,
-      });
+      const { data } = await api.post("/logs", body);
       if (photo) {
         try {
           await uploadLogPhoto(data.id, await shrinkPhoto(photo));
@@ -134,7 +206,17 @@ export default function EmployeeHome() {
       closeEntry();
       loadLogs();
     } catch (err) {
-      toast.error(formatApiError(err.response?.data?.detail) || "Failed to save");
+      if (isNetworkError(err)) {
+        // No internet: keep it on the phone and send it later
+        let photoData = null;
+        if (photo) { try { photoData = await blobToDataUrl(await shrinkPhoto(photo)); } catch { /* without photo */ } }
+        enqueue(body, photoData);
+        setWaiting(pending());
+        toast("No internet — saved on this phone. It will be sent automatically.", { duration: 6000 });
+        closeEntry();
+      } else {
+        toast.error(formatApiError(err.response?.data?.detail) || "Failed to save");
+      }
     } finally { setSubmitting(false); }
   };
 
@@ -148,7 +230,10 @@ export default function EmployeeHome() {
     }
   };
 
-  const byCategory = (id) => logs.filter((l) => (l.category || "ethical") === id);
+  const byCategory = (id) => logs
+    .filter((l) => (l.category || "ethical") === id)
+    .sort((a, b) => (b.urgent || 0) - (a.urgent || 0));
+  const waitingIn = (id) => waiting.filter((w) => (w.body.category || "ethical") === id);
   const cat = entry && categoryById(entry.category);
 
   return (
@@ -173,7 +258,7 @@ export default function EmployeeHome() {
               style={tab === c.id ? { backgroundColor: c.color, color: "white" } : { color: c.color }}
             >
               {c.label}
-              <span className="block text-[10px] opacity-80">{byCategory(c.id).length}</span>
+              <span className="block text-[10px] opacity-80">{byCategory(c.id).length + waitingIn(c.id).length}</span>
             </button>
           ))}
         </div>
@@ -181,7 +266,8 @@ export default function EmployeeHome() {
         <div className="grid md:grid-cols-2 xl:grid-cols-4 gap-4">
           {CATEGORIES.map((c) => (
             <div key={c.id} className={tab === c.id ? "" : "hidden md:block"}>
-              <CategoryColumn cat={c} logs={byCategory(c.id)} onPick={openEntry} onRemove={remove} onViewPhoto={setViewing} />
+              <CategoryColumn cat={c} logs={byCategory(c.id)} waiting={waitingIn(c.id)} onPick={openEntry} onRemove={remove}
+                onViewPhoto={setViewing} onScan={onScan} onToggleUrgent={toggleUrgent} />
             </div>
           ))}
         </div>
@@ -209,6 +295,15 @@ export default function EmployeeHome() {
               placeholder="e.g. 3 strips, 1 bottle, none"
               className="mt-2 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40 focus:border-[#4A5D4E]"
             />
+
+            <button
+              type="button"
+              data-testid="urgent-toggle"
+              onClick={() => setUrgent((v) => !v)}
+              className={`mt-4 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium ${urgent ? "bg-[#B04A3A] border-[#B04A3A] text-white" : "border-[#E5E1DB] text-[#B04A3A] hover:bg-[#F7E9E4]"}`}
+            >
+              <AlertTriangle size={16} /> {urgent ? "URGENT — the admin gets an alert" : "Mark as urgent"}
+            </button>
 
             <label className="block mt-5 text-xs uppercase tracking-wider text-[#6B726C]">Photo (optional)</label>
             <input
@@ -256,6 +351,34 @@ export default function EmployeeHome() {
                 className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#4A5D4E] text-white hover:bg-[#3D4D40] disabled:opacity-50"
               >
                 <Check size={16} /> {submitting ? "Saving…" : "Save"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {scanned && (
+        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm" data-testid="new-barcode-dialog">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#E5E1DB] max-w-md w-full p-6 sm:p-8">
+            <h3 className="font-serif text-2xl text-[#2C312E]">New barcode</h3>
+            <p className="text-sm text-[#6B726C] mt-1">Which medicine is this? Type it once — next time the scan fills it in.</p>
+            <div className="mt-4">
+              <MedicineAutocomplete
+                value={scannedName}
+                onChange={setScannedName}
+                onSelect={(m) => { const s = scanned; setScanned(null); openEntry(s.category, m, m.name, s.code); }}
+                testid="barcode-medicine-input"
+                compact
+              />
+            </div>
+            <div className="mt-5 flex justify-end gap-3">
+              <button onClick={() => setScanned(null)} className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
+              <button
+                disabled={!scannedName.trim()}
+                onClick={() => { const s = scanned; setScanned(null); openEntry(s.category, null, scannedName.trim(), s.code); }}
+                className="pill-btn px-5 py-2.5 bg-[#4A5D4E] text-white disabled:opacity-50"
+              >
+                Next
               </button>
             </div>
           </div>

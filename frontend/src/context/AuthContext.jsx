@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
 import { api } from "../lib/api";
+import { setBackgroundAlerts } from "../lib/device";
 
 const AuthContext = createContext(null);
 
@@ -34,6 +35,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   const logout = useCallback(async () => {
+    setBackgroundAlerts(false); // phone app: stop checking for urgent items
     try {
       await api.post("/auth/logout");
     } catch (err) {

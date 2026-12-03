@@ -2,7 +2,8 @@ import React, { useEffect, useState, useCallback } from "react";
 import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles } from "lucide-react";
+import { Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock } from "lucide-react";
+import { askNotificationPermission, notificationsSupported, notify } from "../lib/device";
 
 // "HIND PHARMACEUTICAL TRADERS" and "Hind Pharmaceutical Traders (NEW)" -> same key
 const supplierKey = (name) =>
@@ -34,6 +35,31 @@ export default function Settings() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  // ---- Supplier WhatsApp numbers ----
+  const [phoneEdit, setPhoneEdit] = useState({}); // id -> text being typed
+  const savePhone = async (s) => {
+    const phone = (phoneEdit[s.id] ?? s.phone ?? "").trim();
+    try {
+      const { data } = await api.put(`/suppliers/${s.id}`, { phone });
+      setSuppliers((p) => p.map((x) => (x.id === s.id ? { ...x, ...data } : x)));
+      setPhoneEdit((p) => { const n = { ...p }; delete n[s.id]; return n; });
+      toast.success(phone ? `WhatsApp number saved for ${s.name}` : "Number removed");
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+
+  // ---- Board: carry unordered items to the next day ----
+  const [carry, setCarry] = useState(null);
+  useEffect(() => { api.get("/board-settings").then((r) => setCarry(r.data.carry_forward)).catch(() => {}); }, []);
+  const toggleCarry = async () => {
+    try { const { data } = await api.put("/board-settings", { carry_forward: !carry }); setCarry(data.carry_forward); }
+    catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+  const allowNotifications = async () => {
+    const ok = await askNotificationPermission();
+    if (ok) { notify("Stockbook", "Notifications are on. Urgent items will show up here."); toast.success("Notifications on"); }
+    else toast.error("Notifications are blocked. Allow them in the browser / phone settings.");
+  };
 
   // ---- Backups ----
   const [backupInfo, setBackupInfo] = useState(null);
@@ -327,8 +353,20 @@ export default function Settings() {
             <ul className="mt-4 space-y-1.5" data-testid="suppliers-list">
               {suppliers.length === 0 && <li className="text-sm text-[#6B726C] py-4 text-center">No suppliers yet.</li>}
               {suppliers.map((s) => (
-                <li key={s.id} className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-[#F9F8F6] border border-[#E5E1DB]" data-testid={`supplier-${s.id}`}>
-                  <span className="text-[#2C312E]">{s.name}</span>
+                <li key={s.id} className="flex flex-wrap items-center gap-2 px-4 py-2.5 rounded-xl bg-[#F9F8F6] border border-[#E5E1DB]" data-testid={`supplier-${s.id}`}>
+                  <span className="text-[#2C312E] flex-1 min-w-[8rem]">{s.name}</span>
+                  <span className="inline-flex items-center gap-1">
+                    <Phone size={13} className={s.phone ? "text-[#3D4D40]" : "text-[#B9B4AC]"} />
+                    <input value={phoneEdit[s.id] ?? s.phone ?? ""} inputMode="tel" placeholder="WhatsApp no."
+                      data-testid={`supplier-phone-${s.id}`}
+                      onChange={(e) => setPhoneEdit((p) => ({ ...p, [s.id]: e.target.value }))}
+                      onKeyDown={(e) => { if (e.key === "Enter") savePhone(s); }}
+                      className="w-36 px-3 py-1 rounded-full border border-[#E5E1DB] bg-white text-sm" />
+                    {phoneEdit[s.id] !== undefined && phoneEdit[s.id] !== (s.phone || "") && (
+                      <button onClick={() => savePhone(s)} data-testid={`save-phone-${s.id}`}
+                        className="pill-btn px-3 py-1 text-xs bg-[#4A5D4E] text-white">Save</button>
+                    )}
+                  </span>
                   <button data-testid={`delete-supplier-${s.id}`} onClick={() => deleteSupplier(s.id)} className="p-2 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]">
                     <Trash2 size={14} />
                   </button>
@@ -488,6 +526,30 @@ export default function Settings() {
             </div>
           </div>
         )}
+
+        {/* Daily board + alerts */}
+        <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-6" data-testid="board-settings">
+          <h2 className="font-serif text-2xl text-[#2C312E] flex items-center gap-2"><CalendarClock size={20} /> Daily list & alerts</h2>
+          {carry !== null && (
+            <label className="mt-4 flex items-start gap-3 cursor-pointer">
+              <input type="checkbox" checked={carry} onChange={toggleCarry} data-testid="carry-forward" className="mt-1 h-4 w-4 accent-[#4A5D4E]" />
+              <span className="text-sm text-[#2C312E]">
+                Move items that weren't ordered to the next day
+                <span className="block text-xs text-[#6B726C]">Each morning, yesterday's unordered items come to today's list so nothing is forgotten. Ordered items stay in their day's history.</span>
+              </span>
+            </label>
+          )}
+          {notificationsSupported() && (
+            <div className="mt-5">
+              <button onClick={allowNotifications} data-testid="allow-notifications"
+                className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#E5E1DB] text-sm hover:bg-[#F2EFEB]">
+                <Bell size={15} /> Allow notifications on this device
+              </button>
+              <p className="text-xs text-[#6B726C] mt-2">When someone marks an item URGENT, admins get a ring and a notification.</p>
+            </div>
+          )}
+          <p className="text-xs text-[#6B726C] mt-4">Add WhatsApp numbers in Suppliers above to send order lists with one tap.</p>
+        </div>
 
         {/* Update Stockbook */}
         {version && (

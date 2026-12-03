@@ -3,9 +3,11 @@ import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import { toast } from "sonner";
-import { Download, Copy, CopyPlus, Calendar, Trash2, PackageOpen, Pencil, LayoutGrid, List, HelpCircle, Plus, Check, Camera } from "lucide-react";
+import { Download, Copy, CopyPlus, Calendar, Trash2, PackageOpen, Pencil, LayoutGrid, List, HelpCircle, Plus, Check, Camera, MessageCircle, AlertTriangle } from "lucide-react";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
 import PhotoViewer from "../components/PhotoViewer";
+import ScanVoice from "../components/ScanVoice";
+import { whatsappUrl, openExternal } from "../lib/device";
 import { CATEGORIES, CategoryBadge } from "../lib/categories";
 
 const UNASSIGNED = "unassigned";
@@ -64,6 +66,13 @@ export default function AdminHome() {
 
   useEffect(() => { load(); }, [load]);
 
+  // New items noted by the team (see AppShell alerts): refresh today's board quietly
+  useEffect(() => {
+    const onNew = () => { if (date === todayLocal()) api.get("/logs", { params: { date } }).then((r) => setLogs(r.data)).catch(() => {}); };
+    window.addEventListener("stockbook-new-items", onNew);
+    return () => window.removeEventListener("stockbook-new-items", onNew);
+  }, [date]);
+
   const supplierName = useCallback(
     (id) => (id ? suppliers.find((s) => s.id === id)?.name || "Unknown" : "Unassigned"),
     [suppliers]
@@ -89,7 +98,8 @@ export default function AdminHome() {
     all.forEach((c) => {
       // Items already ordered to another supplier sink to the bottom of the list
       const crossed = (it) => (it.log.ordered_supplier_id && it.log.ordered_supplier_id !== it.sid ? 1 : 0);
-      c.items.sort((a, b) => crossed(a) - crossed(b));
+      // Urgent items first
+      c.items.sort((a, b) => crossed(a) - crossed(b) || (b.log.urgent || 0) - (a.log.urgent || 0));
       c.active = c.items.filter((it) => !crossed(it)).length;
     });
     return showAllSuppliers ? all : all.filter((c) => c.id === UNASSIGNED || c.items.length > 0);
@@ -247,6 +257,23 @@ export default function AdminHome() {
     } catch { toast.error("Copy failed"); }
   };
 
+  // Send one supplier's list on WhatsApp straight to that supplier (phone saved in Settings)
+  const sendWhatsApp = async (col) => {
+    const sup = suppliers.find((s) => s.id === col.id);
+    try {
+      const { data } = await api.get(`/logs/export/text`, { params: { date, supplier_id: col.id } });
+      if (!sup?.phone) toast("Tip: add this supplier's WhatsApp number in Settings → Suppliers to send it straight to them.", { duration: 6000 });
+      openExternal(whatsappUrl(sup?.phone || "", data.text));
+    } catch { toast.error("Couldn't make the list"); }
+  };
+
+  const onAdminScan = async (code) => {
+    try {
+      const { data } = await api.get(`/barcodes/${encodeURIComponent(code)}`);
+      handleSelect({ id: data.medicine_id, name: data.medicine_name });
+    } catch { toast("New barcode — type the medicine name"); }
+  };
+
   const handleSelect = (m) => { setSelected(m); setName(m.name); setQuantity(""); setShowQty(true); };
   const submitAdd = async () => {
     try {
@@ -293,6 +320,7 @@ export default function AdminHome() {
                   data-testid={`item-name-${key}`}
                   className={`font-medium text-[15px] leading-snug ${crossed ? "line-through text-[#A3A8A4] decoration-[#8A908B]" : "text-[#2C312E]"}`}
                 >
+                  {log.urgent ? <span className="inline-flex items-center gap-0.5 mr-1.5 px-1.5 py-0.5 rounded bg-[#B04A3A] text-white text-[9px] font-bold uppercase tracking-wider align-middle no-underline" data-testid={`urgent-${key}`}><AlertTriangle size={9} /> Urgent</span> : null}
                   {log.medicine_name}
                 </div>
                 {(log.category || log.photo) && (
@@ -449,6 +477,9 @@ export default function AdminHome() {
           <div className="flex gap-2">
             <div className="flex-1">
               <MedicineAutocomplete value={name} onChange={setName} onSelect={handleSelect} testid="admin-medicine-input" />
+            </div>
+            <div className="flex items-center gap-1.5">
+              <ScanVoice onText={setName} onCode={onAdminScan} testid="-admin" />
             </div>
             <select
               data-testid="admin-category-select"
@@ -673,6 +704,17 @@ export default function AdminHome() {
                             >
                               {col.active}{col.active !== col.items.length ? `/${col.items.length}` : ""}
                             </span>
+                            {col.id !== UNASSIGNED && (
+                              <button
+                                data-testid={`whatsapp-column-${col.id}`}
+                                onClick={() => sendWhatsApp(col)}
+                                disabled={col.active === 0}
+                                className={`p-1.5 rounded-full hover:bg-white disabled:opacity-30 ${suppliers.find((s) => s.id === col.id)?.phone ? "text-[#1F8F4E]" : "text-[#6B726C]"}`}
+                                title={suppliers.find((s) => s.id === col.id)?.phone ? `Send this list to ${col.name} on WhatsApp` : "Send this list on WhatsApp (add the supplier's number in Settings to send it straight to them)"}
+                              >
+                                <MessageCircle size={14} />
+                              </button>
+                            )}
                             <button
                               data-testid={`copy-column-${col.id}`}
                               onClick={() => copyText(col.id)}

@@ -124,6 +124,29 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL DEFAULT ''
 );
+-- Barcodes learnt from scans: the next scan of the same pack fills in the medicine name.
+CREATE TABLE IF NOT EXISTS barcodes (
+    code TEXT PRIMARY KEY,
+    medicine_id TEXT,
+    medicine_name TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+-- Who did what, when (shown to admins under Activity).
+CREATE TABLE IF NOT EXISTS activity (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    user_name TEXT NOT NULL DEFAULT '',
+    action TEXT NOT NULL,
+    details TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_activity_at ON activity(at);
+-- Deleted noted items, kept 30 days so an admin can bring them back.
+CREATE TABLE IF NOT EXISTS deleted_logs (
+    id TEXT PRIMARY KEY,
+    deleted_at TEXT NOT NULL,
+    deleted_by TEXT NOT NULL DEFAULT '',
+    data TEXT NOT NULL
+);
 -- Tally bills already imported, so importing the same file twice doesn't double-count.
 CREATE TABLE IF NOT EXISTS tally_bills (
     key TEXT PRIMARY KEY,
@@ -169,9 +192,19 @@ def init_db():
             # 1 = the admin chose this default by hand: imports and Tally sync never change it
             conn.execute("ALTER TABLE medicines ADD COLUMN default_manual INTEGER NOT NULL DEFAULT 0")
         log_cols = {r["name"] for r in conn.execute("PRAGMA table_info(logs)")}
-        for col in ("ordered_supplier_id", "ordered_at", "ordered_by_name", "category", "photo"):
+        for col in ("ordered_supplier_id", "ordered_at", "ordered_by_name", "category", "photo", "client_id"):
             if col not in log_cols:
                 conn.execute(f"ALTER TABLE logs ADD COLUMN {col} TEXT")
+        if "urgent" not in log_cols:
+            conn.execute("ALTER TABLE logs ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0")
+        # An entry saved while offline is sent again until it arrives: never twice
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_logs_client ON logs(client_id) WHERE client_id IS NOT NULL")
+        sup_cols = {r["name"] for r in conn.execute("PRAGMA table_info(suppliers)")}
+        if "phone" not in sup_cols:
+            conn.execute("ALTER TABLE suppliers ADD COLUMN phone TEXT NOT NULL DEFAULT ''")
+        # Items not ordered by the end of a day move to the next day's board (only from this version on)
+        conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('carry_forward', '1')")
+        conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('carry_forward_since', ?)", (today_str(),))
         # Older entries had a single supplier: put it in the supplier list
         conn.execute(
             "INSERT OR IGNORE INTO log_suppliers (log_id, supplier_id, position) "
@@ -191,6 +224,12 @@ def row(r: Optional[sqlite3.Row]) -> Optional[dict]:
 
 def rows(rs) -> List[dict]:
     return [dict(r) for r in rs]
+
+
+def log_activity(conn: sqlite3.Connection, user: Optional[dict], action: str, details: str = ""):
+    """Record who did what (Settings > Activity). Kept for a year."""
+    conn.execute("INSERT INTO activity (at, user_name, action, details) VALUES (?, ?, ?, ?)",
+                 (datetime.now(timezone.utc).isoformat(), (user or {}).get("name", ""), action, (details or "")[:1000]))
 
 
 def like_pattern(q: str) -> str:
@@ -303,6 +342,12 @@ class UserOut(BaseModel):
 
 class SupplierIn(BaseModel):
     name: str
+    phone: Optional[str] = None
+
+
+class SupplierUpdate(BaseModel):
+    name: Optional[str] = None
+    phone: Optional[str] = None
 
 
 class SupplierMerge(BaseModel):
@@ -312,6 +357,7 @@ class SupplierMerge(BaseModel):
 class SupplierOut(BaseModel):
     id: str
     name: str
+    phone: Optional[str] = ""
 
 
 class MedicineIn(BaseModel):
@@ -336,6 +382,10 @@ class LogCreate(BaseModel):
     quantity: str
     # ethical / generic / ayurvedic / veterinary (required for employees)
     category: Optional[str] = None
+    urgent: bool = False
+    # Made by the phone for an entry saved while offline; the same entry is never added twice
+    client_id: Optional[str] = None
+    barcode: Optional[str] = None  # scanned pack: remember which medicine it is
 
 
 class LogAssignSupplier(BaseModel):
@@ -459,7 +509,7 @@ def list_users(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depe
 
 
 @api_router.post("/users", response_model=UserOut)
-def create_user(payload: UserCreate, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def create_user(payload: UserCreate, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     username = payload.username.strip()
     if not username or not payload.name.strip() or not payload.password:
         raise HTTPException(status_code=400, detail="Name, username and password are required")
@@ -478,17 +528,20 @@ def create_user(payload: UserCreate, _: dict = Depends(require_admin), conn: sql
         "INSERT INTO users (id, username, name, role, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)",
         (doc["id"], doc["username"], doc["name"], doc["role"], hash_password(payload.password), doc["created_at"]),
     )
+    log_activity(conn, admin, "Added user", f"{doc['name']} ({doc['username']}, {doc['role']})")
     return doc
 
 
 @api_router.put("/users/{user_id}/password")
-def reset_password(user_id: str, payload: PasswordReset, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def reset_password(user_id: str, payload: PasswordReset, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     if len(payload.password) < 4:
         raise HTTPException(status_code=400, detail="Password must be at least 4 characters")
     cur = conn.execute("UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?",
                        (hash_password(payload.password), user_id))  # signs them out everywhere
     if cur.rowcount == 0:
         raise HTTPException(status_code=404, detail="User not found")
+    who = conn.execute("SELECT name FROM users WHERE id = ?", (user_id,)).fetchone()
+    log_activity(conn, admin, "Changed password", who["name"] if who else "")
     return {"ok": True}
 
 
@@ -496,16 +549,18 @@ def reset_password(user_id: str, payload: PasswordReset, _: dict = Depends(requi
 def delete_user(user_id: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     if user_id == admin["id"]:
         raise HTTPException(status_code=400, detail="Cannot delete yourself")
+    who = conn.execute("SELECT name, username FROM users WHERE id = ?", (user_id,)).fetchone()
     cur = conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
     if cur.rowcount == 0:
         raise HTTPException(status_code=404, detail="User not found")
+    log_activity(conn, admin, "Deleted user", f"{who['name']} ({who['username']})")
     return {"ok": True}
 
 
 # ---------- Suppliers ----------
 @api_router.get("/suppliers", response_model=List[SupplierOut])
 def list_suppliers(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    return rows(conn.execute("SELECT id, name FROM suppliers ORDER BY name COLLATE NOCASE"))
+    return rows(conn.execute("SELECT id, name, phone FROM suppliers ORDER BY name COLLATE NOCASE"))
 
 
 def _link_supplier(conn: sqlite3.Connection, medicine_id: Optional[str], supplier_id: Optional[str]):
@@ -530,15 +585,47 @@ def _get_or_create_supplier(conn: sqlite3.Connection, name: str) -> Optional[str
 
 
 @api_router.post("/suppliers", response_model=SupplierOut)
-def create_supplier(payload: SupplierIn, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def create_supplier(payload: SupplierIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     name = payload.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Name required")
-    return {"id": _get_or_create_supplier(conn, name), "name": name}
+    sid = _get_or_create_supplier(conn, name)
+    if payload.phone is not None:
+        conn.execute("UPDATE suppliers SET phone = ? WHERE id = ?", (_clean_phone(payload.phone), sid))
+    log_activity(conn, admin, "Added supplier", name)
+    return row(conn.execute("SELECT id, name, phone FROM suppliers WHERE id = ?", (sid,)).fetchone())
+
+
+def _clean_phone(phone: str) -> str:
+    """Digits only, with India's 91 in front of a 10-digit mobile number (for WhatsApp links)."""
+    digits = re.sub(r"\D", "", phone or "")
+    if len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
+    if len(digits) == 10:
+        digits = "91" + digits
+    return digits
+
+
+@api_router.put("/suppliers/{supplier_id}", response_model=SupplierOut)
+def update_supplier(supplier_id: str, payload: SupplierUpdate, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    cur = conn.execute("SELECT id, name, phone FROM suppliers WHERE id = ?", (supplier_id,)).fetchone()
+    if not cur:
+        raise HTTPException(status_code=404, detail="Supplier not found")
+    name = " ".join((payload.name if payload.name is not None else cur["name"]).split())
+    if not name:
+        raise HTTPException(status_code=400, detail="Name required")
+    clash = conn.execute("SELECT 1 FROM suppliers WHERE name = ? COLLATE NOCASE AND id != ?", (name, supplier_id)).fetchone()
+    if clash:
+        raise HTTPException(status_code=400, detail="Another supplier already has this name. Use Merge instead.")
+    phone = _clean_phone(payload.phone) if payload.phone is not None else cur["phone"]
+    conn.execute("UPDATE suppliers SET name = ?, phone = ? WHERE id = ?", (name, phone, supplier_id))
+    log_activity(conn, admin, "Changed supplier", f"{cur['name']}" + (f" → {name}" if name != cur["name"] else "") + (f", phone {phone}" if phone != cur["phone"] else ""))
+    return {"id": supplier_id, "name": name, "phone": phone}
 
 
 @api_router.delete("/suppliers/{supplier_id}")
-def delete_supplier(supplier_id: str, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def delete_supplier(supplier_id: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    who = conn.execute("SELECT name FROM suppliers WHERE id = ?", (supplier_id,)).fetchone()
     cur = conn.execute("DELETE FROM suppliers WHERE id = ?", (supplier_id,))
     if cur.rowcount == 0:
         raise HTTPException(status_code=404, detail="Supplier not found")
@@ -549,11 +636,12 @@ def delete_supplier(supplier_id: str, _: dict = Depends(require_admin), conn: sq
     for log_id in affected:
         _set_log_suppliers(conn, log_id, [s for s in _log_supplier_ids(conn, log_id) if s != supplier_id])
     conn.execute("UPDATE logs SET supplier_id = NULL, status = 'unassigned' WHERE supplier_id = ?", (supplier_id,))
+    log_activity(conn, admin, "Deleted supplier", who["name"] if who else "")
     return {"ok": True}
 
 
 @api_router.post("/suppliers/{supplier_id}/merge")
-def merge_supplier(supplier_id: str, payload: SupplierMerge, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def merge_supplier(supplier_id: str, payload: SupplierMerge, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     """Merge two suppliers that are really the same (e.g. an old and a '(NEW)' Tally ledger).
     Everything under supplier_id moves to into_id, then supplier_id is deleted."""
     keep = payload.into_id
@@ -582,6 +670,7 @@ def merge_supplier(supplier_id: str, payload: SupplierMerge, _: dict = Depends(r
     for log_id in log_ids:
         _set_log_suppliers(conn, log_id, [keep if s == supplier_id else s for s in _log_supplier_ids(conn, log_id)])
     conn.execute("DELETE FROM suppliers WHERE id = ?", (supplier_id,))
+    log_activity(conn, admin, "Merged suppliers", f"{names[supplier_id]} → {names[keep]}")
     return {"kept": names[keep], "removed": names[supplier_id], "medicines_moved": moved_medicines, "items_moved": len(log_ids)}
 
 
@@ -671,7 +760,7 @@ _UNDO_KEEP = 5
 
 
 @api_router.post("/medicines/bulk-delete")
-def bulk_delete_medicines(sel: MedicineSelection, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def bulk_delete_medicines(sel: MedicineSelection, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     ids = _selected_ids(conn, sel)
     meds, links = [], []
     for start in range(0, len(ids), 500):
@@ -685,6 +774,8 @@ def bulk_delete_medicines(sel: MedicineSelection, _: dict = Depends(require_admi
     _UNDO[token] = (meds, links)
     while len(_UNDO) > _UNDO_KEEP:
         _UNDO.pop(next(iter(_UNDO)))
+    sample = ", ".join(m["name"] for m in meds[:5]) + (f" and {len(meds) - 5} more" if len(meds) > 5 else "")
+    log_activity(conn, admin, f"Deleted {len(meds)} medicines", sample)
     return {"deleted": len(meds), "undo_token": token}
 
 
@@ -693,7 +784,7 @@ class UndoIn(BaseModel):
 
 
 @api_router.post("/medicines/undo-delete")
-def undo_delete_medicines(payload: UndoIn, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def undo_delete_medicines(payload: UndoIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     saved = _UNDO.pop(payload.undo_token, None)
     if not saved:
         raise HTTPException(status_code=404, detail="Too late to undo (the server was restarted or newer deletes happened)")
@@ -704,11 +795,12 @@ def undo_delete_medicines(payload: UndoIn, _: dict = Depends(require_admin), con
     for l in links:
         cols = list(l.keys())
         conn.execute(f"INSERT OR IGNORE INTO medicine_suppliers ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", [l[c] for c in cols])
+    log_activity(conn, admin, f"Brought back {len(meds)} deleted medicines")
     return {"restored": len(meds)}
 
 
 @api_router.post("/medicines/bulk-supplier")
-def bulk_set_supplier(sel: MedicineSelection, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def bulk_set_supplier(sel: MedicineSelection, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     """Set the default supplier of many medicines at once (kept by later Tally syncs)."""
     if sel.supplier_id and not conn.execute("SELECT 1 FROM suppliers WHERE id = ?", (sel.supplier_id,)).fetchone():
         raise HTTPException(status_code=404, detail="Supplier not found")
@@ -717,6 +809,8 @@ def bulk_set_supplier(sel: MedicineSelection, _: dict = Depends(require_admin), 
         conn.execute("UPDATE medicines SET default_supplier_id = ?, default_manual = ? WHERE id = ?",
                      (sel.supplier_id, 1 if sel.supplier_id else 0, mid))
         _link_supplier(conn, mid, sel.supplier_id)
+    sup = conn.execute("SELECT name FROM suppliers WHERE id = ?", (sel.supplier_id,)).fetchone() if sel.supplier_id else None
+    log_activity(conn, admin, f"Set supplier of {len(ids)} medicines", sup["name"] if sup else "Unassigned")
     return {"updated": len(ids)}
 
 
@@ -739,7 +833,7 @@ def suggest_medicines(q: str = "", user: dict = Depends(get_current_user), conn:
 
 
 @api_router.post("/medicines", response_model=MedicineOut)
-def create_medicine(payload: MedicineIn, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def create_medicine(payload: MedicineIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     name = payload.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Name required")
@@ -749,11 +843,12 @@ def create_medicine(payload: MedicineIn, _: dict = Depends(require_admin), conn:
         (mid, name, (payload.company or "").strip(), payload.default_supplier_id, 1 if payload.default_supplier_id else 0),
     )
     _link_supplier(conn, mid, payload.default_supplier_id)
+    log_activity(conn, admin, "Added medicine", name)
     return _get_medicine(conn, mid)
 
 
 @api_router.put("/medicines/{medicine_id}", response_model=MedicineOut)
-def update_medicine(medicine_id: str, payload: MedicineIn, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def update_medicine(medicine_id: str, payload: MedicineIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     name = payload.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Name required")
@@ -767,15 +862,18 @@ def update_medicine(medicine_id: str, payload: MedicineIn, _: dict = Depends(req
         (name, (payload.company or "").strip(), payload.default_supplier_id, manual, medicine_id),
     )
     _link_supplier(conn, medicine_id, payload.default_supplier_id)
+    log_activity(conn, admin, "Changed medicine", name)
     return _get_medicine(conn, medicine_id)
 
 
 @api_router.delete("/medicines/{medicine_id}")
-def delete_medicine(medicine_id: str, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def delete_medicine(medicine_id: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    who = conn.execute("SELECT name FROM medicines WHERE id = ?", (medicine_id,)).fetchone()
     cur = conn.execute("DELETE FROM medicines WHERE id = ?", (medicine_id,))
     if cur.rowcount == 0:
         raise HTTPException(status_code=404, detail="Not found")
     conn.execute("DELETE FROM medicine_suppliers WHERE medicine_id = ?", (medicine_id,))
+    log_activity(conn, admin, "Deleted medicine", who["name"] if who else "")
     return {"ok": True}
 
 
@@ -1352,15 +1450,35 @@ def _remove_photo_file(filename: Optional[str]):
             pass
 
 
-def _delete_logs(conn: sqlite3.Connection, log_ids: List[str]) -> int:
+TRASH_DAYS = 30
+
+
+def _purge_trash(conn: sqlite3.Connection):
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=TRASH_DAYS)).isoformat()
+    for r in conn.execute("SELECT data FROM deleted_logs WHERE deleted_at < ?", (cutoff,)).fetchall():
+        try:
+            _remove_photo_file(json.loads(r["data"]).get("photo"))
+        except (ValueError, AttributeError):
+            pass
+    conn.execute("DELETE FROM deleted_logs WHERE deleted_at < ?", (cutoff,))
+
+
+def _delete_logs(conn: sqlite3.Connection, log_ids: List[str], by: Optional[dict] = None) -> int:
+    """Delete noted items. They go to the trash for 30 days (photo kept) so an admin can bring them back."""
+    now = datetime.now(timezone.utc).isoformat()
     for start in range(0, len(log_ids), 500):
         chunk = log_ids[start:start + 500]
         marks = ",".join("?" * len(chunk))
-        photos = [r["photo"] for r in conn.execute(f"SELECT photo FROM logs WHERE id IN ({marks}) AND photo IS NOT NULL", chunk)]
+        sups = {}
+        for r in conn.execute(f"SELECT log_id, supplier_id FROM log_suppliers WHERE log_id IN ({marks}) ORDER BY position", chunk):
+            sups.setdefault(r["log_id"], []).append(r["supplier_id"])
+        for l in rows(conn.execute(f"SELECT * FROM logs WHERE id IN ({marks})", chunk)):
+            l["_suppliers"] = sups.get(l["id"], [])
+            conn.execute("INSERT OR REPLACE INTO deleted_logs (id, deleted_at, deleted_by, data) VALUES (?, ?, ?, ?)",
+                         (l["id"], now, (by or {}).get("name", ""), json.dumps(l)))
         conn.execute(f"DELETE FROM log_suppliers WHERE log_id IN ({marks})", chunk)
         conn.execute(f"DELETE FROM logs WHERE id IN ({marks})", chunk)
-        for p in photos:
-            _remove_photo_file(p)
+    _purge_trash(conn)
     return len(log_ids)
 
 
@@ -1412,6 +1530,17 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
     name = payload.medicine_name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Medicine name required")
+    client_id = (payload.client_id or "").strip()[:80] or None
+    if client_id:
+        existing = conn.execute("SELECT id, added_by_id FROM logs WHERE client_id = ?", (client_id,)).fetchone()
+        if existing and existing["added_by_id"] == user["id"]:
+            # Sent again after a lost connection: it is already here
+            found = _get_log(conn, existing["id"])
+            if user.get("role") != "admin":
+                return {k: v for k, v in found.items() if k not in EMPLOYEE_HIDDEN_LOG_FIELDS}
+            return _get_log_decorated(conn, existing["id"])
+        if existing:
+            client_id = None
     category = (payload.category or "").strip().lower() or None
     if category and category not in CATEGORIES:
         raise HTTPException(status_code=400, detail="Category must be Ethical, Generic, Ayurvedic or Veterinary")
@@ -1445,11 +1574,18 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
         "added_by_name": user["name"],
         "status": "assigned" if supplier_id else "unassigned",
         "category": category,
+        "urgent": 1 if payload.urgent else 0,
+        "client_id": client_id,
     }
     cols = ", ".join(doc.keys())
     conn.execute(f"INSERT INTO logs ({cols}) VALUES ({', '.join('?' * len(doc))})", list(doc.values()))
     doc["photo"] = None
     _set_log_suppliers(conn, doc["id"], supplier_ids)
+    code = re.sub(r"\s", "", payload.barcode or "")[:64]
+    if code:
+        conn.execute("INSERT OR REPLACE INTO barcodes (code, medicine_id, medicine_name, created_at) VALUES (?, ?, ?, ?)",
+                     (code, medicine_id, name, doc["created_at"]))
+    log_activity(conn, user, "Noted item" + (" (URGENT)" if payload.urgent else ""), f"{name} — qty {doc['quantity']}")
     if user.get("role") != "admin":
         # Employees never see supplier info
         return {k: v for k, v in doc.items() if k not in EMPLOYEE_HIDDEN_LOG_FIELDS}
@@ -1458,6 +1594,8 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
 
 @api_router.get("/logs")
 def list_logs(date: Optional[str] = None, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    if not date or date == today_str():
+        _carry_forward(conn)
     sql, params = "SELECT * FROM logs WHERE date = ?", [date or today_str()]
     if user.get("role") != "admin":
         sql += " AND added_by_id = ?"
@@ -1469,8 +1607,48 @@ def list_logs(date: Optional[str] = None, user: dict = Depends(get_current_user)
     return [{k: v for k, v in f.items() if k not in EMPLOYEE_HIDDEN_LOG_FIELDS} for f in found]
 
 
+def _carry_forward(conn: sqlite3.Connection) -> int:
+    """Items still not ordered at the end of a day move to today's board, so nothing is forgotten.
+    Ordered items stay on their own day (History)."""
+    st = _get_settings(conn, ["carry_forward", "carry_forward_since"])
+    if st.get("carry_forward") != "1":
+        return 0
+    today = today_str()
+    since = st.get("carry_forward_since") or today
+    return conn.execute(
+        "UPDATE logs SET date = ? WHERE date < ? AND date >= ? AND ordered_supplier_id IS NULL",
+        (today, today, since)).rowcount
+
+
+class UrgentIn(BaseModel):
+    urgent: bool
+
+
+@api_router.put("/logs/{log_id}/urgent")
+def set_log_urgent(log_id: str, payload: UrgentIn, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    log = _own_log_or_admin(conn, log_id, user)
+    conn.execute("UPDATE logs SET urgent = ? WHERE id = ?", (1 if payload.urgent else 0, log_id))
+    log_activity(conn, user, "Marked urgent" if payload.urgent else "Not urgent any more", log["medicine_name"])
+    found = _get_log(conn, log_id)
+    if user.get("role") != "admin":
+        return {k: v for k, v in found.items() if k not in EMPLOYEE_HIDDEN_LOG_FIELDS}
+    return _get_log_decorated(conn, log_id)
+
+
+@api_router.get("/logs/feed")
+def logs_feed(since: Optional[str] = None, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """New items since a time, for notifications on the admin's phone/computer."""
+    now = datetime.now(timezone.utc).isoformat()
+    if not since:
+        return {"now": now, "items": []}
+    found = rows(conn.execute(
+        "SELECT id, medicine_name, quantity, urgent, added_by_id, added_by_name, created_at, category FROM logs "
+        "WHERE created_at > ? ORDER BY created_at LIMIT 50", (since,)))
+    return {"now": now, "items": found}
+
+
 @api_router.put("/logs/{log_id}/assign")
-def assign_log_supplier(log_id: str, payload: LogAssignSupplier, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def assign_log_supplier(log_id: str, payload: LogAssignSupplier, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     log = _get_log(conn, log_id)
     if not log:
         raise HTTPException(status_code=404, detail="Not found")
@@ -1499,6 +1677,9 @@ def assign_log_supplier(log_id: str, payload: LogAssignSupplier, _: dict = Depen
     else:
         new = [dest]
     _set_log_suppliers(conn, log_id, new)
+    dname = conn.execute("SELECT name FROM suppliers WHERE id = ?", (dest,)).fetchone() if dest else None
+    log_activity(conn, admin, "Moved item", f"{log['medicine_name']} → {dname['name'] if dname else 'Unassigned'}"
+                 + (" (saved as default)" if payload.remember and dest else ""))
     return _get_log_decorated(conn, log_id)
 
 
@@ -1514,13 +1695,15 @@ def add_log_supplier(log_id: str, payload: LogSupplierAdd, _: dict = Depends(req
 
 
 @api_router.delete("/logs/{log_id}/suppliers/{supplier_id}")
-def remove_log_supplier(log_id: str, supplier_id: str, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def remove_log_supplier(log_id: str, supplier_id: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     """Take the item out of one supplier's list. If that was its last list, the item is deleted."""
-    if not _get_log(conn, log_id):
+    log = _get_log(conn, log_id)
+    if not log:
         raise HTTPException(status_code=404, detail="Not found")
     remaining = [s for s in _log_supplier_ids(conn, log_id) if s != supplier_id]
     if not remaining:
-        _delete_logs(conn, [log_id])
+        _delete_logs(conn, [log_id], admin)
+        log_activity(conn, admin, "Deleted item", log["medicine_name"])
         return {"deleted": True}
     _set_log_suppliers(conn, log_id, remaining)
     return _get_log_decorated(conn, log_id)
@@ -1530,8 +1713,11 @@ def remove_log_supplier(log_id: str, supplier_id: str, _: dict = Depends(require
 def set_log_ordered(log_id: str, payload: LogOrder, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     """Tick (supplier_id) or untick (null) 'ordered'. In the other supplier lists the
     item then shows as crossed out with 'ordered to <supplier>'."""
-    if not _get_log(conn, log_id):
+    log = _get_log(conn, log_id)
+    if not log:
         raise HTTPException(status_code=404, detail="Not found")
+    sname = conn.execute("SELECT name FROM suppliers WHERE id = ?", (payload.supplier_id,)).fetchone() if payload.supplier_id else None
+    log_activity(conn, admin, "Ordered" if payload.supplier_id else "Not ordered", log["medicine_name"] + (f" → {sname['name']}" if sname else ""))
     if payload.supplier_id is None:
         conn.execute("UPDATE logs SET ordered_supplier_id = NULL, ordered_at = NULL, ordered_by_name = NULL WHERE id = ?", (log_id,))
     else:
@@ -1545,7 +1731,7 @@ def set_log_ordered(log_id: str, payload: LogOrder, admin: dict = Depends(requir
 
 
 @api_router.put("/logs/{log_id}")
-def update_log(log_id: str, payload: LogUpdate, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def update_log(log_id: str, payload: LogUpdate, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     upd = {}
     if payload.medicine_name is not None:
         name = payload.medicine_name.strip()
@@ -1557,9 +1743,12 @@ def update_log(log_id: str, payload: LogUpdate, _: dict = Depends(require_admin)
     if not upd:
         raise HTTPException(status_code=400, detail="Nothing to update")
     sets = ", ".join(f"{k} = ?" for k in upd)
+    before = _get_log(conn, log_id)
     cur = conn.execute(f"UPDATE logs SET {sets} WHERE id = ?", list(upd.values()) + [log_id])
     if cur.rowcount == 0:
         raise HTTPException(status_code=404, detail="Not found")
+    log_activity(conn, admin, "Edited item", f"{before['medicine_name']} (qty {before['quantity']}) → "
+                 f"{upd.get('medicine_name', before['medicine_name'])} (qty {upd.get('quantity', before['quantity'])})")
     return _get_log_decorated(conn, log_id)
 
 
@@ -1569,15 +1758,19 @@ def _day_logs_with_suppliers(conn: sqlite3.Connection, date: Optional[str]) -> L
 
 
 @api_router.delete("/logs")
-def delete_logs_bulk(date: Optional[str] = None, supplier_id: Optional[str] = None, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def delete_logs_bulk(date: Optional[str] = None, supplier_id: Optional[str] = None, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     """Clear a day: everything, the Unassigned column (supplier_id='unassigned'), or one
     supplier's list. Clearing a supplier's list removes items from that list only; an item
     that was in no other list is deleted."""
     logs = _day_logs_with_suppliers(conn, date)
+    day = date or today_str()
     if not supplier_id:
-        return {"deleted": _delete_logs(conn, [l["id"] for l in logs])}
+        log_activity(conn, admin, f"Cleared the whole day ({len(logs)} items)", day)
+        return {"deleted": _delete_logs(conn, [l["id"] for l in logs], admin)}
     if supplier_id == UNASSIGNED:
-        return {"deleted": _delete_logs(conn, [l["id"] for l in logs if not l["suppliers"]])}
+        ids = [l["id"] for l in logs if not l["suppliers"]]
+        log_activity(conn, admin, f"Cleared Unassigned ({len(ids)} items)", day)
+        return {"deleted": _delete_logs(conn, ids, admin)}
     affected, to_delete = 0, []
     for l in logs:
         ids = [s["id"] for s in l["suppliers"]]
@@ -1588,7 +1781,9 @@ def delete_logs_bulk(date: Optional[str] = None, supplier_id: Optional[str] = No
                 _set_log_suppliers(conn, l["id"], rest)
             else:
                 to_delete.append(l["id"])
-    _delete_logs(conn, to_delete)
+    _delete_logs(conn, to_delete, admin)
+    sname = conn.execute("SELECT name FROM suppliers WHERE id = ?", (supplier_id,)).fetchone()
+    log_activity(conn, admin, f"Cleared a supplier list ({affected} items)", f"{sname['name'] if sname else ''} — {day}")
     return {"deleted": affected}
 
 
@@ -1598,10 +1793,148 @@ def delete_log(log_id: str, user: dict = Depends(get_current_user), conn: sqlite
     if user.get("role") != "admin":
         sql += " AND added_by_id = ?"
         params.append(user["id"])
-    if not conn.execute(sql, params).fetchone():
+    found = conn.execute(sql.replace("SELECT id", "SELECT id, medicine_name"), params).fetchone()
+    if not found:
         raise HTTPException(status_code=404, detail="Not found")
-    _delete_logs(conn, [log_id])
+    _delete_logs(conn, [log_id], user)
+    log_activity(conn, user, "Deleted item", found["medicine_name"])
     return {"ok": True}
+
+
+# ---------- History & reports ----------
+def _history_where(date_from: Optional[str], date_to: Optional[str], q: Optional[str], status: Optional[str], supplier_id: Optional[str]):
+    parts, params = [], []
+    if date_from:
+        parts.append("l.date >= ?"); params.append(date_from)
+    if date_to:
+        parts.append("l.date <= ?"); params.append(date_to)
+    if q and q.strip():
+        parts.append("(l.medicine_name LIKE ? ESCAPE '\\' OR l.added_by_name LIKE ? ESCAPE '\\')")
+        pat = like_pattern(q); params += [pat, pat]
+    if status == "ordered":
+        parts.append("l.ordered_supplier_id IS NOT NULL")
+    elif status == "pending":
+        parts.append("l.ordered_supplier_id IS NULL")
+    elif status == "urgent":
+        parts.append("l.urgent = 1")
+    if supplier_id:
+        parts.append("(l.ordered_supplier_id = ? OR l.id IN (SELECT log_id FROM log_suppliers WHERE supplier_id = ?))")
+        params += [supplier_id, supplier_id]
+    return (" WHERE " + " AND ".join(parts)) if parts else "", params
+
+
+@api_router.get("/history")
+def history(response: Response, date_from: Optional[str] = None, date_to: Optional[str] = None, q: Optional[str] = None,
+            status: Optional[str] = None, supplier_id: Optional[str] = None, limit: int = 200, offset: int = 0,
+            _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Every noted item across days: what, when, who noted it, ordered to whom."""
+    where, params = _history_where(date_from, date_to, q, status, supplier_id)
+    total = conn.execute("SELECT COUNT(*) FROM logs l" + where, params).fetchone()[0]
+    response.headers["X-Total-Count"] = str(total)
+    found = rows(conn.execute("SELECT l.* FROM logs l" + where + " ORDER BY l.date DESC, l.created_at DESC LIMIT ? OFFSET ?",
+                              params + [max(1, min(limit, 1000)), max(0, offset)]))
+    return _decorate_logs(conn, found)
+
+
+@api_router.get("/reports")
+def reports(date_from: Optional[str] = None, date_to: Optional[str] = None,
+            _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Which items run short most often, what went to which supplier, busy days, who notes most."""
+    where, params = _history_where(date_from, date_to, None, None, None)
+    def q(sql, extra=()):
+        return rows(conn.execute(sql, params + list(extra)))
+    totals = conn.execute(
+        "SELECT COUNT(*) AS items, SUM(l.ordered_supplier_id IS NOT NULL) AS ordered, SUM(l.urgent = 1) AS urgent, "
+        "COUNT(DISTINCT l.date) AS days FROM logs l" + where, params).fetchone()
+    top = q("SELECT l.medicine_name AS name, COUNT(*) AS times, MAX(l.date) AS last_date, "
+            "SUM(l.ordered_supplier_id IS NOT NULL) AS ordered FROM logs l" + where +
+            " GROUP BY l.medicine_name COLLATE NOCASE ORDER BY times DESC, last_date DESC LIMIT 50")
+    by_supplier = q("SELECT s.name AS name, COUNT(*) AS ordered FROM logs l JOIN suppliers s ON s.id = l.ordered_supplier_id" +
+                    (where + " AND" if where else " WHERE") + " l.ordered_supplier_id IS NOT NULL GROUP BY s.id ORDER BY ordered DESC")
+    by_day = q("SELECT l.date AS date, COUNT(*) AS items, SUM(l.ordered_supplier_id IS NOT NULL) AS ordered FROM logs l" + where +
+               " GROUP BY l.date ORDER BY l.date DESC LIMIT 62")
+    by_month = q("SELECT substr(l.date, 1, 7) AS month, COUNT(*) AS items, SUM(l.ordered_supplier_id IS NOT NULL) AS ordered FROM logs l" + where +
+                 " GROUP BY month ORDER BY month DESC LIMIT 36")
+    by_person = q("SELECT l.added_by_name AS name, COUNT(*) AS items FROM logs l" + where + " GROUP BY l.added_by_name ORDER BY items DESC")
+    by_category = q("SELECT COALESCE(l.category, '') AS category, COUNT(*) AS items FROM logs l" + where + " GROUP BY l.category ORDER BY items DESC")
+    return {"totals": {k: (totals[k] or 0) for k in ("items", "ordered", "urgent", "days")},
+            "top_items": top, "by_supplier": by_supplier, "by_day": by_day, "by_month": by_month,
+            "by_person": by_person, "by_category": by_category}
+
+
+# ---------- Barcodes ----------
+@api_router.get("/barcodes/{code}")
+def find_barcode(code: str, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    found = conn.execute("SELECT code, medicine_id, medicine_name FROM barcodes WHERE code = ?", (code.strip(),)).fetchone()
+    if not found:
+        raise HTTPException(status_code=404, detail="New barcode: type the medicine name once and it will be remembered")
+    return dict(found)
+
+
+# ---------- Activity & trash ----------
+@api_router.get("/activity")
+def activity(response: Response, q: Optional[str] = None, limit: int = 100, offset: int = 0,
+             _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    where, params = "", []
+    if q and q.strip():
+        pat = like_pattern(q)
+        where, params = " WHERE action LIKE ? ESCAPE '\\' OR details LIKE ? ESCAPE '\\' OR user_name LIKE ? ESCAPE '\\'", [pat, pat, pat]
+    response.headers["X-Total-Count"] = str(conn.execute("SELECT COUNT(*) FROM activity" + where, params).fetchone()[0])
+    return rows(conn.execute("SELECT * FROM activity" + where + " ORDER BY id DESC LIMIT ? OFFSET ?",
+                             params + [max(1, min(limit, 500)), max(0, offset)]))
+
+
+@api_router.get("/trash")
+def trash(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    _purge_trash(conn)
+    out = []
+    for r in conn.execute("SELECT * FROM deleted_logs ORDER BY deleted_at DESC LIMIT 500"):
+        d = json.loads(r["data"])
+        out.append({"id": r["id"], "deleted_at": r["deleted_at"], "deleted_by": r["deleted_by"],
+                    "medicine_name": d.get("medicine_name"), "quantity": d.get("quantity"), "date": d.get("date"),
+                    "added_by_name": d.get("added_by_name"), "urgent": d.get("urgent"), "category": d.get("category")})
+    return out
+
+
+@api_router.post("/trash/{log_id}/restore")
+def restore_from_trash(log_id: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    r = conn.execute("SELECT data FROM deleted_logs WHERE id = ?", (log_id,)).fetchone()
+    if not r:
+        raise HTTPException(status_code=404, detail="Not in the trash any more")
+    d = json.loads(r["data"])
+    sups = [sid for sid in d.pop("_suppliers", []) if conn.execute("SELECT 1 FROM suppliers WHERE id = ?", (sid,)).fetchone()]
+    cols = [c["name"] for c in conn.execute("PRAGMA table_info(logs)")]
+    d = {k: v for k, v in d.items() if k in cols}
+    if d.get("client_id") and conn.execute("SELECT 1 FROM logs WHERE client_id = ?", (d["client_id"],)).fetchone():
+        d["client_id"] = None
+    if d.get("photo") and not (PHOTOS_DIR / Path(d["photo"]).name).is_file():
+        d["photo"] = None
+    conn.execute(f"INSERT OR REPLACE INTO logs ({','.join(d)}) VALUES ({','.join('?' * len(d))})", list(d.values()))
+    _set_log_suppliers(conn, log_id, sups)
+    conn.execute("DELETE FROM deleted_logs WHERE id = ?", (log_id,))
+    log_activity(conn, admin, "Brought back deleted item", d.get("medicine_name", ""))
+    return {"ok": True, "date": d.get("date")}
+
+
+# ---------- Board settings ----------
+class BoardSettingsIn(BaseModel):
+    carry_forward: bool
+
+
+@api_router.get("/board-settings")
+def get_board_settings(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    st = _get_settings(conn, ["carry_forward"])
+    return {"carry_forward": st.get("carry_forward") == "1"}
+
+
+@api_router.put("/board-settings")
+def put_board_settings(payload: BoardSettingsIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    values = {"carry_forward": "1" if payload.carry_forward else "0"}
+    if payload.carry_forward:
+        values["carry_forward_since"] = today_str()  # only items from now on move forward
+    _put_settings(conn, values)
+    log_activity(conn, admin, "Carry unordered items to the next day: " + ("on" if payload.carry_forward else "off"))
+    return {"carry_forward": payload.carry_forward}
 
 
 # ---------- Export ----------
@@ -1747,10 +2080,12 @@ def system_version(check: bool = False, _: dict = Depends(require_admin)):
 
 
 @api_router.post("/system/update")
-def system_update(_: dict = Depends(require_admin)):
+def system_update(admin: dict = Depends(require_admin)):
     err = updater.start(lambda: backup.run_backup(DB_PATH, PHOTOS_DIR, DATA_DIR))
     if err:
         raise HTTPException(status_code=400, detail=err)
+    with open_db() as conn:
+        log_activity(conn, admin, "Started a Stockbook update", updater.current_version().get("commit", ""))
     return {"started": True}
 
 
