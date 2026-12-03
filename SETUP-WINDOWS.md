@@ -92,60 +92,15 @@ in a browser. Don't install and start Stockbook on a second laptop, or you'll en
 **Settings → Tally connection**: leave the address as `http://localhost:9000`, press **Sync now**, and choose
 **Sync automatically → Every 30 minutes**. Tally must be open with your company loaded when it syncs.
 
-## Part 6 — Stockbook app on every phone + use it from anywhere (Tailscale)
+## Part 6 — Use it from anywhere (home, mobile data) and the Android app
 
-**Tailscale** connects your phones, laptops, the shop computer and the home Tally computer into one
-private, encrypted network that works over any Wi-Fi or mobile data. Tailscale can't see or store your data.
-*(Its free "Personal" plan is meant for non-commercial use.)*
+For use outside the shop Wi-Fi, run Stockbook on **your own free server** instead of this computer:
+see **[SERVER-SETUP-FREE.md](SERVER-SETUP-FREE.md)**. It covers the server (₹0), the Android app on every
+phone, the Tally computer sending its data automatically, and a daily backup onto this laptop.
 
-### A. Shop computer (once)
-1. Install Tailscale from **tailscale.com/download** and sign in (for example with your Google account).
-2. Open **login.tailscale.com/admin/dns** and turn on **MagicDNS** and **HTTPS Certificates**.
-3. In `C:\Stockbook`, right-click **`3-Setup-Phone-App.bat`** → **Run as administrator**.
-   It shows the app link, like `https://shop-pc.tail1234.ts.net`. The black Stockbook window shows it too.
-
-### B. Each phone and laptop (once)
-1. Install **Tailscale** (Play Store / App Store / tailscale.com) and sign in. Keep it switched on.
-2. Open the app link in **Chrome** (iPhone: **Safari**).
-3. Log in, then tap **Install app** at the top (iPhone: **Share → Add to Home Screen**).
-4. From now on open **Stockbook from its icon**. It opens full screen like any app, and stays logged in
-   until that person's password is changed.
-
-### C. Employees: their own Tailscale login, limited to Stockbook
-So staff can only reach Stockbook (not your home computer or anything else):
-1. In **login.tailscale.com/admin/users** click **Invite users** and invite each employee's Google account.
-   (Free plan: up to 6 people in total, e.g. you, Papa and up to 4 staff.)
-2. In **login.tailscale.com/admin/machines**, open the shop computer → **Edit ACL tags** → add `tag:shop`.
-3. In **login.tailscale.com/admin/acls** replace the policy with this (put your own email addresses):
-
-   ```json
-   {
-     "groups":     { "group:owners": ["you@gmail.com", "papa@gmail.com"] },
-     "tagOwners":  { "tag:shop": ["group:owners"] },
-     "acls": [
-       { "action": "accept", "src": ["group:owners"],     "dst": ["*:*"] },
-       { "action": "accept", "src": ["autogroup:member"], "dst": ["tag:shop:443,8000"] },
-       { "action": "accept", "src": ["tag:shop"],         "dst": ["group:owners:9000"] }
-     ]
-   }
-   ```
-   Meaning: you and Papa can reach everything; everyone else can only open Stockbook;
-   the shop computer may read Tally (port 9000) on your devices.
-
-### D. Home Tally computer: automatic sync, no pen drive
-1. Install Tailscale on the Tally computer and sign in with **your** account.
-2. In Tally Prime: **F1 → Settings → Connectivity → Client/Server configuration** →
-   **TallyPrime acts as: Both**, **Port 9000** → **Ctrl+A**, restart Tally.
-3. Copy **`Tally-Computer-Setup.bat`** to that computer → right-click → **Run as administrator**.
-   It shows an address like `http://100.101.102.103:9000`.
-4. In Stockbook: **Settings → Tally connection**
-   - **Tally address:** that address
-   - **Company name(s):** leave empty, or if each year is a separate company in Tally, one name per line
-   - **Read old bills from the last:** **10 years (all old data)**
-   - **Sync automatically:** **Every 30 minutes** → **Save** → **Sync now**
-5. The first sync reads all the years (it can take several minutes; progress is shown). After that
-   only new bills are read. If Tally is closed midway, the next sync continues from where it stopped.
-   Whenever Tally is open at home, the shop is updated within 30 minutes.
+**Android app on the shop Wi-Fi (without a server):** download
+`https://github.com/StockBook07/StockBook/releases/latest/download/Stockbook.apk` on the phone, install it,
+and type the **Shop Wi-Fi** address from the black Stockbook window (for example `192.168.1.5:8000`).
 
 ---
 
@@ -181,7 +136,7 @@ So staff can only reach Stockbook (not your home computer or anything else):
 |---|---|
 | Forgot the admin password | Double-click **`Reset-Admin-Password.bat`** and type the admin username and a new password. |
 | An employee forgot their password | Admin: **Settings → Team accounts → 🔑 key icon** next to their name. |
-| Phone says "site can't be reached" | Check the black window is open, the phone is on shop Wi-Fi (or Tailscale is on), and the address matches the black window. |
+| Phone says "site can't be reached" | Check the black window is open, the phone is on the same Wi-Fi, and the address matches the black window. |
 | Black window says the address is already in use | The app is already running (it auto-starts). Close the extra window. |
 | Computer was restarted | Log in to Windows. The app starts by itself. |
 

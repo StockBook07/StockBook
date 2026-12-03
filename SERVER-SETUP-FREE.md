@@ -1,7 +1,7 @@
 # Stockbook on your own free server (₹0)
 
 This puts Stockbook on a small server of your own that is **on 24 hours** and opens from **anywhere**
-(shop, home, mobile data). No Tailscale, no laptop has to stay on, no monthly fee.
+(shop, home, mobile data). No laptop has to stay on, no monthly fee.
 
 | Piece | What | Cost |
 |---|---|---|

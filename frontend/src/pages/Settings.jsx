@@ -363,9 +363,10 @@ export default function Settings() {
                 <input data-testid="tally-url" value={tally.tally_url} onChange={(e) => setTally({ ...tally, tally_url: e.target.value })}
                   className="w-full px-3 py-2 rounded-lg border border-[#E5E1DB]" />
                 <span className="block text-xs text-[#6B726C] mt-1">
-                  Tally on this computer: http://localhost:9000. Tally at home (with Tailscale on both computers):
-                  run <b>Tally-Computer-Setup.bat</b> on the Tally computer as administrator and type the address it shows
-                  (http://100.x.x.x:9000). No Tailscale? Use the pen drive: <b>Tally-Export\Export-From-Tally.bat</b>, then
+                  Use this only when Tally runs on the same computer as Stockbook: http://localhost:9000.
+                  Stockbook on your own server and Tally at home? On the Tally computer run
+                  <b>Tally-Export\Setup-Auto-Upload.bat</b> — it sends new items and bills here every 30 minutes.
+                  Without internet: pen drive with <b>Tally-Export\Export-From-Tally.bat</b>, then
                   <b>Medicine Database → Import from Tally</b>.
                 </span>
               </label>
