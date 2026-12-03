@@ -1312,6 +1312,7 @@ def get_tally_settings(_: dict = Depends(require_admin), conn: sqlite3.Connectio
     out = _get_settings(conn, list(TALLY_DEFAULTS))
     out["tally_running"] = _tally_lock.locked()
     out["tally_progress"] = _tally_progress["text"]
+    out.update(_agent_state(conn))
     return out
 
 
@@ -2049,7 +2050,21 @@ def new_key(name: str, _: dict = Depends(require_admin), conn: sqlite3.Connectio
     return {"key": _integration_key(conn, name)}
 
 
-def _tally_push_sync(raw: bytes, key: Optional[str]) -> dict:
+def _alter_key(company: str) -> str:
+    """Each Tally company has its own change numbers (AlterID), so each is remembered separately.
+    "" = the old single value (uploads from scripts that don't name the company)."""
+    return "tally_push_alter_id" + (":" + company if company else "")
+
+
+def _save_alter(conn: sqlite3.Connection, company: str, value: int):
+    key = _alter_key(company)
+    row_ = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    known = int(row_["value"]) if row_ and str(row_["value"]).isdigit() else 0
+    if value > known:
+        _put_settings(conn, {key: str(value)})
+
+
+def _tally_push_sync(raw: bytes, key: Optional[str], company: str = "", no_alter: bool = False) -> dict:
     with open_db() as conn:
         if not _key_matches(conn, "tally_push_key", key):
             raise HTTPException(status_code=401, detail="Wrong or missing Tally upload key")
@@ -2058,9 +2073,10 @@ def _tally_push_sync(raw: bytes, key: Optional[str]) -> dict:
         if len(raw) > 200 * 1024 * 1024:
             raise HTTPException(status_code=400, detail="Upload too large")
         result = _import_tally_bytes(conn, raw, allow_empty=True)
-        known = _get_settings(conn, ["tally_push_alter_id"]).get("tally_push_alter_id") or "0"
-        if result["max_alter_id"] > int(known or 0):
-            _put_settings(conn, {"tally_push_alter_id": str(result["max_alter_id"])})
+        # During a full read (month by month) the change number is saved only at the end,
+        # otherwise an interrupted read would skip the months it hadn't reached.
+        if not no_alter:
+            _save_alter(conn, company, result["max_alter_id"])
         _put_settings(conn, {"tally_last_run": datetime.now(timezone.utc).isoformat(), "tally_last_ok": "1",
                              "tally_last_status": f"Upload from Tally computer: {result['new_medicines']} new items, "
                                                   f"{result['bills_new']} new bills"})
@@ -2090,13 +2106,90 @@ def system_update(admin: dict = Depends(require_admin)):
 
 
 @api_router.get("/tally/push-state")
-def tally_push_state(request: Request, conn: sqlite3.Connection = Depends(get_db)):
-    """For the Tally computer: the highest Tally AlterID of purchase bills received so far,
-    so the next upload only asks Tally for bills made or changed after that."""
+def tally_push_state(request: Request, company: str = "", single: bool = False, conn: sqlite3.Connection = Depends(get_db)):
+    """For the Tally computer: the highest Tally AlterID of purchase bills received so far (for this
+    company), so the next upload only asks Tally for bills made or changed after that.
+    0 = read this company's bills in full. single=true: it is the only company open in Tally, so the
+    value saved before companies were told apart belongs to it."""
     if not _key_matches(conn, "tally_push_key", request.headers.get("X-Stockbook-Key")):
         raise HTTPException(status_code=401, detail="Wrong or missing Tally upload key")
-    value = _get_settings(conn, ["tally_push_alter_id"]).get("tally_push_alter_id") or "0"
+    company = company.strip()
+    value = _get_settings(conn, [_alter_key(company)]).get(_alter_key(company)) or ""
+    if company and not value and single:
+        value = _get_settings(conn, [_alter_key("")]).get(_alter_key("")) or ""
     return {"max_alter_id": int(value) if value.isdigit() else 0}
+
+
+# ---------- "Sync now" from anywhere: the Tally computer checks in every 2 minutes ----------
+AGENT_KEYS = ["tally_agent_seen", "tally_agent_request", "tally_agent_requested_at", "tally_agent_running",
+              "tally_agent_progress", "tally_agent_started"]
+
+
+class TallyAgentEvent(BaseModel):
+    event: str                      # check | start | progress | done | error
+    text: str = ""
+    alters: dict = {}               # done: {company: highest AlterID read in full}
+    version: str = ""
+
+
+class TallySyncRequest(BaseModel):
+    mode: str = "new"               # new = new bills only; all = every bill of every company open in Tally
+
+
+def _agent_state(conn: sqlite3.Connection) -> dict:
+    st = _get_settings(conn, AGENT_KEYS)
+    running = st["tally_agent_running"] == "1"
+    if running and st["tally_agent_seen"]:
+        try:  # the Tally computer went off in the middle: don't show "running" for ever
+            if datetime.now(timezone.utc) - datetime.fromisoformat(st["tally_agent_seen"]) > timedelta(minutes=45):
+                running = False
+        except ValueError:
+            pass
+    return {"tally_agent_seen": st["tally_agent_seen"], "tally_agent_request": st["tally_agent_request"],
+            "tally_agent_requested_at": st["tally_agent_requested_at"], "tally_agent_running": running,
+            "tally_agent_progress": st["tally_agent_progress"] if running else ""}
+
+
+@api_router.post("/tally/agent")
+def tally_agent(payload: TallyAgentEvent, request: Request, conn: sqlite3.Connection = Depends(get_db)):
+    if not _key_matches(conn, "tally_push_key", request.headers.get("X-Stockbook-Key")):
+        raise HTTPException(status_code=401, detail="Wrong or missing Tally upload key")
+    now = datetime.now(timezone.utc).isoformat()
+    values = {"tally_agent_seen": now}
+    out = {"ok": True}
+    if payload.event == "check":
+        req = _get_settings(conn, ["tally_agent_request"])["tally_agent_request"]
+        out["request"] = req or None
+        if req:
+            values["tally_agent_request"] = ""
+    elif payload.event == "start":
+        values.update({"tally_agent_running": "1", "tally_agent_started": now, "tally_agent_progress": payload.text[:300]})
+    elif payload.event == "progress":
+        values["tally_agent_progress"] = payload.text[:300]
+    elif payload.event in ("done", "error"):
+        for company, value in (payload.alters or {}).items():
+            try:
+                _save_alter(conn, str(company).strip(), int(value))
+            except (TypeError, ValueError):
+                pass
+        values.update({"tally_agent_running": "", "tally_agent_progress": "", "tally_last_run": now,
+                       "tally_last_status": payload.text[:500] or ("Done" if payload.event == "done" else "Failed"),
+                       "tally_last_ok": "1" if payload.event == "done" else "0"})
+    else:
+        raise HTTPException(status_code=400, detail="Unknown event")
+    _put_settings(conn, values)
+    return out
+
+
+@api_router.post("/tally/request-sync")
+def tally_request_sync(payload: TallySyncRequest, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    mode = "all" if payload.mode == "all" else "new"
+    state = _agent_state(conn)
+    if state["tally_agent_running"]:
+        raise HTTPException(status_code=409, detail="The shop computer is already syncing with Tally")
+    _put_settings(conn, {"tally_agent_request": mode, "tally_agent_requested_at": datetime.now(timezone.utc).isoformat()})
+    log_activity(conn, admin, "Asked the Tally computer to sync", "all old bills" if mode == "all" else "new bills")
+    return {"queued": True, "mode": mode, **_agent_state(conn)}
 
 
 @api_router.post("/tally/push")
@@ -2104,7 +2197,10 @@ async def tally_push(request: Request):
     """The Tally computer sends a Tally XML export (or a zip of them) here, using the Tally upload key.
     Works when Stockbook runs on an internet server that can't reach Tally itself."""
     raw = await request.body()
-    return await run_in_threadpool(_tally_push_sync, raw, request.headers.get("X-Stockbook-Key"))
+    from urllib.parse import unquote
+    company = unquote(request.headers.get("X-Stockbook-Company", "")).strip()
+    no_alter = request.headers.get("X-Stockbook-No-Alter") == "1"
+    return await run_in_threadpool(_tally_push_sync, raw, request.headers.get("X-Stockbook-Key"), company, no_alter)
 
 
 def _full_backup_zip() -> bytes:

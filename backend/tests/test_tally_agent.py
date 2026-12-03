@@ -1,0 +1,77 @@
+"""'Sync now' from any phone: the Tally computer checks in, picks up the request, reports
+progress and the result; each Tally company keeps its own change number (AlterID)."""
+import sys
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from test_categories_photos_sync import make_app, logins  # noqa: E402
+
+
+def bill(guid, date, alter, party, item):
+    return (f'<VOUCHER><DATE>{date}</DATE><GUID>{guid}</GUID><ALTERID>{alter}</ALTERID>'
+            f'<VOUCHERTYPENAME>Purchase</VOUCHERTYPENAME><PARTYLEDGERNAME>{party}</PARTYLEDGERNAME>'
+            f'<VOUCHERNUMBER>{guid}</VOUCHERNUMBER><ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>{item}</STOCKITEMNAME>'
+            f'</ALLINVENTORYENTRIES.LIST></VOUCHER>').encode()
+
+
+def xml(*vouchers):
+    return b"<ENVELOPE><BODY><DATA><COLLECTION>" + b"".join(vouchers) + b"</COLLECTION></DATA></BODY></ENVELOPE>"
+
+
+def test_sync_now_through_tally_computer(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, e, _ = logins(c)
+        key = c.get("/api/keys", headers=a).json()["tally_push_key"]["key"]
+        k = {"X-Stockbook-Key": key}
+
+        st = c.get("/api/tally/settings", headers=a).json()
+        assert st["tally_agent_seen"] == "" and st["tally_agent_running"] is False
+
+        assert c.post("/api/tally/agent", json={"event": "check"}).status_code == 401
+        assert c.post("/api/tally/agent", json={"event": "check"}, headers=k).json()["request"] is None
+        assert c.get("/api/tally/settings", headers=a).json()["tally_agent_seen"]
+
+        # Admin presses "Sync now" on the phone; employees can't
+        assert c.post("/api/tally/request-sync", json={"mode": "new"}, headers=e).status_code == 403
+        r = c.post("/api/tally/request-sync", json={"mode": "all"}, headers=a)
+        assert r.status_code == 200 and r.json()["tally_agent_request"] == "all"
+
+        # The Tally computer picks it up once
+        assert c.post("/api/tally/agent", json={"event": "check"}, headers=k).json()["request"] == "all"
+        assert c.post("/api/tally/agent", json={"event": "check"}, headers=k).json()["request"] is None
+        c.post("/api/tally/agent", json={"event": "start", "text": "Reading all old bills"}, headers=k)
+        c.post("/api/tally/agent", json={"event": "progress", "text": "Reading bills Apr 2019"}, headers=k)
+        st = c.get("/api/tally/settings", headers=a).json()
+        assert st["tally_agent_running"] is True and st["tally_agent_progress"] == "Reading bills Apr 2019"
+        assert c.post("/api/tally/request-sync", json={"mode": "new"}, headers=a).status_code == 409
+
+        # Older company, full read: change number saved only at the end, for that company
+        old = {**k, "X-Stockbook-Company": "Shop%20(2019-20)", "X-Stockbook-No-Alter": "1"}
+        r = c.post("/api/tally/push", content=xml(bill("o1", "20190601", 700, "OLD AGENCY", "RARE SYRUP")), headers=old)
+        assert r.status_code == 200 and r.json()["bills_new"] == 1
+        assert c.get("/api/tally/push-state?company=Shop (2019-20)", headers=k).json()["max_alter_id"] == 0
+        c.post("/api/tally/agent", json={"event": "done", "text": "OK: 1 new bills", "alters": {"Shop (2019-20)": 700}}, headers=k)
+        assert c.get("/api/tally/push-state?company=Shop (2019-20)", headers=k).json()["max_alter_id"] == 700
+        st = c.get("/api/tally/settings", headers=a).json()
+        assert st["tally_agent_running"] is False and st["tally_last_ok"] == "1" and st["tally_last_status"] == "OK: 1 new bills"
+
+        # The medicine from the old company now has its supplier
+        meds = c.get("/api/medicines", params={"q": "RARE SYRUP"}, headers=a).json()
+        assert meds[0]["default_supplier_name"] == "OLD AGENCY"
+
+        # Main company: the value saved before companies were told apart is used when it's the only one open
+        c.post("/api/tally/push", content=xml(bill("m1", "20261101", 9000, "NEW AGENCY", "DOLO 650")), headers=k)
+        assert c.get("/api/tally/push-state", headers=k).json()["max_alter_id"] == 9000
+        assert c.get("/api/tally/push-state?company=Main&single=true", headers=k).json()["max_alter_id"] == 9000
+        assert c.get("/api/tally/push-state?company=Main&single=false", headers=k).json()["max_alter_id"] == 0
+        # ...and an old company's numbers never change the main one's
+        assert c.get("/api/tally/push-state?company=Shop (2019-20)", headers=k).json()["max_alter_id"] == 700
+
+        # A problem on the Tally computer is shown
+        c.post("/api/tally/agent", json={"event": "error", "text": "Tally is not open"}, headers=k)
+        st = c.get("/api/tally/settings", headers=a).json()
+        assert st["tally_last_ok"] == "0" and st["tally_last_status"] == "Tally is not open"
