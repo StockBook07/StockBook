@@ -49,6 +49,8 @@ timedatectl set-timezone Asia/Kolkata || true
 echo "==> Getting Stockbook"
 id "$SERVICE_USER" >/dev/null 2>&1 || useradd --system --home "$APP_DIR" --shell /usr/sbin/nologin "$SERVICE_USER"
 if [ -d "$APP_DIR/.git" ]; then
+  # The folder belongs to the stockbook user; tell git (running as root) that it is ours
+  git config --global --get-all safe.directory | grep -qx "$APP_DIR" || git config --global --add safe.directory "$APP_DIR"
   git -C "$APP_DIR" fetch --depth 1 origin main
   git -C "$APP_DIR" reset --hard origin/main
 else
