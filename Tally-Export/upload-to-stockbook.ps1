@@ -24,6 +24,7 @@ $Log = Join-Path $Here "upload-log.txt"
 $script:UseDaybook = $false
 $script:BillsSent = 0
 $script:Sample = $null
+$script:PeriodIgnored = $false
 $SampleFile = Join-Path $Here "tally-sample.xml"
 
 function Log($msg) {
@@ -85,12 +86,27 @@ function Invoke-Tally([string]$body) {
 }
 
 function Send-ToStockbook($cfg, [byte[]]$bytes) {
-    $wc = New-Object System.Net.WebClient
-    $wc.Headers.Add("Content-Type", "application/xml")
-    $wc.Headers.Add("X-Stockbook-Key", $cfg["key"])
+    # Compress first: Tally's XML shrinks 10-20 times, so big months upload quickly.
+    $ms = New-Object System.IO.MemoryStream
+    $gz = New-Object System.IO.Compression.GZipStream($ms, [System.IO.Compression.CompressionMode]::Compress)
+    $gz.Write($bytes, 0, $bytes.Length)
+    $gz.Close()
+    $body = $ms.ToArray()
     try {
-        $resp = $wc.UploadData("$($cfg['server'])/api/tally/push", "POST", $bytes)
-        $text = [System.Text.Encoding]::UTF8.GetString($resp)
+        $req = [System.Net.HttpWebRequest]::Create("$($cfg['server'])/api/tally/push")
+        $req.Method = "POST"
+        $req.ContentType = "application/gzip"
+        $req.Headers.Add("X-Stockbook-Key", $cfg["key"])
+        $req.Timeout = 30 * 60 * 1000
+        $req.ReadWriteTimeout = 30 * 60 * 1000
+        $req.ContentLength = $body.Length
+        $rs = $req.GetRequestStream()
+        $rs.Write($body, 0, $body.Length)
+        $rs.Close()
+        $resp = $req.GetResponse()
+        $sr = New-Object System.IO.StreamReader($resp.GetResponseStream())
+        $text = $sr.ReadToEnd()
+        $resp.Close()
         if ($text -match '"bills_new"\s*:\s*(\d+)') { $script:BillsSent += [int]$Matches[1] }
         return $text
     } catch {
@@ -100,9 +116,19 @@ function Send-ToStockbook($cfg, [byte[]]$bytes) {
             $code = [int]$we.Response.StatusCode
             if ($code -eq 401) { $detail = "the Tally upload key is wrong (copy it again from Stockbook > Settings)" }
             else { $detail = "server answered $code" }
+        } elseif ($we -and $we.Status -eq [System.Net.WebExceptionStatus]::Timeout) {
+            $detail = "no answer within 30 minutes (internet too slow?)"
         }
         throw "Could not send to Stockbook at $($cfg['server']): $detail"
     }
+}
+
+function Save-Sample {
+    if (-not $script:Sample) { return }
+    $n = [math]::Min($script:Sample.Length, 300000)
+    $part = New-Object byte[] $n
+    [Array]::Copy($script:Sample, $part, $n)
+    [System.IO.File]::WriteAllBytes($SampleFile, $part)
 }
 
 function Purchase-Request($from, $to) {
@@ -155,7 +181,13 @@ function Send-Period($cfg, [datetime]$from, [datetime]$to) {
         throw
     }
     if (-not $script:Sample -or $bytes.Length -gt $script:Sample.Length) { $script:Sample = $bytes }
-    $null = Send-ToStockbook $cfg $bytes
+    Write-Host (" {0:N1} MB from Tally," -f ($bytes.Length / 1MB)) -NoNewline
+    $text = Send-ToStockbook $cfg $bytes
+    # If Tally sent bills from long before this period, it ignored the dates and sent everything at once.
+    if ($text -match '"first_bill_date"\s*:\s*"(\d{4}-\d{2}-\d{2})"') {
+        $firstBill = [datetime]::ParseExact($Matches[1], "yyyy-MM-dd", $null)
+        if ($firstBill -lt $from.AddDays(-40)) { $script:PeriodIgnored = $true }
+    }
 }
 
 try {
@@ -174,6 +206,12 @@ try {
         } catch { Write-Host "  !!  Tally is not answering. Open Tally Prime (F1 > Settings > Connectivity: Both, port 9000)." -ForegroundColor Red }
         exit 0
     }
+
+    # Only one upload at a time (the 30-minute task may start while a long first upload still runs)
+    $script:Mutex = New-Object System.Threading.Mutex($false, "StockbookTallyUpload")
+    $got = $false
+    try { $got = $script:Mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $got = $true }
+    if (-not $got) { Write-Host "  Another upload is already running."; exit 0 }
 
     $today = (Get-Date).Date
     $first = -not (Test-Path $LastFile)
@@ -197,16 +235,17 @@ try {
         $months++
         $cur = $monthEnd.AddDays(1)
         if ($first) { Set-Content -Path $ResumeFile -Value ("{0:yyyy-MM-dd}" -f $cur) }
+        if ($script:PeriodIgnored) {
+            Log "Tally sent the bills of all years in one answer, so the remaining months are not needed."
+            break
+        }
     }
     Set-Content -Path $LastFile -Value ("{0:yyyy-MM-dd}" -f $today)
     if (Test-Path $ResumeFile) { Remove-Item $ResumeFile }
     Log ("OK - sent stock items and {0} month(s): {1} new purchase bills" -f $months, $script:BillsSent)
     if ($first -and $script:BillsSent -eq 0 -and $script:Sample) {
         # Nothing was recognised: keep a piece of Tally's biggest answer so it can be checked.
-        $n = [math]::Min($script:Sample.Length, 300000)
-        $part = New-Object byte[] $n
-        [Array]::Copy($script:Sample, $part, $n)
-        [System.IO.File]::WriteAllBytes($SampleFile, $part)
+        Save-Sample
         Log "No purchase bills were found in Tally's answers. A sample was saved in tally-sample.xml - send it for checking."
     }
     exit 0
@@ -216,6 +255,8 @@ try {
         Log ("Tally is not open - will try again next time ({0} new bills sent so far this run)" -f $script:BillsSent)
         exit 0
     }
+    Write-Host ""
     Log ("PROBLEM: {0} ({1} new bills sent before this)" -f $msg, $script:BillsSent)
+    try { Save-Sample } catch {}
     exit 1
 }

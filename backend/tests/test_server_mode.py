@@ -41,6 +41,13 @@ def test_tally_push_with_key(tmp_path, monkeypatch):
         r = c.post("/api/tally/push", content=month, headers={"X-Stockbook-Key": key, "Content-Type": "application/xml"})
         assert r.status_code == 200, r.text
         assert r.json()["bills_new"] == 1
+        # gzip-compressed upload (the Tally computer compresses big months)
+        import gzip as _gz
+        month2 = tally_file([voucher("p2", "Purchase", "20261106", "P2", "KESHO RAM &amp; SONS", ["CROCIN"])])
+        r = c.post("/api/tally/push", content=_gz.compress(month2), headers={"X-Stockbook-Key": key, "Content-Type": "application/gzip"})
+        assert r.status_code == 200, r.text
+        assert r.json()["bills_new"] == 1 and r.json()["first_bill_date"] == "2026-11-06"
+        assert c.post("/api/tally/push", content=b"\x1f\x8bjunk", headers={"X-Stockbook-Key": key}).status_code == 400
         # A month with no purchase bills is fine (the agent sends every month)
         empty = tally_file([voucher("s1", "Sales", "20261106", "S1", "Customer", ["DOLO 650"])])
         assert c.post("/api/tally/push", content=empty, headers={"X-Stockbook-Key": key}).json()["bills_new"] == 0
