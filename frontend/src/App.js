@@ -9,6 +9,8 @@ import EmployeeHome from "@/pages/EmployeeHome";
 import AdminHome from "@/pages/AdminHome";
 import MedicineDatabase from "@/pages/MedicineDatabase";
 import Settings from "@/pages/Settings";
+import HistoryPage from "@/pages/History";
+import ActivityPage from "@/pages/Activity";
 
 function RoleRedirect() {
   const { user, loading } = useAuth();
@@ -29,6 +31,8 @@ function App() {
           <Route path="/admin" element={<ProtectedRoute requireAdmin><AdminHome /></ProtectedRoute>} />
           <Route path="/admin/medicines" element={<ProtectedRoute requireAdmin><MedicineDatabase /></ProtectedRoute>} />
           <Route path="/admin/settings" element={<ProtectedRoute requireAdmin><Settings /></ProtectedRoute>} />
+          <Route path="/admin/history" element={<ProtectedRoute requireAdmin><HistoryPage /></ProtectedRoute>} />
+          <Route path="/admin/activity" element={<ProtectedRoute requireAdmin><ActivityPage /></ProtectedRoute>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>

@@ -64,6 +64,11 @@ def test_categories_and_photos(tmp_path, monkeypatch):
         c.post(f"/api/logs/{log['id']}/photo", files={"file": ("b.png", PNG, "image/png")}, headers=e)
         assert len(list(server.PHOTOS_DIR.iterdir())) == 1 and list(server.PHOTOS_DIR.iterdir()) != files
         c.delete(f"/api/logs/{log['id']}", headers=e)
+        # The photo stays while the item is in the trash (30 days), then goes with it
+        assert len(list(server.PHOTOS_DIR.iterdir())) == 1
+        with server.open_db() as conn:
+            conn.execute("UPDATE deleted_logs SET deleted_at = '2000-01-01'")
+            server._purge_trash(conn)
         assert list(server.PHOTOS_DIR.iterdir()) == []
 
         # Too big
