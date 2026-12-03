@@ -162,7 +162,8 @@ def test_tally_import_and_copy(tmp_path, monkeypatch):
 
         # Dragging to Unassigned takes it out of every list
         l2 = c.post("/api/logs", json={"medicine_name": "Dolo 650", "quantity": "1"}, headers=a).json()
-        assert len(l2["suppliers"]) == 2
+        # Manual Choice was remembered when the item was put in its list, so it is a third list now
+        assert len(l2["suppliers"]) == 3
         un = c.put(f"/api/logs/{l2['id']}/assign", json={"supplier_id": None, "from_supplier_id": sups["Shree Medicos"]}, headers=a).json()
         assert un["suppliers"] == [] and un["status"] == "unassigned"
         # Deleting a supplier removes it from item lists

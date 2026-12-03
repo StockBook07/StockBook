@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import AppShell from "../components/AppShell";
+import SupplierPicker from "../components/SupplierPicker";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
 import { Plus, Search, Upload, ClipboardPaste, Pencil, Trash2, X, FileUp, CheckSquare } from "lucide-react";
@@ -396,12 +397,12 @@ export default function MedicineDatabase() {
             <CheckSquare size={16} className="text-[#4A5D4E]" /> {selectedCount.toLocaleString()} selected
           </span>
           <div className="flex items-center gap-2 ml-auto flex-wrap">
-            <select data-testid="bulk-supplier-select" value={bulkSupplier} onChange={(e) => setBulkSupplier(e.target.value)}
-              className="text-sm border border-[#E5E1DB] rounded-full px-3 py-2 bg-white max-w-[12rem]">
-              <option value="">Set supplier…</option>
-              <option value="none">— Unassigned —</option>
-              {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select>
+            <SupplierPicker suppliers={suppliers} value={bulkSupplier === "none" ? "" : bulkSupplier}
+              onChange={(id) => setBulkSupplier(id || "")} placeholder="Set supplier…" testid="bulk-supplier-select"
+              className="w-56 max-w-full" />
+            <button type="button" data-testid="bulk-unassign" onClick={() => setBulkSupplier("none")}
+              className={`pill-btn px-3 py-2 text-xs border ${bulkSupplier === "none" ? "border-[#B04A3A] text-[#B04A3A] bg-[#FBEFEC]" : "border-[#E5E1DB] text-[#6B726C] bg-white"}`}>
+              Make unassigned</button>
             {bulkSupplier !== "" && (
               <button data-testid="bulk-supplier-apply" onClick={bulkSetSupplier} className="pill-btn px-4 py-2 text-sm bg-[#4A5D4E] text-white">Apply</button>
             )}
@@ -529,11 +530,9 @@ export default function MedicineDatabase() {
               </div>
               <div>
                 <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-2">Default supplier</label>
-                <select data-testid="medicine-supplier-select" value={form.default_supplier_id} onChange={(e) => setForm({ ...form, default_supplier_id: e.target.value })}
-                  className="w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40">
-                  <option value="">— Unassigned —</option>
-                  {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
+                <SupplierPicker suppliers={suppliers} value={form.default_supplier_id}
+                  onChange={(id) => setForm({ ...form, default_supplier_id: id || "" })}
+                  placeholder="Search supplier… (empty = Unassigned)" emptyLabel="— Unassigned —" testid="medicine-supplier-select" />
               </div>
             </div>
             <div className="mt-8 flex justify-end gap-3">
