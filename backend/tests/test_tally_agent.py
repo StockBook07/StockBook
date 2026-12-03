@@ -109,6 +109,16 @@ def test_connect_to_tally_without_syncing(tmp_path, monkeypatch):
         assert st["tally_agent_tally"]["open"] is True
         assert st["tally_agent_tally"]["companies"] == ["NEW\\GARG", "OLD (from 1-Apr-17)"]
         assert st["tally_agent_running"] is False and st["tally_last_run"] == ""  # nothing synced
+        # Stop connecting: the request is taken back before the shop computer picks it up
+        c.post("/api/tally/connect", headers=a)
+        assert c.post("/api/tally/cancel-connect", headers=e).status_code == 403
+        r = c.post("/api/tally/cancel-connect", headers=a).json()
+        assert r["cancelled"] and r["tally_agent_request"] == ""
+        assert c.post("/api/tally/agent", json={"event": "check"}, headers=k).json()["request"] is None
+        # ...and it never cancels a real sync
+        c.post("/api/tally/request-sync", json={"mode": "new"}, headers=a)
+        assert c.post("/api/tally/cancel-connect", headers=a).json()["tally_agent_request"] == "new"
+        assert c.post("/api/tally/agent", json={"event": "check"}, headers=k).json()["request"] == "new"
         # Can't "connect" in the middle of a sync
         c.post("/api/tally/request-sync", json={"mode": "all"}, headers=a)
         assert c.post("/api/tally/connect", headers=a).status_code == 409

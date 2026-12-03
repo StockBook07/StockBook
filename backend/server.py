@@ -2362,6 +2362,14 @@ def tally_connect(admin: dict = Depends(require_admin), conn: sqlite3.Connection
     return {"queued": True, **_agent_state(conn)}
 
 
+@api_router.post("/tally/cancel-connect")
+def tally_cancel_connect(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Stop waiting for the shop computer's answer to "Connect to Tally"."""
+    if _get_settings(conn, ["tally_agent_request"])["tally_agent_request"] == "connect":
+        _put_settings(conn, {"tally_agent_request": ""})
+    return {"cancelled": True, **_agent_state(conn)}
+
+
 @api_router.post("/tally/request-sync")
 def tally_request_sync(payload: TallySyncRequest, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     mode = "all" if payload.mode == "all" else "new"
