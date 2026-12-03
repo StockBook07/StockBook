@@ -69,6 +69,12 @@ def _clean(raw: bytes) -> bytes:
     return data
 
 
+def clean_med_name(name: Optional[str]) -> str:
+    """Medicine names are kept without "#" (Tally lists often mark items like "##DOLO 650").
+    Every name coming in (Tally, Excel, typed) goes through this, so they always match."""
+    return " ".join((name or "").replace("#", "").split())
+
+
 class TooLarge(ValueError):
     pass
 
@@ -147,7 +153,7 @@ def _bill_from(el: ET.Element) -> Optional["PurchaseBill"]:
     party = _party(el)
     items = []
     for si in el.iter("STOCKITEMNAME"):
-        name = _text(si)
+        name = clean_med_name(_text(si))
         if name and name not in items:
             items.append(name)
     if not (party and items):
@@ -169,7 +175,7 @@ def parse_tally_stream(stream, limit: int = 0):
             if b:
                 bills.append(b)
         else:
-            name = (el.get("NAME") or _text(el.find("NAME")) or "").strip()
+            name = clean_med_name(el.get("NAME") or _text(el.find("NAME")))
             if name:
                 items.append((name, _text(el.find("PARENT"))))
     return bills, items
