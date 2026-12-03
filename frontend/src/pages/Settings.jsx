@@ -1,8 +1,10 @@
 import React, { useEffect, useState, useCallback } from "react";
 import AppShell from "../components/AppShell";
+import SupplierPicker from "../components/SupplierPicker";
+import { useAuth } from "../context/AuthContext";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square } from "lucide-react";
+import { Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square, Eye, EyeOff } from "lucide-react";
 import { askNotificationPermission, notificationsSupported, notify } from "../lib/device";
 
 // "HIND PHARMACEUTICAL TRADERS" and "Hind Pharmaceutical Traders (NEW)" -> same key
@@ -21,7 +23,91 @@ function likelyDuplicates(suppliers) {
 // Always the newest Android app, built automatically on GitHub
 const APK_URL = "https://github.com/StockBook07/Stockbook/releases/latest/download/Stockbook.apk";
 
+function UserRow({ u, isMe, onDelete, onChanged }) {
+  const [shown, setShown] = useState(null);     // the password, once the eye is pressed
+  const [editing, setEditing] = useState(false);
+  const [pw, setPw] = useState("");
+  const [showNew, setShowNew] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const toggleEye = async () => {
+    if (shown !== null) { setShown(null); return; }
+    try {
+      const { data } = await api.get(`/users/${u.id}/password`);
+      setShown(data.password ?? "");
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+  const save = async (e) => {
+    e.preventDefault();
+    if (pw.length < 4) { toast.error("Password must be at least 4 characters"); return; }
+    setBusy(true);
+    try {
+      const { data } = await api.put(`/users/${u.id}/password`, { password: pw });
+      if (data.token) localStorage.setItem("access_token", data.token); // my own: stay logged in here
+      toast.success(isMe ? "Your password is changed. Other devices need to log in again." : `Password changed for ${u.name}. They need to log in again.`);
+      setEditing(false); setPw(""); setShown(null); onChanged();
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <li className="rounded-xl bg-[#F9F8F6] border border-[#E5E1DB] px-4 py-3" data-testid={`user-${u.id}`}>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="flex items-center gap-3 min-w-[10rem] flex-1">
+          <div className="w-9 h-9 rounded-full bg-[#4A5D4E]/10 flex items-center justify-center text-[#4A5D4E] shrink-0"><User size={15} /></div>
+          <div className="min-w-0">
+            <div className="text-[#2C312E] truncate">{u.name}{isMe && <span className="text-xs text-[#6B726C]"> (you)</span>}</div>
+            <div className="text-xs text-[#6B726C] capitalize">{u.role}</div>
+          </div>
+        </div>
+        <div className="text-sm min-w-[8rem]">
+          <div className="text-[11px] uppercase tracking-wider text-[#6B726C]">Username</div>
+          <div className="text-[#2C312E] font-mono" data-testid={`username-${u.id}`}>{u.username}</div>
+        </div>
+        <div className="text-sm min-w-[9rem]">
+          <div className="text-[11px] uppercase tracking-wider text-[#6B726C]">Password</div>
+          <div className="flex items-center gap-1.5">
+            <span className="font-mono text-[#2C312E]" data-testid={`password-${u.id}`}>
+              {shown === null ? "••••••••" : shown === "" ? <span className="font-sans text-xs text-[#6B726C]">Not saved — set a new one to see it</span> : shown}
+            </span>
+            <button type="button" onClick={toggleEye} title={shown === null ? "Show password" : "Hide password"} data-testid={`eye-${u.id}`}
+              className="p-1 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-white">
+              {shown === null ? <Eye size={16} strokeWidth={1.75} /> : <EyeOff size={16} strokeWidth={1.75} />}
+            </button>
+          </div>
+        </div>
+        <div className="flex items-center gap-1 ml-auto">
+          <button data-testid={`reset-password-${u.id}`} onClick={() => setEditing((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs text-[#2C312E] border border-[#E5E1DB] bg-white hover:bg-[#F2EFEB]">
+            <KeyRound size={13} /> Change password
+          </button>
+          {!isMe && (
+            <button data-testid={`delete-user-${u.id}`} onClick={onDelete} title="Delete login" className="p-2 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]">
+              <Trash2 size={14} />
+            </button>
+          )}
+        </div>
+      </div>
+      {editing && (
+        <form onSubmit={save} className="mt-3 flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#E5E1DB] bg-white">
+            <input autoFocus type={showNew ? "text" : "password"} value={pw} onChange={(e) => setPw(e.target.value)}
+              placeholder={`New password for ${u.name}`} data-testid={`new-password-${u.id}`}
+              className="w-52 text-sm bg-transparent focus:outline-none" />
+            <button type="button" onClick={() => setShowNew((v) => !v)} className="text-[#6B726C] hover:text-[#2C312E]" title={showNew ? "Hide" : "Show"}>
+              {showNew ? <EyeOff size={15} strokeWidth={1.75} /> : <Eye size={15} strokeWidth={1.75} />}
+            </button>
+          </div>
+          <button type="submit" disabled={busy} data-testid={`save-password-${u.id}`} className="pill-btn px-4 py-1.5 bg-[#4A5D4E] text-white text-xs disabled:opacity-50">Save</button>
+          <button type="button" onClick={() => { setEditing(false); setPw(""); }} className="px-3 py-1.5 text-xs text-[#6B726C]">Cancel</button>
+        </form>
+      )}
+    </li>
+  );
+}
+
 export default function Settings() {
+  const { user } = useAuth();
   const [suppliers, setSuppliers] = useState([]);
   const [supplierName, setSupplierName] = useState("");
   const [users, setUsers] = useState([]);
@@ -289,6 +375,7 @@ export default function Settings() {
     try { await api.delete(`/suppliers/${id}`); load(); } catch { toast.error("Failed"); }
   };
 
+  const [pickedSupplier, setPickedSupplier] = useState("");
   const [mergeFrom, setMergeFrom] = useState("");
   const [mergeInto, setMergeInto] = useState("");
 
@@ -314,16 +401,6 @@ export default function Settings() {
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
 
-  const resetPassword = async (u) => {
-    const password = window.prompt(`New password for ${u.name} (${u.username}):`);
-    if (password === null) return;
-    if (password.length < 4) { toast.error("Password must be at least 4 characters"); return; }
-    try {
-      await api.put(`/users/${u.id}/password`, { password });
-      toast.success(`Password changed for ${u.name}`);
-    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
-  };
-
   const deleteUser = async (id) => {
     if (!window.confirm("Delete this user?")) return;
     try { await api.delete(`/users/${id}`); load(); } catch { toast.error("Failed"); }
@@ -337,129 +414,106 @@ export default function Settings() {
           <h1 className="font-serif text-4xl md:text-5xl mt-1 text-[#2C312E]">Settings</h1>
         </div>
 
-        <div className="grid md:grid-cols-2 gap-6">
-          {/* Suppliers */}
-          <div className="bg-white rounded-2xl border border-[#E5E1DB] p-6">
-            <h2 className="font-serif text-2xl text-[#2C312E]">Suppliers</h2>
-            <p className="text-sm text-[#6B726C] mt-1">Columns on the daily board.</p>
-            <form onSubmit={addSupplier} className="mt-5 flex gap-2">
-              <input
-                data-testid="supplier-name-input"
-                value={supplierName}
-                onChange={(e) => setSupplierName(e.target.value)}
-                placeholder="Supplier name"
-                className="flex-1 px-4 py-2.5 rounded-full bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
-              />
-              <button data-testid="add-supplier-btn" type="submit" className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#4A5D4E] text-white text-sm">
-                <Plus size={16} /> Add
-              </button>
-            </form>
-            {/* Merge suppliers that are the same (e.g. old + "(NEW)" ledger in Tally) */}
-            <div className="mt-5 rounded-2xl border border-[#E5E1DB] bg-[#F9F8F6] p-4" data-testid="merge-suppliers">
-              <div className="flex items-center gap-2 text-[#2C312E] font-medium text-sm">
-                <GitMerge size={15} /> Same supplier, two names?
-              </div>
-              {likelyDuplicates(suppliers).map((group) => (
-                <div key={group.map((s) => s.id).join()} className="mt-3 rounded-xl bg-white border border-[#E5E1DB] p-3 text-sm" data-testid="duplicate-suggestion">
-                  <div className="text-[#6B726C] text-xs mb-2">These look like the same supplier:</div>
-                  <div className="text-[#2C312E]">{group.map((s) => s.name).join("  ·  ")}</div>
-                  <div className="flex flex-wrap gap-2 mt-2">
-                    {group.map((keep) => (
-                      <button
-                        key={keep.id}
-                        data-testid={`keep-${keep.id}`}
-                        onClick={async () => {
-                          for (const other of group.filter((s) => s.id !== keep.id)) await mergeSuppliers(other.id, keep.id);
-                        }}
-                        className="pill-btn px-3 py-1.5 border border-[#4A5D4E] text-[#4A5D4E] text-xs hover:bg-[#4A5D4E] hover:text-white"
-                      >
-                        Keep "{keep.name}"
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ))}
-              <div className="mt-3 grid gap-2 text-sm">
-                <select data-testid="merge-from" value={mergeFrom} onChange={(e) => setMergeFrom(e.target.value)} className="px-3 py-2 rounded-lg border border-[#E5E1DB] bg-white">
-                  <option value="">Merge this supplier…</option>
-                  {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
-                <select data-testid="merge-into" value={mergeInto} onChange={(e) => setMergeInto(e.target.value)} className="px-3 py-2 rounded-lg border border-[#E5E1DB] bg-white">
-                  <option value="">…into this one (keep)</option>
-                  {suppliers.filter((s) => s.id !== mergeFrom).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
-                <button
-                  data-testid="merge-btn"
-                  disabled={!mergeFrom || !mergeInto}
-                  onClick={() => mergeSuppliers(mergeFrom, mergeInto)}
-                  className="pill-btn px-4 py-2 bg-[#4A5D4E] text-white text-sm disabled:opacity-40"
-                >
-                  Merge
-                </button>
-              </div>
+        {/* Team accounts */}
+        <div className="bg-white rounded-2xl border border-[#E5E1DB] p-6" data-testid="team-card">
+          <h2 className="font-serif text-2xl text-[#2C312E]">Team accounts</h2>
+          <p className="text-sm text-[#6B726C] mt-1">Logins for father, staff and yourself. Tap the eye to see a password, or change it.</p>
+          <ul className="mt-5 space-y-2" data-testid="users-list">
+            {users.map((u) => (
+              <UserRow key={u.id} u={u} isMe={u.id === user?.id} onDelete={() => deleteUser(u.id)} onChanged={load} />
+            ))}
+          </ul>
+          <form onSubmit={addUser} className="mt-6 rounded-2xl border border-[#E5E1DB] bg-[#F9F8F6] p-4">
+            <div className="text-sm font-medium text-[#2C312E] mb-3 flex items-center gap-2"><Plus size={15} /> New login</div>
+            <div className="grid sm:grid-cols-2 gap-2">
+              <input data-testid="new-user-name" required value={newUser.name} onChange={(e) => setNewUser({ ...newUser, name: e.target.value })} placeholder="Name" className="px-4 py-2.5 rounded-xl border border-[#E5E1DB] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30" />
+              <select data-testid="new-user-role" value={newUser.role} onChange={(e) => setNewUser({ ...newUser, role: e.target.value })} className="px-4 py-2.5 rounded-xl border border-[#E5E1DB] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30">
+                <option value="employee">Employee</option>
+                <option value="admin">Admin</option>
+              </select>
+              <input data-testid="new-user-email" type="text" autoCapitalize="none" required value={newUser.username} onChange={(e) => setNewUser({ ...newUser, username: e.target.value })} placeholder="Username (used to log in)" className="px-4 py-2.5 rounded-xl border border-[#E5E1DB] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30" />
+              <input data-testid="new-user-password" type="text" required value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} placeholder="Password" className="px-4 py-2.5 rounded-xl border border-[#E5E1DB] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30" />
             </div>
-            <ul className="mt-4 space-y-1.5" data-testid="suppliers-list">
-              {suppliers.length === 0 && <li className="text-sm text-[#6B726C] py-4 text-center">No suppliers yet.</li>}
-              {suppliers.map((s) => (
-                <li key={s.id} className="flex flex-wrap items-center gap-2 px-4 py-2.5 rounded-xl bg-[#F9F8F6] border border-[#E5E1DB]" data-testid={`supplier-${s.id}`}>
-                  <span className="text-[#2C312E] flex-1 min-w-[8rem]">{s.name}</span>
-                  <span className="inline-flex items-center gap-1">
-                    <Phone size={13} className={s.phone ? "text-[#3D4D40]" : "text-[#B9B4AC]"} />
-                    <input value={phoneEdit[s.id] ?? s.phone ?? ""} inputMode="tel" placeholder="WhatsApp no."
-                      data-testid={`supplier-phone-${s.id}`}
-                      onChange={(e) => setPhoneEdit((p) => ({ ...p, [s.id]: e.target.value }))}
-                      onKeyDown={(e) => { if (e.key === "Enter") savePhone(s); }}
-                      className="w-36 px-3 py-1 rounded-full border border-[#E5E1DB] bg-white text-sm" />
-                    {phoneEdit[s.id] !== undefined && phoneEdit[s.id] !== (s.phone || "") && (
-                      <button onClick={() => savePhone(s)} data-testid={`save-phone-${s.id}`}
-                        className="pill-btn px-3 py-1 text-xs bg-[#4A5D4E] text-white">Save</button>
-                    )}
-                  </span>
-                  <button data-testid={`delete-supplier-${s.id}`} onClick={() => deleteSupplier(s.id)} className="p-2 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]">
-                    <Trash2 size={14} />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
+            <button data-testid="create-user-btn" type="submit" className="pill-btn mt-3 px-6 py-2.5 bg-[#4A5D4E] text-white text-sm">Create account</button>
+          </form>
+        </div>
 
-          {/* Users */}
-          <div className="bg-white rounded-2xl border border-[#E5E1DB] p-6">
-            <h2 className="font-serif text-2xl text-[#2C312E]">Team accounts</h2>
-            <p className="text-sm text-[#6B726C] mt-1">Create logins for father, staff and yourself.</p>
-            <form onSubmit={addUser} className="mt-5 space-y-2">
-              <div className="grid grid-cols-2 gap-2">
-                <input data-testid="new-user-name" required value={newUser.name} onChange={(e) => setNewUser({ ...newUser, name: e.target.value })} placeholder="Name" className="px-4 py-2.5 rounded-xl border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
-                <select data-testid="new-user-role" value={newUser.role} onChange={(e) => setNewUser({ ...newUser, role: e.target.value })} className="px-4 py-2.5 rounded-xl border border-[#E5E1DB] bg-white focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40">
-                  <option value="employee">Employee</option>
-                  <option value="admin">Admin</option>
-                </select>
-              </div>
-              <input data-testid="new-user-email" type="text" autoCapitalize="none" required value={newUser.username} onChange={(e) => setNewUser({ ...newUser, username: e.target.value })} placeholder="Username (used to log in)" className="w-full px-4 py-2.5 rounded-xl border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
-              <input data-testid="new-user-password" type="text" required value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} placeholder="Temporary password" className="w-full px-4 py-2.5 rounded-xl border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
-              <button data-testid="create-user-btn" type="submit" className="pill-btn w-full px-5 py-2.5 bg-[#4A5D4E] text-white text-sm">Create account</button>
-            </form>
-            <ul className="mt-6 space-y-1.5" data-testid="users-list">
-              {users.map((u) => (
-                <li key={u.id} className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-[#F9F8F6] border border-[#E5E1DB]" data-testid={`user-${u.id}`}>
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-8 h-8 rounded-full bg-[#4A5D4E]/10 flex items-center justify-center text-[#4A5D4E]"><User size={14} /></div>
-                    <div className="min-w-0">
-                      <div className="text-[#2C312E] truncate">{u.name}</div>
-                      <div className="text-xs text-[#6B726C] truncate">{u.username} · {u.role}</div>
+        {/* Suppliers */}
+        <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-6" data-testid="suppliers-card">
+          <h2 className="font-serif text-2xl text-[#2C312E]">Suppliers</h2>
+          <p className="text-sm text-[#6B726C] mt-1">Columns on the daily board · {suppliers.length.toLocaleString()} suppliers.</p>
+          <div className="mt-5 grid md:grid-cols-2 gap-4">
+            <div>
+              <div className="text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Find a supplier</div>
+              <SupplierPicker suppliers={suppliers} value={pickedSupplier} onChange={setPickedSupplier} placeholder="Type a supplier name…" testid="supplier-find" />
+              {(() => {
+                const s = suppliers.find((x) => x.id === pickedSupplier);
+                if (!s) return <div className="text-xs text-[#6B726C] mt-2">Pick one to add its WhatsApp number or delete it.</div>;
+                return (
+                  <div className="mt-3 rounded-xl bg-[#F9F8F6] border border-[#E5E1DB] p-3" data-testid={`supplier-${s.id}`}>
+                    <div className="text-[#2C312E] font-medium">{s.name}</div>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <Phone size={14} strokeWidth={1.75} className={s.phone ? "text-[#3D4D40]" : "text-[#B9B4AC]"} />
+                      <input value={phoneEdit[s.id] ?? s.phone ?? ""} inputMode="tel" placeholder="WhatsApp number"
+                        data-testid={`supplier-phone-${s.id}`}
+                        onChange={(e) => setPhoneEdit((p) => ({ ...p, [s.id]: e.target.value }))}
+                        onKeyDown={(e) => { if (e.key === "Enter") savePhone(s); }}
+                        className="w-44 px-3 py-1.5 rounded-lg border border-[#E5E1DB] bg-white text-sm" />
+                      {phoneEdit[s.id] !== undefined && phoneEdit[s.id] !== (s.phone || "") && (
+                        <button onClick={() => savePhone(s)} data-testid={`save-phone-${s.id}`}
+                          className="pill-btn px-4 py-1.5 text-xs bg-[#4A5D4E] text-white">Save</button>
+                      )}
+                      <button data-testid={`delete-supplier-${s.id}`} onClick={async () => { await deleteSupplier(s.id); setPickedSupplier(""); }}
+                        className="ml-auto inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs text-[#B04A3A] hover:bg-[#F7E9E4]">
+                        <Trash2 size={13} /> Delete
+                      </button>
                     </div>
                   </div>
-                  <div className="flex items-center">
-                  <button data-testid={`reset-password-${u.id}`} onClick={() => resetPassword(u)} title="Change password" className="p-2 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-white">
-                    <KeyRound size={14} />
-                  </button>
-                  <button data-testid={`delete-user-${u.id}`} onClick={() => deleteUser(u.id)} className="p-2 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]">
-                    <Trash2 size={14} />
-                  </button>
+                );
+              })()}
+            </div>
+            <div>
+              <div className="text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Add a supplier</div>
+              <form onSubmit={addSupplier} className="flex gap-2">
+                <input data-testid="supplier-name-input" value={supplierName} onChange={(e) => setSupplierName(e.target.value)} placeholder="Supplier name"
+                  className="flex-1 min-w-0 px-4 py-2 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30" />
+                <button data-testid="add-supplier-btn" type="submit" className="pill-btn inline-flex items-center gap-1.5 px-4 py-2 bg-[#4A5D4E] text-white text-sm">
+                  <Plus size={15} /> Add
+                </button>
+              </form>
+            </div>
+          </div>
+
+          {/* Merge suppliers that are the same (e.g. old + "(NEW)" ledger in Tally) */}
+          <div className="mt-5 rounded-2xl border border-[#E5E1DB] bg-[#F9F8F6] p-4" data-testid="merge-suppliers">
+            <div className="flex items-center gap-2 text-[#2C312E] font-medium text-sm">
+              <GitMerge size={15} /> Same supplier, two names?
+            </div>
+            <div className="mt-3 grid md:grid-cols-[1fr_1fr_auto] gap-2 text-sm">
+              <SupplierPicker suppliers={suppliers} value={mergeFrom} onChange={setMergeFrom} placeholder="Merge this supplier…" testid="merge-from" />
+              <SupplierPicker suppliers={suppliers} value={mergeInto} onChange={setMergeInto} exclude={mergeFrom} placeholder="…into this one (keep)" testid="merge-into" />
+              <button data-testid="merge-btn" disabled={!mergeFrom || !mergeInto} onClick={() => mergeSuppliers(mergeFrom, mergeInto)}
+                className="pill-btn px-5 py-2 bg-[#4A5D4E] text-white text-sm disabled:opacity-40">Merge</button>
+            </div>
+            {likelyDuplicates(suppliers).length > 0 && (
+              <details className="mt-3">
+                <summary className="cursor-pointer text-sm text-[#4A5D4E]">Look alike: {likelyDuplicates(suppliers).length} possible pairs</summary>
+                {likelyDuplicates(suppliers).map((group) => (
+                  <div key={group.map((s) => s.id).join()} className="mt-2 rounded-xl bg-white border border-[#E5E1DB] p-3 text-sm" data-testid="duplicate-suggestion">
+                    <div className="text-[#2C312E]">{group.map((s) => s.name).join("  ·  ")}</div>
+                    <div className="flex flex-wrap gap-2 mt-2">
+                      {group.map((keep) => (
+                        <button key={keep.id} data-testid={`keep-${keep.id}`}
+                          onClick={async () => { for (const other of group.filter((s) => s.id !== keep.id)) await mergeSuppliers(other.id, keep.id); }}
+                          className="pill-btn px-3 py-1.5 border border-[#4A5D4E] text-[#4A5D4E] text-xs hover:bg-[#4A5D4E] hover:text-white">
+                          Keep "{keep.name}"
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </li>
-              ))}
-            </ul>
+                ))}
+              </details>
+            )}
           </div>
         </div>
 
