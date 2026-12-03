@@ -1820,13 +1820,46 @@ def logs_feed(since: Optional[str] = None, _: dict = Depends(require_admin), con
     return {"now": now, "items": found}
 
 
+def _learn_supplier(conn: sqlite3.Connection, log: dict, supplier_id: str) -> tuple:
+    """Stockbook remembers: when the admin puts a noted item in a supplier's list, that medicine
+    is linked to the supplier, and if it had no supplier yet, this one becomes its default, so next
+    time it goes to that list by itself. Returns (medicine_id, became_default)."""
+    medicine_id = log.get("medicine_id")
+    med = conn.execute("SELECT id, default_supplier_id FROM medicines WHERE id = ?", (medicine_id,)).fetchone() if medicine_id else None
+    if not med:
+        name = clean_med_name(log.get("medicine_name"))
+        med = conn.execute("SELECT id, default_supplier_id FROM medicines WHERE name = ? COLLATE NOCASE LIMIT 1", (name,)).fetchone() if name else None
+    became_default = False
+    if med:
+        medicine_id = med["id"]
+        if not med["default_supplier_id"]:
+            conn.execute("UPDATE medicines SET default_supplier_id = ?, default_manual = 1 WHERE id = ?", (supplier_id, medicine_id))
+            became_default = True
+    else:
+        name = clean_med_name(log.get("medicine_name"))
+        if not name:
+            return None, False
+        medicine_id = new_id()
+        conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id, default_manual) VALUES (?, ?, ?, ?, 1)",
+                     (medicine_id, name, log.get("company") or "", supplier_id))
+        became_default = True
+    _link_supplier(conn, medicine_id, supplier_id)
+    conn.execute("UPDATE logs SET medicine_id = ? WHERE id = ?", (medicine_id, log["id"]))
+    return medicine_id, became_default
+
+
 @api_router.put("/logs/{log_id}/assign")
 def assign_log_supplier(log_id: str, payload: LogAssignSupplier, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     log = _get_log(conn, log_id)
     if not log:
         raise HTTPException(status_code=404, detail="Not found")
+    if payload.supplier_id and not conn.execute("SELECT 1 FROM suppliers WHERE id = ?", (payload.supplier_id,)).fetchone():
+        raise HTTPException(status_code=400, detail="Supplier not found")
     medicine_id = log["medicine_id"]
-    if payload.remember and payload.supplier_id:
+    learned = False
+    if payload.supplier_id and not payload.remember:
+        medicine_id, learned = _learn_supplier(conn, log, payload.supplier_id)
+    elif payload.remember and payload.supplier_id:
         if medicine_id and conn.execute("SELECT 1 FROM medicines WHERE id = ?", (medicine_id,)).fetchone():
             conn.execute("UPDATE medicines SET default_supplier_id = ?, default_manual = 1 WHERE id = ?", (payload.supplier_id, medicine_id))
         else:
@@ -1852,19 +1885,26 @@ def assign_log_supplier(log_id: str, payload: LogAssignSupplier, admin: dict = D
     _set_log_suppliers(conn, log_id, new)
     dname = conn.execute("SELECT name FROM suppliers WHERE id = ?", (dest,)).fetchone() if dest else None
     log_activity(conn, admin, "Moved item", f"{log['medicine_name']} → {dname['name'] if dname else 'Unassigned'}"
-                 + (" (saved as default)" if payload.remember and dest else ""))
-    return _get_log_decorated(conn, log_id)
+                 + (" (saved as default)" if (payload.remember or learned) and dest else ""))
+    out = _get_log_decorated(conn, log_id)
+    out["learned"] = bool(learned or (payload.remember and dest))
+    return out
 
 
 @api_router.post("/logs/{log_id}/suppliers")
 def add_log_supplier(log_id: str, payload: LogSupplierAdd, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    """Also show this item in another supplier's list. Doesn't change the medicine's default."""
-    if not _get_log(conn, log_id):
+    """Also show this item in another supplier's list. The medicine remembers this supplier too
+    (and takes it as default only if it had none)."""
+    log = _get_log(conn, log_id)
+    if not log:
         raise HTTPException(status_code=404, detail="Not found")
     if not conn.execute("SELECT 1 FROM suppliers WHERE id = ?", (payload.supplier_id,)).fetchone():
         raise HTTPException(status_code=400, detail="Supplier not found")
+    _, learned = _learn_supplier(conn, log, payload.supplier_id)
     _set_log_suppliers(conn, log_id, _log_supplier_ids(conn, log_id) + [payload.supplier_id])
-    return _get_log_decorated(conn, log_id)
+    out = _get_log_decorated(conn, log_id)
+    out["learned"] = learned
+    return out
 
 
 @api_router.delete("/logs/{log_id}/suppliers/{supplier_id}")

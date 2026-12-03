@@ -7,6 +7,7 @@ import { Download, Copy, CopyPlus, Calendar, Trash2, PackageOpen, Pencil, Layout
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
 import PhotoViewer from "../components/PhotoViewer";
 import ScanVoice from "../components/ScanVoice";
+import SupplierPicker from "../components/SupplierPicker";
 import { whatsappUrl, openExternal } from "../lib/device";
 import { CATEGORIES, CategoryBadge } from "../lib/categories";
 
@@ -127,7 +128,9 @@ export default function AdminHome() {
     try {
       const { data } = await api.put(`/logs/${logId}/assign`, { supplier_id: to, from_supplier_id: from });
       replaceLog(data);
-      if (!from && to) {
+      if (to && data.learned) {
+        toast.success(`${data.medicine_name}: remembered — next time it goes to ${supplierName(to)} by itself`);
+      } else if (!from && to) {
         toast.success(`Moved to ${supplierName(to)} for today`, {
           action: { label: "Always use this supplier", onClick: () => assign(logId, to, true) },
         });
@@ -167,7 +170,9 @@ export default function AdminHome() {
     try {
       const { data } = await api.post(`/logs/${log.id}/suppliers`, { supplier_id: supplierId });
       replaceLog(data);
-      toast.success(`Also added to ${supplierName(supplierId)}'s list`);
+      toast.success(data.learned
+        ? `${data.medicine_name}: remembered — next time it goes to ${supplierName(supplierId)} by itself`
+        : `Also added to ${supplierName(supplierId)}'s list`);
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
     }
@@ -380,17 +385,9 @@ export default function AdminHome() {
                   </div>
                 )}
                 {addingFor === key && (
-                  <select
-                    autoFocus
-                    data-testid={`add-select-${key}`}
-                    defaultValue=""
-                    onChange={(e) => addToSupplier(log, e.target.value)}
-                    onBlur={() => setAddingFor(null)}
-                    className="mt-2 w-full px-2 py-1.5 rounded-lg border border-[#E5E1DB] bg-white text-sm"
-                  >
-                    <option value="">Add to supplier…</option>
-                    {addable.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                  </select>
+                  <SupplierPicker suppliers={addable} value="" autoFocus className="mt-2"
+                    onChange={(id) => addToSupplier(log, id)} onDismiss={() => setAddingFor(null)}
+                    placeholder="Add to supplier…" testid={`add-select-${key}`} />
                 )}
               </div>
               <div className="flex flex-col">
@@ -648,15 +645,9 @@ export default function AdminHome() {
                       <td className="px-4 py-3">{l.quantity || "—"}</td>
                       <td className="px-4 py-3">{l.added_by_name}</td>
                       <td className="px-4 py-3">
-                        <select
-                          data-testid={`classify-select-${l.id}`}
-                          value={c.supplierId}
-                          onChange={(e) => setC({ supplierId: e.target.value })}
-                          className="px-3 py-2 rounded-lg border border-[#E5E1DB] bg-white"
-                        >
-                          <option value="">Select…</option>
-                          {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                        </select>
+                        <SupplierPicker suppliers={suppliers} value={c.supplierId}
+                          onChange={(id) => setC({ supplierId: id || "" })} placeholder="Search supplier…"
+                          testid={`classify-select-${l.id}`} className="inline-block w-56 align-middle" />
                         <label className="ml-3 inline-flex items-center gap-1.5 text-xs text-[#6B726C]">
                           <input type="checkbox" checked={c.remember} onChange={(e) => setC({ remember: e.target.checked })} />
                           Remember for next time
