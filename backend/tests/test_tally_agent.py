@@ -75,6 +75,19 @@ def test_sync_now_through_tally_computer(tmp_path, monkeypatch):
         c.post("/api/tally/agent", json={"event": "progress", "text": "Read all bills", "alters": {"Shop (2020-21)": 1200}}, headers=k)
         assert c.get("/api/tally/push-state?company=Shop (2020-21)", headers=k).json()["max_alter_id"] == 1200
 
+        # "Stop sync" from the phone: shown as stopped at once; the Tally computer is told at its next step
+        c.post("/api/tally/agent", json={"event": "start", "text": "Reading all old bills"}, headers=k)
+        assert c.post("/api/tally/stop-sync", headers=e).status_code == 403
+        st = c.post("/api/tally/stop-sync", headers=a).json()
+        assert st["tally_agent_running"] is False
+        assert c.get("/api/tally/settings", headers=a).json()["tally_last_status"].startswith("Stopped by")
+        assert c.post("/api/tally/agent", json={"event": "progress", "text": "Reading bills May 2020"}, headers=k).json().get("stop") is True
+        assert c.get("/api/tally/settings", headers=a).json()["tally_agent_running"] is False
+        # The next run starts fresh
+        assert c.post("/api/tally/agent", json={"event": "check"}, headers=k).json()["request"] is None
+        c.post("/api/tally/agent", json={"event": "start", "text": "Syncing"}, headers=k)
+        assert "stop" not in c.post("/api/tally/agent", json={"event": "progress", "text": "x"}, headers=k).json()
+
         # A problem on the Tally computer is shown
         c.post("/api/tally/agent", json={"event": "error", "text": "Tally is not open"}, headers=k)
         st = c.get("/api/tally/settings", headers=a).json()
