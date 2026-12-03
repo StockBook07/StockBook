@@ -12,6 +12,12 @@ A) STOCKBOOK ON AN INTERNET SERVER (e.g. https://myshop.duckdns.org): AUTOMATIC
   "Read all old bills" there reads every bill of every company open in Tally.
   If older years are separate companies, open them all in Tally first (F3),
   so more medicines get their supplier.
+  It reads gently (a short rest between months) so the Stockbook website stays
+  quick; it can run all night. If something goes wrong in the middle (Tally slow,
+  internet gone for a while) it goes on by itself about 30 minutes later from the
+  month it reached. Keep the computer from sleeping and Tally open.
+  "Connect to Tally" only checks that Tally is open and which companies; it
+  syncs nothing.
 
 B) PEN DRIVE (when the Stockbook computer can't be reached over the internet)
 
