@@ -50,6 +50,19 @@ export default function MedicineDatabase() {
     } finally { setLoading(false); }
   }, [params]);
 
+  // After a change: fetch the same rows again without "Loading…", so the page stays where it was
+  const quietReload = async () => {
+    try {
+      const [m, c] = await Promise.all([
+        api.get("/medicines", { params: { ...params(0), limit: Math.max(PAGE, medicines.length) } }),
+        api.get("/medicines/counts"),
+      ]);
+      setMedicines(m.data); setCounts(c.data);
+      setTotal(Number(m.headers["x-total-count"] || m.data.length));
+    } catch { /* the list stays as it is */ }
+  };
+  const refreshCounts = () => api.get("/medicines/counts").then((c) => setCounts(c.data)).catch(() => {});
+
   const loadMore = async () => {
     setLoadingMore(true);
     try {
@@ -117,13 +130,13 @@ export default function MedicineDatabase() {
     try {
       const { data } = await api.post("/medicines/bulk-delete", selectionBody());
       clearSelection();
-      load();
+      quietReload();
       toast.success(`${data.deleted} deleted`, {
         duration: 20000,
         action: {
           label: "Undo",
           onClick: async () => {
-            try { const r = await api.post("/medicines/undo-delete", { undo_token: data.undo_token }); toast.success(`${r.data.restored} brought back`); load(); }
+            try { const r = await api.post("/medicines/undo-delete", { undo_token: data.undo_token }); toast.success(`${r.data.restored} brought back`); quietReload(); }
             catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
           },
         },
@@ -139,7 +152,7 @@ export default function MedicineDatabase() {
     try {
       const { data } = await api.post("/medicines/bulk-supplier", { ...selectionBody(), supplier_id: supplierId });
       toast.success(`${data.updated} updated`);
-      setBulkSupplier(""); clearSelection(); load();
+      setBulkSupplier(""); clearSelection(); quietReload();
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
 
@@ -150,16 +163,29 @@ export default function MedicineDatabase() {
     e.preventDefault();
     const body = { ...form, default_supplier_id: form.default_supplier_id || null };
     try {
-      if (editing) await api.put(`/medicines/${editing.id}`, body);
-      else await api.post("/medicines", body);
+      if (editing) {
+        // Change the row where it is (it doesn't jump to another place in the list)
+        const { data } = await api.put(`/medicines/${editing.id}`, body);
+        setMedicines((list) => list.map((x) => (x.id === editing.id ? { ...x, ...data } : x)));
+        refreshCounts();
+      } else {
+        await api.post("/medicines", body);
+        quietReload();
+      }
       toast.success(editing ? "Updated" : "Added");
-      setShowForm(false); load();
+      setShowForm(false);
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
 
   const remove = async (id) => {
     if (!window.confirm("Delete this medicine?")) return;
-    try { await api.delete(`/medicines/${id}`); load(); } catch { toast.error("Failed"); }
+    try {
+      await api.delete(`/medicines/${id}`);
+      setMedicines((list) => list.filter((x) => x.id !== id));
+      setTotal((t) => Math.max(0, t - 1));
+      setSelected((sel) => { if (!sel.has(id)) return sel; const n = new Set(sel); n.delete(id); return n; });
+      refreshCounts();
+    } catch { toast.error("Failed"); }
   };
 
   const uploadFile = async (e) => {
