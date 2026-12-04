@@ -1,0 +1,324 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import AppShell from "../components/AppShell";
+import MedicineAutocomplete from "../components/MedicineAutocomplete";
+import { api, formatApiError } from "../lib/api";
+import { useAuth } from "../context/AuthContext";
+import { smartMatch } from "../lib/search";
+import { whatsappUrl, openExternal } from "../lib/device";
+import { toast } from "sonner";
+import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X } from "lucide-react";
+
+const NO_SUPPLIER = "No supplier";
+
+/** Type a supplier name; matching suppliers are suggested, a new name can be typed too. */
+function SupplierNameInput({ value, onChange, suppliers, placeholder, testid }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef(null);
+  const matches = useMemo(
+    () => (value.trim() ? suppliers.filter((s) => smartMatch(s.name, value)) : suppliers).slice(0, 8),
+    [suppliers, value]
+  );
+  useEffect(() => {
+    const close = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, []);
+  return (
+    <div ref={box} className="relative">
+      <input
+        data-testid={testid}
+        value={value}
+        onChange={(e) => { onChange(e.target.value); setOpen(true); }}
+        onFocus={() => setOpen(true)}
+        onKeyDown={(e) => { if (e.key === "Escape" || e.key === "Enter") setOpen(false); }}
+        placeholder={placeholder}
+        className="w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
+      />
+      {open && matches.length > 0 && !(matches.length === 1 && matches[0].name === value) && (
+        <ul className="absolute z-30 left-0 right-0 mt-1 max-h-60 overflow-y-auto rounded-xl border border-[#E5E1DB] bg-white shadow-lg py-1">
+          {matches.map((s) => (
+            <li key={s.id}>
+              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { onChange(s.name); setOpen(false); }}
+                className="w-full text-left px-4 py-2 text-sm hover:bg-[#F2EFEB]">{s.name}</button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+const emptyForm = { supplier_name: "", medicine_id: null, medicine_name: "", quantity: "", mrp: "" };
+
+function returnText(supplier, items) {
+  const lines = [`*Return list — ${supplier}*`, "Qty | Item | MRP"];
+  items.forEach((r) => lines.push(`${r.quantity || "-"} | ${r.medicine_name} | ${r.mrp || "-"}`));
+  return lines.join("\n");
+}
+
+export default function ReturnsPage() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
+  const [tab, setTab] = useState("pending");
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [suppliers, setSuppliers] = useState([]); // admin: with phone numbers
+  const [form, setForm] = useState(emptyForm);
+  const [formKey, setFormKey] = useState(0); // remount the item box after adding
+  const [saving, setSaving] = useState(false);
+  const [editing, setEditing] = useState(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const { data } = await api.get("/returns", { params: { status: tab } });
+      setItems(data);
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setLoading(false); }
+  }, [tab]);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    api.get(isAdmin ? "/suppliers" : "/returns/suppliers").then((r) => setSuppliers(r.data)).catch(() => {});
+  }, [isAdmin]);
+
+  const groups = useMemo(() => {
+    const map = new Map();
+    items.forEach((r) => {
+      const k = r.supplier_name || NO_SUPPLIER;
+      if (!map.has(k)) map.set(k, []);
+      map.get(k).push(r);
+    });
+    return Array.from(map.entries()).sort((a, b) => (a[0] === NO_SUPPLIER) - (b[0] === NO_SUPPLIER) || a[0].localeCompare(b[0]));
+  }, [items]);
+
+  const pickMedicine = (m) => {
+    setForm((f) => {
+      const next = { ...f, medicine_id: m.id, medicine_name: m.name };
+      // Admin: fill in the medicine's usual supplier if none typed yet
+      if (!f.supplier_name.trim() && m.default_supplier_id) {
+        const s = suppliers.find((x) => x.id === m.default_supplier_id);
+        if (s) next.supplier_name = s.name;
+      }
+      return next;
+    });
+  };
+
+  const add = async (e) => {
+    e?.preventDefault();
+    if (!form.medicine_name.trim()) { toast.error("Type the item name"); return; }
+    setSaving(true);
+    try {
+      const { data } = await api.post("/returns", form);
+      if (tab === "pending") setItems((p) => [...p, data]);
+      toast.success(`Added to ${data.supplier_name || "the list"}`);
+      // Keep the supplier: usually several items go back to the same party
+      setForm({ ...emptyForm, supplier_name: data.supplier_name || form.supplier_name });
+      setFormKey((k) => k + 1);
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setSaving(false); }
+  };
+
+  const setStatus = async (ids, status, message, undoStatus) => {
+    try {
+      await api.post("/returns/status", { ids, status });
+      setItems((p) => p.filter((r) => !ids.includes(r.id)));
+      toast.success(message, {
+        duration: 8000,
+        action: { label: "Undo", onClick: async () => { await api.post("/returns/status", { ids, status: undoStatus }); load(); } },
+      });
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+
+  const remove = async (r) => {
+    try {
+      const { data } = await api.delete(`/returns/${r.id}`);
+      setItems((p) => p.filter((x) => x.id !== r.id));
+      toast.success(`${r.medicine_name} removed`, {
+        duration: 8000,
+        action: { label: "Undo", onClick: async () => { await api.post("/returns/status", { ids: [r.id], status: data.previous || "pending" }); load(); } },
+      });
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+
+  const saveEdit = async () => {
+    try {
+      const { data } = await api.put(`/returns/${editing.id}`, {
+        supplier_name: editing.supplier_name, medicine_name: editing.medicine_name, quantity: editing.quantity, mrp: editing.mrp,
+      });
+      setItems((p) => p.map((r) => (r.id === data.id ? data : r)));
+      setEditing(null);
+      toast.success("Changed");
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+
+  const copyList = async (supplier, list) => {
+    const text = returnText(supplier, list);
+    try {
+      if (window.StockbookAndroid) { window.StockbookAndroid.copyText(text); toast.success("Copied"); return; }
+      await navigator.clipboard.writeText(text);
+      toast.success("Copied — paste into WhatsApp");
+    } catch { toast.error("Copy failed"); }
+  };
+  const sendList = (supplier, list) => {
+    const phone = suppliers.find((s) => s.name === supplier)?.phone || "";
+    openExternal(whatsappUrl(phone, returnText(supplier, list)));
+  };
+
+  const canChange = (r) => isAdmin || r.added_by_id === user?.id;
+  const inputCls = "w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40";
+
+  return (
+    <AppShell>
+      <div className="px-3 sm:px-4 md:px-10 py-6 md:py-8 max-w-5xl">
+        <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Returns</div>
+        <h1 className="font-serif text-4xl md:text-5xl mt-1 text-[#2C312E]">Item Return List</h1>
+        <p className="mt-2 text-[#6B726C] text-sm">Items to give back to a party: quantity, item and MRP, listed under each supplier.</p>
+
+        {/* Add an item */}
+        <form onSubmit={add} className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-5" data-testid="return-form">
+          <div className="grid gap-3 md:grid-cols-12">
+            <div className="md:col-span-4">
+              <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Supplier</label>
+              <SupplierNameInput value={form.supplier_name} onChange={(v) => setForm((f) => ({ ...f, supplier_name: v }))}
+                suppliers={suppliers} placeholder="Party name (empty = usual supplier)" testid="return-supplier" />
+            </div>
+            <div className="md:col-span-8">
+              <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Item name</label>
+              <MedicineAutocomplete key={formKey} value={form.medicine_name}
+                onChange={(v) => setForm((f) => ({ ...f, medicine_name: v, medicine_id: null }))}
+                onSelect={pickMedicine} testid="return-item" placeholder="Type the medicine…" compact />
+            </div>
+            <div className="md:col-span-4">
+              <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Quantity</label>
+              <input data-testid="return-qty" value={form.quantity} onChange={(e) => setForm((f) => ({ ...f, quantity: e.target.value }))}
+                placeholder="e.g. 2*15, 2pc" className={inputCls} />
+            </div>
+            <div className="md:col-span-4">
+              <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">MRP</label>
+              <input data-testid="return-mrp" value={form.mrp} inputMode="decimal" onChange={(e) => setForm((f) => ({ ...f, mrp: e.target.value }))}
+                placeholder="e.g. 120.00" className={inputCls} />
+            </div>
+            <div className="md:col-span-4 flex items-end">
+              <button type="submit" disabled={saving} data-testid="return-add"
+                className="w-full pill-btn inline-flex items-center justify-center gap-2 px-5 py-3 bg-[#4A5D4E] text-white text-sm disabled:opacity-60">
+                <Plus size={16} /> {saving ? "Adding…" : "Add to return list"}
+              </button>
+            </div>
+          </div>
+        </form>
+
+        {/* Tabs */}
+        <div className="flex gap-2 mt-6 mb-4" role="tablist">
+          {[["pending", "To return"], ["returned", "Returned"]].map(([k, label]) => (
+            <button key={k} role="tab" aria-selected={tab === k} data-testid={`returns-tab-${k}`} onClick={() => setTab(k)}
+              className={`pill-btn px-4 py-2 text-sm border ${tab === k ? "bg-[#2C312E] text-white border-[#2C312E]" : "bg-white border-[#E5E1DB] text-[#2C312E] hover:bg-[#F2EFEB]"}`}>
+              {label}{tab === k && !loading ? ` (${items.length})` : ""}
+            </button>
+          ))}
+        </div>
+
+        {loading ? (
+          <div className="text-[#6B726C] font-serif text-2xl py-16 text-center">Loading…</div>
+        ) : groups.length === 0 ? (
+          <div className="text-center text-[#6B726C] py-16">
+            <PackageOpen size={22} className="mx-auto mb-2 opacity-70" />
+            {tab === "pending" ? "Nothing to return." : "Nothing returned in the last 60 days."}
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {groups.map(([supplier, list]) => (
+              <section key={supplier} className="bg-white rounded-2xl border border-[#E5E1DB] overflow-hidden" data-testid={`return-group-${supplier}`}>
+                <header className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 bg-[#F2EFEB] border-b border-[#E5E1DB]">
+                  <div className="min-w-0">
+                    <div className="text-[10px] uppercase tracking-[0.25em] text-[#6B726C]">Supplier</div>
+                    <h2 className="font-serif text-xl sm:text-2xl text-[#2C312E] break-words">{supplier}</h2>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-white text-[11px] font-medium text-[#4A5D4E] border border-[#E5E1DB]">{list.length}</span>
+                    <button onClick={() => copyList(supplier, list)} title="Copy this list" data-testid={`return-copy-${supplier}`}
+                      className="p-2 rounded-full text-[#6B726C] hover:bg-white hover:text-[#2C312E]"><Copy size={15} /></button>
+                    <button onClick={() => sendList(supplier, list)} title="Send this list on WhatsApp" data-testid={`return-whatsapp-${supplier}`}
+                      className="p-2 rounded-full text-[#1F8F4E] hover:bg-white"><MessageCircle size={15} /></button>
+                    {tab === "pending" ? (
+                      <button onClick={() => setStatus(list.map((r) => r.id), "returned", `${supplier}: marked as returned`, "pending")}
+                        data-testid={`return-done-${supplier}`} title="All given back to this party"
+                        className="pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs bg-[#4A5D4E] text-white"><Check size={13} /> Returned</button>
+                    ) : (
+                      <button onClick={() => setStatus(list.map((r) => r.id), "pending", `${supplier}: back on the list`, "returned")}
+                        className="pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#E5E1DB] bg-white"><Undo2 size={13} /> Put back</button>
+                    )}
+                  </div>
+                </header>
+                <table className="w-full text-sm">
+                  <thead className="text-left text-[11px] uppercase tracking-wider text-[#6B726C]">
+                    <tr className="border-b border-[#E5E1DB]">
+                      <th className="px-4 sm:px-5 py-2 w-[22%]">Quantity</th>
+                      <th className="px-2 py-2">Item name</th>
+                      <th className="px-2 py-2 text-right w-[20%]">MRP</th>
+                      <th className="w-0" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {list.map((r) => (
+                      <tr key={r.id} className="border-b border-[#E5E1DB]/60 last:border-0 align-top" data-testid={`return-row-${r.id}`}>
+                        <td className="px-4 sm:px-5 py-2.5 text-[#2C312E] whitespace-nowrap">{r.quantity || "—"}</td>
+                        <td className="px-2 py-2.5">
+                          <div className="font-medium text-[#2C312E] [overflow-wrap:anywhere]">{r.medicine_name}</div>
+                          <div className="text-[11px] text-[#9AA09B]">
+                            by {r.added_by_name}{tab === "returned" && r.returned_at ? ` · returned ${new Date(r.returned_at).toLocaleDateString()}` : ""}
+                          </div>
+                        </td>
+                        <td className="px-2 py-2.5 text-right text-[#2C312E] whitespace-nowrap">{r.mrp || "—"}</td>
+                        <td className="pr-2 sm:pr-3 py-1.5 whitespace-nowrap text-right">
+                          {tab === "pending" && canChange(r) && (
+                            <>
+                              <button onClick={() => setEditing({ ...r })} title="Edit" data-testid={`return-edit-${r.id}`}
+                                className="p-1.5 rounded-full text-[#6B726C] hover:bg-[#F2EFEB]"><Pencil size={14} /></button>
+                              <button onClick={() => remove(r)} title="Remove" data-testid={`return-delete-${r.id}`}
+                                className="p-1.5 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><Trash2 size={14} /></button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {editing && (
+        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="return-edit-dialog">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#E5E1DB] max-w-md w-full p-6 sm:p-8 max-h-[95vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Edit return item</div>
+              <button onClick={() => setEditing(null)} className="p-2 rounded-full hover:bg-[#F2EFEB]"><X size={18} /></button>
+            </div>
+            <label className="block mt-4 text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Supplier</label>
+            <SupplierNameInput value={editing.supplier_name} onChange={(v) => setEditing((x) => ({ ...x, supplier_name: v }))}
+              suppliers={suppliers} placeholder="Party name" testid="return-edit-supplier" />
+            <label className="block mt-4 text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Item name</label>
+            <MedicineAutocomplete value={editing.medicine_name} onChange={(v) => setEditing((x) => ({ ...x, medicine_name: v }))}
+              onSelect={(m) => setEditing((x) => ({ ...x, medicine_name: m.name }))} testid="return-edit-item" compact />
+            <div className="grid grid-cols-2 gap-3 mt-4">
+              <div>
+                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Quantity</label>
+                <input value={editing.quantity} onChange={(e) => setEditing((x) => ({ ...x, quantity: e.target.value }))} className={inputCls} data-testid="return-edit-qty" />
+              </div>
+              <div>
+                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">MRP</label>
+                <input value={editing.mrp} inputMode="decimal" onChange={(e) => setEditing((x) => ({ ...x, mrp: e.target.value }))} className={inputCls} data-testid="return-edit-mrp" />
+              </div>
+            </div>
+            <div className="mt-6 flex justify-end gap-3">
+              <button onClick={() => setEditing(null)} className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
+              <button onClick={saveEdit} data-testid="return-edit-save" className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#4A5D4E] text-white"><Check size={16} /> Save</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </AppShell>
+  );
+}

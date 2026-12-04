@@ -165,6 +165,23 @@ CREATE TABLE IF NOT EXISTS deleted_medicines (
 );
 CREATE INDEX IF NOT EXISTS idx_delmed_name ON deleted_medicines(name_key);
 CREATE INDEX IF NOT EXISTS idx_delmed_batch ON deleted_medicines(batch);
+-- Items to give back to a party (Item Return List): quantity, item, MRP, grouped by supplier.
+-- status: pending (still to return) / returned / deleted (kept so a delete can be undone)
+CREATE TABLE IF NOT EXISTS returns (
+    id TEXT PRIMARY KEY,
+    supplier_id TEXT,
+    supplier_name TEXT NOT NULL DEFAULT '',
+    medicine_id TEXT,
+    medicine_name TEXT NOT NULL,
+    quantity TEXT NOT NULL DEFAULT '',
+    mrp TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL,
+    added_by_id TEXT NOT NULL,
+    added_by_name TEXT NOT NULL DEFAULT '',
+    returned_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_returns_status ON returns(status);
 -- Tally bills already imported, so importing the same file twice doesn't double-count.
 CREATE TABLE IF NOT EXISTS tally_bills (
     key TEXT PRIMARY KEY,
@@ -2271,6 +2288,141 @@ def delete_log(log_id: str, user: dict = Depends(get_current_user), conn: sqlite
     if user.get("role") == "admin":
         out["undo"] = _save_undo(conn, snap, f"Deleted {found['medicine_name']}")
     return out
+
+
+# ---------- Item Return List (employees and admin) ----------
+class ReturnIn(BaseModel):
+    supplier_name: Optional[str] = ""   # empty = the medicine's usual supplier
+    medicine_id: Optional[str] = None
+    medicine_name: str
+    quantity: Optional[str] = ""
+    mrp: Optional[str] = ""
+
+
+class ReturnUpdate(BaseModel):
+    supplier_name: Optional[str] = None
+    medicine_name: Optional[str] = None
+    quantity: Optional[str] = None
+    mrp: Optional[str] = None
+
+
+class ReturnStatusIn(BaseModel):
+    ids: List[str]
+    status: str  # pending | returned
+
+
+def _clean_mrp(v: Optional[str]) -> str:
+    v = (v or "").strip().replace("₹", "").replace(",", "").strip()
+    try:
+        return f"{float(v):.2f}" if v else ""
+    except ValueError:
+        return v[:20]
+
+
+def _return_supplier(conn: sqlite3.Connection, name: str, medicine_id: Optional[str]) -> tuple:
+    """(supplier_id, supplier_name). A typed name that matches a supplier uses it; empty = the medicine's supplier."""
+    name = " ".join((name or "").split())
+    if name:
+        found = conn.execute("SELECT id, name FROM suppliers WHERE name = ? COLLATE NOCASE", (name,)).fetchone()
+        return (found["id"], found["name"]) if found else (None, name.upper())
+    if medicine_id:
+        d = conn.execute("SELECT s.id, s.name FROM medicines m JOIN suppliers s ON s.id = m.default_supplier_id WHERE m.id = ?",
+                         (medicine_id,)).fetchone()
+        if d:
+            return d["id"], d["name"]
+    return None, ""
+
+
+def _own_return(conn: sqlite3.Connection, rid: str, user: dict) -> dict:
+    r = row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone())
+    if not r or (user.get("role") != "admin" and r["added_by_id"] != user["id"]):
+        raise HTTPException(status_code=404, detail="Not found")
+    return r
+
+
+@api_router.get("/returns")
+def list_returns(status: str = "pending", days: int = 60, _: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    if status == "returned":
+        since = (datetime.now(timezone.utc) - timedelta(days=max(1, min(days, 3650)))).isoformat()
+        return rows(conn.execute("SELECT * FROM returns WHERE status = 'returned' AND returned_at >= ? "
+                                 "ORDER BY returned_at DESC, supplier_name COLLATE NOCASE", (since,)))
+    return rows(conn.execute("SELECT * FROM returns WHERE status = 'pending' ORDER BY supplier_name COLLATE NOCASE, created_at"))
+
+
+@api_router.get("/returns/suppliers")
+def return_suppliers(_: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Supplier names to choose from (names only)."""
+    return rows(conn.execute("SELECT id, name FROM suppliers ORDER BY name COLLATE NOCASE"))
+
+
+@api_router.post("/returns")
+def add_return(payload: ReturnIn, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    name = clean_med_name(payload.medicine_name)
+    if not name:
+        raise HTTPException(status_code=400, detail="Type the item name")
+    mid = payload.medicine_id
+    if not (mid and conn.execute("SELECT 1 FROM medicines WHERE id = ?", (mid,)).fetchone()):
+        m = conn.execute("SELECT id FROM medicines WHERE name = ? COLLATE NOCASE LIMIT 1", (name,)).fetchone()
+        mid = m["id"] if m else None
+    sid, sname = _return_supplier(conn, payload.supplier_name, mid)
+    rid = new_id()
+    conn.execute("INSERT INTO returns (id, supplier_id, supplier_name, medicine_id, medicine_name, quantity, mrp, status, "
+                 "created_at, added_by_id, added_by_name) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
+                 (rid, sid, sname, mid, name, (payload.quantity or "").strip()[:40], _clean_mrp(payload.mrp),
+                  datetime.now(timezone.utc).isoformat(), user["id"], user.get("name", "")))
+    log_activity(conn, user, "Added to return list", f"{name} — {payload.quantity or ''} → {sname or 'no supplier'}")
+    return row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone())
+
+
+@api_router.put("/returns/{rid}")
+def update_return(rid: str, payload: ReturnUpdate, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    r = _own_return(conn, rid, user)
+    upd = {}
+    if payload.medicine_name is not None:
+        name = clean_med_name(payload.medicine_name)
+        if not name:
+            raise HTTPException(status_code=400, detail="Type the item name")
+        upd["medicine_name"] = name
+        if name.lower() != r["medicine_name"].lower():
+            m = conn.execute("SELECT id FROM medicines WHERE name = ? COLLATE NOCASE LIMIT 1", (name,)).fetchone()
+            upd["medicine_id"] = m["id"] if m else None
+    if payload.quantity is not None:
+        upd["quantity"] = payload.quantity.strip()[:40]
+    if payload.mrp is not None:
+        upd["mrp"] = _clean_mrp(payload.mrp)
+    if payload.supplier_name is not None:
+        upd["supplier_id"], upd["supplier_name"] = _return_supplier(conn, payload.supplier_name, upd.get("medicine_id", r["medicine_id"]))
+    if upd:
+        conn.execute(f"UPDATE returns SET {', '.join(k + ' = ?' for k in upd)} WHERE id = ?", list(upd.values()) + [rid])
+        log_activity(conn, user, "Changed return item", upd.get("medicine_name", r["medicine_name"]))
+    return row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone())
+
+
+@api_router.delete("/returns/{rid}")
+def delete_return(rid: str, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    r = _own_return(conn, rid, user)
+    conn.execute("UPDATE returns SET status = 'deleted' WHERE id = ?", (rid,))
+    log_activity(conn, user, "Removed from return list", r["medicine_name"])
+    return {"ok": True, "previous": r["status"]}
+
+
+@api_router.post("/returns/status")
+def set_return_status(payload: ReturnStatusIn, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Mark items as returned (given back to the party), or put them back on the list (also undoes a delete)."""
+    if payload.status not in ("pending", "returned"):
+        raise HTTPException(status_code=400, detail="Unknown status")
+    ids = list(dict.fromkeys(i for i in payload.ids if i))
+    if not ids:
+        return {"updated": 0}
+    marks = ",".join("?" * len(ids))
+    params = [payload.status, datetime.now(timezone.utc).isoformat() if payload.status == "returned" else None] + ids
+    sql = f"UPDATE returns SET status = ?, returned_at = ? WHERE id IN ({marks})"
+    if user.get("role") != "admin":  # an employee brings back only their own deleted items
+        sql += " AND (status != 'deleted' OR added_by_id = ?)"
+        params.append(user["id"])
+    n = conn.execute(sql, params).rowcount
+    log_activity(conn, user, "Returned to party" if payload.status == "returned" else "Back on the return list", f"{n} items")
+    return {"updated": n}
 
 
 # ---------- History & reports ----------
