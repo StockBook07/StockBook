@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback } from "react";
 import AppShell from "../components/AppShell";
 import SupplierPicker from "../components/SupplierPicker";
 import HealthAlertsCard from "../components/HealthAlertsCard";
+import GmailBackupCard from "../components/GmailBackupCard";
 import { useAuth } from "../context/AuthContext";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
@@ -838,6 +839,9 @@ export default function Settings() {
             </p>
           </div>
         )}
+
+        {/* Nightly backup into Gmail */}
+        <GmailBackupCard />
 
         {/* Health checks + email alerts */}
         <HealthAlertsCard />

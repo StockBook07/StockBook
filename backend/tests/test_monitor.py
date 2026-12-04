@@ -144,3 +144,53 @@ def test_supplier_sections_seed_and_items_follow_supplier(tmp_path, monkeypatch)
         c.put(f"/api/suppliers/{ids['DURGA MEDICAL HALL']}", json={"deals_in": ["generic"]}, headers=a)
         logs = {l["id"]: l for l in c.get("/api/logs", headers=a).json()}
         assert logs[plain["id"]]["category"] == "generic"
+
+
+def test_gmail_backup(tmp_path, monkeypatch):
+    import io
+    import zipfile
+    from datetime import datetime
+    import gmail_backup
+    server = make_app(tmp_path, monkeypatch)
+    saved = []
+    monkeypatch.setattr(gmail_backup, "upload", lambda user, pw, data, name, body, keep=1: saved.append((user, pw, data, name, body)) or {"removed": 0})
+    with TestClient(server.app) as c:
+        a, e, _ = logins(c)
+        assert c.get("/api/gbackup", headers=e).status_code == 403
+        assert c.post("/api/gbackup/now", headers=a).status_code == 400  # no account yet
+        # Uses the alert email's Gmail account when the card has none of its own
+        c.put("/api/monitor/settings", headers=a, json={"alert_email": "owner@example.com", "smtp_host": "smtp.gmail.com",
+                                                        "smtp_user": "shop@gmail.com", "smtp_password": "abcd efgh ijkl mnop"})
+        st = c.put("/api/gbackup/settings", json={"on": True}, headers=a).json()
+        assert st["user"] == "shop@gmail.com" and st["password_saved"] and not st["own_account"]
+        r = c.post("/api/gbackup/now", headers=a).json()
+        assert r["last_ok"] and r["result"]["photos"] is True and not r["error"]
+        user, pw, data, name, body = saved[-1]
+        assert (user, pw) == ("shop@gmail.com", "abcdefghijklmnop") and name.endswith(".zip") and "Restore from a backup file" in body
+        z = zipfile.ZipFile(io.BytesIO(data))
+        assert "stockbook.db" in z.namelist()  # the same .zip Restore takes
+        assert c.post("/api/backup/restore", files={"file": ("b.zip", data, "application/zip")}, headers=a).json()["ok"]
+        # Its own account
+        a = {"Authorization": "Bearer " + c.post("/api/auth/login", json={"username": "papa", "password": "pw1234"}).json()["token"]}
+        st = c.put("/api/gbackup/settings", json={"on": True, "user": "backup@gmail.com", "password": "wxyz wxyz wxyz wxyz"}, headers=a).json()
+        assert st["user"] == "backup@gmail.com" and st["own_account"] and "wxyz" not in str(st)
+        c.post("/api/gbackup/now", headers=a)
+        assert saved[-1][:2] == ("backup@gmail.com", "wxyzwxyzwxyzwxyz")
+        # A Gmail error is shown, not hidden
+        def fail(*args, **kw):
+            raise RuntimeError("Gmail did not accept the login")
+        monkeypatch.setattr(gmail_backup, "upload", fail)
+        r = c.post("/api/gbackup/now", headers=a)
+        assert r.status_code == 400 and "Gmail did not accept" in r.json()["detail"]
+        assert "Gmail did not accept" in c.get("/api/gbackup", headers=a).json()["error"]
+
+        # Due once a day from midnight
+        with server.open_db() as conn:
+            st = server._get_settings(conn, server.GBACKUP_KEYS)
+        st = {**st, "gbackup_on": "1", "gbackup_last_try": ""}
+        now = datetime(2026, 12, 5, 0, 1)
+        assert server._gbackup_due({**st, "gbackup_last_ok": "2026-12-04T00:05:00"}, now)
+        assert not server._gbackup_due({**st, "gbackup_last_ok": "2026-12-05T00:00:30"}, now)
+        assert not server._gbackup_due({**st, "gbackup_on": "0", "gbackup_last_ok": ""}, now)
+    name, found = monitor.check_gmail_backup(True, "", "Gmail did not accept the login")
+    assert found and found[0]["key"] == "gmail-backup"

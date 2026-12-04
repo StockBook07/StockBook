@@ -2,6 +2,7 @@ import React from "react";
 import "@/App.css";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { Toaster } from "sonner";
+import { useTheme } from "@/lib/theme";
 import VersionWatcher from "@/components/VersionWatcher";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import ProtectedRoute from "@/components/ProtectedRoute";
@@ -22,10 +23,11 @@ function RoleRedirect() {
 }
 
 function App() {
+  const [, mode] = useTheme();
   return (
     <AuthProvider>
       <BrowserRouter>
-        <Toaster position="top-right" richColors />
+        <Toaster position="top-right" richColors theme={mode} />
         <VersionWatcher />
         <Routes>
           <Route path="/" element={<RoleRedirect />} />

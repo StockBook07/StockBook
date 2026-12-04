@@ -1,10 +1,11 @@
 import React from "react";
 // The four sections on the employee screen
+// Colours are CSS variables (index.css), so they also suit dark mode
 export const CATEGORIES = [
-  { id: "ethical", label: "Ethical", color: "#3B5B7A", bg: "#E6EDF4" },
-  { id: "generic", label: "Generic", color: "#2F6B5E", bg: "#E3F0EC" },
-  { id: "ayurvedic", label: "Ayurvedic", color: "#7A5A1E", bg: "#F5EDDC" },
-  { id: "veterinary", label: "Veterinary", color: "#6A4A7A", bg: "#EFE7F4" },
+  { id: "ethical", label: "Ethical", color: "var(--cat-ethical)", bg: "var(--cat-ethical-bg)" },
+  { id: "generic", label: "Generic", color: "var(--cat-generic)", bg: "var(--cat-generic-bg)" },
+  { id: "ayurvedic", label: "Ayurvedic", color: "var(--cat-ayurvedic)", bg: "var(--cat-ayurvedic-bg)" },
+  { id: "veterinary", label: "Veterinary", color: "var(--cat-veterinary)", bg: "var(--cat-veterinary-bg)" },
 ];
 
 export const categoryById = (id) => CATEGORIES.find((c) => c.id === id);
@@ -39,7 +40,7 @@ export function SectionSwitch({ id, onChange, testid = "" }) {
         <button key={c.id} type="button" onClick={(e) => choose(e, c.id)} onMouseDown={(e) => e.stopPropagation()}
           data-testid={`move-to-${c.id}${testid}`}
           className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider border border-dashed"
-          style={{ color: c.color, borderColor: c.color, backgroundColor: "white" }}>
+          style={{ color: c.color, borderColor: c.color, backgroundColor: "var(--surface)" }}>
           → {c.label}
         </button>
       ))}
