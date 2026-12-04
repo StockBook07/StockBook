@@ -52,20 +52,20 @@ function UserRow({ u, isMe, onDelete, onChanged }) {
   };
 
   return (
-    <li className="rounded-xl bg-[#F9F8F6] border border-[#E5E1DB] px-4 py-3" data-testid={`user-${u.id}`}>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="flex items-center gap-3 min-w-[10rem] flex-1">
-          <div className="w-9 h-9 rounded-full bg-[#4A5D4E]/10 flex items-center justify-center text-[#4A5D4E] shrink-0"><User size={15} /></div>
+    <li className="rounded-xl bg-[#F9F8F6] border border-[#E5E1DB] px-3 py-2.5" data-testid={`user-${u.id}`}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="flex items-center gap-2.5 min-w-[8.5rem] flex-1">
+          <div className="w-8 h-8 rounded-full bg-[#4A5D4E]/10 flex items-center justify-center text-[#4A5D4E] shrink-0"><User size={15} /></div>
           <div className="min-w-0">
             <div className="text-[#2C312E] truncate">{u.name}{isMe && <span className="text-xs text-[#6B726C]"> (you)</span>}</div>
             <div className="text-xs text-[#6B726C] capitalize">{u.role}</div>
           </div>
         </div>
-        <div className="text-sm min-w-[8rem]">
+        <div className="text-sm min-w-[6.5rem]">
           <div className="text-[11px] uppercase tracking-wider text-[#6B726C]">Username</div>
           <div className="text-[#2C312E] font-mono" data-testid={`username-${u.id}`}>{u.username}</div>
         </div>
-        <div className="text-sm min-w-[9rem]">
+        <div className="text-sm min-w-[7.5rem]">
           <div className="text-[11px] uppercase tracking-wider text-[#6B726C]">Password</div>
           <div className="flex items-center gap-1.5">
             <span className="font-mono text-[#2C312E]" data-testid={`password-${u.id}`}>
@@ -79,7 +79,7 @@ function UserRow({ u, isMe, onDelete, onChanged }) {
         </div>
         <div className="flex items-center gap-1 ml-auto">
           <button data-testid={`reset-password-${u.id}`} onClick={() => setEditing((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs text-[#2C312E] border border-[#E5E1DB] bg-white hover:bg-[#F2EFEB]">
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-[#2C312E] border border-[#E5E1DB] bg-white hover:bg-[#F2EFEB]">
             <KeyRound size={13} /> Change password
           </button>
           {!isMe && (
@@ -462,16 +462,17 @@ export default function Settings() {
 
         {/* Team accounts */}
         <div className="bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="team-card">
-          <h2 className="font-serif text-2xl text-[#2C312E]">Team accounts</h2>
+          <h2 className="font-serif font-bold text-2xl text-[#2C312E]">Team accounts</h2>
           <p className="text-sm text-[#6B726C] mt-1">Logins for father, staff and yourself. Tap the eye to see a password, or change it.</p>
-          <ul className="mt-5 space-y-2" data-testid="users-list">
+          <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_17rem] items-start">
+          <ul className="space-y-2" data-testid="users-list">
             {users.map((u) => (
               <UserRow key={u.id} u={u} isMe={u.id === user?.id} onDelete={() => deleteUser(u.id)} onChanged={load} />
             ))}
           </ul>
-          <form onSubmit={addUser} className="mt-6 rounded-2xl border border-[#E5E1DB] bg-[#F9F8F6] p-4">
-            <div className="text-sm font-medium text-[#2C312E] mb-3 flex items-center gap-2"><Plus size={15} /> New login</div>
-            <div className="grid sm:grid-cols-2 gap-2">
+          <form onSubmit={addUser} className="rounded-2xl border border-[#E5E1DB] bg-[#F9F8F6] p-4 lg:sticky lg:top-24" data-testid="new-login-card">
+            <div className="text-sm font-semibold text-[#2C312E] mb-3 flex items-center gap-2"><Plus size={15} /> New login</div>
+            <div className="grid sm:grid-cols-2 lg:grid-cols-1 gap-2">
               <input data-testid="new-user-name" required value={newUser.name} onChange={(e) => setNewUser({ ...newUser, name: e.target.value })} placeholder="Name" className="px-4 py-2.5 rounded-xl border border-[#E5E1DB] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30" />
               <select data-testid="new-user-role" value={newUser.role} onChange={(e) => setNewUser({ ...newUser, role: e.target.value })} className="px-4 py-2.5 rounded-xl border border-[#E5E1DB] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30">
                 <option value="employee">Employee</option>
@@ -480,13 +481,14 @@ export default function Settings() {
               <input data-testid="new-user-email" type="text" autoCapitalize="none" required value={newUser.username} onChange={(e) => setNewUser({ ...newUser, username: e.target.value })} placeholder="Username (used to log in)" className="px-4 py-2.5 rounded-xl border border-[#E5E1DB] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30" />
               <input data-testid="new-user-password" type="text" required value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} placeholder="Password" className="px-4 py-2.5 rounded-xl border border-[#E5E1DB] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30" />
             </div>
-            <button data-testid="create-user-btn" type="submit" className="pill-btn mt-3 px-6 py-2.5 bg-[#4A5D4E] text-white text-sm">Create account</button>
+            <button data-testid="create-user-btn" type="submit" className="pill-btn mt-3 w-full sm:w-auto lg:w-full px-6 py-2.5 bg-[#4A5D4E] text-white text-sm">Create account</button>
           </form>
+          </div>
         </div>
 
         {/* Suppliers */}
         <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="suppliers-card">
-          <h2 className="font-serif text-2xl text-[#2C312E]">Suppliers</h2>
+          <h2 className="font-serif font-bold text-2xl text-[#2C312E]">Suppliers</h2>
           <p className="text-sm text-[#6B726C] mt-1">Columns on the daily board · {suppliers.length.toLocaleString()} suppliers.</p>
           <div className="mt-5 grid md:grid-cols-2 gap-4">
             <div>
@@ -569,10 +571,199 @@ export default function Settings() {
           </div>
         </div>
 
+        {/* Update Stockbook */}
+        {version && (
+          <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="update-card">
+            <h2 className="font-serif font-bold text-2xl text-[#2C312E] flex items-center gap-2"><Sparkles size={20} /> Update Stockbook</h2>
+            <p className="text-sm text-[#6B726C] mt-1">
+              Version: <b data-testid="version-commit">{version.commit || "unknown"}</b>
+              {version.date && <> · {version.date}</>}
+              {version.subject && <span className="block text-xs mt-0.5">Last change: {version.subject}</span>}
+            </p>
+            {version.can_update ? (
+              <>
+                <div className="mt-3 text-sm" data-testid="update-status">
+                  {updating ? <span className="text-[#4A5D4E] font-medium">Updating: {updating}</span>
+                    : version.update_available ? <span className="text-[#B04A3A] font-medium">A new version is available.</span>
+                    : version.latest ? <span className="text-[#3D4D40]">✓ This is the newest version.</span>
+                    : <span className="text-[#6B726C]">Couldn't check for a new version right now.</span>}
+                </div>
+                <div className="mt-4 flex flex-wrap gap-3">
+                  <button data-testid="update-now" onClick={updateNow} disabled={!!updating}
+                    className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">
+                    <Sparkles size={15} /> {updating ? "Updating…" : "Update now"}
+                  </button>
+                  <button data-testid="update-check" onClick={() => loadVersion(true)} disabled={checking || !!updating}
+                    className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#E5E1DB] text-sm disabled:opacity-50">
+                    <RefreshCw size={15} className={checking ? "animate-spin" : ""} /> Check again
+                  </button>
+                </div>
+                <p className="text-xs text-[#6B726C] mt-2">Works from a phone too. A safety backup is made first; your data is kept. Nobody has to stop working — every device switches to the new version by itself.</p>
+              </>
+            ) : (
+              <p className="text-xs text-[#6B726C] mt-2">{version.reason}</p>
+            )}
+          </div>
+        )}
+
+        {/* Daily board + alerts */}
+        <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="board-settings">
+          <h2 className="font-serif font-bold text-2xl text-[#2C312E] flex items-center gap-2"><CalendarClock size={20} /> Daily list & alerts</h2>
+          {carry !== null && (
+            <label className="mt-4 flex items-start gap-3 cursor-pointer">
+              <input type="checkbox" checked={carry} onChange={toggleCarry} data-testid="carry-forward" className="mt-1 h-4 w-4 accent-[#4A5D4E]" />
+              <span className="text-sm text-[#2C312E]">
+                Move items that weren't ordered to the next day
+                <span className="block text-xs text-[#6B726C]">Each morning, yesterday's unordered items come to today's list so nothing is forgotten. Ordered items stay in their day's history.</span>
+              </span>
+            </label>
+          )}
+          {notificationsSupported() && (
+            <div className="mt-5">
+              <button onClick={allowNotifications} data-testid="allow-notifications"
+                className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#E5E1DB] text-sm hover:bg-[#F2EFEB]">
+                <Bell size={15} /> Allow notifications on this device
+              </button>
+              <p className="text-xs text-[#6B726C] mt-2">When someone marks an item URGENT, admins get a ring and a notification.</p>
+            </div>
+          )}
+          <p className="text-xs text-[#6B726C] mt-4">Add WhatsApp numbers in Suppliers above to send order lists with one tap.</p>
+        </div>
+
+        {/* Keys for other computers */}
+        {keys && (
+          <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="keys-settings">
+            <h2 className="font-serif font-bold text-2xl text-[#2C312E] flex items-center gap-2"><KeyRound size={20} /> Keys for other computers</h2>
+            <p className="text-sm text-[#6B726C] mt-1">Type these into the helper scripts on the Tally computer and the shop laptop. Keep them private, like passwords.</p>
+            <div className="mt-4 space-y-3 text-sm">
+              <div className="rounded-xl bg-[#F9F8F6] border border-[#E5E1DB] p-3">
+                <div className="text-xs uppercase tracking-wider text-[#6B726C]">Server address</div>
+                <div className="flex items-center justify-between gap-2 mt-1">
+                  <code className="break-all">{window.location.origin}</code>
+                  <button onClick={() => copy(window.location.origin, "Address")} className="p-2 rounded-full hover:bg-white" title="Copy"><Copy size={14} /></button>
+                </div>
+              </div>
+              {[["tally_push_key", "Tally upload key"], ["backup_key", "Backup key"]].map(([name, label]) => (
+                <div key={name} className="rounded-xl bg-[#F9F8F6] border border-[#E5E1DB] p-3" data-testid={`key-${name}`}>
+                  <div className="text-xs uppercase tracking-wider text-[#6B726C]">{label}</div>
+                  <div className="text-xs text-[#6B726C]">{keys[name]?.about}</div>
+                  <div className="flex items-center justify-between gap-2 mt-1">
+                    <code className="break-all">{keys[name]?.key}</code>
+                    <div className="flex shrink-0">
+                      <button onClick={() => copy(keys[name]?.key, label)} className="p-2 rounded-full hover:bg-white" title="Copy"><Copy size={14} /></button>
+                      <button onClick={() => renewKey(name)} className="p-2 rounded-full hover:bg-white" title="Make a new key"><RefreshCw size={14} /></button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Android app */}
+        <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="android-app">
+          <h2 className="font-serif font-bold text-2xl text-[#2C312E] flex items-center gap-2"><Smartphone size={20} /> Android app</h2>
+          <ol className="mt-3 list-decimal pl-5 space-y-1.5 text-sm text-[#4A4F4B]">
+            <li>
+              On the phone, download the app:{" "}
+              <a className="text-[#4A5D4E] underline break-all" href={APK_URL} target="_blank" rel="noreferrer" data-testid="apk-link">{APK_URL}</a>
+            </li>
+            <li>Open the downloaded <b>Stockbook.apk</b>. If the phone asks, allow "Install unknown apps" for Chrome / Files.</li>
+            <li>
+              Open Stockbook and type this server address:{" "}
+              <b className="break-all" data-testid="server-address">{window.location.origin}</b>
+            </li>
+          </ol>
+          {(() => {
+            const msg = [
+              "📱 Stockbook app – install kaise karein",
+              "",
+              "1. App download karein:",
+              `   ${APK_URL}`,
+              '   (Phone pooche to "Install unknown apps" ko Allow karein)',
+              "",
+              "2. App kholein aur ye web link daalein:",
+              `   ${window.location.origin}`,
+              "",
+              "3. Login karein:",
+              "   Username - ",
+              "   Password - ",
+            ].join("\n");
+            return (
+              <div className="mt-4 rounded-2xl border border-[#E5E1DB] bg-[#F9F8F6] p-3 sm:p-4" data-testid="install-message">
+                <div className="text-sm font-medium text-[#2C312E]">Message for an employee</div>
+                <div className="text-xs text-[#6B726C] mt-0.5">Copy it or send it on WhatsApp, then fill in their username and password.</div>
+                <pre className="mt-3 whitespace-pre-wrap [overflow-wrap:anywhere] text-[13px] leading-relaxed font-sans text-[#2C312E] bg-white rounded-xl border border-[#E5E1DB] p-3" data-testid="install-message-text">{msg}</pre>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button type="button" onClick={() => copy(msg, "Message")} data-testid="install-message-copy"
+                    className="pill-btn inline-flex items-center gap-2 px-5 py-2 bg-[#4A5D4E] text-white text-sm">
+                    <Copy size={15} /> Copy message
+                  </button>
+                  <button type="button" onClick={() => openExternal(whatsappUrl("", msg))} data-testid="install-message-whatsapp"
+                    className="pill-btn inline-flex items-center gap-2 px-5 py-2 border border-[#E5E1DB] bg-white text-sm text-[#2C312E]">
+                    <MessageCircle size={15} /> Send on WhatsApp
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+          <p className="text-xs text-[#6B726C] mt-3">
+            New features reach the app automatically from the server; the APK itself rarely needs updating.
+            If a newer APK ever says "App not installed", uninstall the old one first — no data is lost.
+          </p>
+        </div>
+
+        {/* Backups */}
+        {backupInfo && (
+          <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="backup-settings">
+            <h2 className="font-serif font-bold text-2xl text-[#2C312E] flex items-center gap-2"><HardDrive size={20} /> Backups</h2>
+            <p className="text-sm text-[#6B726C] mt-1">
+              A backup is made every time Stockbook starts and every day at 9 PM — on this computer, plus an extra copy on another drive.
+            </p>
+            <div className="mt-4 grid gap-2 text-sm">
+              <div>
+                <span className="text-[#6B726C]">Last backup: </span>
+                {backupInfo.time
+                  ? <b data-testid="backup-last">{new Date(backupInfo.time).toLocaleString()}</b>
+                  : <span className="text-[#B04A3A]">none yet</span>}
+              </div>
+              <div data-testid="backup-extra">
+                <span className="text-[#6B726C]">Extra copy on another drive: </span>
+                {!backupInfo.extra_dir_setting ? (
+                  <span className="text-[#B04A3A]">not set up — on the shop computer double-click <b>Set-Backup-Drive.bat</b> in the Stockbook folder</span>
+                ) : backupInfo.extra_ok === false ? (
+                  <span className="text-[#B04A3A]">FAILED last time ({backupInfo.extra_error})</span>
+                ) : backupInfo.extra_ok ? (
+                  <span className="text-[#3D4D40]">✓ {backupInfo.extra_dir}</span>
+                ) : (
+                  <span>{backupInfo.extra_dir_setting} (used from the next backup)</span>
+                )}
+              </div>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-3">
+              <button data-testid="backup-now" onClick={backupNow} disabled={backingUp}
+                className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">
+                <HardDrive size={15} /> {backingUp ? "Backing up…" : "Backup now"}
+              </button>
+              <button data-testid="backup-download" onClick={downloadFullBackup}
+                className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#E5E1DB] text-sm">
+                <Download size={15} /> Download full backup
+              </button>
+              <label className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#E5E1DB] text-sm cursor-pointer text-[#B04A3A]">
+                <Upload size={15} /> Restore from a backup file
+                <input data-testid="backup-restore" type="file" accept=".zip,.db" className="hidden" onChange={restoreBackup} />
+              </label>
+            </div>
+            <p className="text-xs text-[#6B726C] mt-2">
+              Moving to a new server or computer: "Download full backup" on the old one, then "Restore from a backup file" on the new one.
+            </p>
+          </div>
+        )}
+
         {/* Tally Prime connection */}
         {tally && (
           <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="tally-settings">
-            <h2 className="font-serif text-2xl text-[#2C312E] flex items-center gap-2"><PlugZap size={20} /> Tally connection</h2>
+            <h2 className="font-serif font-bold text-2xl text-[#2C312E] flex items-center gap-2"><PlugZap size={20} /> Tally connection</h2>
             <p className="text-sm text-[#6B726C] mt-1">
               Brings new items and purchase bills from Tally Prime, so new medicines and their suppliers appear here automatically.
             </p>
@@ -743,195 +934,6 @@ export default function Settings() {
               )}
             </div>
             </details>
-          </div>
-        )}
-
-        {/* Keys for other computers */}
-        {keys && (
-          <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="keys-settings">
-            <h2 className="font-serif text-2xl text-[#2C312E] flex items-center gap-2"><KeyRound size={20} /> Keys for other computers</h2>
-            <p className="text-sm text-[#6B726C] mt-1">Type these into the helper scripts on the Tally computer and the shop laptop. Keep them private, like passwords.</p>
-            <div className="mt-4 space-y-3 text-sm">
-              <div className="rounded-xl bg-[#F9F8F6] border border-[#E5E1DB] p-3">
-                <div className="text-xs uppercase tracking-wider text-[#6B726C]">Server address</div>
-                <div className="flex items-center justify-between gap-2 mt-1">
-                  <code className="break-all">{window.location.origin}</code>
-                  <button onClick={() => copy(window.location.origin, "Address")} className="p-2 rounded-full hover:bg-white" title="Copy"><Copy size={14} /></button>
-                </div>
-              </div>
-              {[["tally_push_key", "Tally upload key"], ["backup_key", "Backup key"]].map(([name, label]) => (
-                <div key={name} className="rounded-xl bg-[#F9F8F6] border border-[#E5E1DB] p-3" data-testid={`key-${name}`}>
-                  <div className="text-xs uppercase tracking-wider text-[#6B726C]">{label}</div>
-                  <div className="text-xs text-[#6B726C]">{keys[name]?.about}</div>
-                  <div className="flex items-center justify-between gap-2 mt-1">
-                    <code className="break-all">{keys[name]?.key}</code>
-                    <div className="flex shrink-0">
-                      <button onClick={() => copy(keys[name]?.key, label)} className="p-2 rounded-full hover:bg-white" title="Copy"><Copy size={14} /></button>
-                      <button onClick={() => renewKey(name)} className="p-2 rounded-full hover:bg-white" title="Make a new key"><RefreshCw size={14} /></button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Daily board + alerts */}
-        <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="board-settings">
-          <h2 className="font-serif text-2xl text-[#2C312E] flex items-center gap-2"><CalendarClock size={20} /> Daily list & alerts</h2>
-          {carry !== null && (
-            <label className="mt-4 flex items-start gap-3 cursor-pointer">
-              <input type="checkbox" checked={carry} onChange={toggleCarry} data-testid="carry-forward" className="mt-1 h-4 w-4 accent-[#4A5D4E]" />
-              <span className="text-sm text-[#2C312E]">
-                Move items that weren't ordered to the next day
-                <span className="block text-xs text-[#6B726C]">Each morning, yesterday's unordered items come to today's list so nothing is forgotten. Ordered items stay in their day's history.</span>
-              </span>
-            </label>
-          )}
-          {notificationsSupported() && (
-            <div className="mt-5">
-              <button onClick={allowNotifications} data-testid="allow-notifications"
-                className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#E5E1DB] text-sm hover:bg-[#F2EFEB]">
-                <Bell size={15} /> Allow notifications on this device
-              </button>
-              <p className="text-xs text-[#6B726C] mt-2">When someone marks an item URGENT, admins get a ring and a notification.</p>
-            </div>
-          )}
-          <p className="text-xs text-[#6B726C] mt-4">Add WhatsApp numbers in Suppliers above to send order lists with one tap.</p>
-        </div>
-
-        {/* Update Stockbook */}
-        {version && (
-          <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="update-card">
-            <h2 className="font-serif text-2xl text-[#2C312E] flex items-center gap-2"><Sparkles size={20} /> Update Stockbook</h2>
-            <p className="text-sm text-[#6B726C] mt-1">
-              Version: <b data-testid="version-commit">{version.commit || "unknown"}</b>
-              {version.date && <> · {version.date}</>}
-              {version.subject && <span className="block text-xs mt-0.5">Last change: {version.subject}</span>}
-            </p>
-            {version.can_update ? (
-              <>
-                <div className="mt-3 text-sm" data-testid="update-status">
-                  {updating ? <span className="text-[#4A5D4E] font-medium">Updating: {updating}</span>
-                    : version.update_available ? <span className="text-[#B04A3A] font-medium">A new version is available.</span>
-                    : version.latest ? <span className="text-[#3D4D40]">✓ This is the newest version.</span>
-                    : <span className="text-[#6B726C]">Couldn't check for a new version right now.</span>}
-                </div>
-                <div className="mt-4 flex flex-wrap gap-3">
-                  <button data-testid="update-now" onClick={updateNow} disabled={!!updating}
-                    className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">
-                    <Sparkles size={15} /> {updating ? "Updating…" : "Update now"}
-                  </button>
-                  <button data-testid="update-check" onClick={() => loadVersion(true)} disabled={checking || !!updating}
-                    className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#E5E1DB] text-sm disabled:opacity-50">
-                    <RefreshCw size={15} className={checking ? "animate-spin" : ""} /> Check again
-                  </button>
-                </div>
-                <p className="text-xs text-[#6B726C] mt-2">Works from a phone too. A safety backup is made first; your data is kept. Nobody has to stop working — every device switches to the new version by itself.</p>
-              </>
-            ) : (
-              <p className="text-xs text-[#6B726C] mt-2">{version.reason}</p>
-            )}
-          </div>
-        )}
-
-        {/* Android app */}
-        <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="android-app">
-          <h2 className="font-serif text-2xl text-[#2C312E] flex items-center gap-2"><Smartphone size={20} /> Android app</h2>
-          <ol className="mt-3 list-decimal pl-5 space-y-1.5 text-sm text-[#4A4F4B]">
-            <li>
-              On the phone, download the app:{" "}
-              <a className="text-[#4A5D4E] underline break-all" href={APK_URL} target="_blank" rel="noreferrer" data-testid="apk-link">{APK_URL}</a>
-            </li>
-            <li>Open the downloaded <b>Stockbook.apk</b>. If the phone asks, allow "Install unknown apps" for Chrome / Files.</li>
-            <li>
-              Open Stockbook and type this server address:{" "}
-              <b className="break-all" data-testid="server-address">{window.location.origin}</b>
-            </li>
-          </ol>
-          {(() => {
-            const msg = [
-              "📱 Stockbook app – install kaise karein",
-              "",
-              "1. App download karein:",
-              `   ${APK_URL}`,
-              '   (Phone pooche to "Install unknown apps" ko Allow karein)',
-              "",
-              "2. App kholein aur ye web link daalein:",
-              `   ${window.location.origin}`,
-              "",
-              "3. Login karein:",
-              "   Username - ",
-              "   Password - ",
-            ].join("\n");
-            return (
-              <div className="mt-4 rounded-2xl border border-[#E5E1DB] bg-[#F9F8F6] p-3 sm:p-4" data-testid="install-message">
-                <div className="text-sm font-medium text-[#2C312E]">Message for an employee</div>
-                <div className="text-xs text-[#6B726C] mt-0.5">Copy it or send it on WhatsApp, then fill in their username and password.</div>
-                <pre className="mt-3 whitespace-pre-wrap [overflow-wrap:anywhere] text-[13px] leading-relaxed font-sans text-[#2C312E] bg-white rounded-xl border border-[#E5E1DB] p-3" data-testid="install-message-text">{msg}</pre>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button type="button" onClick={() => copy(msg, "Message")} data-testid="install-message-copy"
-                    className="pill-btn inline-flex items-center gap-2 px-5 py-2 bg-[#4A5D4E] text-white text-sm">
-                    <Copy size={15} /> Copy message
-                  </button>
-                  <button type="button" onClick={() => openExternal(whatsappUrl("", msg))} data-testid="install-message-whatsapp"
-                    className="pill-btn inline-flex items-center gap-2 px-5 py-2 border border-[#E5E1DB] bg-white text-sm text-[#2C312E]">
-                    <MessageCircle size={15} /> Send on WhatsApp
-                  </button>
-                </div>
-              </div>
-            );
-          })()}
-          <p className="text-xs text-[#6B726C] mt-3">
-            New features reach the app automatically from the server; the APK itself rarely needs updating.
-            If a newer APK ever says "App not installed", uninstall the old one first — no data is lost.
-          </p>
-        </div>
-
-        {/* Backups */}
-        {backupInfo && (
-          <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="backup-settings">
-            <h2 className="font-serif text-2xl text-[#2C312E] flex items-center gap-2"><HardDrive size={20} /> Backups</h2>
-            <p className="text-sm text-[#6B726C] mt-1">
-              A backup is made every time Stockbook starts and every day at 9 PM — on this computer, plus an extra copy on another drive.
-            </p>
-            <div className="mt-4 grid gap-2 text-sm">
-              <div>
-                <span className="text-[#6B726C]">Last backup: </span>
-                {backupInfo.time
-                  ? <b data-testid="backup-last">{new Date(backupInfo.time).toLocaleString()}</b>
-                  : <span className="text-[#B04A3A]">none yet</span>}
-              </div>
-              <div data-testid="backup-extra">
-                <span className="text-[#6B726C]">Extra copy on another drive: </span>
-                {!backupInfo.extra_dir_setting ? (
-                  <span className="text-[#B04A3A]">not set up — on the shop computer double-click <b>Set-Backup-Drive.bat</b> in the Stockbook folder</span>
-                ) : backupInfo.extra_ok === false ? (
-                  <span className="text-[#B04A3A]">FAILED last time ({backupInfo.extra_error})</span>
-                ) : backupInfo.extra_ok ? (
-                  <span className="text-[#3D4D40]">✓ {backupInfo.extra_dir}</span>
-                ) : (
-                  <span>{backupInfo.extra_dir_setting} (used from the next backup)</span>
-                )}
-              </div>
-            </div>
-            <div className="mt-4 flex flex-wrap gap-3">
-              <button data-testid="backup-now" onClick={backupNow} disabled={backingUp}
-                className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">
-                <HardDrive size={15} /> {backingUp ? "Backing up…" : "Backup now"}
-              </button>
-              <button data-testid="backup-download" onClick={downloadFullBackup}
-                className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#E5E1DB] text-sm">
-                <Download size={15} /> Download full backup
-              </button>
-              <label className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#E5E1DB] text-sm cursor-pointer text-[#B04A3A]">
-                <Upload size={15} /> Restore from a backup file
-                <input data-testid="backup-restore" type="file" accept=".zip,.db" className="hidden" onChange={restoreBackup} />
-              </label>
-            </div>
-            <p className="text-xs text-[#6B726C] mt-2">
-              Moving to a new server or computer: "Download full backup" on the old one, then "Restore from a backup file" on the new one.
-            </p>
           </div>
         )}
       </div>
