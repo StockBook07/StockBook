@@ -4,7 +4,7 @@ import MedicineAutocomplete, { forgetReturnSuggestions } from "../components/Med
 import { api, formatApiError } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import { smartMatch } from "../lib/search";
-import { whatsappUrl, openExternal } from "../lib/device";
+import { whatsappUrl, openExternal, saveDownload } from "../lib/device";
 import { toast } from "sonner";
 import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X, FileText } from "lucide-react";
 
@@ -142,6 +142,7 @@ export default function ReturnsPage() {
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(null);
   const [addingTo, setAddingTo] = useState(null); // supplier whose card shows the add row
+  const [moving, setMoving] = useState(null); // admin: { from, ids, name } — change a whole list's supplier
 
   const load = useCallback(async (quiet = false) => {
     if (quiet !== true) setLoading(true);
@@ -257,18 +258,21 @@ export default function ReturnsPage() {
     const mime = fmt === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     try {
       const res = await api.post(`/returns/export/${fmt}`, { ids: list.map((r) => r.id) }, { responseType: "blob" });
-      if (window.StockbookAndroid) {
-        const b64 = await new Promise((resolve, reject) => {
-          const r = new FileReader(); r.onload = () => resolve(String(r.result).split(",")[1]); r.onerror = reject; r.readAsDataURL(res.data);
-        });
-        window.StockbookAndroid.saveFile(b64, name, mime);
-        return;
-      }
-      const url = window.URL.createObjectURL(new Blob([res.data], { type: mime }));
-      const a = document.createElement("a");
-      a.href = url; a.download = name; a.click();
-      window.URL.revokeObjectURL(url);
+      await saveDownload(res.data, name, mime);
     } catch { toast.error(`${fmt === "pdf" ? "PDF" : "Word"} export failed`); }
+  };
+
+  // Admin: give a whole list to another supplier (any supplier, or a new name)
+  const moveList = async () => {
+    const { from, ids, name } = moving;
+    try {
+      const { data } = await api.post("/returns/move", { ids, supplier_name: name });
+      setMoving(null);
+      await load(true);
+      toast.success(`List moved to ${data.supplier_name || NO_SUPPLIER}`, {
+        action: { label: "Undo", onClick: async () => { await api.post("/returns/move", { ids, supplier_name: data.previous }); load(true); } },
+      });
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); if (from) load(true); }
   };
 
   // Admin: delete a whole list (Undo puts it back)
@@ -369,7 +373,14 @@ export default function ReturnsPage() {
                         {listNo ? <span className="font-semibold text-[#4A5D4E]" data-testid={`return-listno-${supplier}`}>List {listNo}</span> : "Supplier"}
                       </div>
                     )}
-                    <h2 className={`${isAdmin ? "font-serif text-lg sm:text-xl" : "text-base sm:text-lg font-semibold tabular-nums [font-family:Manrope,sans-serif]"} text-[#2C312E] break-words`}>{supplier}</h2>
+                    <h2 className={`${isAdmin ? "font-serif text-lg sm:text-xl" : "text-base sm:text-lg font-semibold tabular-nums [font-family:Manrope,sans-serif]"} text-[#2C312E] break-words`}>
+                      {supplier}
+                      {isAdmin && (
+                        <button onClick={() => setMoving({ from: supplier, ids: list.map((r) => r.id), name: supplier === NO_SUPPLIER ? "" : supplier })}
+                          title="Change the supplier of this list" data-testid={`return-move-${supplier}`}
+                          className="ml-1.5 p-1.5 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-white align-middle"><Pencil size={14} /></button>
+                      )}
+                    </h2>
                   </div>
                   <div className="flex flex-wrap items-center justify-end gap-1">
                     <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-white text-[11px] font-medium text-[#4A5D4E] border border-[#E5E1DB]">{list.length}</span>
@@ -457,6 +468,29 @@ export default function ReturnsPage() {
           </div>
         )}
       </div>
+
+      {moving && (
+        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="return-move-dialog">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#E5E1DB] max-w-md w-full p-6 sm:p-8 min-h-[22rem] sm:min-h-0">
+            <div className="flex items-center justify-between">
+              <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Change supplier</div>
+              <button onClick={() => setMoving(null)} className="p-2 rounded-full hover:bg-[#F2EFEB]"><X size={18} /></button>
+            </div>
+            <p className="text-sm text-[#4D544F] mt-2">
+              Move all {moving.ids.length} item{moving.ids.length === 1 ? "" : "s"} of <b>{moving.from}</b> to:
+            </p>
+            <div className="mt-3">
+              <SupplierNameInput value={moving.name} onChange={(v) => setMoving((m) => ({ ...m, name: v }))}
+                suppliers={suppliers} placeholder="Type or pick a supplier" testid="return-move-supplier" />
+            </div>
+            <p className="text-xs text-[#6B726C] mt-2">Pick from the list, or type a new party name. Leave it empty for "No supplier".</p>
+            <div className="mt-6 flex justify-end gap-3">
+              <button onClick={() => setMoving(null)} className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
+              <button onClick={moveList} data-testid="return-move-save" className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#4A5D4E] text-white"><Check size={16} /> Save</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {editing && (
         <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="return-edit-dialog">

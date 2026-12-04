@@ -5,6 +5,8 @@ import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -15,6 +17,8 @@ import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Build;
+import android.os.Environment;
+import android.media.MediaScannerConnection;
 import android.provider.ContactsContract;
 import android.provider.MediaStore;
 import android.provider.Settings;
@@ -51,6 +55,7 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -68,6 +73,7 @@ public class MainActivity extends Activity {
     private static final int REQ_NOTIFY = 43;
     private static final int REQ_WEB_PERMS = 44;
     private static final int REQ_CAMERA_PHOTO = 45;
+    private static final int REQ_STORAGE = 46;
     private static final int REQ_CONTACT = 46;
 
     /** True while the app is on screen (the background check then stays quiet). */
@@ -491,6 +497,63 @@ public class MainActivity extends Activity {
                 startActivity(Intent.createChooser(view, "Open " + safe).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(MainActivity.this, "Couldn't open the file: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        }
+
+        /**
+         * Saves a file straight into the phone's Download/Stockbook folder (no "Open with" screen).
+         * Returns where it was saved ("Download/Stockbook/name.pdf"), "permission" when Android 9 or
+         * older first has to allow storage, or "" when it failed.
+         */
+        @JavascriptInterface
+        public String downloadFile(String base64, String filename, String mime) {
+            try {
+                byte[] data = Base64.decode(base64, Base64.DEFAULT);
+                String safe = filename.replaceAll("[^A-Za-z0-9._-]", "_");
+                String where;
+                if (Build.VERSION.SDK_INT >= 29) {
+                    ContentResolver resolver = getContentResolver();
+                    ContentValues v = new ContentValues();
+                    v.put(MediaStore.MediaColumns.DISPLAY_NAME, safe);
+                    v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                    v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Stockbook");
+                    v.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                    Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                    if (uri == null) throw new Exception("no space in Downloads");
+                    try (OutputStream os = resolver.openOutputStream(uri)) {
+                        os.write(data);
+                    }
+                    v.clear();
+                    v.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                    resolver.update(uri, v, null, null);
+                    String name = safe;
+                    try (Cursor c = resolver.query(uri, new String[]{MediaStore.MediaColumns.DISPLAY_NAME}, null, null, null)) {
+                        if (c != null && c.moveToFirst()) name = c.getString(0);
+                    }
+                    where = "Download/Stockbook/" + name;
+                } else {
+                    if (checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                        runOnUiThread(() -> requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_STORAGE));
+                        return "permission";
+                    }
+                    File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Stockbook");
+                    if (!dir.exists() && !dir.mkdirs()) throw new Exception("cannot make the Download/Stockbook folder");
+                    int dot = safe.lastIndexOf('.');
+                    String base = dot > 0 ? safe.substring(0, dot) : safe, ext = dot > 0 ? safe.substring(dot) : "";
+                    File out = new File(dir, safe);
+                    for (int n = 1; out.exists(); n++) out = new File(dir, base + " (" + n + ")" + ext);
+                    try (FileOutputStream fos = new FileOutputStream(out)) {
+                        fos.write(data);
+                    }
+                    MediaScannerConnection.scanFile(MainActivity.this, new String[]{out.getAbsolutePath()}, new String[]{mime}, null);
+                    where = "Download/Stockbook/" + out.getName();
+                }
+                final String shown = where;
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "Saved to " + shown, Toast.LENGTH_LONG).show());
+                return where;
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "Couldn't save the file: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                return "";
             }
         }
 

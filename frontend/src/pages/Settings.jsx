@@ -6,7 +6,7 @@ import { useAuth } from "../context/AuthContext";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
 import { Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square, Eye, EyeOff, Contact, MessageCircle } from "lucide-react";
-import { askNotificationPermission, notificationsSupported, notify, canPickContact, pickContact, whatsappUrl, openExternal } from "../lib/device";
+import { askNotificationPermission, notificationsSupported, notify, canPickContact, pickContact, whatsappUrl, openExternal, saveDownload } from "../lib/device";
 import { reloadToNewest } from "../lib/reload";
 import { CATEGORIES } from "../lib/categories";
 
@@ -303,16 +303,7 @@ export default function Settings() {
     try {
       const res = await api.get("/backup/download", { responseType: "blob" });
       const name = `stockbook-full-backup-${new Date().toISOString().slice(0, 10)}.zip`;
-      if (window.StockbookAndroid) {
-        const b64 = await new Promise((resolve, reject) => {
-          const r = new FileReader(); r.onload = () => resolve(String(r.result).split(",")[1]); r.onerror = reject; r.readAsDataURL(res.data);
-        });
-        window.StockbookAndroid.saveFile(b64, name, "application/zip");
-        return;
-      }
-      const url = URL.createObjectURL(res.data);
-      const a = document.createElement("a"); a.href = url; a.download = name; a.click();
-      URL.revokeObjectURL(url);
+      await saveDownload(res.data, name, "application/zip");
     } catch (err) { toast.error("Backup download failed"); }
   };
   const restoreBackup = async (e) => {

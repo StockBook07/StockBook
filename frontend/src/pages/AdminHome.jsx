@@ -11,7 +11,7 @@ import SupplierMultiPicker from "../components/SupplierMultiPicker";
 import { undoToast } from "../lib/undo";
 import { smartMatch } from "../lib/search";
 import { shrinkPhoto, uploadLogPhoto } from "../lib/photo";
-import { whatsappUrl, openExternal } from "../lib/device";
+import { whatsappUrl, openExternal, saveDownload } from "../lib/device";
 import { CATEGORIES, SectionSwitch } from "../lib/categories";
 
 const UNASSIGNED = "unassigned";
@@ -359,21 +359,7 @@ export default function AdminHome() {
   const downloadPDF = async () => {
     try {
       const res = await api.get(`/logs/export/pdf`, { params: { date }, responseType: "blob" });
-      if (window.StockbookAndroid) {
-        // Android app: hand the PDF to the phone so it opens in a PDF viewer / can be shared
-        const b64 = await new Promise((resolve, reject) => {
-          const r = new FileReader();
-          r.onload = () => resolve(String(r.result).split(",")[1]);
-          r.onerror = reject;
-          r.readAsDataURL(res.data);
-        });
-        window.StockbookAndroid.saveFile(b64, `order-list-${date}.pdf`, "application/pdf");
-        return;
-      }
-      const url = window.URL.createObjectURL(new Blob([res.data], { type: "application/pdf" }));
-      const a = document.createElement("a");
-      a.href = url; a.download = `order-list-${date}.pdf`; a.click();
-      window.URL.revokeObjectURL(url);
+      await saveDownload(res.data, `order-list-${date}.pdf`, "application/pdf");
     } catch { toast.error("PDF export failed"); }
   };
 
