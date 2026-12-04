@@ -1729,10 +1729,12 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
     supplier_ids = []
     if med is not None:
         medicine_id, name, company, supplier_id = med["id"], med["name"], med["company"] or "", med["default_supplier_id"]
-        # The item goes into every supplier list it is known to come from, default first
-        supplier_ids = ([supplier_id] if supplier_id else []) + [
-            s["id"] for s in _supplier_links(conn, [medicine_id]).get(medicine_id, [])]
-        supplier_id = supplier_ids[0] if supplier_ids else None
+        # The item goes only into its default supplier's list. The other suppliers it is known to
+        # come from ("Also from") show on the card, to add it there with one tap if needed.
+        if not supplier_id:
+            known = _supplier_links(conn, [medicine_id]).get(medicine_id, [])
+            supplier_id = known[0]["id"] if known else None
+        supplier_ids = [supplier_id] if supplier_id else []
 
     doc = {
         "id": new_id(),
