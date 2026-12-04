@@ -6,6 +6,7 @@ import { AuthProvider, useAuth } from "@/context/AuthContext";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import Login from "@/pages/Login";
 import EmployeeHome from "@/pages/EmployeeHome";
+import ReturnsPage from "@/pages/ReturnsPage";
 import AdminHome from "@/pages/AdminHome";
 import MedicineDatabase from "@/pages/MedicineDatabase";
 import Settings from "@/pages/Settings";
@@ -28,6 +29,7 @@ function App() {
           <Route path="/" element={<RoleRedirect />} />
           <Route path="/login" element={<Login />} />
           <Route path="/employee" element={<ProtectedRoute><EmployeeHome /></ProtectedRoute>} />
+          <Route path="/returns" element={<ProtectedRoute><ReturnsPage /></ProtectedRoute>} />
           <Route path="/admin" element={<ProtectedRoute requireAdmin><AdminHome /></ProtectedRoute>} />
           <Route path="/admin/medicines" element={<ProtectedRoute requireAdmin><MedicineDatabase /></ProtectedRoute>} />
           <Route path="/admin/settings" element={<ProtectedRoute requireAdmin><Settings /></ProtectedRoute>} />

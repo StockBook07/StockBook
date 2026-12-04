@@ -1,17 +1,23 @@
 import React, { useEffect } from "react";
 import { NavLink, useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { LogOut, LayoutDashboard, PillBottle, Settings, Menu, History, ScrollText, X } from "lucide-react";
+import { LogOut, LayoutDashboard, PillBottle, Settings, Menu, History, ScrollText, X, Undo2, ClipboardList } from "lucide-react";
 import { useState } from "react";
 import InstallAppButton from "./InstallAppButton";
 import AdminAlerts from "./AdminAlerts";
 
 const adminNav = [
   { to: "/admin", label: "Today's Board", icon: LayoutDashboard, testid: "nav-admin-home" },
+  { to: "/returns", label: "Item Return List", icon: Undo2, testid: "nav-returns" },
   { to: "/admin/medicines", label: "Medicine Database", icon: PillBottle, testid: "nav-medicines" },
   { to: "/admin/history", label: "History & Reports", icon: History, testid: "nav-history" },
   { to: "/admin/activity", label: "Activity & Trash", icon: ScrollText, testid: "nav-activity" },
   { to: "/admin/settings", label: "Settings", icon: Settings, testid: "nav-settings" },
+];
+
+const employeeNav = [
+  { to: "/employee", label: "Note medicines", icon: ClipboardList, testid: "nav-employee-home" },
+  { to: "/returns", label: "Item Return List", icon: Undo2, testid: "nav-returns" },
 ];
 
 export default function AppShell({ children }) {
@@ -41,10 +47,10 @@ export default function AppShell({ children }) {
     <div className="min-h-screen bg-[#F9F8F6] text-[#2C312E] flex flex-col md:flex-row">
       {isAdmin && <AdminAlerts />}
       {/* Sidebar (admin). On phones it slides in from the left over the page. */}
-      {isAdmin && open && (
+      {open && (
         <div className="fixed inset-0 z-40 bg-black/30 md:hidden" onClick={() => setOpen(false)} data-testid="menu-backdrop" />
       )}
-      {isAdmin && (
+      {(
         <aside data-testid="side-menu"
           className={`fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] overflow-y-auto bg-[#F2EFEB] shadow-xl transition-transform duration-200 ease-out
             ${open ? "translate-x-0" : "-translate-x-full"}
@@ -59,7 +65,7 @@ export default function AppShell({ children }) {
               className="md:hidden p-2 -mr-2 rounded-full text-[#6B726C] hover:bg-[#E5E1DB]"><X size={20} /></button>
           </div>
           <nav className="space-y-1">
-            {adminNav.map((n) => {
+            {(isAdmin ? adminNav : employeeNav).map((n) => {
               const Icon = n.icon;
               return (
                 <NavLink
@@ -90,7 +96,7 @@ export default function AppShell({ children }) {
         <header className="border-b border-[#E5E1DB] bg-[#F9F8F6]/95 backdrop-blur-md sticky top-0 z-30">
           <div className="flex items-center justify-between gap-2 px-3 sm:px-4 md:px-10 py-3 md:py-4">
             <div className="flex items-center gap-3">
-              {isAdmin && (
+              {(
                 <button
                   data-testid="menu-toggle"
                   onClick={() => setOpen((v) => !v)}
