@@ -1,5 +1,5 @@
 /* Stockbook service worker: lets the app be installed on phones and opens instantly.
-   - App pages: always try the shop computer first, fall back to the saved copy when offline.
+   - App pages: open from the saved copy at once, and save the newest page in the background.
    - Built JS/CSS/fonts (file names change on every update): served from the saved copy.
    - /api (your data): never saved here, always fresh from the shop computer. */
 const CACHE = "stockbook-v1";
@@ -22,14 +22,17 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
 
   if (req.mode === "navigate") {
+    // Open instantly from the saved page and refresh the saved copy in the background.
+    // A new version is noticed by the app itself (it asks /api/health) and it reloads.
     event.respondWith(
-      fetch(req)
-        .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put("/", copy));
+      caches.match("/").then((hit) => {
+        const fresh = fetch(req).then((res) => {
+          if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put("/", copy)); }
           return res;
-        })
-        .catch(() => caches.match("/"))
+        });
+        if (hit) { event.waitUntil(fresh.catch(() => {})); return hit; }
+        return fresh.catch(() => caches.match("/"));
+      })
     );
     return;
   }

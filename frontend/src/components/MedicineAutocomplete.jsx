@@ -1,6 +1,13 @@
 import React, { useState, useEffect, useRef } from "react";
 import { api } from "../lib/api";
 
+// Answers already fetched this session: going back (backspace) or typing the same thing again is instant.
+const suggestCache = new Map();
+const remember = (q, data) => {
+  suggestCache.set(q, data);
+  if (suggestCache.size > 300) suggestCache.delete(suggestCache.keys().next().value);
+};
+
 export default function MedicineAutocomplete({
   value, onChange, onSelect, testid = "medicine-input",
   placeholder = "Start typing a medicine or company…", compact = false, autoFocus = false,
@@ -16,10 +23,14 @@ export default function MedicineAutocomplete({
       setOpen(false);
       return;
     }
+    const key = value.trim().toLowerCase();
+    const show = (data) => { setSuggestions(data); setOpen(true); setHighlight(0); };
+    if (suggestCache.has(key)) { show(suggestCache.get(key)); return; }
     let cancel = false;
     const t = setTimeout(async () => {
       try {
         const { data } = await api.get(`/medicines/suggest`, { params: { q: value } });
+        remember(key, data);
         if (!cancel) {
           setSuggestions(data);
           setOpen(true);
@@ -28,7 +39,7 @@ export default function MedicineAutocomplete({
       } catch (err) {
         console.error("Medicine suggest failed:", err);
       }
-    }, 180);
+    }, 150);
     return () => { cancel = true; clearTimeout(t); };
   }, [value]);
 

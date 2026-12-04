@@ -9,6 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_categories_photos_sync import make_app, logins  # noqa: E402
 from test_tally_agent import bill, xml  # noqa: E402
 
+from test_duplicates import raw_medicine  # noqa: E402
+
 
 def test_deleted_medicines_stay_deleted_and_undo(tmp_path, monkeypatch):
     server = make_app(tmp_path, monkeypatch)
@@ -17,7 +19,7 @@ def test_deleted_medicines_stay_deleted_and_undo(tmp_path, monkeypatch):
         k = {"X-Stockbook-Key": c.get("/api/keys", headers=a).json()["tally_push_key"]["key"]}
         sup = c.post("/api/suppliers", json={"name": "HPT"}, headers=a).json()["id"]
         keep = c.post("/api/medicines", json={"name": "ARIP-MT 2"}, headers=a).json()
-        dup = c.post("/api/medicines", json={"name": "ARIP MT 2", "default_supplier_id": sup}, headers=a).json()
+        dup = raw_medicine(server, "ARIP MT 2", sup)
         other = c.post("/api/medicines", json={"name": "DOLO 650"}, headers=a).json()
         names = lambda: sorted(m["name"] for m in c.get("/api/medicines", headers=a).json())  # noqa: E731
 

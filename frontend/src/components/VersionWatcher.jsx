@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { RefreshCw } from "lucide-react";
+import { reloadToNewest } from "../lib/reload";
 
 /** Keeps every open screen on the newest version without stopping work:
  *  - shows a small "Reconnecting…" note while the server restarts (requests are retried)
@@ -43,13 +44,13 @@ export default function VersionWatcher() {
     const tryReload = () => {
       if (!pending.current) return;
       const quiet = document.hidden || (Date.now() - lastInput.current > 8000 && !busyTyping());
-      if (quiet) { window.location.reload(); return; }
+      if (quiet) { reloadToNewest(); return; }
       if (!told) {
         told = true;
         toast("Stockbook has a new version", {
           description: "It refreshes by itself when you finish typing.",
           duration: 10000,
-          action: { label: "Refresh now", onClick: () => window.location.reload() },
+          action: { label: "Refresh now", onClick: () => reloadToNewest() },
         });
       }
     };
