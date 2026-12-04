@@ -6,7 +6,7 @@ import { useAuth } from "../context/AuthContext";
 import { smartMatch } from "../lib/search";
 import { whatsappUrl, openExternal } from "../lib/device";
 import { toast } from "sonner";
-import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X } from "lucide-react";
+import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X, FileText } from "lucide-react";
 
 const NO_SUPPLIER = "No supplier";
 
@@ -50,12 +50,21 @@ function SupplierNameInput({ value, onChange, suppliers, placeholder, testid }) 
 
 const emptyForm = { supplier_name: "", medicine_id: null, medicine_name: "", quantity: "", mrp: "", pack: "" };
 
-/** With the item's packing known (e.g. 10), a plain number of strips "2" is saved as "2×10". */
-function withPack({ pack, ...f }) {
-  const q = (f.quantity || "").trim();
-  return { ...f, quantity: pack && /^\d+$/.test(q) ? `${q}×${pack}` : q };
+/** QTY and Packing boxes -> one quantity: 2 and 10 -> "2×10"; no packing -> as typed ("2pc"). */
+function joinQty(qty, pack) {
+  const q = (qty || "").trim(), p = (pack || "").trim().replace(/^[x×*]\s*/i, "");
+  if (!p) return q;
+  return `${q || "1"}×${p}`;
 }
-const qtyHint = (pack) => (pack ? `Pack of ${pack}: type 2 for 2×${pack}` : "");
+/** "2×10" -> ["2", "10"]; "2pc" -> ["2pc", ""]. */
+function splitQty(quantity) {
+  const m = (quantity || "").match(/^\s*(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+)\s*$/i);
+  return m ? [m[1], m[2]] : [quantity || "", ""];
+}
+function withPack({ pack, ...f }) {
+  return { ...f, quantity: joinQty(f.quantity, pack) };
+}
+const packCls = "w-full px-3 py-2 rounded-lg bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40";
 
 /** "2*15" → 2, "2pc" → 2, "2 strip" → 2; no number typed counts as 1. */
 function qtyCount(q) {
@@ -100,16 +109,18 @@ function GroupAddRow({ supplier, listNo, onAdded, onClose }) {
   };
   return (
     <form onSubmit={submit} className="grid gap-2 grid-cols-2 md:grid-cols-12 items-center px-4 py-2.5 bg-[#F9F8F6] border-t border-[#E5E1DB]" data-testid={`return-group-form-${supplier}`}>
-      <input value={f.quantity} onChange={(e) => setF((x) => ({ ...x, quantity: e.target.value }))} placeholder={f.pack ? `Qty (×${f.pack})` : "Qty"} title={qtyHint(f.pack)} aria-label="Quantity"
-        className={`${cls} md:col-span-2 order-2 md:order-1`} data-testid={`return-group-qty-${supplier}`} />
-      <div className="col-span-2 md:col-span-5 order-1 md:order-2">
+      <input value={f.quantity} onChange={(e) => setF((x) => ({ ...x, quantity: e.target.value }))} placeholder="QTY" aria-label="QTY"
+        className={`${cls} md:col-span-1 order-2 md:order-1`} data-testid={`return-group-qty-${supplier}`} />
+      <input value={f.pack} inputMode="numeric" onChange={(e) => setF((x) => ({ ...x, pack: e.target.value }))} placeholder="Packing" aria-label="Packing"
+        className={`${packCls} md:col-span-2 order-3 md:order-2`} data-testid={`return-group-pack-${supplier}`} />
+      <div className="col-span-2 md:col-span-4 order-1 md:order-3">
         <MedicineAutocomplete key={k} autoFocus returns value={f.medicine_name} compact placeholder="Item name…" testid={`return-group-item-${supplier}`}
-          onChange={(v) => setF((x) => ({ ...x, medicine_name: v, medicine_id: null, pack: "" }))}
-          onSelect={(m) => setF((x) => ({ ...x, medicine_id: m.id, medicine_name: m.name, mrp: x.mrp || m.last_mrp || "", pack: m.pack || "" }))} />
+          onChange={(v) => setF((x) => ({ ...x, medicine_name: v, medicine_id: null }))}
+          onSelect={(m) => setF((x) => ({ ...x, medicine_id: m.id, medicine_name: m.name, mrp: x.mrp || m.last_mrp || "", pack: x.pack || m.pack || "" }))} />
       </div>
       <input value={f.mrp} inputMode="decimal" onChange={(e) => setF((x) => ({ ...x, mrp: e.target.value }))} placeholder="MRP" aria-label="MRP"
-        className={`${cls} md:col-span-2 order-3`} data-testid={`return-group-mrp-${supplier}`} />
-      <div className="col-span-2 md:col-span-3 order-4 flex gap-2">
+        className={`${cls} md:col-span-2 order-4`} data-testid={`return-group-mrp-${supplier}`} />
+      <div className="md:col-span-3 order-5 flex gap-2">
         <button type="submit" disabled={saving} data-testid={`return-group-add-${supplier}`}
           className="flex-1 pill-btn inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-[#4A5D4E] text-white text-xs disabled:opacity-60">
           <Plus size={14} /> {saving ? "Adding…" : "Add"}</button>
@@ -161,7 +172,7 @@ export default function ReturnsPage() {
   const pickMedicine = (m) => {
     setForm((f) => {
       // Remembered from earlier returns: MRP (if none typed) and packing
-      const next = { ...f, medicine_id: m.id, medicine_name: m.name, mrp: f.mrp || m.last_mrp || "", pack: m.pack || "" };
+      const next = { ...f, medicine_id: m.id, medicine_name: m.name, mrp: f.mrp || m.last_mrp || "", pack: f.pack || m.pack || "" };
       // Admin: fill in the medicine's usual supplier if none typed yet
       if (!f.supplier_name.trim() && m.default_supplier_id) {
         const s = suppliers.find((x) => x.id === m.default_supplier_id);
@@ -215,7 +226,7 @@ export default function ReturnsPage() {
     try {
       const { data } = await api.put(`/returns/${editing.id}`, {
         ...(isAdmin ? { supplier_name: editing.supplier_name } : {}),
-        medicine_name: editing.medicine_name, quantity: editing.quantity, mrp: editing.mrp,
+        medicine_name: editing.medicine_name, quantity: joinQty(editing.quantity, editing.pack), mrp: editing.mrp,
       });
       setItems((p) => p.map((r) => (r.id === data.id ? data : r)));
       forgetReturnSuggestions();
@@ -236,6 +247,41 @@ export default function ReturnsPage() {
   const sendList = (supplier, list) => {
     const phone = suppliers.find((s) => s.name === supplier)?.phone || "";
     openExternal(whatsappUrl(phone, returnText(supplier, list)));
+  };
+
+  // Admin: the whole list as a Word file (table: Quantity | Item Name | MRP)
+  const exportWord = async (supplier, list) => {
+    const name = `return-list-${supplier.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") || "list"}.docx`;
+    const mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    try {
+      const res = await api.post("/returns/export/docx", { ids: list.map((r) => r.id) }, { responseType: "blob" });
+      if (window.StockbookAndroid) {
+        const b64 = await new Promise((resolve, reject) => {
+          const r = new FileReader(); r.onload = () => resolve(String(r.result).split(",")[1]); r.onerror = reject; r.readAsDataURL(res.data);
+        });
+        window.StockbookAndroid.saveFile(b64, name, mime);
+        return;
+      }
+      const url = window.URL.createObjectURL(new Blob([res.data], { type: mime }));
+      const a = document.createElement("a");
+      a.href = url; a.download = name; a.click();
+      window.URL.revokeObjectURL(url);
+    } catch { toast.error("Word export failed"); }
+  };
+
+  // Admin: delete a whole list (Undo puts it back)
+  const deleteList = async (supplier, list) => {
+    if (!window.confirm(`Delete the whole list for ${supplier} (${list.length} item${list.length === 1 ? "" : "s"})?`)) return;
+    const ids = list.map((r) => r.id);
+    try {
+      const { data } = await api.post("/returns/bulk-delete", { ids });
+      setItems((p) => p.filter((r) => !ids.includes(r.id)));
+      load(true);
+      toast.success(`${supplier}: list deleted`, {
+        duration: 10000,
+        action: { label: "Undo", onClick: async () => { await api.post("/returns/status", { ids, status: data.previous || "pending" }); load(); } },
+      });
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
 
   const canChange = () => true; // shared team list: anyone can edit / remove (Undo + Activity)
@@ -264,14 +310,20 @@ export default function ReturnsPage() {
             <div className={isAdmin ? "md:col-span-8" : "md:col-span-12"}>
               <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Item name</label>
               <MedicineAutocomplete key={formKey} returns value={form.medicine_name}
-                onChange={(v) => setForm((f) => ({ ...f, medicine_name: v, medicine_id: null, pack: "" }))}
+                onChange={(v) => setForm((f) => ({ ...f, medicine_name: v, medicine_id: null }))}
                 onSelect={pickMedicine} testid="return-item" placeholder="Type the medicine…" compact />
             </div>
-            <div className="md:col-span-4">
-              <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Quantity</label>
-              <input data-testid="return-qty" value={form.quantity} onChange={(e) => setForm((f) => ({ ...f, quantity: e.target.value }))}
-                placeholder={form.pack ? `e.g. 2×${form.pack}` : "e.g. 2*15, 2pc"} className={inputCls} />
-              {form.pack && <div className="text-[11px] text-[#4A5D4E] mt-1" data-testid="return-pack-hint">{qtyHint(form.pack)}</div>}
+            <div className="md:col-span-4 grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">QTY</label>
+                <input data-testid="return-qty" value={form.quantity} onChange={(e) => setForm((f) => ({ ...f, quantity: e.target.value }))}
+                  placeholder="e.g. 2" className={inputCls} />
+              </div>
+              <div>
+                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Packing</label>
+                <input data-testid="return-pack" value={form.pack} inputMode="numeric" onChange={(e) => setForm((f) => ({ ...f, pack: e.target.value }))}
+                  placeholder="e.g. 15" className={inputCls} />
+              </div>
             </div>
             <div className="md:col-span-4">
               <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">MRP</label>
@@ -324,6 +376,10 @@ export default function ReturnsPage() {
                       className="p-2 rounded-full text-[#6B726C] hover:bg-white hover:text-[#2C312E]"><Copy size={15} /></button>
                     <button onClick={() => sendList(supplier, list)} title="Send this list on WhatsApp" data-testid={`return-whatsapp-${supplier}`}
                       className="p-2 rounded-full text-[#1F8F4E] hover:bg-white"><MessageCircle size={15} /></button>
+                    <button onClick={() => exportWord(supplier, list)} title="Export this list to Word" data-testid={`return-word-${supplier}`}
+                      className="p-2 rounded-full text-[#2B579A] hover:bg-white"><FileText size={15} /></button>
+                    <button onClick={() => deleteList(supplier, list)} title="Delete this whole list" data-testid={`return-delete-list-${supplier}`}
+                      className="p-2 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><Trash2 size={15} /></button>
                     {tab === "pending" ? (
                       <button onClick={() => setStatus(list.map((r) => r.id), "returned", `${supplier}: marked as returned`, "pending")}
                         data-testid={`return-done-${supplier}`} title="All given back to this party"
@@ -363,7 +419,7 @@ export default function ReturnsPage() {
                         <td className="pr-2 sm:pr-3 py-1.5 whitespace-nowrap text-right">
                           {tab === "pending" && canChange(r) && (
                             <>
-                              <button onClick={() => setEditing({ ...r })} title="Edit" data-testid={`return-edit-${r.id}`}
+                              <button onClick={() => { const [qty, pack] = splitQty(r.quantity); setEditing({ ...r, quantity: qty, pack }); }} title="Edit" data-testid={`return-edit-${r.id}`}
                                 className="p-1.5 rounded-full text-[#6B726C] hover:bg-[#F2EFEB]"><Pencil size={14} /></button>
                               <button onClick={() => remove(r)} title="Remove" data-testid={`return-delete-${r.id}`}
                                 className="p-1.5 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><Trash2 size={14} /></button>
@@ -413,10 +469,14 @@ export default function ReturnsPage() {
             <label className="block mt-4 text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Item name</label>
             <MedicineAutocomplete value={editing.medicine_name} onChange={(v) => setEditing((x) => ({ ...x, medicine_name: v }))}
               onSelect={(m) => setEditing((x) => ({ ...x, medicine_name: m.name }))} testid="return-edit-item" compact />
-            <div className="grid grid-cols-2 gap-3 mt-4">
+            <div className="grid grid-cols-3 gap-3 mt-4">
               <div>
-                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Quantity</label>
+                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">QTY</label>
                 <input value={editing.quantity} onChange={(e) => setEditing((x) => ({ ...x, quantity: e.target.value }))} className={inputCls} data-testid="return-edit-qty" />
+              </div>
+              <div>
+                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Packing</label>
+                <input value={editing.pack || ""} inputMode="numeric" onChange={(e) => setEditing((x) => ({ ...x, pack: e.target.value }))} className={inputCls} data-testid="return-edit-pack" />
               </div>
               <div>
                 <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">MRP</label>

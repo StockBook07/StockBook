@@ -86,3 +86,26 @@ def test_return_memory_mrp_and_pack(tmp_path, monkeypatch):
         s = c.get("/api/medicines/suggest", params={"q": "stroma", "returns": True}, headers=e).json()
         assert s[0]["id"] == med["id"] and s[0]["last_mrp"] == "725.00" and s[0]["pack"] == "10"
         assert "last_mrp" not in c.get("/api/medicines/suggest", params={"q": "stroma"}, headers=e).json()[0]
+
+
+def test_delete_whole_list_and_word_export(tmp_path, monkeypatch):
+    import io
+    import zipfile
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, e, _ = logins(c)
+        ids = [c.post("/api/returns", json={"supplier_name": "KESHO RAM & SONS", "medicine_name": n, "quantity": q, "mrp": m}, headers=a).json()["id"]
+               for n, q, m in (("REJOINT-T TAB", "2×15", "588.18"), ("Febustat 20", "7×15", "226.46"))]
+        # Word file: table with bold headings and the total
+        r = c.post("/api/returns/export/docx", json={"ids": ids}, headers=a)
+        assert r.status_code == 200 and "return-list-KESHO-RAM-SONS.docx" in r.headers["content-disposition"]
+        doc = zipfile.ZipFile(io.BytesIO(r.content)).read("word/document.xml").decode()
+        assert "<w:tbl>" in doc and "Quantity" in doc and "Item Name" in doc and "REJOINT-T TAB" in doc
+        assert "KESHO RAM &amp; SONS" in doc and "2,761.58" in doc  # 2×588.18 + 7×226.46
+        assert c.post("/api/returns/export/docx", json={"ids": ids}, headers=e).status_code == 403
+        # Delete the whole list; Undo brings it back
+        assert c.post("/api/returns/bulk-delete", json={"ids": ids}, headers=e).status_code == 403
+        d = c.post("/api/returns/bulk-delete", json={"ids": ids}, headers=a).json()
+        assert d == {"deleted": 2, "previous": "pending"} and c.get("/api/returns", headers=a).json() == []
+        c.post("/api/returns/status", json={"ids": ids, "status": "pending"}, headers=a)
+        assert len(c.get("/api/returns", headers=a).json()) == 2
