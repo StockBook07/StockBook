@@ -2515,6 +2515,12 @@ AGENT_KEYS = ["tally_agent_seen", "tally_agent_request", "tally_agent_requested_
               "tally_agent_progress", "tally_agent_started", "tally_agent_tally"]
 
 
+# "... no purchase bills came from Tally - <company> - is the right company open?" /
+# "... waiting to read all bills - <company> (tried in the last 12 hours)"
+_EMPTY_COMPANY = re.compile(r"(?:no purchase bills came from Tally - ([^;]+?) - is the right company open\?"
+                            r"|waiting to read all bills - ([^;]+?) \(tried in the last 12 hours\))")
+
+
 class TallyAgentEvent(BaseModel):
     event: str                      # check | start | progress | done | error | tally
     text: str = ""
@@ -2579,7 +2585,15 @@ def tally_agent(payload: TallyAgentEvent, request: Request, conn: sqlite3.Connec
     else:
         raise HTTPException(status_code=400, detail="Unknown event")
     # A company read in full: from now on only its new bills are asked for
-    for company, value in (payload.alters or {}).items():
+    alters = dict(payload.alters or {})
+    if payload.event == "done":
+        # A company that was read in full but has no purchase bills at all (e.g. an old year's
+        # company): don't read all its years again every 12 hours, only look for new bills.
+        for groups in _EMPTY_COMPANY.findall(payload.text or ""):
+            co = "".join(groups).strip()
+            if co and not (_get_settings(conn, [_alter_key(co)]).get(_alter_key(co)) or "").isdigit():
+                alters.setdefault(co, 1)
+    for company, value in alters.items():
         try:
             _save_alter(conn, str(company).strip(), int(value))
         except (TypeError, ValueError):

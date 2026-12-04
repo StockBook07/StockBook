@@ -504,6 +504,10 @@ try {
                 # Save it now, so a later problem doesn't make this company be read in full again
                 $alters[$coKey] = $script:MaxAlter
                 try { $null = Agent-Event $cfg "progress" ("Read all bills{0}" -f $label) @{ $coKey = $script:MaxAlter } } catch {}
+            } elseif ($script:BillsFound -eq $foundBefore) {
+                # No purchase bills at all (e.g. an old year's company): from now on only look for new ones,
+                # instead of reading every year again. "Read all old bills" still reads it in full.
+                $alters[$coKey] = 1
             }
             $done += ("{0} new bills{1} (all bills read)" -f ($script:BillsSent - $before), $label)
         }
