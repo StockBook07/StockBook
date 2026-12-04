@@ -139,3 +139,25 @@ def test_big_upload_saved_in_small_batches(tmp_path, monkeypatch):
         assert r["bills_new"] == 50 and r["new_medicines"] == 50
         assert len(rests) == 8  # 50 bills, 7 at a time
         assert c.post("/api/tally/push", content=data, headers=k).json()["bills_already_imported"] == 50
+
+
+def test_company_without_bills_is_not_read_again(tmp_path, monkeypatch):
+    """An old year's company that has no purchase bills isn't read in full every 12 hours."""
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, _, _ = logins(c)
+        k = {"X-Stockbook-Key": c.get("/api/keys", headers=a).json()["tally_push_key"]["key"]}
+        old = "GARG MEDICOS - (from 1-Apr-17)"
+        state = lambda co: c.get("/api/tally/push-state", params={"company": co}, headers=k).json()["max_alter_id"]  # noqa: E731
+        assert state(old) == 0
+        c.post("/api/tally/agent", json={"event": "done", "text": (
+            "OK: 0 new items, 0 new bills - GARG MEDICOS; waiting to read all bills - " + old + " (tried in the last 12 hours)")}, headers=k)
+        assert state(old) == 1 and state("GARG MEDICOS") == 0
+        other = "OLD CO"
+        c.post("/api/tally/agent", json={"event": "done", "text": (
+            "OK: 0 new items, no purchase bills came from Tally - " + other + " - is the right company open?; 0 new bills - " + other + " (all bills read)")}, headers=k)
+        assert state(other) == 1
+        # A company that has real bills keeps its own number
+        c.post("/api/tally/agent", json={"event": "done", "text": "OK", "alters": {"GARG MEDICOS": 500}}, headers=k)
+        c.post("/api/tally/agent", json={"event": "done", "text": "waiting to read all bills - GARG MEDICOS (tried in the last 12 hours)"}, headers=k)
+        assert state("GARG MEDICOS") == 500
