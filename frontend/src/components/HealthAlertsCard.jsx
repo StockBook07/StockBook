@@ -1,0 +1,150 @@
+import React, { useEffect, useState } from "react";
+import { api, formatApiError } from "../lib/api";
+import { toast } from "sonner";
+import { ShieldCheck, ShieldAlert, Mail, RefreshCw, Check, AlertTriangle } from "lucide-react";
+
+const when = (iso) => (iso ? new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
+
+// Settings card: what Stockbook checks by itself, what it found, and where alert emails go
+export default function HealthAlertsCard() {
+  const [st, setSt] = useState(null);
+  const [form, setForm] = useState(null);
+  const [busy, setBusy] = useState("");
+
+  const fill = (data) => {
+    setSt(data);
+    setForm({ alert_email: data.alert_email || "", smtp_host: data.smtp_host || "smtp.gmail.com", smtp_port: data.smtp_port || 587,
+      smtp_user: data.smtp_user || "", smtp_password: "" });
+  };
+  useEffect(() => { api.get("/monitor").then((r) => fill(r.data)).catch(() => {}); }, []);
+  if (!st || !form) return null;
+
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const save = async (e) => {
+    e?.preventDefault();
+    setBusy("save");
+    try {
+      const body = { ...form, smtp_port: Number(form.smtp_port) || 587, site_host: window.location.hostname,
+        smtp_password: form.smtp_password ? form.smtp_password : null };
+      const { data } = await api.put("/monitor/settings", body);
+      fill(data);
+      toast.success("Alert email saved — now tap Send test email");
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setBusy(""); }
+  };
+  const test = async () => {
+    setBusy("test");
+    try {
+      await api.post("/monitor/test-email");
+      toast.success(`Test email sent to ${st.alert_email} — check your inbox (and Spam)`);
+      const { data } = await api.get("/monitor"); setSt(data);
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setBusy(""); }
+  };
+  const checkNow = async () => {
+    setBusy("check");
+    try {
+      const { data } = await api.post("/monitor/check");
+      setSt(data);
+      const n = data.last?.issues?.length || 0;
+      if (n) toast.warning(`${n} problem${n === 1 ? "" : "s"} found`); else toast.success("All checks passed");
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setBusy(""); }
+  };
+
+  const issues = st.last?.issues || [];
+  const checks = st.last?.checks || [];
+  const input = "w-full px-3 py-2 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30";
+
+  return (
+    <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="health-card">
+      <h2 className="font-serif font-bold text-2xl text-[#2C312E] flex items-center gap-2">
+        {issues.length ? <ShieldAlert size={20} className="text-[#B04A3A]" /> : <ShieldCheck size={20} className="text-[#3D4D40]" />} Health &amp; alerts
+      </h2>
+      <p className="text-sm text-[#6B726C] mt-1">
+        Stockbook checks itself every 15 minutes — for the website and the app — and emails you before trouble, so you can download a backup in time.
+      </p>
+
+      {/* What was found */}
+      <div className="mt-4 rounded-2xl border border-[#E5E1DB] bg-[#F9F8F6] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-sm text-[#2C312E] font-medium" data-testid="health-summary">
+            {!st.last?.checked_at ? "Not checked yet" : issues.length ? `${issues.length} problem${issues.length === 1 ? "" : "s"} found` : "Everything looks fine"}
+            {st.last?.checked_at && <span className="text-xs text-[#6B726C] font-normal"> · checked {when(st.last.checked_at)}</span>}
+          </div>
+          <button onClick={checkNow} disabled={!!busy} data-testid="health-check-now"
+            className="pill-btn inline-flex items-center gap-1.5 px-4 py-1.5 border border-[#E5E1DB] bg-white text-xs disabled:opacity-50">
+            <RefreshCw size={13} className={busy === "check" ? "animate-spin" : ""} /> Check now
+          </button>
+        </div>
+        {issues.length > 0 && (
+          <div className="mt-3 space-y-2">
+            {issues.map((i) => (
+              <div key={i.key} className={`rounded-xl border p-3 text-sm ${i.level === "critical" ? "border-[#E8B9AE] bg-[#FBEDE9]" : "border-[#EAD9B0] bg-[#FBF5E6]"}`} data-testid={`health-issue-${i.key}`}>
+                <div className="font-semibold text-[#2C312E] flex items-center gap-1.5">
+                  <AlertTriangle size={14} className={i.level === "critical" ? "text-[#B04A3A]" : "text-[#A07A1E]"} /> {i.title}
+                </div>
+                <div className="text-[#4D544F] mt-0.5">{i.detail}</div>
+                <div className="text-[#2C312E] mt-1"><b>What to do:</b> {i.action}</div>
+              </div>
+            ))}
+          </div>
+        )}
+        {checks.length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {checks.map((c) => (
+              <span key={c.name} className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] border ${c.ok ? "bg-white border-[#E5E1DB] text-[#3D4D40]" : "bg-[#FBEDE9] border-[#E8B9AE] text-[#B04A3A]"}`}>
+                {c.ok ? <Check size={11} /> : <AlertTriangle size={11} />} {c.name}
+              </span>
+            ))}
+          </div>
+        )}
+        <div className="text-xs text-[#6B726C] mt-3">
+          Checks: free disk space, server memory, daily backups (and whether you downloaded one to your own computer this week),
+          database damage, the https certificate, password-guessing attacks, server errors, new admin logins or admin password changes,
+          and large amounts of data disappearing.
+        </div>
+      </div>
+
+      {/* Where emails go */}
+      <form onSubmit={save} className="mt-4 grid gap-3 sm:grid-cols-2" data-testid="alert-email-form">
+        <label className="sm:col-span-2 text-sm">
+          <span className="text-xs uppercase tracking-wider text-[#6B726C]">Send alerts to (your email)</span>
+          <input type="email" value={form.alert_email} onChange={set("alert_email")} placeholder="you@gmail.com" data-testid="alert-email" className={`${input} mt-1`} />
+        </label>
+        <label className="text-sm">
+          <span className="text-xs uppercase tracking-wider text-[#6B726C]">Gmail account that sends them</span>
+          <input type="email" value={form.smtp_user} onChange={set("smtp_user")} placeholder="shop.account@gmail.com" autoComplete="off" data-testid="smtp-user" className={`${input} mt-1`} />
+        </label>
+        <label className="text-sm">
+          <span className="text-xs uppercase tracking-wider text-[#6B726C]">Its app password (16 letters)</span>
+          <input type="password" value={form.smtp_password} onChange={set("smtp_password")} autoComplete="new-password" data-testid="smtp-password"
+            placeholder={st.password_saved ? "Saved — leave empty to keep it" : "abcd efgh ijkl mnop"} className={`${input} mt-1`} />
+        </label>
+        <details className="sm:col-span-2 text-xs text-[#6B726C]">
+          <summary className="cursor-pointer">Not Gmail? Mail server settings</summary>
+          <div className="mt-2 grid grid-cols-[1fr_6rem] gap-2">
+            <input value={form.smtp_host} onChange={set("smtp_host")} placeholder="smtp.gmail.com" className={input} data-testid="smtp-host" />
+            <input value={form.smtp_port} onChange={set("smtp_port")} inputMode="numeric" placeholder="587" className={input} data-testid="smtp-port" />
+          </div>
+        </details>
+        <div className="sm:col-span-2 flex flex-wrap items-center gap-2">
+          <button type="submit" disabled={!!busy} data-testid="alert-save" className="pill-btn px-5 py-2 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">
+            {busy === "save" ? "Saving…" : "Save"}
+          </button>
+          <button type="button" onClick={test} disabled={!!busy || !st.email_ready} data-testid="alert-test"
+            className="pill-btn inline-flex items-center gap-1.5 px-5 py-2 border border-[#E5E1DB] text-sm disabled:opacity-40">
+            <Mail size={14} /> {busy === "test" ? "Sending…" : "Send test email"}
+          </button>
+          {st.email_ready && !st.email_error && st.email_at && <span className="text-xs text-[#3D4D40]">✓ last email sent {when(st.email_at)}</span>}
+        </div>
+        {st.email_error && <div className="sm:col-span-2 text-xs text-[#B04A3A]" data-testid="alert-error">Email failed — {st.email_error}</div>}
+        {!st.email_ready && <div className="sm:col-span-2 text-xs text-[#B04A3A]">No alert email set yet — problems only show here until you add one.</div>}
+      </form>
+      <p className="text-xs text-[#6B726C] mt-3">
+        App password for Gmail: open <b>myaccount.google.com</b> → Security → turn on <b>2-Step Verification</b> → search <b>App passwords</b> → make one named
+        "Stockbook" → copy the 16 letters here. Your normal Gmail password will not work, and the app password is never shown again here.
+      </p>
+    </div>
+  );
+}
