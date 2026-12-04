@@ -4,7 +4,7 @@ import { undoToast } from "../lib/undo";
 import SupplierPicker from "../components/SupplierPicker";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { Plus, Search, Upload, ClipboardPaste, Pencil, Trash2, X, FileUp, CheckSquare } from "lucide-react";
+import { Plus, Search, Upload, ClipboardPaste, Pencil, Trash2, X, FileUp, CheckSquare, Copy, AlertTriangle } from "lucide-react";
 
 const PAGE = 500;
 
@@ -33,6 +33,10 @@ export default function MedicineDatabase() {
   const lastClicked = useRef(null);
   const [bulkSupplier, setBulkSupplier] = useState("");
   const [deletedList, setDeletedList] = useState(null); // "Recently deleted" box: { total, batches }
+  // "Find duplicates": groups + what to do with each: { [key]: { keep, skip: Set(ids not merged), off } }
+  const [dupes, setDupes] = useState(null);
+  const [dupChoice, setDupChoice] = useState({});
+  const [dupBusy, setDupBusy] = useState(false);
 
   const params = useCallback((offset = 0) => ({
     q: q || undefined, show: show === "all" ? undefined : show, limit: PAGE, offset,
@@ -144,6 +148,53 @@ export default function MedicineDatabase() {
   const openDeleted = async () => {
     try { const { data } = await api.get("/medicines/deleted"); setDeletedList(data); }
     catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+
+  const loadDupes = async (more = false) => {
+    setDupBusy(true);
+    try {
+      const offset = more && dupes ? dupes.groups.length : 0;
+      const { data } = await api.get("/medicines/duplicates", { params: { limit: 100, offset } });
+      const groups = more && dupes ? [...dupes.groups, ...data.groups] : data.groups;
+      setDupes({ total: data.total, groups });
+      setDupChoice((prev) => {
+        const next = more ? { ...prev } : {};
+        data.groups.forEach((g) => { next[g.key] = { keep: g.medicines[0].id, skip: new Set(), off: g.different_companies }; });
+        return next;
+      });
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setDupBusy(false); }
+  };
+  const setChoice = (key, patch) => setDupChoice((p) => ({ ...p, [key]: { ...p[key], ...patch } }));
+  const toggleSkip = (key, id) => setDupChoice((p) => {
+    const skip = new Set(p[key].skip);
+    if (skip.has(id)) skip.delete(id); else skip.add(id);
+    return { ...p, [key]: { ...p[key], skip } };
+  });
+  const dupPlan = () => (dupes?.groups || []).map((g) => {
+    const c = dupChoice[g.key];
+    if (!c || c.off) return null;
+    const merge_ids = g.medicines.map((m) => m.id).filter((id) => id !== c.keep && !c.skip.has(id));
+    return merge_ids.length ? { keep_id: c.keep, merge_ids, key: g.key } : null;
+  }).filter(Boolean);
+  const mergeDupes = async () => {
+    const plan = dupPlan();
+    const n = plan.reduce((t, g) => t + g.merge_ids.length, 0);
+    if (!n) return;
+    if (!window.confirm(`Merge ${n} duplicate${n === 1 ? "" : "s"} into the one you keep (${plan.length} group${plan.length === 1 ? "" : "s"})?\n\nTheir suppliers, board items and barcodes move to the kept one. You can Undo, or bring them back later from "Recently deleted".`)) return;
+    setDupBusy(true);
+    try {
+      const { data } = await api.post("/medicines/merge", { groups: plan.map(({ keep_id, merge_ids }) => ({ keep_id, merge_ids })) });
+      const done = new Set(plan.map((g) => g.key));
+      setDupes((d) => ({ total: Math.max(0, d.total - done.size), groups: d.groups.filter((g) => !done.has(g.key)) }));
+      quietReload(); refreshCounts();
+      toast.success(`${data.merged} merged`, {
+        duration: 20000,
+        description: "Tally sync won't add the old names back.",
+        action: { label: "Undo", onClick: async () => { await undoDelete(data.undo_token); loadDupes(); } },
+      });
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setDupBusy(false); }
   };
 
   const bulkDelete = async () => {
@@ -327,6 +378,10 @@ export default function MedicineDatabase() {
               {label}{n != null && <span className="ml-1 opacity-75">({n.toLocaleString()})</span>}
             </button>
           ))}
+          <button data-testid="find-duplicates-btn" onClick={() => loadDupes()}
+            className="pill-btn inline-flex items-center gap-1.5 px-4 py-1.5 text-sm border border-[#E5E1DB] bg-white text-[#2C312E] hover:bg-[#F2EFEB]">
+            <Copy size={13} /> Find duplicates
+          </button>
           <button data-testid="recently-deleted-btn" onClick={openDeleted}
             className="pill-btn inline-flex items-center gap-1.5 px-4 py-1.5 text-sm border border-dashed border-[#C9C3BA] bg-white text-[#6B726C] hover:bg-[#F2EFEB]">
             <Trash2 size={13} /> Recently deleted
@@ -603,6 +658,86 @@ export default function MedicineDatabase() {
         </div>
       )}
 
+      {dupes && (
+        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="duplicates-dialog">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#E5E1DB] max-w-2xl w-full flex flex-col max-h-[95vh]">
+            <div className="p-5 sm:p-7 pb-3 border-b border-[#E5E1DB]">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Medicines</div>
+                  <h3 className="font-serif text-3xl mt-1 text-[#2C312E]">Duplicates</h3>
+                </div>
+                <button onClick={() => setDupes(null)} className="p-2 rounded-full hover:bg-[#F2EFEB]"><X size={18} /></button>
+              </div>
+              <p className="text-sm text-[#6B726C] mt-1">
+                {dupes.total.toLocaleString()} group{dupes.total === 1 ? "" : "s"} of names that differ only in spaces, dashes or brackets.
+                Pick the one to <b>keep</b>; the others are merged into it (suppliers, board items and barcodes move over).
+              </p>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3">
+              {dupes.groups.length === 0 && <div className="text-sm text-[#6B726C] py-10 text-center">No duplicates found.</div>}
+              {dupes.groups.map((g) => {
+                const c = dupChoice[g.key] || {};
+                return (
+                  <div key={g.key} className={`rounded-2xl border p-3 ${c.off ? "border-[#E5E1DB] bg-[#F9F8F6]" : "border-[#C9D3CB]"}`} data-testid={`dup-group-${g.key}`}>
+                    <label className="flex items-center gap-2 text-xs text-[#6B726C] mb-2 cursor-pointer">
+                      <input type="checkbox" checked={!c.off} onChange={() => setChoice(g.key, { off: !c.off })} data-testid={`dup-on-${g.key}`} />
+                      Merge this group
+                      {g.different_companies && (
+                        <span className="inline-flex items-center gap-1 text-[#B04A3A]"><AlertTriangle size={12} /> different companies — check first</span>
+                      )}
+                    </label>
+                    <ul className="space-y-1.5">
+                      {g.medicines.map((m) => {
+                        const keep = c.keep === m.id;
+                        const merging = !c.off && !keep && !c.skip?.has(m.id);
+                        return (
+                          <li key={m.id} className={`flex items-start gap-2.5 rounded-xl px-3 py-2 ${keep ? "bg-[#E7EEE8]" : "bg-white border border-[#E5E1DB]"}`}>
+                            <input type="radio" name={`keep-${g.key}`} checked={keep} onChange={() => setChoice(g.key, { keep: m.id })}
+                              className="mt-1 accent-[#4A5D4E]" data-testid={`dup-keep-${m.id}`} title="Keep this one" />
+                            <div className="min-w-0 flex-1">
+                              <div className={`text-sm font-medium [overflow-wrap:anywhere] ${merging ? "text-[#8A908B] line-through decoration-[#C9C3BA]" : "text-[#2C312E]"}`}>{m.name}</div>
+                              <div className="text-[11px] text-[#6B726C] mt-0.5">
+                                {[m.company, m.default_supplier_name ? `Supplier: ${m.default_supplier_name}` : "No supplier",
+                                  m.other_suppliers?.length ? `also ${m.other_suppliers.join(", ")}` : "",
+                                  m.bills ? `${m.bills} bills` : "", m.entries ? `${m.entries} board items` : ""].filter(Boolean).join(" · ")}
+                              </div>
+                            </div>
+                            {keep ? (
+                              <span className="text-[10px] uppercase tracking-wider font-semibold text-[#3D4D40] mt-1">Keep</span>
+                            ) : !c.off && (
+                              <button type="button" onClick={() => toggleSkip(g.key, m.id)} data-testid={`dup-skip-${m.id}`}
+                                className="text-[11px] text-[#4A5D4E] underline mt-0.5 shrink-0">
+                                {c.skip?.has(m.id) ? "Merge it" : "Not a duplicate"}
+                              </button>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                );
+              })}
+              {dupes.groups.length < dupes.total && (
+                <button onClick={() => loadDupes(true)} disabled={dupBusy} className="w-full pill-btn px-4 py-2.5 border border-[#E5E1DB] text-sm disabled:opacity-50">
+                  {dupBusy ? "Loading…" : `Show more (${(dupes.total - dupes.groups.length).toLocaleString()} more groups)`}
+                </button>
+              )}
+            </div>
+            <div className="p-4 sm:p-5 border-t border-[#E5E1DB] flex items-center justify-between gap-3">
+              <span className="text-xs text-[#6B726C]">
+                {(() => { const p = dupPlan(); const n = p.reduce((t, x) => t + x.merge_ids.length, 0); return `${n} to merge in ${p.length} group${p.length === 1 ? "" : "s"}`; })()}
+              </span>
+              <div className="flex gap-2">
+                <button onClick={() => setDupes(null)} className="pill-btn px-4 py-2.5 border border-[#E5E1DB] text-sm">Close</button>
+                <button onClick={mergeDupes} disabled={dupBusy || dupPlan().length === 0} data-testid="merge-duplicates-btn"
+                  className="pill-btn px-5 py-2.5 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">Merge selected</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {deletedList && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-4" data-testid="deleted-dialog">
           <div className="bg-white rounded-3xl border border-[#E5E1DB] max-w-lg w-full p-6 sm:p-8 max-h-[90vh] overflow-y-auto">
@@ -620,7 +755,7 @@ export default function MedicineDatabase() {
                 <li key={b.batch} className="flex items-start justify-between gap-3 rounded-xl border border-[#E5E1DB] px-4 py-3" data-testid={`deleted-${b.batch}`}>
                   <div className="min-w-0">
                     <div className="text-sm font-medium text-[#2C312E]">
-                      {b.count} medicine{b.count === 1 ? "" : "s"}
+                      {b.count} medicine{b.count === 1 ? "" : "s"}{b.merged ? " merged" : ""}
                       <span className="font-normal text-xs text-[#6B726C] ml-2">{new Date(b.deleted_at).toLocaleString()}</span>
                     </div>
                     <div className="text-xs text-[#6B726C] mt-0.5 [overflow-wrap:anywhere]">
