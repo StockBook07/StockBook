@@ -125,7 +125,12 @@ export default function AdminHome() {
   const columns = useMemo(() => {
     const map = new Map();
     map.set(UNASSIGNED, { id: UNASSIGNED, name: "Unassigned", items: [] });
-    suppliers.forEach((s) => map.set(s.id, { id: s.id, name: s.name, items: [] }));
+    // In a section (e.g. Ethical) only suppliers that deal in it get an empty column
+    // (suppliers with no sections set yet still show). Columns with items always show.
+    suppliers.forEach((s) => {
+      if (catFilter && s.deals_in?.length && !s.deals_in.includes(catFilter)) return;
+      map.set(s.id, { id: s.id, name: s.name, items: [] });
+    });
     shownLogs.forEach((l) => {
       const lists = l.suppliers || [];
       if (lists.length === 0) map.get(UNASSIGNED).items.push({ log: l, sid: null });
@@ -146,9 +151,14 @@ export default function AdminHome() {
     all.sort((a, b) => pinRank(a) - pinRank(b)); // stable: the rest stay A→Z
     // Searching shows every matching supplier (empty ones too) so an item can be dropped in
     if (boardQ.trim()) return all.filter((c) => c.id === UNASSIGNED || smartMatch(c.name, boardQ));
-    return showAllSuppliers ? all : all.filter((c) => c.id === UNASSIGNED || c.items.length > 0 || pins.includes(c.id));
-  }, [shownLogs, suppliers, showAllSuppliers, pins, boardQ]);
-  const hiddenSupplierCount = boardQ.trim() ? 0 : suppliers.length + 1 - columns.length;
+    // Pinned suppliers stay at the front, but an empty list stays hidden like any other
+    return showAllSuppliers ? all : all.filter((c) => c.id === UNASSIGNED || c.items.length > 0);
+  }, [shownLogs, suppliers, showAllSuppliers, pins, boardQ, catFilter]);
+  const sectionSupplierCount = useMemo(
+    () => (catFilter ? suppliers.filter((s) => !s.deals_in?.length || s.deals_in.includes(catFilter)).length : suppliers.length),
+    [suppliers, catFilter]
+  );
+  const hiddenSupplierCount = boardQ.trim() ? 0 : Math.max(0, sectionSupplierCount + 1 - columns.length);
 
   const togglePin = async (sid) => {
     const next = pins.includes(sid) ? pins.filter((x) => x !== sid) : [...pins, sid];
@@ -210,6 +220,28 @@ export default function AdminHome() {
     try {
       const { data } = await api.put(`/logs/${log.id}/order`, { supplier_id: target });
       replaceLog(data);
+    } catch (err) {
+      toast.error(formatApiError(err.response?.data?.detail));
+      load();
+    }
+  };
+
+  // Select all: tick every item in a supplier's column (or untick them all)
+  const toggleColumnOrdered = async (col) => {
+    const mine = col.items.filter((it) => !it.log.ordered_supplier_id || it.log.ordered_supplier_id === col.id);
+    if (!mine.length) return;
+    const ordered = !mine.every((it) => it.log.ordered_supplier_id === col.id);
+    const ids = new Set(mine.map((it) => it.log.id));
+    setLogs((prev) => prev.map((l) => {
+      if (!ids.has(l.id)) return l;
+      if (ordered && !l.ordered_supplier_id) return { ...l, ordered_supplier_id: col.id, ordered_supplier_name: col.name };
+      if (!ordered && l.ordered_supplier_id === col.id) return { ...l, ordered_supplier_id: null, ordered_supplier_name: null };
+      return l;
+    }));
+    try {
+      const { data } = await api.post("/logs/order-bulk", { supplier_id: col.id, log_ids: [...ids], ordered });
+      const byId = new Map(data.logs.map((l) => [l.id, l]));
+      setLogs((prev) => prev.map((l) => byId.get(l.id) || l));
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
       load();
@@ -748,11 +780,26 @@ export default function AdminHome() {
                     >
                       <div className="px-4 pt-4 pb-3 sticky top-0 bg-[#F2EFEB] rounded-t-2xl z-10 border-b border-[#E5E1DB]/70">
                         <div className="flex items-center justify-between">
-                          <div>
+                          <div className="flex items-start gap-2.5 min-w-0">
+                          {col.id !== UNASSIGNED && (() => {
+                            const mine = col.items.filter((it) => !it.log.ordered_supplier_id || it.log.ordered_supplier_id === col.id);
+                            const done = mine.filter((it) => it.log.ordered_supplier_id === col.id).length;
+                            const all = mine.length > 0 && done === mine.length;
+                            return (
+                              <label className="pt-[18px] cursor-pointer shrink-0" title={all ? "Untick all — not ordered" : "Select all — tick every item as ordered to this supplier"}>
+                                <input type="checkbox" data-testid={`select-all-${col.id}`} disabled={!mine.length}
+                                  checked={all} ref={(el) => { if (el) el.indeterminate = done > 0 && !all; }}
+                                  onChange={() => toggleColumnOrdered(col)}
+                                  className="w-[18px] h-[18px] accent-[#4A5D4E] cursor-pointer disabled:opacity-30 disabled:cursor-default" />
+                              </label>
+                            );
+                          })()}
+                          <div className="min-w-0">
                             <div className="text-[10px] uppercase tracking-[0.25em] text-[#6B726C] flex items-center gap-1">
                               {col.id === UNASSIGNED ? "Not in any list" : pins.includes(col.id) ? <><Pin size={10} className="text-[#4A5D4E]" /> Pinned</> : "Supplier"}
                             </div>
                             <h3 className="font-serif text-xl text-[#2C312E] mt-0.5 break-words">{col.name}</h3>
+                          </div>
                           </div>
                           <div className="flex items-center gap-2">
                             <span

@@ -1,12 +1,33 @@
 import React, { useEffect, useState, useCallback } from "react";
 import AppShell from "../components/AppShell";
 import SupplierPicker from "../components/SupplierPicker";
+import HealthAlertsCard from "../components/HealthAlertsCard";
 import { useAuth } from "../context/AuthContext";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
 import { Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square, Eye, EyeOff, Contact, MessageCircle } from "lucide-react";
 import { askNotificationPermission, notificationsSupported, notify, canPickContact, pickContact, whatsappUrl, openExternal } from "../lib/device";
 import { reloadToNewest } from "../lib/reload";
+import { CATEGORIES } from "../lib/categories";
+
+// Tap the board sections a supplier deals in (any number of them)
+function DealsInChips({ value = [], onChange, testid }) {
+  return (
+    <div className="flex flex-wrap gap-1.5" data-testid={testid}>
+      {CATEGORIES.map((c) => {
+        const on = value.includes(c.id);
+        return (
+          <button key={c.id} type="button" aria-pressed={on} data-testid={`${testid}-${c.id}`}
+            onClick={() => onChange(on ? value.filter((x) => x !== c.id) : [...value, c.id])}
+            className="px-3 py-1 rounded-full border text-xs font-medium transition-colors"
+            style={on ? { color: "white", backgroundColor: c.color, borderColor: c.color } : { color: c.color, backgroundColor: c.bg, borderColor: c.bg }}>
+            {on ? "✓ " : ""}{c.id === "veterinary" ? "Vet" : c.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 // "HIND PHARMACEUTICAL TRADERS" and "Hind Pharmaceutical Traders (NEW)" -> same key
 const supplierKey = (name) =>
@@ -111,6 +132,7 @@ export default function Settings() {
   const { user } = useAuth();
   const [suppliers, setSuppliers] = useState([]);
   const [supplierName, setSupplierName] = useState("");
+  const [newDeals, setNewDeals] = useState([]);
   const [users, setUsers] = useState([]);
   const [newUser, setNewUser] = useState({ name: "", username: "", password: "", role: "employee" });
 
@@ -133,6 +155,13 @@ export default function Settings() {
       setPhoneEdit((p) => { const n = { ...p }; delete n[s.id]; return n; });
       toast.success(phone ? `WhatsApp number saved for ${s.name}` : "Number removed");
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+  const saveDeals = async (s, deals_in) => {
+    setSuppliers((p) => p.map((x) => (x.id === s.id ? { ...x, deals_in } : x)));
+    try {
+      const { data } = await api.put(`/suppliers/${s.id}`, { deals_in });
+      setSuppliers((p) => p.map((x) => (x.id === s.id ? { ...x, ...data } : x)));
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); load(); }
   };
   const phoneFromContacts = async (s) => {
     try {
@@ -411,8 +440,8 @@ export default function Settings() {
     e.preventDefault();
     if (!supplierName.trim()) return;
     try {
-      await api.post("/suppliers", { name: supplierName });
-      setSupplierName(""); load(); toast.success("Supplier added");
+      await api.post("/suppliers", { name: supplierName, deals_in: newDeals });
+      setSupplierName(""); setNewDeals([]); load(); toast.success("Supplier added");
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
 
@@ -496,7 +525,7 @@ export default function Settings() {
               <SupplierPicker suppliers={suppliers} value={pickedSupplier} onChange={setPickedSupplier} placeholder="Type a supplier name…" testid="supplier-find" />
               {(() => {
                 const s = suppliers.find((x) => x.id === pickedSupplier);
-                if (!s) return <div className="text-xs text-[#6B726C] mt-2">Pick one to add its WhatsApp number or delete it.</div>;
+                if (!s) return <div className="text-xs text-[#6B726C] mt-2">Pick one to set what it deals in, add its WhatsApp number or delete it.</div>;
                 return (
                   <div className="mt-3 rounded-xl bg-[#F9F8F6] border border-[#E5E1DB] p-3" data-testid={`supplier-${s.id}`}>
                     <div className="text-[#2C312E] font-medium break-words">{s.name}</div>
@@ -522,6 +551,10 @@ export default function Settings() {
                         <Trash2 size={13} /> Delete
                       </button>
                     </div>
+                    <div className="mt-3">
+                      <div className="text-[11px] uppercase tracking-wider text-[#6B726C] mb-1">Deals in</div>
+                      <DealsInChips value={s.deals_in || []} onChange={(v) => saveDeals(s, v)} testid={`supplier-deals-${s.id}`} />
+                    </div>
                   </div>
                 );
               })()}
@@ -535,6 +568,10 @@ export default function Settings() {
                   <Plus size={15} /> Add
                 </button>
               </form>
+              <div className="mt-3">
+                <div className="text-[11px] uppercase tracking-wider text-[#6B726C] mb-1">Deals in <span className="normal-case tracking-normal">(tap one or more)</span></div>
+                <DealsInChips value={newDeals} onChange={setNewDeals} testid="new-supplier-deals" />
+              </div>
             </div>
           </div>
 
@@ -759,6 +796,9 @@ export default function Settings() {
             </p>
           </div>
         )}
+
+        {/* Health checks + email alerts */}
+        <HealthAlertsCard />
 
         {/* Tally Prime connection */}
         {tally && (

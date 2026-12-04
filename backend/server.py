@@ -50,7 +50,9 @@ from xml.sax.saxutils import escape as xml_escape
 
 from tally_import import parse_purchase_bills, clean_med_name
 import backup
+import monitor
 import updater
+from collections import deque
 
 JWT_ALGORITHM = "HS256"
 UNASSIGNED = "unassigned"
@@ -312,6 +314,9 @@ def init_db():
         sup_cols = {r["name"] for r in conn.execute("PRAGMA table_info(suppliers)")}
         if "phone" not in sup_cols:
             conn.execute("ALTER TABLE suppliers ADD COLUMN phone TEXT NOT NULL DEFAULT ''")
+        if "deals_in" not in sup_cols:
+            # Board sections the supplier deals in, e.g. "ethical,generic" ('' = not set)
+            conn.execute("ALTER TABLE suppliers ADD COLUMN deals_in TEXT NOT NULL DEFAULT ''")
         # Items not ordered by the end of a day move to the next day's board (only from this version on)
         conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('carry_forward', '1')")
         conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('carry_forward_since', ?)", (today_str(),))
@@ -549,11 +554,13 @@ class UserOut(BaseModel):
 class SupplierIn(BaseModel):
     name: str
     phone: Optional[str] = None
+    deals_in: Optional[List[str]] = None
 
 
 class SupplierUpdate(BaseModel):
     name: Optional[str] = None
     phone: Optional[str] = None
+    deals_in: Optional[List[str]] = None
 
 
 class SupplierMerge(BaseModel):
@@ -564,6 +571,21 @@ class SupplierOut(BaseModel):
     id: str
     name: str
     phone: Optional[str] = ""
+    deals_in: List[str] = []
+
+
+def _deals_text(sections: Optional[List[str]]) -> str:
+    """Board sections a supplier deals in, kept in the fixed section order."""
+    want = {(x or "").strip().lower() for x in (sections or [])}
+    if "vet" in want:
+        want.add("veterinary")
+    return ",".join(c for c in CATEGORIES if c in want)
+
+
+def _supplier_out(r) -> dict:
+    d = dict(r)
+    d["deals_in"] = [x for x in (d.get("deals_in") or "").split(",") if x]
+    return d
 
 
 class MedicineIn(BaseModel):
@@ -658,6 +680,8 @@ LOGIN_WINDOW_SECONDS = 15 * 60
 LOGIN_MAX_PER_USER = 8      # wrong passwords for one username from one address
 LOGIN_MAX_PER_ADDRESS = 30  # wrong passwords from one address, any username
 _login_failures = {}
+_failed_logins = deque(maxlen=5000)  # (time, address, username) for the threat monitor
+_server_errors = deque(maxlen=2000)  # times of unexpected server errors
 _login_lock = threading.Lock()
 
 
@@ -675,11 +699,13 @@ def _login_check(address: str, username: str):
         if len(user_f) >= LOGIN_MAX_PER_USER or len(addr_f) >= LOGIN_MAX_PER_ADDRESS:
             oldest = min((user_f if len(user_f) >= LOGIN_MAX_PER_USER else addr_f))
             minutes = max(1, int((LOGIN_WINDOW_SECONDS - (now - oldest)) // 60) + 1)
+            _failed_logins.append((now, address, (username or "")[:40]))  # blocked tries count too
             raise HTTPException(status_code=429, detail=f"Too many wrong passwords. Try again in {minutes} minutes.")
 
 
 def _login_failed(address: str, username: str):
     now = time.time()
+    _failed_logins.append((now, address, (username or "")[:40]))
     with _login_lock:
         for k in ((address, username.lower()), (address, "*")):
             _login_failures.setdefault(k, []).append(now)
@@ -756,6 +782,8 @@ def create_user(payload: UserCreate, admin: dict = Depends(require_admin), conn:
          seal_password(payload.password), doc["created_at"]),
     )
     log_activity(conn, admin, "Added user", f"{doc['name']} ({doc['username']}, {doc['role']})")
+    if doc["role"] == "admin":
+        monitor_poke()
     return {**doc, "password_saved": True}
 
 
@@ -778,6 +806,8 @@ def reset_password(user_id: str, payload: PasswordReset, response: Response, adm
     if set_user_password(conn, user_id, payload.password) == 0:  # signs them out everywhere
         raise HTTPException(status_code=404, detail="User not found")
     who = conn.execute("SELECT name, role, token_version FROM users WHERE id = ?", (user_id,)).fetchone()
+    if who and who["role"] == "admin":
+        monitor_poke()
     log_activity(conn, admin, "Changed password", who["name"] if who else "")
     out = {"ok": True}
     if user_id == admin["id"]:
@@ -804,7 +834,7 @@ def delete_user(user_id: str, admin: dict = Depends(require_admin), conn: sqlite
 # ---------- Suppliers ----------
 @api_router.get("/suppliers", response_model=List[SupplierOut])
 def list_suppliers(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    return rows(conn.execute("SELECT id, name, phone FROM suppliers ORDER BY name COLLATE NOCASE"))
+    return [_supplier_out(r) for r in conn.execute("SELECT id, name, phone, deals_in FROM suppliers ORDER BY name COLLATE NOCASE")]
 
 
 def _link_supplier(conn: sqlite3.Connection, medicine_id: Optional[str], supplier_id: Optional[str]):
@@ -836,8 +866,10 @@ def create_supplier(payload: SupplierIn, admin: dict = Depends(require_admin), c
     sid = _get_or_create_supplier(conn, name)
     if payload.phone is not None:
         conn.execute("UPDATE suppliers SET phone = ? WHERE id = ?", (_clean_phone(payload.phone), sid))
+    if payload.deals_in is not None:
+        conn.execute("UPDATE suppliers SET deals_in = ? WHERE id = ?", (_deals_text(payload.deals_in), sid))
     log_activity(conn, admin, "Added supplier", name)
-    return row(conn.execute("SELECT id, name, phone FROM suppliers WHERE id = ?", (sid,)).fetchone())
+    return _supplier_out(conn.execute("SELECT id, name, phone, deals_in FROM suppliers WHERE id = ?", (sid,)).fetchone())
 
 
 def _clean_phone(phone: str) -> str:
@@ -852,7 +884,7 @@ def _clean_phone(phone: str) -> str:
 
 @api_router.put("/suppliers/{supplier_id}", response_model=SupplierOut)
 def update_supplier(supplier_id: str, payload: SupplierUpdate, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    cur = conn.execute("SELECT id, name, phone FROM suppliers WHERE id = ?", (supplier_id,)).fetchone()
+    cur = conn.execute("SELECT id, name, phone, deals_in FROM suppliers WHERE id = ?", (supplier_id,)).fetchone()
     if not cur:
         raise HTTPException(status_code=404, detail="Supplier not found")
     name = " ".join((payload.name if payload.name is not None else cur["name"]).split())
@@ -862,9 +894,12 @@ def update_supplier(supplier_id: str, payload: SupplierUpdate, admin: dict = Dep
     if clash:
         raise HTTPException(status_code=400, detail="Another supplier already has this name. Use Merge instead.")
     phone = _clean_phone(payload.phone) if payload.phone is not None else cur["phone"]
-    conn.execute("UPDATE suppliers SET name = ?, phone = ? WHERE id = ?", (name, phone, supplier_id))
-    log_activity(conn, admin, "Changed supplier", f"{cur['name']}" + (f" → {name}" if name != cur["name"] else "") + (f", phone {phone}" if phone != cur["phone"] else ""))
-    return {"id": supplier_id, "name": name, "phone": phone}
+    deals = _deals_text(payload.deals_in) if payload.deals_in is not None else cur["deals_in"]
+    conn.execute("UPDATE suppliers SET name = ?, phone = ?, deals_in = ? WHERE id = ?", (name, phone, deals, supplier_id))
+    log_activity(conn, admin, "Changed supplier", f"{cur['name']}" + (f" → {name}" if name != cur["name"] else "")
+                 + (f", phone {phone}" if phone != cur["phone"] else "")
+                 + (f", deals in {deals.replace(',', ', ') or 'nothing set'}" if deals != cur["deals_in"] else ""))
+    return _supplier_out({"id": supplier_id, "name": name, "phone": phone, "deals_in": deals})
 
 
 @api_router.delete("/suppliers/{supplier_id}")
@@ -913,6 +948,9 @@ def merge_supplier(supplier_id: str, payload: SupplierMerge, admin: dict = Depen
     log_ids = [r["log_id"] for r in conn.execute("SELECT log_id FROM log_suppliers WHERE supplier_id = ?", (supplier_id,))]
     for log_id in log_ids:
         _set_log_suppliers(conn, log_id, [keep if s == supplier_id else s for s in _log_supplier_ids(conn, log_id)])
+    # The kept supplier deals in the sections of both
+    deals = [r["deals_in"] for r in conn.execute("SELECT deals_in FROM suppliers WHERE id IN (?, ?)", (supplier_id, keep))]
+    conn.execute("UPDATE suppliers SET deals_in = ? WHERE id = ?", (_deals_text(",".join(deals).split(",")), keep))
     conn.execute("DELETE FROM suppliers WHERE id = ?", (supplier_id,))
     log_activity(conn, admin, "Merged suppliers", f"{names[supplier_id]} → {names[keep]}")
     return {"kept": names[keep], "removed": names[supplier_id], "medicines_moved": moved_medicines, "items_moved": len(log_ids)}
@@ -2329,6 +2367,39 @@ def set_log_ordered(log_id: str, payload: LogOrder, admin: dict = Depends(requir
     return _get_log_decorated(conn, log_id)
 
 
+class LogOrderBulk(BaseModel):
+    supplier_id: str
+    log_ids: List[str]
+    ordered: bool = True
+
+
+@api_router.post("/logs/order-bulk")
+def set_logs_ordered_bulk(payload: LogOrderBulk, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Select all in a supplier's column: tick (or untick) every item there in one go.
+    Items already ordered to another supplier are left as they are."""
+    sup = conn.execute("SELECT name FROM suppliers WHERE id = ?", (payload.supplier_id,)).fetchone()
+    if not sup:
+        raise HTTPException(status_code=404, detail="Supplier not found")
+    now = datetime.now(timezone.utc).isoformat()
+    changed = []
+    for log_id in dict.fromkeys(payload.log_ids):
+        log = _get_log(conn, log_id)
+        if not log or payload.supplier_id not in _log_supplier_ids(conn, log_id):
+            continue
+        cur = log.get("ordered_supplier_id")
+        if payload.ordered and not cur:
+            conn.execute("UPDATE logs SET ordered_supplier_id = ?, ordered_at = ?, ordered_by_name = ? WHERE id = ?",
+                         (payload.supplier_id, now, admin["name"], log_id))
+        elif not payload.ordered and cur == payload.supplier_id:
+            conn.execute("UPDATE logs SET ordered_supplier_id = NULL, ordered_at = NULL, ordered_by_name = NULL WHERE id = ?", (log_id,))
+        else:
+            continue
+        changed.append(log_id)
+    if changed:
+        log_activity(conn, admin, "Ordered" if payload.ordered else "Not ordered", f"{len(changed)} item(s) → {sup['name']} (select all)")
+    return {"changed": len(changed), "logs": [_get_log_decorated(conn, i) for i in changed]}
+
+
 @api_router.put("/logs/{log_id}")
 def update_log(log_id: str, payload: LogUpdate, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
     """Change a noted item. Employees can change their own items (name, quantity left, section);
@@ -2659,26 +2730,12 @@ def bulk_delete_returns(payload: ReturnIds, admin: dict = Depends(require_admin)
     return {"deleted": len(found), "previous": found[0]["status"] if found else "pending"}
 
 
-def _money(v: float) -> str:
-    return f"{v:,.2f}"
-
-
-def _return_amount(r: dict) -> float:
-    m = re.search(r"\d+(?:\.\d+)?", r.get("quantity") or "")
-    qty = float(m.group(0)) if m else 1.0
-    try:
-        mrp = float(re.sub(r"[^\d.]", "", (r.get("mrp") or "").replace(",", "")) or 0)
-    except ValueError:
-        mrp = 0.0
-    return qty * mrp
-
-
 def _xml_text(t: str) -> str:
     return (t or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def returns_docx(title: str, subtitle: str, items: list) -> bytes:
-    """A small Word file: heading, then a table Quantity | Item Name | MRP with bold headings, and the total."""
+    """A small Word file: heading, then a table Quantity | Item Name | MRP with bold headings (no total)."""
     def run(text, bold=False, size=None):
         props = ("<w:b/>" if bold else "") + (f'<w:sz w:val="{size}"/>' if size else "")
         return f'<w:r>{"<w:rPr>" + props + "</w:rPr>" if props else ""}<w:t xml:space="preserve">{_xml_text(text)}</w:t></w:r>'
@@ -2704,7 +2761,6 @@ def returns_docx(title: str, subtitle: str, items: list) -> bytes:
              "<w:tblGrid>" + "".join(f'<w:gridCol w:w="{w}"/>' for w in widths) + "</w:tblGrid>"
              + table_row(("Quantity", "Item Name", "MRP"), bold=True, shade=True)
              + "".join(table_row((r.get("quantity") or "-", r.get("medicine_name") or "", r.get("mrp") or "-")) for r in items)
-             + table_row(("", "Total amount", "₹" + _money(sum(_return_amount(r) for r in items))), bold=True)
              + "</w:tbl>")
     body = para(title, bold=True, size=32) + (para(subtitle, size=22) if subtitle else "") + para("") + table
     document = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -2729,9 +2785,37 @@ def returns_docx(title: str, subtitle: str, items: list) -> bytes:
     return buf.getvalue()
 
 
-@api_router.post("/returns/export/docx")
-def export_returns_docx(payload: ReturnIds, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    """One list (the items shown in a supplier's card) as a Word file."""
+def returns_pdf(title: str, subtitle: str, items: list) -> bytes:
+    """A tiny PDF (a few KB): heading, then a table Quantity | Item Name | MRP with bold headings, no total.
+    Uses the PDF's built-in Helvetica (nothing embedded) and compressed pages to keep the file small."""
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, pageCompression=1, title=title, author="Stockbook",
+                            topMargin=1.5 * cm, bottomMargin=1.5 * cm, leftMargin=1.5 * cm, rightMargin=1.5 * cm)
+    cell = ParagraphStyle("cell", fontName="Helvetica", fontSize=10.5, leading=13)
+    right = ParagraphStyle("right", parent=cell, alignment=2)
+    esc = lambda t: (t or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    data = [["Quantity", "Item Name", "MRP"]] + [
+        [Paragraph(esc(r.get("quantity") or "-"), cell), Paragraph(esc(r.get("medicine_name") or ""), cell),
+         Paragraph(esc(r.get("mrp") or "-"), right)]
+        for r in items]
+    width = A4[0] - 3 * cm
+    table = Table(data, colWidths=[width * 0.2, width * 0.6, width * 0.2], repeatRows=1)
+    table.setStyle(TableStyle([
+        ("FONT", (0, 0), (-1, 0), "Helvetica-Bold", 11),
+        ("FONT", (0, 1), (-1, -1), "Helvetica", 10.5),
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#EEF1EE")),
+        ("GRID", (0, 0), (-1, -1), 0.6, colors.HexColor("#999999")),
+        ("ALIGN", (2, 0), (2, -1), "RIGHT"),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    head = ParagraphStyle("head", fontName="Helvetica-Bold", fontSize=16, leading=20)
+    sub = ParagraphStyle("sub", fontName="Helvetica", fontSize=10.5, leading=14, textColor=colors.HexColor("#555555"))
+    doc.build([Paragraph(esc(title), head), Paragraph(esc(subtitle), sub), Spacer(1, 10), table])
+    return buf.getvalue()
+
+
+def _returns_for_export(conn: sqlite3.Connection, payload: "ReturnIds"):
     ids = list(dict.fromkeys(i for i in payload.ids if i))
     if not ids:
         raise HTTPException(status_code=400, detail="Nothing to export")
@@ -2740,10 +2824,25 @@ def export_returns_docx(payload: ReturnIds, admin: dict = Depends(require_admin)
     if not items:
         raise HTTPException(status_code=404, detail="Not found")
     supplier = items[0]["supplier_name"] or "No supplier"
-    data = returns_docx(f"Return List — {supplier}", datetime.now().strftime("%d %b %Y"), items)
     safe = re.sub(r"[^A-Za-z0-9]+", "-", supplier).strip("-") or "list"
-    return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    headers={"Content-Disposition": f'attachment; filename="return-list-{safe}.docx"'})
+    return items, f"Return List — {supplier}", datetime.now().strftime("%d %b %Y"), f"return-list-{safe}"
+
+
+@api_router.post("/returns/export/docx")
+def export_returns_docx(payload: ReturnIds, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """One list (the items shown in a supplier's card) as a Word file."""
+    items, title, subtitle, name = _returns_for_export(conn, payload)
+    return Response(content=returns_docx(title, subtitle, items),
+                    media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    headers={"Content-Disposition": f'attachment; filename="{name}.docx"'})
+
+
+@api_router.post("/returns/export/pdf")
+def export_returns_pdf(payload: ReturnIds, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """One list as a small PDF."""
+    items, title, subtitle, name = _returns_for_export(conn, payload)
+    return Response(content=returns_pdf(title, subtitle, items), media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{name}.pdf"'})
 
 
 # ---------- History & reports ----------
@@ -3406,6 +3505,7 @@ def backup_download(request: Request, conn: sqlite3.Connection = Depends(get_db)
         if user.get("role") != "admin":
             raise HTTPException(status_code=403, detail="Admin only")
     data = _full_backup_zip()
+    _put_settings(conn, {"backup_last_download": datetime.now(timezone.utc).isoformat()})
     name = f"stockbook-full-backup-{datetime.now():%Y-%m-%d_%H%M}.zip"
     return Response(content=data, media_type="application/zip",
                     headers={"Content-Disposition": f"attachment; filename={name}"})
@@ -3452,6 +3552,7 @@ def backup_restore(file: UploadFile = File(...), _: dict = Depends(require_admin
         if not target.exists():
             target.write_bytes(data)
     init_db()  # bring an older backup up to date
+    monitor_poke()
     return {"ok": True, "photos": len(photos)}
 
 
@@ -3491,6 +3592,177 @@ def seed_admin():
         logger.info("Created first admin user '%s'%s", username, " — see data/FIRST_LOGIN.txt" if note else "")
 
 
+# ---------- Health & threat monitor (email alerts) ----------
+MONITOR_KEYS = ("alert_email", "smtp_host", "smtp_port", "smtp_user", "smtp_password", "site_host",
+                "monitor_last", "monitor_sent", "monitor_admins", "monitor_counts", "monitor_heavy_at",
+                "monitor_email_error", "monitor_email_at", "backup_last_download")
+_monitor_wake = threading.Event()
+_monitor_lock = threading.Lock()
+
+
+def monitor_poke():
+    """Something security-related happened (new admin, password change, restore): check soon."""
+    _monitor_wake.set()
+
+
+def _email_cfg(st: dict) -> dict:
+    return {"host": st["smtp_host"], "port": st["smtp_port"] or 587, "user": st["smtp_user"],
+            "password": unseal_password(st["smtp_password"]) or "", "to": st["alert_email"]}
+
+
+def run_monitor(heavy: Optional[bool] = None, send: bool = True) -> dict:
+    """Run every check, email new problems, and remember the result for the Settings card."""
+    with _monitor_lock, open_db() as conn:
+        st = _get_settings(conn, MONITOR_KEYS)
+        now = time.time()
+        if heavy is None:
+            heavy = now - float(st["monitor_heavy_at"] or 0) > 6 * 3600
+        first = conn.execute("SELECT MIN(created_at) FROM users").fetchone()[0]
+        first_t = monitor._parse_time(first)
+        db_age_days = (now - first_t) / 86400 if first_t else 0
+        checks = [
+            monitor.check_disk(DATA_DIR),
+            monitor.check_memory(),
+            monitor.check_backups(backup.read_status(DATA_DIR), st["backup_last_download"], db_age_days, now),
+            monitor.check_logins(list(_failed_logins), now),
+            monitor.check_errors(list(_server_errors), now),
+        ]
+        last = json.loads(st["monitor_last"] or "{}")
+        if heavy:
+            checks.append(monitor.check_database(conn))
+            checks.append(monitor.check_certificate(st["site_host"], now))
+            _put_settings(conn, {"monitor_heavy_at": str(now)})
+        else:  # keep showing the last result of the slow checks
+            for c in last.get("checks", []):
+                if c["name"] in ("Database health", "HTTPS certificate"):
+                    checks.append((c["name"], [i for i in last.get("issues", []) if i.get("check") == c["name"]]))
+        # Admin logins and big data losses since the last check
+        admins = {r["id"]: {"name": r["name"], "username": r["username"], "v": r["token_version"]}
+                  for r in conn.execute("SELECT id, name, username, token_version FROM users WHERE role = 'admin'")}
+        counts = {k: conn.execute(f"SELECT COUNT(*) FROM {k}").fetchone()[0] for k in ("medicines", "suppliers", "users")}
+        security = monitor.compare_admins(json.loads(st["monitor_admins"] or "{}"), admins)
+        security += monitor.compare_counts(json.loads(st["monitor_counts"] or "{}"), counts)
+        checks.append(("Admin logins & data", security))
+        _put_settings(conn, {"monitor_admins": json.dumps(admins), "monitor_counts": json.dumps(counts)})
+
+        issues = []
+        for name, found in checks:
+            for i in found:
+                issues.append({**i, "check": name})
+        # Email each problem once, then again after its repeat time if it is still there
+        sent = {k: v for k, v in json.loads(st["monitor_sent"] or "{}").items() if now - v < 400 * 86400}
+        due = [i for i in issues if now - sent.get(i["key"], 0) > i["repeat_hours"] * 3600]
+        email_error = st["monitor_email_error"]
+        if due and send and st["alert_email"] and st["smtp_host"]:
+            subject, body = monitor.alert_email(due, st["site_host"])
+            try:
+                monitor.send_email(_email_cfg(st), subject, body)
+                for i in due:
+                    sent[i["key"]] = now
+                email_error = ""
+                _put_settings(conn, {"monitor_email_at": datetime.now(timezone.utc).isoformat()})
+                log_activity(conn, None, "Sent alert email", subject[:200])
+            except Exception as e:
+                email_error = f"{time.strftime('%d %b %H:%M')}: {e}"[:300]
+                logger.warning("Alert email failed: %s", e)
+        result = {"checked_at": datetime.now(timezone.utc).isoformat(),
+                  "checks": [{"name": n, "ok": not f} for n, f in checks], "issues": issues}
+        _put_settings(conn, {"monitor_last": json.dumps(result), "monitor_sent": json.dumps(sent),
+                             "monitor_email_error": email_error})
+        return result
+
+
+def _monitor_loop(stop: threading.Event):
+    if stop.wait(90):  # let the app start first
+        return
+    while not stop.is_set():
+        try:
+            run_monitor()
+        except Exception:
+            logger.exception("Health check failed")
+        _monitor_wake.wait(15 * 60)
+        _monitor_wake.clear()
+        if stop.wait(5):
+            return
+
+
+@app.exception_handler(Exception)
+async def _unexpected_error(request: Request, exc: Exception):
+    _server_errors.append(time.time())
+    logger.exception("Unexpected error on %s", request.url.path, exc_info=exc)
+    from fastapi.responses import JSONResponse
+    return JSONResponse(status_code=500, content={"detail": "Something went wrong on the server. Please try again."})
+
+
+class MonitorSettingsIn(BaseModel):
+    alert_email: str = ""
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: Optional[str] = None  # None = keep the saved one
+    site_host: str = ""
+
+
+def _monitor_status(conn: sqlite3.Connection) -> dict:
+    st = _get_settings(conn, MONITOR_KEYS)
+    return {
+        "alert_email": st["alert_email"], "smtp_host": st["smtp_host"], "smtp_port": int(st["smtp_port"] or 587),
+        "smtp_user": st["smtp_user"], "password_saved": bool(st["smtp_password"]), "site_host": st["site_host"],
+        "email_ready": bool(st["alert_email"] and st["smtp_host"]),
+        "email_error": st["monitor_email_error"], "email_at": st["monitor_email_at"],
+        "last": json.loads(st["monitor_last"] or "{}"), "backup_last_download": st["backup_last_download"],
+    }
+
+
+@api_router.get("/monitor")
+def monitor_status(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    return _monitor_status(conn)
+
+
+@api_router.put("/monitor/settings")
+def monitor_settings(payload: MonitorSettingsIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    emails = [a.strip() for a in payload.alert_email.replace(";", ",").split(",") if a.strip()]
+    if any(not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", a) for a in emails):
+        raise HTTPException(status_code=400, detail="Check the email address")
+    if not 1 <= payload.smtp_port <= 65535:
+        raise HTTPException(status_code=400, detail="Port must be a number like 587 or 465")
+    values = {"alert_email": ", ".join(emails), "smtp_host": payload.smtp_host.strip().lower(),
+              "smtp_port": str(payload.smtp_port), "smtp_user": payload.smtp_user.strip(),
+              "site_host": payload.site_host.strip().lower()}
+    if payload.smtp_password is not None:
+        pw = payload.smtp_password.replace(" ", "") if "gmail" in values["smtp_host"] else payload.smtp_password
+        values["smtp_password"] = seal_password(pw) if pw else ""
+    _put_settings(conn, values)
+    log_activity(conn, admin, "Changed alert email settings", values["alert_email"] or "no email")
+    return _monitor_status(conn)
+
+
+@api_router.post("/monitor/test-email")
+def monitor_test_email(admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    st = _get_settings(conn, MONITOR_KEYS)
+    if not (st["alert_email"] and st["smtp_host"]):
+        raise HTTPException(status_code=400, detail="Fill in and save the email settings first")
+    try:
+        monitor.send_email(_email_cfg(st), "Stockbook: test alert email",
+                           "This is a test. Stockbook alerts will arrive at this address, for example when the disk is "
+                           "almost full, a backup did not run, someone keeps trying wrong passwords, a new admin login is "
+                           "added, the database is damaged or the https certificate is about to run out.\n\n"
+                           + (f"Open Stockbook: https://{st['site_host']}/settings\n" if st["site_host"] else ""))
+    except Exception as e:
+        _put_settings(conn, {"monitor_email_error": f"{time.strftime('%d %b %H:%M')}: {e}"[:300]})
+        raise HTTPException(status_code=400, detail=f"Could not send: {e}")
+    _put_settings(conn, {"monitor_email_error": "", "monitor_email_at": datetime.now(timezone.utc).isoformat()})
+    log_activity(conn, admin, "Sent a test alert email", st["alert_email"])
+    return {"ok": True}
+
+
+@api_router.post("/monitor/check")
+def monitor_check_now(_: dict = Depends(require_admin)):
+    run_monitor(heavy=True)
+    with open_db() as conn:
+        return _monitor_status(conn)
+
+
 _stop_background = threading.Event()
 
 
@@ -3503,11 +3775,13 @@ def on_startup():
         _stop_background.clear()
         threading.Thread(target=_tally_auto_loop, args=(_stop_background,), daemon=True, name="tally-auto-sync").start()
         threading.Thread(target=_auto_dedupe_once, daemon=True, name="auto-dedupe").start()
+        threading.Thread(target=_monitor_loop, args=(_stop_background,), daemon=True, name="health-monitor").start()
 
 
 @app.on_event("shutdown")
 def on_shutdown():
     _stop_background.set()
+    _monitor_wake.set()
 
 
 app.include_router(api_router)

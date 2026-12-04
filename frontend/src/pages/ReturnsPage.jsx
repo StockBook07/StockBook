@@ -250,11 +250,13 @@ export default function ReturnsPage() {
   };
 
   // Admin: the whole list as a Word file (table: Quantity | Item Name | MRP)
-  const exportWord = async (supplier, list) => {
-    const name = `return-list-${supplier.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") || "list"}.docx`;
-    const mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  // Export one list as a table (Quantity | Item Name | MRP, no total): a tiny PDF or a Word file.
+  // In the Android app the file is saved straight to the phone.
+  const exportList = async (supplier, list, fmt) => {
+    const name = `return-list-${supplier.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") || "list"}.${fmt}`;
+    const mime = fmt === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     try {
-      const res = await api.post("/returns/export/docx", { ids: list.map((r) => r.id) }, { responseType: "blob" });
+      const res = await api.post(`/returns/export/${fmt}`, { ids: list.map((r) => r.id) }, { responseType: "blob" });
       if (window.StockbookAndroid) {
         const b64 = await new Promise((resolve, reject) => {
           const r = new FileReader(); r.onload = () => resolve(String(r.result).split(",")[1]); r.onerror = reject; r.readAsDataURL(res.data);
@@ -266,7 +268,7 @@ export default function ReturnsPage() {
       const a = document.createElement("a");
       a.href = url; a.download = name; a.click();
       window.URL.revokeObjectURL(url);
-    } catch { toast.error("Word export failed"); }
+    } catch { toast.error(`${fmt === "pdf" ? "PDF" : "Word"} export failed`); }
   };
 
   // Admin: delete a whole list (Undo puts it back)
@@ -369,15 +371,17 @@ export default function ReturnsPage() {
                     )}
                     <h2 className={`${isAdmin ? "font-serif text-lg sm:text-xl" : "text-base sm:text-lg font-semibold tabular-nums [font-family:Manrope,sans-serif]"} text-[#2C312E] break-words`}>{supplier}</h2>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center justify-end gap-1">
                     <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-white text-[11px] font-medium text-[#4A5D4E] border border-[#E5E1DB]">{list.length}</span>
                     {isAdmin && (<>
                     <button onClick={() => copyList(supplier, list)} title="Copy this list" data-testid={`return-copy-${supplier}`}
                       className="p-2 rounded-full text-[#6B726C] hover:bg-white hover:text-[#2C312E]"><Copy size={15} /></button>
                     <button onClick={() => sendList(supplier, list)} title="Send this list on WhatsApp" data-testid={`return-whatsapp-${supplier}`}
                       className="p-2 rounded-full text-[#1F8F4E] hover:bg-white"><MessageCircle size={15} /></button>
-                    <button onClick={() => exportWord(supplier, list)} title="Export this list to Word" data-testid={`return-word-${supplier}`}
-                      className="p-2 rounded-full text-[#2B579A] hover:bg-white"><FileText size={15} /></button>
+                    <button onClick={() => exportList(supplier, list, "pdf")} title="Export this list as PDF (small file)" data-testid={`return-pdf-${supplier}`}
+                      className="px-2 py-1 rounded-full text-[11px] font-bold text-[#B23A2E] hover:bg-white inline-flex items-center gap-0.5"><FileText size={13} />PDF</button>
+                    <button onClick={() => exportList(supplier, list, "docx")} title="Export this list to Word" data-testid={`return-word-${supplier}`}
+                      className="px-2 py-1 rounded-full text-[11px] font-bold text-[#2B579A] hover:bg-white inline-flex items-center gap-0.5"><FileText size={13} />Word</button>
                     <button onClick={() => deleteList(supplier, list)} title="Delete this whole list" data-testid={`return-delete-list-${supplier}`}
                       className="p-2 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><Trash2 size={15} /></button>
                     {tab === "pending" ? (

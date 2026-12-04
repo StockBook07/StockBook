@@ -96,12 +96,17 @@ def test_delete_whole_list_and_word_export(tmp_path, monkeypatch):
         a, e, _ = logins(c)
         ids = [c.post("/api/returns", json={"supplier_name": "KESHO RAM & SONS", "medicine_name": n, "quantity": q, "mrp": m}, headers=a).json()["id"]
                for n, q, m in (("REJOINT-T TAB", "2×15", "588.18"), ("Febustat 20", "7×15", "226.46"))]
-        # Word file: table with bold headings and the total
+        # Word file: table with bold headings, no total
         r = c.post("/api/returns/export/docx", json={"ids": ids}, headers=a)
         assert r.status_code == 200 and "return-list-KESHO-RAM-SONS.docx" in r.headers["content-disposition"]
         doc = zipfile.ZipFile(io.BytesIO(r.content)).read("word/document.xml").decode()
         assert "<w:tbl>" in doc and "Quantity" in doc and "Item Name" in doc and "REJOINT-T TAB" in doc
-        assert "KESHO RAM &amp; SONS" in doc and "2,761.58" in doc  # 2×588.18 + 7×226.46
+        assert "KESHO RAM &amp; SONS" in doc and "Total" not in doc and "2,761.58" not in doc
+        # Small PDF with the same table, no total
+        r = c.post("/api/returns/export/pdf", json={"ids": ids}, headers=a)
+        assert r.status_code == 200 and r.content.startswith(b"%PDF") and len(r.content) < 6000
+        assert "return-list-KESHO-RAM-SONS.pdf" in r.headers["content-disposition"]
+        assert c.post("/api/returns/export/pdf", json={"ids": ids}, headers=e).status_code == 403
         assert c.post("/api/returns/export/docx", json={"ids": ids}, headers=e).status_code == 403
         # Delete the whole list; Undo brings it back
         assert c.post("/api/returns/bulk-delete", json={"ids": ids}, headers=e).status_code == 403
