@@ -125,14 +125,17 @@ export default function AdminHome() {
   const columns = useMemo(() => {
     const map = new Map();
     map.set(UNASSIGNED, { id: UNASSIGNED, name: "Unassigned", items: [] });
-    // In a section (e.g. Ethical) only suppliers that deal in it get an empty column
-    // (suppliers with no sections set yet still show). Columns with items always show.
+    // In a section (e.g. Ayurvedic) only the suppliers that deal in it show
+    // (suppliers with no sections set yet show everywhere). Items always follow their
+    // default supplier's section (the server moves them), so nothing gets lost.
+    const dealsIn = new Map(suppliers.map((s) => [s.id, s.deals_in || []]));
+    const outOfSection = (id) => catFilter && (dealsIn.get(id) || []).length > 0 && !dealsIn.get(id).includes(catFilter);
     suppliers.forEach((s) => {
-      if (catFilter && s.deals_in?.length && !s.deals_in.includes(catFilter)) return;
+      if (outOfSection(s.id)) return;
       map.set(s.id, { id: s.id, name: s.name, items: [] });
     });
     shownLogs.forEach((l) => {
-      const lists = l.suppliers || [];
+      const lists = (l.suppliers || []).filter((s, i) => i === 0 || !outOfSection(s.id));
       if (lists.length === 0) map.get(UNASSIGNED).items.push({ log: l, sid: null });
       lists.forEach((s) => {
         if (!map.has(s.id)) map.set(s.id, { id: s.id, name: s.name, items: [] });
@@ -306,7 +309,10 @@ export default function AdminHome() {
     try {
       const { data } = await api.put(`/logs/${log.id}`, { category: cat });
       replaceLog(data);
-      undoToast(`${log.medicine_name} moved to ${label}`, data.undo, load);
+      if ((data.category || "") !== (cat || "")) {
+        const kept = CATEGORIES.find((c) => c.id === data.category)?.label;
+        toast.info(`${log.medicine_name} stays in ${kept} — ${data.suppliers?.[0]?.name || "its supplier"} doesn't deal in ${label}. Change "Deals in" in Settings if needed.`);
+      } else undoToast(`${log.medicine_name} moved to ${label}`, data.undo, load);
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
       load();

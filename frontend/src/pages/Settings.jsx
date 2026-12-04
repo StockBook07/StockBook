@@ -10,6 +10,46 @@ import { askNotificationPermission, notificationsSupported, notify, canPickConta
 import { reloadToNewest } from "../lib/reload";
 import { CATEGORIES } from "../lib/categories";
 
+// Every supplier with its sections, to check and change them in one place
+function SuppliersBySection({ suppliers, onChange }) {
+  const [q, setQ] = useState("");
+  const [only, setOnly] = useState(""); // "" all, "none" not set, or a section id
+  const count = (id) => suppliers.filter((s) => (id === "none" ? !s.deals_in?.length : s.deals_in?.includes(id))).length;
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = suppliers.filter((s) => (!only || (only === "none" ? !s.deals_in?.length : s.deals_in?.includes(only)))
+    && words.every((w) => s.name.toLowerCase().includes(w)));
+  const chip = (id, label) => (
+    <button key={id} type="button" onClick={() => setOnly(only === id ? "" : id)} data-testid={`deals-filter-${id || "all"}`}
+      className={`px-2.5 py-1 rounded-full border text-[11px] ${only === id ? "bg-[#2C312E] text-white border-[#2C312E]" : "bg-white border-[#E5E1DB] text-[#4D544F]"}`}>
+      {label} ({id ? count(id) : suppliers.length})
+    </button>
+  );
+  return (
+    <details className="mt-5 rounded-2xl border border-[#E5E1DB] p-4" data-testid="suppliers-by-section">
+      <summary className="cursor-pointer text-sm font-medium text-[#2C312E]">
+        Sections of all suppliers <span className="text-xs text-[#6B726C] font-normal">— what each one deals in (a section on the board shows only its suppliers)</span>
+      </summary>
+      <div className="mt-3 flex flex-wrap gap-1.5">
+        {chip("", "All")}
+        {CATEGORIES.map((c) => chip(c.id, c.id === "veterinary" ? "Vet" : c.label))}
+        {chip("none", "Not set")}
+      </div>
+      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a supplier…" data-testid="deals-search"
+        className="mt-3 w-full max-w-sm px-3 py-2 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30" />
+      <div className="mt-3 max-h-[26rem] overflow-y-auto divide-y divide-[#EFECE7]">
+        {shown.slice(0, 300).map((s) => (
+          <div key={s.id} className="py-2 flex flex-wrap items-center justify-between gap-2" data-testid={`deals-row-${s.id}`}>
+            <span className="text-sm text-[#2C312E] break-words min-w-0">{s.name}</span>
+            <DealsInChips value={s.deals_in || []} onChange={(v) => onChange(s, v)} testid={`deals-row-chips-${s.id}`} />
+          </div>
+        ))}
+        {shown.length === 0 && <div className="py-3 text-sm text-[#6B726C]">No suppliers here.</div>}
+      </div>
+      <p className="text-xs text-[#6B726C] mt-2">Suppliers with nothing set show in every section. New suppliers from Tally start with nothing set.</p>
+    </details>
+  );
+}
+
 // Tap the board sections a supplier deals in (any number of them)
 function DealsInChips({ value = [], onChange, testid }) {
   return (
@@ -574,6 +614,8 @@ export default function Settings() {
               </div>
             </div>
           </div>
+
+          <SuppliersBySection suppliers={suppliers} onChange={saveDeals} />
 
           {/* Merge suppliers that are the same (e.g. old + "(NEW)" ledger in Tally) */}
           <div className="mt-5 rounded-2xl border border-[#E5E1DB] bg-[#F9F8F6] p-4" data-testid="merge-suppliers">

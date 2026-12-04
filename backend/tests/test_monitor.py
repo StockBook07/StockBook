@@ -103,3 +103,44 @@ def test_supplier_deals_in_and_select_all(tmp_path, monkeypatch):
         assert r["changed"] == 2
         logs = {l["id"]: l for l in c.get("/api/logs", headers=a).json()}
         assert [logs[i]["ordered_supplier_id"] for i in ids] == [None, None, other["id"]]
+
+
+def test_supplier_sections_seed_and_items_follow_supplier(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, e, _ = logins(c)
+        names = ["RAMA AYURVEDIC", "VED PRAKASH & SONS", "MONU PHARMA", "N.GEE PHARMA", "KIRAN MEDICINES TRADERS",
+                 "DURGA MEDICAL HALL", "SHARMA DRUG HOUSE", "Already Set"]
+        ids = {n: c.post("/api/suppliers", json={"name": n}, headers=a).json()["id"] for n in names}
+        c.put(f"/api/suppliers/{ids['Already Set']}", json={"deals_in": ["generic"]}, headers=a)
+        # A note made before the sections are set: Ethical, from Rama Ayurvedic
+        med = c.post("/api/medicines", json={"name": "ASHWAGANDHA CHURNA", "default_supplier_id": ids["RAMA AYURVEDIC"]}, headers=a).json()
+        early = c.post("/api/logs", json={"medicine_id": med["id"], "medicine_name": med["name"], "quantity": "1", "category": "ethical"}, headers=e).json()
+        with server.open_db() as conn:
+            conn.execute("DELETE FROM settings WHERE key = 'deals_seed_v1'")
+        server.init_db()  # what happens once when the new version starts
+        got = {s["name"]: s["deals_in"] for s in c.get("/api/suppliers", headers=a).json()}
+        assert got == {"RAMA AYURVEDIC": ["ayurvedic"], "VED PRAKASH & SONS": ["ayurvedic"], "MONU PHARMA": ["generic"],
+                       "N.GEE PHARMA": ["generic"], "KIRAN MEDICINES TRADERS": ["generic"], "DURGA MEDICAL HALL": ["veterinary"],
+                       "SHARMA DRUG HOUSE": ["ethical"], "Already Set": ["generic"]}
+        logs = {l["id"]: l for l in c.get("/api/logs", headers=a).json()}
+        assert logs[early["id"]]["category"] == "ayurvedic"  # moved to its supplier's section
+        server.init_db()  # only once: a change made later stays
+        c.put(f"/api/suppliers/{ids['SHARMA DRUG HOUSE']}", json={"deals_in": ["ethical", "generic"]}, headers=a)
+        server.init_db()
+        assert {s["name"]: s["deals_in"] for s in c.get("/api/suppliers", headers=a).json()}["SHARMA DRUG HOUSE"] == ["ethical", "generic"]
+
+        # A new note in the wrong section goes to the supplier's section (employee and admin)
+        r = c.post("/api/logs", json={"medicine_id": med["id"], "medicine_name": med["name"], "quantity": "2", "category": "generic"}, headers=e).json()
+        assert r["category"] == "ayurvedic"
+        # Moving it to Ethical by hand: it stays in Ayurvedic
+        assert c.put(f"/api/logs/{r['id']}", json={"category": "ethical"}, headers=a).json()["category"] == "ayurvedic"
+        # Put into Durga's list as the only supplier -> Veterinary
+        plain = c.post("/api/logs", json={"medicine_name": "SOME VET POWDER", "quantity": "1", "category": "ethical"}, headers=a).json()
+        assert c.put(f"/api/logs/{plain['id']}/assign", json={"supplier_id": ids["DURGA MEDICAL HALL"]}, headers=a).status_code == 200
+        logs = {l["id"]: l for l in c.get("/api/logs", headers=a).json()}
+        assert logs[plain["id"]]["category"] == "veterinary"
+        # Changing a supplier's sections moves today's items with it
+        c.put(f"/api/suppliers/{ids['DURGA MEDICAL HALL']}", json={"deals_in": ["generic"]}, headers=a)
+        logs = {l["id"]: l for l in c.get("/api/logs", headers=a).json()}
+        assert logs[plain["id"]]["category"] == "generic"
