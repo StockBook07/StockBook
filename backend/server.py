@@ -2342,8 +2342,21 @@ def _own_return(conn: sqlite3.Connection, rid: str, user: dict) -> dict:
     return r
 
 
+RETURN_SUPPLIER_FIELDS = ("supplier_id", "supplier_name")
+
+
+def _return_for(user: dict, r: Optional[dict]) -> Optional[dict]:
+    """Employees note return items but never see which supplier (party) an item goes to."""
+    if r is None or user.get("role") == "admin":
+        return r
+    return {k: v for k, v in r.items() if k not in RETURN_SUPPLIER_FIELDS}
+
+
 @api_router.get("/returns")
-def list_returns(status: str = "pending", days: int = 60, _: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def list_returns(status: str = "pending", days: int = 60, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    if user.get("role") != "admin":  # one plain list, newest first, no supplier names
+        return [_return_for(user, r) for r in rows(conn.execute(
+            "SELECT * FROM returns WHERE status = 'pending' ORDER BY created_at DESC"))]
     if status == "returned":
         since = (datetime.now(timezone.utc) - timedelta(days=max(1, min(days, 3650)))).isoformat()
         return rows(conn.execute("SELECT * FROM returns WHERE status = 'returned' AND returned_at >= ? "
@@ -2352,8 +2365,10 @@ def list_returns(status: str = "pending", days: int = 60, _: dict = Depends(get_
 
 
 @api_router.get("/returns/suppliers")
-def return_suppliers(_: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
-    """Supplier names to choose from (names only)."""
+def return_suppliers(user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Supplier names to choose from (names only). Admin only: employees don't pick a supplier."""
+    if user.get("role") != "admin":
+        return []
     return rows(conn.execute("SELECT id, name FROM suppliers ORDER BY name COLLATE NOCASE"))
 
 
@@ -2366,14 +2381,15 @@ def add_return(payload: ReturnIn, user: dict = Depends(get_current_user), conn: 
     if not (mid and conn.execute("SELECT 1 FROM medicines WHERE id = ?", (mid,)).fetchone()):
         m = conn.execute("SELECT id FROM medicines WHERE name = ? COLLATE NOCASE LIMIT 1", (name,)).fetchone()
         mid = m["id"] if m else None
-    sid, sname = _return_supplier(conn, payload.supplier_name, mid)
+    # Employees can't choose the party: the item goes to the medicine's usual supplier (admin can change it)
+    sid, sname = _return_supplier(conn, payload.supplier_name if user.get("role") == "admin" else "", mid)
     rid = new_id()
     conn.execute("INSERT INTO returns (id, supplier_id, supplier_name, medicine_id, medicine_name, quantity, mrp, status, "
                  "created_at, added_by_id, added_by_name) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
                  (rid, sid, sname, mid, name, (payload.quantity or "").strip()[:40], _clean_mrp(payload.mrp),
                   datetime.now(timezone.utc).isoformat(), user["id"], user.get("name", "")))
     log_activity(conn, user, "Added to return list", f"{name} — {payload.quantity or ''} → {sname or 'no supplier'}")
-    return row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone())
+    return _return_for(user, row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone()))
 
 
 @api_router.put("/returns/{rid}")
@@ -2392,12 +2408,15 @@ def update_return(rid: str, payload: ReturnUpdate, user: dict = Depends(get_curr
         upd["quantity"] = payload.quantity.strip()[:40]
     if payload.mrp is not None:
         upd["mrp"] = _clean_mrp(payload.mrp)
-    if payload.supplier_name is not None:
+    if payload.supplier_name is not None and user.get("role") == "admin":
         upd["supplier_id"], upd["supplier_name"] = _return_supplier(conn, payload.supplier_name, upd.get("medicine_id", r["medicine_id"]))
+    elif "medicine_id" in upd and user.get("role") != "admin" and not r["supplier_name"]:
+        # employee fixed the name of an item that had no supplier yet: use the new medicine's supplier
+        upd["supplier_id"], upd["supplier_name"] = _return_supplier(conn, "", upd["medicine_id"])
     if upd:
         conn.execute(f"UPDATE returns SET {', '.join(k + ' = ?' for k in upd)} WHERE id = ?", list(upd.values()) + [rid])
         log_activity(conn, user, "Changed return item", upd.get("medicine_name", r["medicine_name"]))
-    return row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone())
+    return _return_for(user, row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone()))
 
 
 @api_router.delete("/returns/{rid}")
@@ -2419,9 +2438,11 @@ def set_return_status(payload: ReturnStatusIn, user: dict = Depends(get_current_
     marks = ",".join("?" * len(ids))
     params = [payload.status, datetime.now(timezone.utc).isoformat() if payload.status == "returned" else None] + ids
     sql = f"UPDATE returns SET status = ?, returned_at = ? WHERE id IN ({marks})"
-    if user.get("role") != "admin":  # an employee brings back only their own deleted items
-        sql += " AND (status != 'deleted' OR added_by_id = ?)"
-        params.append(user["id"])
+    if user.get("role") != "admin":
+        # Employees only undo a remove; marking a party's items as returned is the admin's job
+        if payload.status != "pending":
+            raise HTTPException(status_code=403, detail="Only the admin marks items as returned")
+        sql += " AND status = 'deleted'"
     n = conn.execute(sql, params).rowcount
     log_activity(conn, user, "Returned to party" if payload.status == "returned" else "Back on the return list", f"{n} items")
     return {"updated": n}
