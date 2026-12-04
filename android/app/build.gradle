@@ -21,9 +21,10 @@ android {
         release {
             if (ks) {
                 storeFile file(ks)
-                storePassword System.getenv("STOCKBOOK_KEYSTORE_PASSWORD")
-                keyAlias System.getenv("STOCKBOOK_KEY_ALIAS")
-                keyPassword System.getenv("STOCKBOOK_KEYSTORE_PASSWORD")
+                // Only the key file is secret (repository secret STOCKBOOK_KEYSTORE_B64)
+                storePassword System.getenv("STOCKBOOK_KEYSTORE_PASSWORD") ?: "stockbook"
+                keyAlias System.getenv("STOCKBOOK_KEY_ALIAS") ?: "stockbook"
+                keyPassword System.getenv("STOCKBOOK_KEYSTORE_PASSWORD") ?: "stockbook"
             }
         }
     }
