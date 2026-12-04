@@ -5,6 +5,7 @@ import { LogOut, LayoutDashboard, PillBottle, Settings, Menu, History, ScrollTex
 import { useState } from "react";
 import InstallAppButton from "./InstallAppButton";
 import AdminAlerts from "./AdminAlerts";
+import UpdateAppButton from "./UpdateAppButton";
 
 const adminNav = [
   { to: "/admin", label: "Today's Board", icon: LayoutDashboard, testid: "nav-admin-home" },
@@ -88,6 +89,11 @@ export default function AppShell({ children }) {
               );
             })}
           </nav>
+          {!isAdmin && (
+            <div className="mt-4 pt-4 border-t border-[#E5E1DB]">
+              <UpdateAppButton />
+            </div>
+          )}
         </aside>
       )}
 
