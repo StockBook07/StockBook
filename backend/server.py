@@ -487,6 +487,8 @@ class MedicineIn(BaseModel):
     name: str
     company: Optional[str] = ""
     default_supplier_id: Optional[str] = None
+    # The "also from" suppliers. Omitted = leave them as they are; a list = exactly these.
+    other_supplier_ids: Optional[List[str]] = None
 
 
 class MedicineOut(BaseModel):
@@ -497,6 +499,8 @@ class MedicineOut(BaseModel):
     default_supplier_name: Optional[str] = None
     # Other suppliers this medicine is also bought from (names), e.g. from Tally bills
     other_suppliers: List[str] = []
+    other_supplier_ids: List[str] = []
+    undo: Optional[str] = None  # token to take back the change just made
 
 
 class LogCreate(BaseModel):
@@ -842,8 +846,26 @@ def _supplier_links(conn: sqlite3.Connection, medicine_ids: List[str]) -> dict:
 def _with_other_suppliers(conn: sqlite3.Connection, meds: List[dict]) -> List[dict]:
     links = _supplier_links(conn, [m["id"] for m in meds])
     for m in meds:
-        m["other_suppliers"] = [s["name"] for s in links.get(m["id"], []) if s["id"] != m.get("default_supplier_id")]
+        others = [s for s in links.get(m["id"], []) if s["id"] != m.get("default_supplier_id")]
+        m["other_suppliers"] = [s["name"] for s in others]
+        m["other_supplier_ids"] = [s["id"] for s in others]
     return meds
+
+
+def _set_other_suppliers(conn: sqlite3.Connection, medicine_id: str, default_id: Optional[str], other_ids: List[str]):
+    """Make the medicine's supplier links exactly: the default + these "also from" suppliers."""
+    known = {r[0] for r in conn.execute("SELECT id FROM suppliers")}
+    bad = [i for i in other_ids if i not in known]
+    if bad:
+        raise HTTPException(status_code=400, detail="Supplier not found")
+    keep = list(dict.fromkeys([i for i in [default_id] + list(other_ids) if i]))
+    marks = ",".join("?" * len(keep))
+    if keep:
+        conn.execute(f"DELETE FROM medicine_suppliers WHERE medicine_id = ? AND supplier_id NOT IN ({marks})", [medicine_id] + keep)
+    else:
+        conn.execute("DELETE FROM medicine_suppliers WHERE medicine_id = ?", (medicine_id,))
+    for sid in keep:
+        _link_supplier(conn, medicine_id, sid)
 
 
 def _get_medicine(conn: sqlite3.Connection, medicine_id: str) -> Optional[dict]:
@@ -953,13 +975,14 @@ def bulk_set_supplier(sel: MedicineSelection, admin: dict = Depends(require_admi
     if sel.supplier_id and not conn.execute("SELECT 1 FROM suppliers WHERE id = ?", (sel.supplier_id,)).fetchone():
         raise HTTPException(status_code=404, detail="Supplier not found")
     ids = _selected_ids(conn, sel)
+    snap = _snapshot(conn, medicine_ids=ids)
     for mid in ids:
         conn.execute("UPDATE medicines SET default_supplier_id = ?, default_manual = ? WHERE id = ?",
                      (sel.supplier_id, 1 if sel.supplier_id else 0, mid))
         _link_supplier(conn, mid, sel.supplier_id)
     sup = conn.execute("SELECT name FROM suppliers WHERE id = ?", (sel.supplier_id,)).fetchone() if sel.supplier_id else None
     log_activity(conn, admin, f"Set supplier of {len(ids)} medicines", sup["name"] if sup else "Unassigned")
-    return {"updated": len(ids)}
+    return {"updated": len(ids), "undo": _save_undo(conn, snap, f"Set supplier of {len(ids)} medicines")}
 
 
 @api_router.get("/medicines/suggest")
@@ -995,6 +1018,8 @@ def create_medicine(payload: MedicineIn, admin: dict = Depends(require_admin), c
         (mid, name, (payload.company or "").strip(), payload.default_supplier_id, 1 if payload.default_supplier_id else 0),
     )
     _link_supplier(conn, mid, payload.default_supplier_id)
+    if payload.other_supplier_ids is not None:
+        _set_other_suppliers(conn, mid, payload.default_supplier_id, payload.other_supplier_ids)
     log_activity(conn, admin, "Added medicine", name)
     return _get_medicine(conn, mid)
 
@@ -1007,6 +1032,7 @@ def update_medicine(medicine_id: str, payload: MedicineIn, admin: dict = Depends
     before = conn.execute("SELECT default_supplier_id, default_manual FROM medicines WHERE id = ?", (medicine_id,)).fetchone()
     if not before:
         raise HTTPException(status_code=404, detail="Not found")
+    snap = _snapshot(conn, medicine_ids=[medicine_id])
     # Picking a (different) default by hand pins it, so Tally sync won't change it later
     manual = before["default_manual"] if payload.default_supplier_id == before["default_supplier_id"] else (1 if payload.default_supplier_id else 0)
     conn.execute(
@@ -1014,8 +1040,12 @@ def update_medicine(medicine_id: str, payload: MedicineIn, admin: dict = Depends
         (name, (payload.company or "").strip(), payload.default_supplier_id, manual, medicine_id),
     )
     _link_supplier(conn, medicine_id, payload.default_supplier_id)
+    if payload.other_supplier_ids is not None:
+        _set_other_suppliers(conn, medicine_id, payload.default_supplier_id, payload.other_supplier_ids)
     log_activity(conn, admin, "Changed medicine", name)
-    return _get_medicine(conn, medicine_id)
+    out = _get_medicine(conn, medicine_id)
+    out["undo"] = _save_undo(conn, snap, f"Changed medicine {name}")
+    return out
 
 
 @api_router.delete("/medicines/{medicine_id}")
@@ -1858,6 +1888,7 @@ def assign_log_supplier(log_id: str, payload: LogAssignSupplier, admin: dict = D
         raise HTTPException(status_code=404, detail="Not found")
     if payload.supplier_id and not conn.execute("SELECT 1 FROM suppliers WHERE id = ?", (payload.supplier_id,)).fetchone():
         raise HTTPException(status_code=400, detail="Supplier not found")
+    snap = _snapshot(conn, log_ids=[log_id])
     medicine_id = log["medicine_id"]
     learned = False
     if payload.supplier_id and not payload.remember:
@@ -1891,6 +1922,7 @@ def assign_log_supplier(log_id: str, payload: LogAssignSupplier, admin: dict = D
                  + (" (saved as default)" if (payload.remember or learned) and dest else ""))
     out = _get_log_decorated(conn, log_id)
     out["learned"] = bool(learned or (payload.remember and dest))
+    out["undo"] = _save_undo(conn, snap, f"Moved {log['medicine_name']}")
     return out
 
 
@@ -1903,10 +1935,12 @@ def add_log_supplier(log_id: str, payload: LogSupplierAdd, _: dict = Depends(req
         raise HTTPException(status_code=404, detail="Not found")
     if not conn.execute("SELECT 1 FROM suppliers WHERE id = ?", (payload.supplier_id,)).fetchone():
         raise HTTPException(status_code=400, detail="Supplier not found")
+    snap = _snapshot(conn, log_ids=[log_id])
     _, learned = _learn_supplier(conn, log, payload.supplier_id)
     _set_log_suppliers(conn, log_id, _log_supplier_ids(conn, log_id) + [payload.supplier_id])
     out = _get_log_decorated(conn, log_id)
     out["learned"] = learned
+    out["undo"] = _save_undo(conn, snap, f"Added {log['medicine_name']} to a supplier list")
     return out
 
 
@@ -1916,13 +1950,16 @@ def remove_log_supplier(log_id: str, supplier_id: str, admin: dict = Depends(req
     log = _get_log(conn, log_id)
     if not log:
         raise HTTPException(status_code=404, detail="Not found")
+    snap = _snapshot(conn, log_ids=[log_id])
     remaining = [s for s in _log_supplier_ids(conn, log_id) if s != supplier_id]
     if not remaining:
         _delete_logs(conn, [log_id], admin)
         log_activity(conn, admin, "Deleted item", log["medicine_name"])
-        return {"deleted": True}
+        return {"deleted": True, "undo": _save_undo(conn, snap, f"Deleted {log['medicine_name']}")}
     _set_log_suppliers(conn, log_id, remaining)
-    return _get_log_decorated(conn, log_id)
+    out = _get_log_decorated(conn, log_id)
+    out["undo"] = _save_undo(conn, snap, f"Removed {log['medicine_name']} from a list")
+    return out
 
 
 @api_router.put("/logs/{log_id}/order")
@@ -1965,6 +2002,7 @@ def update_log(log_id: str, payload: LogUpdate, admin: dict = Depends(require_ad
         raise HTTPException(status_code=400, detail="Nothing to update")
     sets = ", ".join(f"{k} = ?" for k in upd)
     before = _get_log(conn, log_id)
+    snap = _snapshot(conn, log_ids=[log_id])
     cur = conn.execute(f"UPDATE logs SET {sets} WHERE id = ?", list(upd.values()) + [log_id])
     if cur.rowcount == 0:
         raise HTTPException(status_code=404, detail="Not found")
@@ -1975,7 +2013,9 @@ def update_log(log_id: str, payload: LogUpdate, admin: dict = Depends(require_ad
         log_activity(conn, admin, "Edited item", f"{before['medicine_name']} (qty {before['quantity']}) → "
                      f"{upd.get('medicine_name', before['medicine_name'])} (qty {upd.get('quantity', before['quantity'])})"
                      + (f", section {(upd['category'] or 'none').title()}" if "category" in upd and upd["category"] != before.get("category") else ""))
-    return _get_log_decorated(conn, log_id)
+    out = _get_log_decorated(conn, log_id)
+    out["undo"] = _save_undo(conn, snap, f"Edited {before['medicine_name']}")
+    return out
 
 
 def _day_logs_with_suppliers(conn: sqlite3.Connection, date: Optional[str]) -> List[dict]:
@@ -1990,6 +2030,13 @@ def delete_logs_bulk(date: Optional[str] = None, supplier_id: Optional[str] = No
     that was in no other list is deleted."""
     logs = _day_logs_with_suppliers(conn, date)
     day = date or today_str()
+    snap = _snapshot(conn, log_ids=[l["id"] for l in logs], with_medicines=False)
+    out = _bulk_clear(conn, logs, day, supplier_id, admin)
+    out["undo"] = _save_undo(conn, snap, "Cleared items")
+    return out
+
+
+def _bulk_clear(conn: sqlite3.Connection, logs: List[dict], day: str, supplier_id: Optional[str], admin: dict) -> dict:
     if not supplier_id:
         log_activity(conn, admin, f"Cleared the whole day ({len(logs)} items)", day)
         return {"deleted": _delete_logs(conn, [l["id"] for l in logs], admin)}
@@ -2022,9 +2069,13 @@ def delete_log(log_id: str, user: dict = Depends(get_current_user), conn: sqlite
     found = conn.execute(sql.replace("SELECT id", "SELECT id, medicine_name"), params).fetchone()
     if not found:
         raise HTTPException(status_code=404, detail="Not found")
+    snap = _snapshot(conn, log_ids=[log_id], with_medicines=False)
     _delete_logs(conn, [log_id], user)
     log_activity(conn, user, "Deleted item", found["medicine_name"])
-    return {"ok": True}
+    out = {"ok": True}
+    if user.get("role") == "admin":
+        out["undo"] = _save_undo(conn, snap, f"Deleted {found['medicine_name']}")
+    return out
 
 
 # ---------- History & reports ----------
@@ -2141,6 +2192,119 @@ def restore_from_trash(log_id: str, admin: dict = Depends(require_admin), conn: 
     conn.execute("DELETE FROM deleted_logs WHERE id = ?", (log_id,))
     log_activity(conn, admin, "Brought back deleted item", d.get("medicine_name", ""))
     return {"ok": True, "date": d.get("date")}
+
+
+# ---------- Undo ----------
+# Before a change on the board or in the medicine database, the rows it can touch are copied here.
+# "Undo" puts them back exactly as they were. Kept in memory: the last few changes only.
+_SNAPS: dict = {}
+_SNAPS_KEEP = 40
+
+
+def _rows_in(conn: sqlite3.Connection, sql: str, ids: List[str]) -> List[dict]:
+    out = []
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        out += rows(conn.execute(sql.format(marks=",".join("?" * len(chunk))), chunk))
+    return out
+
+
+def _snapshot(conn: sqlite3.Connection, log_ids=(), medicine_ids=(), with_medicines: bool = True) -> dict:
+    log_ids = list(dict.fromkeys(i for i in log_ids if i))
+    logs = _rows_in(conn, "SELECT * FROM logs WHERE id IN ({marks})", log_ids)
+    med_ids = list(medicine_ids)
+    if with_medicines:
+        # the medicine of each item (also found by name: that's how a new item gets learned)
+        for l in logs:
+            med_ids.append(l.get("medicine_id"))
+            name = clean_med_name(l.get("medicine_name"))
+            if name:
+                med_ids += [r[0] for r in conn.execute("SELECT id FROM medicines WHERE name = ? COLLATE NOCASE", (name,))]
+    med_ids = list(dict.fromkeys(i for i in med_ids if i))
+    return {
+        "log_ids": log_ids, "logs": logs,
+        "log_links": _rows_in(conn, "SELECT * FROM log_suppliers WHERE log_id IN ({marks})", log_ids),
+        "med_ids": med_ids,
+        "meds": _rows_in(conn, "SELECT * FROM medicines WHERE id IN ({marks})", med_ids),
+        "med_links": _rows_in(conn, "SELECT * FROM medicine_suppliers WHERE medicine_id IN ({marks})", med_ids),
+        "max_rowid": conn.execute("SELECT COALESCE(MAX(rowid), 0) FROM medicines").fetchone()[0],
+        "with_medicines": with_medicines,
+    }
+
+
+def _save_undo(conn: sqlite3.Connection, snap: dict, label: str) -> str:
+    if snap["with_medicines"] and snap["log_ids"]:
+        # medicines the change itself added (a new item learned into the database)
+        snap["created_meds"] = [r[0] for r in conn.execute(
+            f"SELECT id FROM medicines WHERE rowid > ? AND id IN (SELECT medicine_id FROM logs WHERE id IN ({','.join('?' * len(snap['log_ids']))}))",
+            [snap["max_rowid"]] + snap["log_ids"])]
+    snap["label"] = label
+    token = secrets.token_urlsafe(12)
+    _SNAPS[token] = snap
+    while len(_SNAPS) > _SNAPS_KEEP:
+        _SNAPS.pop(next(iter(_SNAPS)))
+    return token
+
+
+def _insert_row(conn: sqlite3.Connection, table: str, r: dict):
+    cols = list(r.keys())
+    conn.execute(f"INSERT OR REPLACE INTO {table} ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", [r[c] for c in cols])
+
+
+def _restore(conn: sqlite3.Connection, snap: dict):
+    for lid in snap["log_ids"]:
+        conn.execute("DELETE FROM log_suppliers WHERE log_id = ?", (lid,))
+        conn.execute("DELETE FROM logs WHERE id = ?", (lid,))
+        conn.execute("DELETE FROM deleted_logs WHERE id = ?", (lid,))
+    for r in snap["logs"]:
+        _insert_row(conn, "logs", r)
+    for r in snap["log_links"]:
+        _insert_row(conn, "log_suppliers", r)
+    for mid in snap["med_ids"] + snap.get("created_meds", []):
+        conn.execute("DELETE FROM medicine_suppliers WHERE medicine_id = ?", (mid,))
+    for mid in snap.get("created_meds", []):
+        conn.execute("DELETE FROM medicines WHERE id = ?", (mid,))
+    for r in snap["meds"]:
+        _insert_row(conn, "medicines", r)
+    for r in snap["med_links"]:
+        _insert_row(conn, "medicine_suppliers", r)
+
+
+@api_router.post("/undo/{token}")
+def undo_change(token: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    snap = _SNAPS.pop(token, None)
+    if not snap:
+        raise HTTPException(status_code=404, detail="Too late to undo this (the server was restarted or many newer changes happened)")
+    _restore(conn, snap)
+    log_activity(conn, admin, "Undo", snap.get("label", ""))
+    return {"ok": True, "label": snap.get("label", "")}
+
+
+# ---------- Pinned suppliers (shown first on the board, in the order pinned) ----------
+class PinsIn(BaseModel):
+    ids: List[str]
+
+
+def _pins(conn: sqlite3.Connection) -> List[str]:
+    try:
+        ids = json.loads(_get_settings(conn, ["pinned_suppliers"]).get("pinned_suppliers") or "[]")
+    except ValueError:
+        ids = []
+    known = {r[0] for r in conn.execute("SELECT id FROM suppliers")}
+    return [i for i in ids if i in known]
+
+
+@api_router.get("/board/pins")
+def get_pins(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    return {"ids": _pins(conn)}
+
+
+@api_router.put("/board/pins")
+def put_pins(payload: PinsIn, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    known = {r[0] for r in conn.execute("SELECT id FROM suppliers")}
+    ids = list(dict.fromkeys(i for i in payload.ids if i in known))
+    _put_settings(conn, {"pinned_suppliers": json.dumps(ids)})
+    return {"ids": ids}
 
 
 # ---------- Board settings ----------

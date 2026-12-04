@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import AppShell from "../components/AppShell";
+import { undoToast } from "../lib/undo";
 import SupplierPicker from "../components/SupplierPicker";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
@@ -14,7 +15,7 @@ export default function MedicineDatabase() {
   const [showForm, setShowForm] = useState(false);
   const [showPaste, setShowPaste] = useState(false);
   const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState({ name: "", company: "", default_supplier_id: "" });
+  const [form, setForm] = useState({ name: "", company: "", default_supplier_id: "", other_supplier_ids: [] });
   const [pasteText, setPasteText] = useState("");
   const [showTally, setShowTally] = useState(false);
   const [tallyFile, setTallyFile] = useState(null);
@@ -152,13 +153,24 @@ export default function MedicineDatabase() {
     if (!window.confirm(`Set the default supplier of ${selectedCount} medicine${selectedCount === 1 ? "" : "s"} to ${name}?`)) return;
     try {
       const { data } = await api.post("/medicines/bulk-supplier", { ...selectionBody(), supplier_id: supplierId });
-      toast.success(`${data.updated} updated`);
+      undoToast(`${data.updated} updated`, data.undo, quietReload);
       setBulkSupplier(""); clearSelection(); quietReload();
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
 
-  const openNew = () => { setEditing(null); setForm({ name: "", company: "", default_supplier_id: "" }); setShowForm(true); };
-  const openEdit = (m) => { setEditing(m); setForm({ name: m.name, company: m.company || "", default_supplier_id: m.default_supplier_id || "" }); setShowForm(true); };
+  const openNew = () => { setEditing(null); setForm({ name: "", company: "", default_supplier_id: "", other_supplier_ids: [] }); setShowForm(true); };
+  const openEdit = (m) => {
+    setEditing(m);
+    setForm({ name: m.name, company: m.company || "", default_supplier_id: m.default_supplier_id || "", other_supplier_ids: m.other_supplier_ids || [] });
+    setShowForm(true);
+  };
+  // New default: the old default stays as "also from" (remove it with × if not wanted)
+  const setDefault = (id) => setForm((f) => {
+    const others = f.other_supplier_ids.filter((x) => x !== id);
+    if (f.default_supplier_id && f.default_supplier_id !== id && !others.includes(f.default_supplier_id)) others.push(f.default_supplier_id);
+    return { ...f, default_supplier_id: id || "", other_supplier_ids: others };
+  });
+  const supName = (id) => suppliers.find((s) => s.id === id)?.name || "?";
 
   const submit = async (e) => {
     e.preventDefault();
@@ -169,11 +181,21 @@ export default function MedicineDatabase() {
         const { data } = await api.put(`/medicines/${editing.id}`, body);
         setMedicines((list) => list.map((x) => (x.id === editing.id ? { ...x, ...data } : x)));
         refreshCounts();
+        const id = editing.id;
+        undoToast("Updated", data.undo, async () => {
+          try {
+            const r = await api.get("/medicines", { params: { q: data.name, limit: 50 } });
+            const back = r.data.find((x) => x.id === id);
+            if (back) setMedicines((list) => list.map((x) => (x.id === id ? back : x)));
+            else quietReload();
+            refreshCounts();
+          } catch { quietReload(); }
+        });
       } else {
         await api.post("/medicines", body);
         quietReload();
+        toast.success("Added");
       }
-      toast.success(editing ? "Updated" : "Added");
       setShowForm(false);
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
@@ -509,7 +531,7 @@ export default function MedicineDatabase() {
 
       {showForm && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-4">
-          <form onSubmit={submit} className="bg-white rounded-3xl border border-[#E5E1DB] max-w-md w-full p-8">
+          <form onSubmit={submit} className="bg-white rounded-3xl border border-[#E5E1DB] max-w-md w-full p-6 sm:p-8 max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-6">
               <div>
                 <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Medicine</div>
@@ -531,8 +553,30 @@ export default function MedicineDatabase() {
               <div>
                 <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-2">Default supplier</label>
                 <SupplierPicker suppliers={suppliers} value={form.default_supplier_id}
-                  onChange={(id) => setForm({ ...form, default_supplier_id: id || "" })}
+                  onChange={setDefault}
                   placeholder="Search supplier… (empty = Unassigned)" emptyLabel="— Unassigned —" testid="medicine-supplier-select" />
+              </div>
+              <div data-testid="medicine-also-from">
+                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-2">Also available from</label>
+                {form.other_supplier_ids.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 mb-2">
+                    {form.other_supplier_ids.map((id) => (
+                      <span key={id} className="inline-flex items-center gap-1 pl-3 pr-1 py-1 rounded-full bg-[#F2EFEB] text-xs text-[#2C312E]" data-testid={`also-from-${id}`}>
+                        {supName(id)}
+                        <button type="button" title="Remove" data-testid={`remove-also-from-${id}`}
+                          onClick={() => setForm((f) => ({ ...f, other_supplier_ids: f.other_supplier_ids.filter((x) => x !== id) }))}
+                          className="p-0.5 rounded-full hover:bg-white text-[#6B726C] hover:text-[#B04A3A]"><X size={12} /></button>
+                        <button type="button" title="Make default" data-testid={`make-default-${id}`}
+                          onClick={() => setDefault(id)}
+                          className="px-1.5 rounded-full hover:bg-white text-[10px] text-[#4A5D4E] underline">default</button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <SupplierPicker key={form.other_supplier_ids.join(",")}
+                  suppliers={suppliers.filter((s) => s.id !== form.default_supplier_id && !form.other_supplier_ids.includes(s.id))}
+                  value="" onChange={(id) => id && setForm((f) => ({ ...f, other_supplier_ids: [...f.other_supplier_ids, id] }))}
+                  placeholder="Add another supplier…" testid="medicine-add-also-from" />
               </div>
             </div>
             <div className="mt-8 flex justify-end gap-3">

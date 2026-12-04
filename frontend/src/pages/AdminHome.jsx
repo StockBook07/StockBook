@@ -3,11 +3,13 @@ import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import { toast } from "sonner";
-import { Download, Copy, CopyPlus, Calendar, Trash2, PackageOpen, Pencil, LayoutGrid, List, HelpCircle, Plus, Check, Camera, MessageCircle, AlertTriangle } from "lucide-react";
+import { Download, Copy, CopyPlus, Calendar, Trash2, PackageOpen, Pencil, LayoutGrid, List, Plus, Check, Camera, MessageCircle, AlertTriangle, Pin, PinOff, Search, X } from "lucide-react";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
 import PhotoViewer from "../components/PhotoViewer";
 import ScanVoice from "../components/ScanVoice";
-import SupplierPicker from "../components/SupplierPicker";
+import SupplierMultiPicker from "../components/SupplierMultiPicker";
+import { undoToast } from "../lib/undo";
+import { smartMatch } from "../lib/search";
 import { whatsappUrl, openExternal } from "../lib/device";
 import { CATEGORIES, SectionSwitch } from "../lib/categories";
 
@@ -31,8 +33,11 @@ export default function AdminHome() {
   const [quantity, setQuantity] = useState("");
   const [showQty, setShowQty] = useState(false);
 
-  // Views from the spec: Supplier list (board) / Short item list / Unclassified item list
+  // Views: Supplier list (board) / Short item list
   const [view, setView] = useState("board");
+  // Pinned suppliers come first on the board, in the order they were pinned
+  const [pins, setPins] = useState([]);
+  const [boardQ, setBoardQ] = useState(""); // find a supplier column by name
   // With many suppliers, show only columns that have items today unless asked
   const [showAllSuppliers, setShowAllSuppliers] = useState(() => localStorage.getItem("showAllSuppliers") === "1");
   const toggleShowAll = () => {
@@ -43,8 +48,6 @@ export default function AdminHome() {
   };
   // Edit dialog
   const [editing, setEditing] = useState(null); // { id, medicine_name, quantity }
-  // Pending supplier choice per unclassified row: { [logId]: { supplierId, remember } }
-  const [classify, setClassify] = useState({});
   // Card whose "add to another supplier" picker is open: "<logId>__<supplierId>"
   const [addingFor, setAddingFor] = useState(null);
   const [viewing, setViewing] = useState(null); // log whose photo is open
@@ -54,12 +57,14 @@ export default function AdminHome() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [sRes, lRes] = await Promise.all([
+      const [sRes, lRes, pRes] = await Promise.all([
         api.get("/suppliers"),
         api.get("/logs", { params: { date } }),
+        api.get("/board/pins").catch(() => ({ data: { ids: [] } })),
       ]);
       setSuppliers(sRes.data);
       setLogs(lRes.data);
+      setPins(pRes.data.ids || []);
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
     } finally { setLoading(false); }
@@ -103,9 +108,20 @@ export default function AdminHome() {
       c.items.sort((a, b) => crossed(a) - crossed(b) || (b.log.urgent || 0) - (a.log.urgent || 0));
       c.active = c.items.filter((it) => !crossed(it)).length;
     });
-    return showAllSuppliers ? all : all.filter((c) => c.id === UNASSIGNED || c.items.length > 0);
-  }, [shownLogs, suppliers, showAllSuppliers]);
-  const hiddenSupplierCount = suppliers.length + 1 - columns.length;
+    const pinRank = (c) => (c.id === UNASSIGNED ? -1 : pins.includes(c.id) ? pins.indexOf(c.id) : pins.length);
+    all.sort((a, b) => pinRank(a) - pinRank(b)); // stable: the rest stay A→Z
+    // Searching shows every matching supplier (empty ones too) so an item can be dropped in
+    if (boardQ.trim()) return all.filter((c) => c.id === UNASSIGNED || smartMatch(c.name, boardQ));
+    return showAllSuppliers ? all : all.filter((c) => c.id === UNASSIGNED || c.items.length > 0 || pins.includes(c.id));
+  }, [shownLogs, suppliers, showAllSuppliers, pins, boardQ]);
+  const hiddenSupplierCount = boardQ.trim() ? 0 : suppliers.length + 1 - columns.length;
+
+  const togglePin = async (sid) => {
+    const next = pins.includes(sid) ? pins.filter((x) => x !== sid) : [...pins, sid];
+    setPins(next);
+    try { const { data } = await api.put("/board/pins", { ids: next }); setPins(data.ids); }
+    catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
 
   const onDragEnd = async (result) => {
     if (!result.destination) return;
@@ -129,11 +145,13 @@ export default function AdminHome() {
       const { data } = await api.put(`/logs/${logId}/assign`, { supplier_id: to, from_supplier_id: from });
       replaceLog(data);
       if (to && data.learned) {
-        toast.success(`${data.medicine_name}: remembered — next time it goes to ${supplierName(to)} by itself`);
+        undoToast(`${data.medicine_name}: remembered — next time it goes to ${supplierName(to)} by itself`, data.undo, load);
       } else if (!from && to) {
-        toast.success(`Moved to ${supplierName(to)} for today`, {
+        undoToast(`Moved to ${supplierName(to)} for today`, data.undo, load, {
           action: { label: "Always use this supplier", onClick: () => assign(logId, to, true) },
         });
+      } else {
+        undoToast(`Moved to ${supplierName(to)}`, data.undo, load);
       }
     } catch (err) {
       toast.error("Failed to move");
@@ -164,17 +182,27 @@ export default function AdminHome() {
     }
   };
 
-  const addToSupplier = async (log, supplierId) => {
+  // Copy an item into one or more supplier lists (the first one ticked becomes its default if it had none)
+  const addToSupplier = async (log, supplierIds) => {
     setAddingFor(null);
-    if (!supplierId) return;
+    const ids = (Array.isArray(supplierIds) ? supplierIds : [supplierIds]).filter(Boolean);
+    if (!ids.length) return;
+    const undos = [];
+    let learned = false;
     try {
-      const { data } = await api.post(`/logs/${log.id}/suppliers`, { supplier_id: supplierId });
-      replaceLog(data);
-      toast.success(data.learned
-        ? `${data.medicine_name}: remembered — next time it goes to ${supplierName(supplierId)} by itself`
-        : `Also added to ${supplierName(supplierId)}'s list`);
+      for (const sid of ids) {
+        const { data } = await api.post(`/logs/${log.id}/suppliers`, { supplier_id: sid });
+        replaceLog(data);
+        undos.push(data.undo);
+        if (data.learned) learned = true;
+      }
+      const names = ids.map(supplierName).join(", ");
+      undoToast(learned
+        ? `${log.medicine_name}: remembered — next time it goes to ${supplierName(ids[0])} by itself${ids.length > 1 ? ` (also from ${ids.slice(1).map(supplierName).join(", ")})` : ""}`
+        : `Also added to ${names}`, undos, load);
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
+      load();
     }
   };
 
@@ -186,6 +214,7 @@ export default function AdminHome() {
       const { data } = await api.delete(`/logs/${log.id}/suppliers/${sid}`);
       if (data.deleted) setLogs((p) => p.filter((l) => l.id !== log.id));
       else replaceLog(data);
+      undoToast(data.deleted ? `${log.medicine_name} deleted` : `Removed from ${supplierName(sid)}'s list`, data.undo, load);
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
     }
@@ -198,7 +227,7 @@ export default function AdminHome() {
     try {
       const { data } = await api.put(`/logs/${log.id}`, { category: cat });
       replaceLog(data);
-      toast.success(`${log.medicine_name} moved to ${label}`);
+      undoToast(`${log.medicine_name} moved to ${label}`, data.undo, load);
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
       load();
@@ -214,30 +243,31 @@ export default function AdminHome() {
       });
       replaceLog(data);
       setEditing(null);
-      toast.success("Updated");
+      undoToast("Updated", data.undo, load);
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
     }
   };
 
-  const bulkDelete = async (supplierId = null, message = "Delete all items for this day? This cannot be undone.") => {
+  const bulkDelete = async (supplierId = null, message = "Delete all items for this day?") => {
     if (!window.confirm(message)) return;
     try {
       const params = { date };
       if (supplierId) params.supplier_id = supplierId;
       const { data } = await api.delete(`/logs`, { params });
-      toast.success(`${supplierId && supplierId !== UNASSIGNED ? "Removed" : "Deleted"} ${data.deleted} item${data.deleted === 1 ? "" : "s"}`);
+      undoToast(`${supplierId && supplierId !== UNASSIGNED ? "Removed" : "Deleted"} ${data.deleted} item${data.deleted === 1 ? "" : "s"}`, data.undo, load);
       load();
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
     }
   };
 
-  const unassignedLogs = shownLogs.filter((l) => !(l.suppliers || []).length);
-
   const removeLog = async (id) => {
-    try { await api.delete(`/logs/${id}`); setLogs((p) => p.filter((l) => l.id !== id)); }
-    catch { toast.error("Failed"); }
+    try {
+      const { data } = await api.delete(`/logs/${id}`);
+      setLogs((p) => p.filter((l) => l.id !== id));
+      undoToast("Deleted", data.undo, load);
+    } catch { toast.error("Failed"); }
   };
 
   const downloadPDF = async () => {
@@ -295,10 +325,12 @@ export default function AdminHome() {
   };
 
   const handleSelect = (m) => { setSelected(m); setName(m.name); setQuantity(""); setShowQty(true); };
+  // Typed a medicine that isn't in the database yet: note it as typed
+  const addTyped = () => { if (!name.trim()) return; setSelected(null); setQuantity(""); setShowQty(true); };
   const submitAdd = async () => {
     try {
       await api.post("/logs", {
-        medicine_id: selected?.id || null, medicine_name: selected?.name || name,
+        medicine_id: selected?.id || null, medicine_name: selected?.name || name.trim(),
         quantity: quantity.trim(), category: quickCategory || null,
       });
       toast.success("Added");
@@ -400,9 +432,9 @@ export default function AdminHome() {
                   </div>
                 )}
                 {addingFor === key && (
-                  <SupplierPicker suppliers={addable} value="" autoFocus className="mt-2"
-                    onChange={(id) => addToSupplier(log, id)} onDismiss={() => setAddingFor(null)}
-                    placeholder="Add to supplier…" testid={`add-select-${key}`} />
+                  <SupplierMultiPicker suppliers={addable} className="mt-2"
+                    onDone={(ids) => addToSupplier(log, ids)} onCancel={() => setAddingFor(null)}
+                    testid={`add-select-${key}`} />
                 )}
               </div>
               <div className="flex flex-col">
@@ -488,7 +520,7 @@ export default function AdminHome() {
           <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C] mb-2">Quick note</div>
           <div className="flex gap-2">
             <div className="flex-1">
-              <MedicineAutocomplete value={name} onChange={setName} onSelect={handleSelect} testid="admin-medicine-input" />
+              <MedicineAutocomplete value={name} onChange={(v) => { setName(v); setSelected(null); }} onSelect={handleSelect} testid="admin-medicine-input" />
             </div>
             <div className="flex items-center gap-1.5">
               <ScanVoice onText={setName} onCode={onAdminScan} testid="-admin" />
@@ -504,6 +536,15 @@ export default function AdminHome() {
               {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
             </select>
           </div>
+          {name.trim() && !showQty && (
+            <button
+              data-testid="admin-add-new-medicine"
+              onClick={addTyped}
+              className="mt-2 w-full pill-btn px-4 py-2 bg-[#4A5D4E] text-white text-sm hover:bg-[#3D4D40]"
+            >
+              Not in the list? Add "{name.trim()}"
+            </button>
+          )}
         </div>
 
         {/* Section filter */}
@@ -531,7 +572,6 @@ export default function AdminHome() {
           {[
             { id: "board", label: "Supplier list", icon: LayoutGrid, count: null },
             { id: "list", label: "Short item list", icon: List, count: shownLogs.length },
-            { id: "unclassified", label: "Unclassified items", icon: HelpCircle, count: unassignedLogs.length },
           ].map((t) => (
             <button
               key={t.id}
@@ -548,10 +588,27 @@ export default function AdminHome() {
             </button>
           ))}
           {view === "board" && suppliers.length > 0 && (
+            <div className="relative w-full sm:w-64 sm:ml-auto order-last sm:order-none">
+              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9AA09B] pointer-events-none" />
+              <input
+                data-testid="board-supplier-search"
+                value={boardQ}
+                onChange={(e) => setBoardQ(e.target.value)}
+                placeholder="Find supplier…"
+                className="w-full pl-9 pr-8 py-2 rounded-full bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
+              />
+              {boardQ && (
+                <button onClick={() => setBoardQ("")} title="Clear" className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-full text-[#6B726C] hover:bg-[#F2EFEB]">
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+          )}
+          {view === "board" && suppliers.length > 0 && !boardQ.trim() && (
             <button
               data-testid="toggle-all-suppliers"
               onClick={toggleShowAll}
-              className="pill-btn ml-auto inline-flex items-center gap-2 px-4 py-2 text-sm border border-dashed border-[#C9C3BA] text-[#4A5D4E] bg-white hover:bg-[#F2EFEB]"
+              className="pill-btn inline-flex items-center gap-2 px-4 py-2 text-sm border border-dashed border-[#C9C3BA] text-[#4A5D4E] bg-white hover:bg-[#F2EFEB]"
               title="Show empty supplier columns too, so you can drag items into them"
             >
               {showAllSuppliers
@@ -620,71 +677,6 @@ export default function AdminHome() {
               </tbody>
             </table>
           </div>
-        ) : view === "unclassified" ? (
-          <div className="bg-white rounded-2xl border border-[#E5E1DB] overflow-x-auto" data-testid="unclassified-list">
-            <table className="w-full text-sm">
-              <thead className="bg-[#F2EFEB] text-left text-[11px] uppercase tracking-wider text-[#6B726C]">
-                <tr>
-                  <th className="px-4 py-3">Item name</th>
-                  <th className="px-4 py-3">Quantity left</th>
-                  <th className="px-4 py-3">Added by</th>
-                  <th className="px-4 py-3">Choose supplier</th>
-                  <th className="px-4 py-3"></th>
-                </tr>
-              </thead>
-              <tbody>
-                {unassignedLogs.length === 0 && (
-                  <tr><td colSpan={5} className="px-4 py-10 text-center text-[#6B726C]">Nothing unclassified — every item has a supplier.</td></tr>
-                )}
-                {unassignedLogs.map((l) => {
-                  const c = classify[l.id] || { supplierId: "", remember: true };
-                  const setC = (patch) => setClassify((p) => ({ ...p, [l.id]: { ...c, ...patch } }));
-                  return (
-                    <tr key={l.id} className="border-t border-[#E5E1DB]" data-testid={`unclassified-row-${l.id}`}>
-                      <td className="px-4 py-3">
-                        <div className="font-medium text-[#2C312E]">{l.medicine_name}</div>
-                        {!l.medicine_id && <div className="text-[11px] text-[#B04A3A]">Not in medicine database</div>}
-                        <div className="flex items-center gap-1.5 mt-1">
-                          <SectionSwitch id={l.category} onChange={(cat) => changeSection(l, cat)} testid={`-unc-${l.id}`} />
-                          {l.photo && (
-                            <button
-                              onClick={() => setViewing(l)}
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2C312E] text-white text-[10px] font-semibold uppercase tracking-wider"
-                              data-testid={`unclassified-photo-${l.id}`}
-                            >
-                              <Camera size={11} /> Photo
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">{l.quantity || "—"}</td>
-                      <td className="px-4 py-3">{l.added_by_name}</td>
-                      <td className="px-4 py-3">
-                        <SupplierPicker suppliers={suppliers} value={c.supplierId}
-                          onChange={(id) => setC({ supplierId: id || "" })} placeholder="Search supplier…"
-                          testid={`classify-select-${l.id}`} className="inline-block w-56 align-middle" />
-                        <label className="ml-3 inline-flex items-center gap-1.5 text-xs text-[#6B726C]">
-                          <input type="checkbox" checked={c.remember} onChange={(e) => setC({ remember: e.target.checked })} />
-                          Remember for next time
-                        </label>
-                      </td>
-                      <td className="px-4 py-3 text-right whitespace-nowrap">
-                        <button
-                          data-testid={`classify-save-${l.id}`}
-                          disabled={!c.supplierId}
-                          onClick={() => assign(l.id, c.supplierId, c.remember)}
-                          className="pill-btn px-4 py-1.5 bg-[#4A5D4E] text-white text-xs disabled:opacity-40"
-                        >
-                          Assign
-                        </button>
-                        <button onClick={() => removeLog(l.id)} className="ml-1 p-1.5 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]" title="Delete"><Trash2 size={14} /></button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
         ) : (
           <DragDropContext onDragEnd={onDragEnd}>
             <div className="flex gap-5 overflow-x-auto pb-6" data-testid="kanban-board">
@@ -700,8 +692,10 @@ export default function AdminHome() {
                       <div className="px-4 pt-4 pb-3 sticky top-0 bg-[#F2EFEB] rounded-t-2xl z-10 border-b border-[#E5E1DB]/70">
                         <div className="flex items-center justify-between">
                           <div>
-                            <div className="text-[10px] uppercase tracking-[0.25em] text-[#6B726C]">Supplier</div>
-                            <h3 className="font-serif text-xl text-[#2C312E] mt-0.5">{col.name}</h3>
+                            <div className="text-[10px] uppercase tracking-[0.25em] text-[#6B726C] flex items-center gap-1">
+                              {col.id === UNASSIGNED ? "Not in any list" : pins.includes(col.id) ? <><Pin size={10} className="text-[#4A5D4E]" /> Pinned</> : "Supplier"}
+                            </div>
+                            <h3 className="font-serif text-xl text-[#2C312E] mt-0.5 break-words">{col.name}</h3>
                           </div>
                           <div className="flex items-center gap-2">
                             <span
@@ -710,6 +704,16 @@ export default function AdminHome() {
                             >
                               {col.active}{col.active !== col.items.length ? `/${col.items.length}` : ""}
                             </span>
+                            {col.id !== UNASSIGNED && (
+                              <button
+                                data-testid={`pin-column-${col.id}`}
+                                onClick={() => togglePin(col.id)}
+                                className={`p-1.5 rounded-full hover:bg-white ${pins.includes(col.id) ? "text-[#4A5D4E]" : "text-[#9AA09B]"}`}
+                                title={pins.includes(col.id) ? "Unpin" : "Pin — keep this supplier at the front"}
+                              >
+                                {pins.includes(col.id) ? <PinOff size={14} /> : <Pin size={14} />}
+                              </button>
+                            )}
                             {col.id !== UNASSIGNED && (
                               <button
                                 data-testid={`whatsapp-column-${col.id}`}
@@ -734,7 +738,7 @@ export default function AdminHome() {
                               onClick={() => bulkDelete(
                                 col.id,
                                 col.id === UNASSIGNED
-                                  ? `Delete all ${col.items.length} unassigned item(s)? This cannot be undone.`
+                                  ? `Delete all ${col.items.length} unassigned item(s)?`
                                   : `Remove all ${col.items.length} item(s) from ${col.name}'s list? Items that are in no other supplier's list will be deleted.`
                               )}
                               disabled={col.items.length === 0}
