@@ -777,9 +777,18 @@ export default function Settings() {
               </div>
             );
           })()}
+          {typeof window.StockbookAndroid?.checkForUpdate === "function" && (
+            <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl bg-[#F9F8F6] border border-[#E5E1DB] p-3" data-testid="app-update">
+              <span className="text-sm text-[#2C312E]">This phone: app version <b>{window.StockbookAndroid.appVersion?.() || "?"}</b></span>
+              <button onClick={() => window.StockbookAndroid.checkForUpdate()} data-testid="app-update-check"
+                className="pill-btn inline-flex items-center gap-1.5 px-4 py-1.5 border border-[#E5E1DB] bg-white text-xs">
+                <RefreshCw size={13} /> Check for app update
+              </button>
+            </div>
+          )}
           <p className="text-xs text-[#6B726C] mt-3">
-            New features reach the app automatically from the server; the APK itself rarely needs updating.
-            If a newer APK ever says "App not installed", uninstall the old one first — no data is lost.
+            The app updates itself: when a new version is out, each phone shows "Stockbook update — Update now" when the app is opened
+            (checked every few hours), then one tap on Install. New screens and features come from the server straight away, without any app update.
           </p>
         </div>
 

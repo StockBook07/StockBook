@@ -83,10 +83,12 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCallback;
     private Uri cameraUri;
     private PermissionRequest pendingWebPermission;
+    private AppUpdater updater;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        updater = new AppUpdater(this);
         String url = prefs().getString(KEY_URL, null);
         if (url == null || url.isEmpty()) {
             showSetup(null);
@@ -99,6 +101,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         visible = true;
+        updater.onResume(); // new app version? (checked every few hours)
     }
 
     @Override
@@ -555,6 +558,17 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> Toast.makeText(MainActivity.this, "Couldn't save the file: " + e.getMessage(), Toast.LENGTH_LONG).show());
                 return "";
             }
+        }
+
+        /** "Check for app update" in Settings: always answers (newest / update dialog). */
+        @JavascriptInterface
+        public void checkForUpdate() {
+            runOnUiThread(() -> updater.check(true));
+        }
+
+        @JavascriptInterface
+        public String appVersion() {
+            return updater.installedName();
         }
 
         /** Opens the phone's barcode scanner (Google Play services); answers window.__stockbookBarcode(code). */

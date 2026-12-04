@@ -33,8 +33,9 @@ jobs:
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/stockbook.jks"
             echo "STOCKBOOK_KEYSTORE_FILE=$RUNNER_TEMP/stockbook.jks" >> "$GITHUB_ENV"
+            echo "SIGNED=1" >> "$GITHUB_ENV"
           else
-            echo "::warning::No signing key secret - building with a debug key (updates will need uninstalling first)"
+            echo "::error::No signing key secret (STOCKBOOK_KEYSTORE_B64) - built with a throwaway key and NOT published, because phones could not update to it by themselves"
           fi
 
       - name: Build APK
@@ -46,13 +47,20 @@ jobs:
         run: |
           gradle -p android assembleRelease --no-daemon
           cp android/app/build/outputs/apk/release/app-release.apk Stockbook.apk
+          # The app checks this file to update itself
+          printf '{"versionCode": %s, "versionName": "1.%s", "apk": "https://github.com/%s/releases/download/apk-latest/Stockbook.apk"}\n' \
+            "${{ github.run_number }}" "${{ github.run_number }}" "${{ github.repository }}" > version.json
+          cat version.json
 
       - uses: actions/upload-artifact@v4
         with:
           name: Stockbook-apk
-          path: Stockbook.apk
+          path: |
+            Stockbook.apk
+            version.json
 
       - name: Publish as the latest app download
+        if: env.SIGNED == '1'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-latest
@@ -61,4 +69,7 @@ jobs:
           body: |
             Download **Stockbook.apk** below and open it on the phone to install.
             Build ${{ github.run_number }} from ${{ github.sha }}.
-          files: Stockbook.apk
+            Phones with the app update themselves (they ask "Update now?").
+          files: |
+            Stockbook.apk
+            version.json
