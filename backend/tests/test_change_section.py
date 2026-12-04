@@ -12,10 +12,11 @@ from test_categories_photos_sync import make_app, logins  # noqa: E402
 def test_admin_moves_item_to_another_section(tmp_path, monkeypatch):
     server = make_app(tmp_path, monkeypatch)
     with TestClient(server.app) as c:
-        a, e, _ = logins(c)
+        a, e, m = logins(c)
         log = c.post("/api/logs", json={"medicine_name": "PAN 40", "quantity": "2", "category": "Ethical"}, headers=e).json()
         assert log["category"] == "ethical"
-        assert c.put(f"/api/logs/{log['id']}", json={"category": "generic"}, headers=e).status_code == 403
+        # Only the employee who noted it (or the admin) can change it
+        assert c.put(f"/api/logs/{log['id']}", json={"category": "generic"}, headers=m).status_code == 404
         assert c.put(f"/api/logs/{log['id']}", json={"category": "homeo"}, headers=a).status_code == 400
         r = c.put(f"/api/logs/{log['id']}", json={"category": "Generic"}, headers=a).json()
         assert r["category"] == "generic" and r["quantity"] == "2" and r["medicine_name"] == "PAN 40"

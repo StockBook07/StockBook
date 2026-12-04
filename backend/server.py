@@ -239,6 +239,9 @@ def init_db():
         for col in ("ordered_supplier_id", "ordered_at", "ordered_by_name", "category", "photo", "client_id"):
             if col not in log_cols:
                 conn.execute(f"ALTER TABLE logs ADD COLUMN {col} TEXT")
+        if "order_qty" not in log_cols:
+            # How much to order (the admin fills it in; it goes into the WhatsApp list for the supplier)
+            conn.execute("ALTER TABLE logs ADD COLUMN order_qty TEXT NOT NULL DEFAULT ''")
         if "urgent" not in log_cols:
             conn.execute("ALTER TABLE logs ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0")
         # An entry saved while offline is sent again until it arrives: never twice
@@ -556,6 +559,7 @@ class LogUpdate(BaseModel):
     medicine_name: Optional[str] = None
     quantity: Optional[str] = None
     category: Optional[str] = None   # move the item to another section ("" = no section)
+    order_qty: Optional[str] = None  # how much to order (admin only)
 
 
 class PasteImport(BaseModel):
@@ -2149,7 +2153,11 @@ def set_log_ordered(log_id: str, payload: LogOrder, admin: dict = Depends(requir
 
 
 @api_router.put("/logs/{log_id}")
-def update_log(log_id: str, payload: LogUpdate, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def update_log(log_id: str, payload: LogUpdate, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Change a noted item. Employees can change their own items (name, quantity left, section);
+    the admin can change any item, and the quantity to order."""
+    is_admin = user.get("role") == "admin"
+    before = _own_log_or_admin(conn, log_id, user)
     upd = {}
     if payload.medicine_name is not None:
         name = payload.medicine_name.strip()
@@ -2162,24 +2170,46 @@ def update_log(log_id: str, payload: LogUpdate, admin: dict = Depends(require_ad
         cat = payload.category.strip().lower() or None
         if cat and cat not in CATEGORIES:
             raise HTTPException(status_code=400, detail="Category must be Ethical, Generic, Ayurvedic or Veterinary")
+        if not cat and not is_admin:
+            raise HTTPException(status_code=400, detail="Choose a section")
         upd["category"] = cat
+    if payload.order_qty is not None and is_admin:
+        upd["order_qty"] = payload.order_qty.strip()[:60]
     if not upd:
         raise HTTPException(status_code=400, detail="Nothing to update")
-    sets = ", ".join(f"{k} = ?" for k in upd)
-    before = _get_log(conn, log_id)
+    if upd.get("medicine_name") and upd["medicine_name"] != before["medicine_name"]:
+        # A new name: it is now that medicine (or a medicine not in the database yet)
+        med = conn.execute("SELECT id, company FROM medicines WHERE name = ? COLLATE NOCASE LIMIT 1",
+                           (clean_med_name(upd["medicine_name"]),)).fetchone()
+        upd["medicine_id"] = med["id"] if med else None
+        upd["company"] = (med["company"] or "") if med else ""
     snap = _snapshot(conn, log_ids=[log_id])
-    cur = conn.execute(f"UPDATE logs SET {sets} WHERE id = ?", list(upd.values()) + [log_id])
-    if cur.rowcount == 0:
-        raise HTTPException(status_code=404, detail="Not found")
-    if before and "category" in upd and upd["category"] != before.get("category") and set(upd) == {"category"}:
-        log_activity(conn, admin, "Moved item to another section",
+    sets = ", ".join(f"{k} = ?" for k in upd)
+    conn.execute(f"UPDATE logs SET {sets} WHERE id = ?", list(upd.values()) + [log_id])
+    if upd.get("medicine_id") and not _log_supplier_ids(conn, log_id):
+        # Was in no supplier list: goes to the medicine's supplier, as a new note would
+        d = conn.execute("SELECT default_supplier_id FROM medicines WHERE id = ?", (upd["medicine_id"],)).fetchone()
+        sid = d["default_supplier_id"] if d else None
+        if not sid:
+            known = _supplier_links(conn, [upd["medicine_id"]]).get(upd["medicine_id"], [])
+            sid = known[0]["id"] if known else None
+        if sid:
+            _set_log_suppliers(conn, log_id, [sid])
+    changed = set(upd) - {"medicine_id", "company"}
+    if changed == {"order_qty"}:
+        log_activity(conn, user, "Order quantity", f"{before['medicine_name']}: {upd['order_qty'] or '—'}")
+    elif changed == {"category"} and upd["category"] != before.get("category"):
+        log_activity(conn, user, "Moved item to another section",
                      f"{before['medicine_name']}: {(before.get('category') or 'none').title()} → {(upd['category'] or 'none').title()}")
     else:
-        log_activity(conn, admin, "Edited item", f"{before['medicine_name']} (qty {before['quantity']}) → "
+        log_activity(conn, user, "Edited item", f"{before['medicine_name']} (qty {before['quantity']}) → "
                      f"{upd.get('medicine_name', before['medicine_name'])} (qty {upd.get('quantity', before['quantity'])})"
                      + (f", section {(upd['category'] or 'none').title()}" if "category" in upd and upd["category"] != before.get("category") else ""))
+    if not is_admin:  # employees never see supplier info
+        return {k: v for k, v in _get_log(conn, log_id).items() if k not in EMPLOYEE_HIDDEN_LOG_FIELDS}
     out = _get_log_decorated(conn, log_id)
-    out["undo"] = _save_undo(conn, snap, f"Edited {before['medicine_name']}")
+    if is_admin:
+        out["undo"] = _save_undo(conn, snap, f"Edited {before['medicine_name']}")
     return out
 
 
@@ -2524,7 +2554,8 @@ def export_text(date: Optional[str] = None, supplier_id: Optional[str] = None, _
         lines.append(f"*{sup_name}*")
         for i, it in enumerate(items, 1):
             comp = f" ({it['company']})" if it.get("company") else ""
-            lines.append(f"{i}. {it['medicine_name']}{comp} — Qty left: {it.get('quantity', '')}")
+            order = (it.get("order_qty") or "").strip()
+            lines.append(f"{i}. {it['medicine_name']}{comp}" + (f" — {order}" if order else ""))
         lines.append("")
     return {"text": "\n".join(lines)}
 
@@ -2543,10 +2574,10 @@ def export_pdf(date: Optional[str] = None, supplier_id: Optional[str] = None, _:
 
     for sup_name, items in grouped:
         story.append(Paragraph(xml_escape(sup_name), section_style))
-        data = [["#", "Medicine", "Company", "Qty left"]]
+        data = [["#", "Medicine", "Company", "Qty left", "Order"]]
         for i, it in enumerate(items, 1):
-            data.append([str(i), it["medicine_name"], it.get("company", ""), it.get("quantity", "")])
-        t = Table(data, colWidths=[1 * cm, 8 * cm, 5 * cm, 4 * cm])
+            data.append([str(i), it["medicine_name"], it.get("company", ""), it.get("quantity", ""), it.get("order_qty") or ""])
+        t = Table(data, colWidths=[1 * cm, 7 * cm, 4 * cm, 3 * cm, 3 * cm])
         t.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#4A5D4E")),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),

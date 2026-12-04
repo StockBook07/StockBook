@@ -22,6 +22,27 @@ const todayLocal = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
+// Small "Order" box on a card: type how much to order, saved when you leave the box or press Enter
+function OrderQty({ log, onSave, testid }) {
+  const [v, setV] = useState(log.order_qty || "");
+  useEffect(() => { setV(log.order_qty || ""); }, [log.order_qty]);
+  return (
+    <div className="flex items-center gap-2 mt-1.5" onMouseDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()}>
+      <label className="text-[11px] uppercase tracking-wider text-[#4A5D4E] font-semibold" htmlFor={testid}>Order</label>
+      <input
+        id={testid}
+        data-testid={testid}
+        value={v}
+        onChange={(e) => setV(e.target.value)}
+        onBlur={() => onSave(v.trim())}
+        onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+        placeholder="qty to order"
+        className="w-28 px-2 py-1 rounded-lg border border-[#E5E1DB] bg-[#F9F8F6] text-sm text-[#2C312E] placeholder:text-[#B5B9B5] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30 focus:bg-white"
+      />
+    </div>
+  );
+}
+
 export default function AdminHome() {
   const [suppliers, setSuppliers] = useState([]);
   const [logs, setLogs] = useState([]);
@@ -233,6 +254,19 @@ export default function AdminHome() {
     }
   };
 
+  // How much to order: goes into the WhatsApp list for the supplier
+  const saveOrderQty = async (log, value) => {
+    if ((log.order_qty || "") === value) return;
+    replaceLog({ ...log, order_qty: value });
+    try {
+      const { data } = await api.put(`/logs/${log.id}`, { order_qty: value });
+      replaceLog(data);
+    } catch (err) {
+      toast.error(formatApiError(err.response?.data?.detail));
+      load();
+    }
+  };
+
   // Wrong section (e.g. noted under Ethical but it is Generic): move it
   const changeSection = async (log, cat) => {
     const label = CATEGORIES.find((c) => c.id === cat)?.label || "no section";
@@ -253,6 +287,7 @@ export default function AdminHome() {
         medicine_name: editing.medicine_name,
         quantity: editing.quantity,
         category: editing.category || "",
+        order_qty: editing.order_qty || "",
       });
       replaceLog(data);
       setEditing(null);
@@ -427,6 +462,7 @@ export default function AdminHome() {
                     <span className="text-[11px] uppercase tracking-wider text-[#6B726C]">Left</span>
                     <span className="text-sm text-[#2C312E]">{log.quantity || "—"}</span>
                   </div>
+                  <OrderQty log={log} testid={`order-qty-${key}`} onSave={(v) => saveOrderQty(log, v)} />
                   <div className="text-[11px] text-[#6B726C] mt-1.5">by {log.added_by_name}</div>
                   {otherLists.length > 0 && !crossed && (
                     <div className="text-[11px] text-[#6B726C] mt-1">
@@ -469,7 +505,7 @@ export default function AdminHome() {
                 </button>
                 <button
                   data-testid={`edit-log-${key}`}
-                  onClick={() => setEditing({ id: log.id, medicine_name: log.medicine_name, quantity: log.quantity || "", category: log.category || "" })}
+                  onClick={() => setEditing({ id: log.id, medicine_name: log.medicine_name, quantity: log.quantity || "", category: log.category || "", order_qty: log.order_qty || "" })}
                   className="p-1.5 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-[#F2EFEB]"
                   title="Edit"
                 >
@@ -690,7 +726,7 @@ export default function AdminHome() {
                       )}
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
-                      <button onClick={() => setEditing({ id: l.id, medicine_name: l.medicine_name, quantity: l.quantity || "", category: l.category || "" })} className="p-1.5 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-[#F2EFEB]" title="Edit"><Pencil size={14} /></button>
+                      <button onClick={() => setEditing({ id: l.id, medicine_name: l.medicine_name, quantity: l.quantity || "", category: l.category || "", order_qty: l.order_qty || "" })} className="p-1.5 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-[#F2EFEB]" title="Edit"><Pencil size={14} /></button>
                       <button onClick={() => removeLog(l.id)} className="p-1.5 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]" title="Delete"><Trash2 size={14} /></button>
                     </td>
                   </tr>
@@ -871,6 +907,14 @@ export default function AdminHome() {
               data-testid="edit-log-quantity"
               value={editing.quantity}
               onChange={(e) => setEditing({ ...editing, quantity: e.target.value })}
+              className="mt-1 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
+            />
+            <label className="block mt-4 text-xs text-[#6B726C]">Quantity to order (goes in the WhatsApp list)</label>
+            <input
+              data-testid="edit-log-order"
+              value={editing.order_qty}
+              onChange={(e) => setEditing({ ...editing, order_qty: e.target.value })}
+              placeholder="e.g. 10 strips"
               className="mt-1 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
             />
             <label className="block mt-4 text-xs text-[#6B726C]">Section</label>

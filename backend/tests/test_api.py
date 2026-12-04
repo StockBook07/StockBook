@@ -61,7 +61,7 @@ def test_full_flow(tmp_path, monkeypatch):
         r=c.put(f"/api/logs/{l2['id']}/assign",json={"supplier_id":sups["Mahaveer Pharma"],"remember":True},headers=a).json()
         l3=c.post("/api/logs",json={"medicine_name":"brand new syrup","quantity":"0","category":"ayurvedic"},headers=e).json()
         ok("remember creates medicine", r["medicine_id"] and adm(l3["id"])["supplier_id"]==sups["Mahaveer Pharma"])
-        ok("emp edit 403", c.put(f"/api/logs/{l1['id']}",json={"quantity":"9"},headers=e).status_code==403)
+        ok("emp edits own item", c.put(f"/api/logs/{l1['id']}",json={"quantity":"9"},headers=e).status_code==200)
         ok("admin edit", c.put(f"/api/logs/{l1['id']}",json={"quantity":"9"},headers=a).json()["quantity"]=="9")
         la=c.post("/api/logs",json={"medicine_name":"Pan 40","quantity":"3"},headers=a).json()
         ok("emp cannot delete others", c.delete(f"/api/logs/{la['id']}",headers=e).status_code==404)
