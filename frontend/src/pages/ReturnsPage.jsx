@@ -32,7 +32,7 @@ function SupplierNameInput({ value, onChange, suppliers, placeholder, testid }) 
         onFocus={() => setOpen(true)}
         onKeyDown={(e) => { if (e.key === "Escape" || e.key === "Enter") setOpen(false); }}
         placeholder={placeholder}
-        className="w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
+        className="w-full px-4 py-2.5 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
       />
       {open && matches.length > 0 && !(matches.length === 1 && matches[0].name === value) && (
         <ul className="absolute z-30 left-0 right-0 mt-1 max-h-60 overflow-y-auto rounded-xl border border-[#E5E1DB] bg-white shadow-lg py-1">
@@ -90,7 +90,7 @@ function GroupAddRow({ supplier, listNo, onAdded, onClose }) {
     finally { setSaving(false); }
   };
   return (
-    <form onSubmit={submit} className="grid gap-2 grid-cols-2 md:grid-cols-12 items-center px-4 sm:px-5 py-3 bg-[#F9F8F6] border-t border-[#E5E1DB]" data-testid={`return-group-form-${supplier}`}>
+    <form onSubmit={submit} className="grid gap-2 grid-cols-2 md:grid-cols-12 items-center px-4 py-2.5 bg-[#F9F8F6] border-t border-[#E5E1DB]" data-testid={`return-group-form-${supplier}`}>
       <input value={f.quantity} onChange={(e) => setF((x) => ({ ...x, quantity: e.target.value }))} placeholder="Qty" aria-label="Quantity"
         className={`${cls} md:col-span-2 order-2 md:order-1`} data-testid={`return-group-qty-${supplier}`} />
       <div className="col-span-2 md:col-span-5 order-1 md:order-2">
@@ -227,20 +227,20 @@ export default function ReturnsPage() {
   };
 
   const canChange = () => true; // shared team list: anyone can edit / remove (Undo + Activity)
-  const inputCls = "w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40";
+  const inputCls = "w-full px-4 py-2.5 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40";
 
   return (
     <AppShell>
-      <div className="px-3 sm:px-4 md:px-10 py-6 md:py-8 max-w-5xl">
+      <div className="px-3 sm:px-4 md:px-10 pt-5 md:pt-7 pb-72 max-w-4xl">
         <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Returns</div>
-        <h1 className="font-serif text-4xl md:text-5xl mt-1 text-[#2C312E]">Item Return List</h1>
+        <h1 className="font-serif text-3xl md:text-4xl mt-1 text-[#2C312E]">Item Return List</h1>
         <p className="mt-2 text-[#6B726C] text-sm">
           {isAdmin ? "Items to give back to a party: quantity, item and MRP, listed under each supplier."
             : "Note items that have to go back: item name, quantity and MRP. Each party's items are kept together as List 1, List 2 …"}
         </p>
 
         {/* Add an item */}
-        <form onSubmit={add} className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-5" data-testid="return-form">
+        <form onSubmit={add} className="mt-4 bg-white rounded-2xl border border-[#E5E1DB] p-3 sm:p-4" data-testid="return-form">
           <div className="grid gap-3 md:grid-cols-12">
             {isAdmin && (
               <div className="md:col-span-4">
@@ -275,7 +275,7 @@ export default function ReturnsPage() {
         </form>
 
         {/* Tabs */}
-        <div className="flex gap-2 mt-6 mb-4" role="tablist">
+        <div className="flex gap-2 mt-5 mb-3" role="tablist">
           {(isAdmin ? [["pending", "To return"], ["returned", "Returned"]] : [["pending", "To return"]]).map(([k, label]) => (
             <button key={k} role="tab" aria-selected={tab === k} data-testid={`returns-tab-${k}`} onClick={() => setTab(k)}
               className={`pill-btn px-4 py-2 text-sm border ${tab === k ? "bg-[#2C312E] text-white border-[#2C312E]" : "bg-white border-[#E5E1DB] text-[#2C312E] hover:bg-[#F2EFEB]"}`}>
@@ -292,17 +292,17 @@ export default function ReturnsPage() {
             {tab === "pending" ? "Nothing to return." : "Nothing returned in the last 60 days."}
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-3">
             {groups.map(([supplier, list, listNo]) => (
-              <section key={supplier} className="bg-white rounded-2xl border border-[#E5E1DB] overflow-hidden" data-testid={`return-group-${supplier}`}>
-                <header className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 bg-[#F2EFEB] border-b border-[#E5E1DB]">
+              <section key={supplier} className="bg-white rounded-2xl border border-[#E5E1DB]" data-testid={`return-group-${supplier}`}>
+                <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-t-2xl bg-[#F2EFEB] border-b border-[#E5E1DB]">
                   <div className="min-w-0">
                     {isAdmin && (
                       <div className="text-[10px] uppercase tracking-[0.25em] text-[#6B726C]">
                         {listNo ? <span className="font-semibold text-[#4A5D4E]" data-testid={`return-listno-${supplier}`}>List {listNo}</span> : "Supplier"}
                       </div>
                     )}
-                    <h2 className={`${isAdmin ? "font-serif text-xl sm:text-2xl" : "text-lg sm:text-xl font-semibold tabular-nums"} text-[#2C312E] break-words`}>{supplier}</h2>
+                    <h2 className={`${isAdmin ? "font-serif text-lg sm:text-xl" : "text-base sm:text-lg font-semibold tabular-nums [font-family:Manrope,sans-serif]"} text-[#2C312E] break-words`}>{supplier}</h2>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-white text-[11px] font-medium text-[#4A5D4E] border border-[#E5E1DB]">{list.length}</span>
@@ -325,23 +325,23 @@ export default function ReturnsPage() {
                 <table className="w-full text-sm">
                   <thead className="text-left text-[11px] uppercase tracking-wider text-[#6B726C]">
                     <tr className="border-b border-[#E5E1DB]">
-                      <th className="px-4 sm:px-5 py-2 w-[22%]">Quantity</th>
-                      <th className="px-2 py-2">Item name</th>
-                      <th className="px-2 py-2 text-right w-[20%]">MRP</th>
+                      <th className="px-4 py-1.5 w-[22%]">Quantity</th>
+                      <th className="px-2 py-1.5">Item name</th>
+                      <th className="px-2 py-1.5 text-right w-[20%]">MRP</th>
                       <th className="w-0" />
                     </tr>
                   </thead>
                   <tbody>
                     {list.map((r) => (
                       <tr key={r.id} className="border-b border-[#E5E1DB]/60 last:border-0 align-top" data-testid={`return-row-${r.id}`}>
-                        <td className="px-4 sm:px-5 py-2.5 text-[#2C312E] whitespace-nowrap">{r.quantity || "—"}</td>
-                        <td className="px-2 py-2.5">
+                        <td className="px-4 py-2 text-[#2C312E] whitespace-nowrap">{r.quantity || "—"}</td>
+                        <td className="px-2 py-2">
                           <div className="font-medium text-[#2C312E] [overflow-wrap:anywhere]">{r.medicine_name}</div>
                           <div className="text-[11px] text-[#9AA09B]">
                             by {r.added_by_name}{tab === "returned" && r.returned_at ? ` · returned ${new Date(r.returned_at).toLocaleDateString()}` : ""}
                           </div>
                         </td>
-                        <td className="px-2 py-2.5 text-right text-[#2C312E] whitespace-nowrap">
+                        <td className="px-2 py-2 text-right text-[#2C312E] whitespace-nowrap">
                           {r.mrp || "—"}
                           {mrpValue(r.mrp) > 0 && qtyCount(r.quantity) !== 1 && (
                             <div className="text-[11px] text-[#9AA09B]">× {qtyCount(r.quantity)} = {money(lineAmount(r))}</div>
@@ -368,7 +368,7 @@ export default function ReturnsPage() {
                       toast.success(`${data.medicine_name} added to ${isAdmin ? data.supplier_name || "the list" : `List ${data.list_no}`}`);
                     }} />
                 )}
-                <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 border-t border-[#E5E1DB] bg-[#F2EFEB]/50">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-b-2xl border-t border-[#E5E1DB] bg-[#F2EFEB]/50">
                   {tab === "pending" && addingTo !== supplier ? (
                     <button onClick={() => setAddingTo(supplier)} data-testid={`return-group-open-${supplier}`}
                       className="pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#E5E1DB] bg-white text-[#2C312E] hover:bg-[#F2EFEB]">
@@ -376,7 +376,7 @@ export default function ReturnsPage() {
                   ) : <span />}
                   <div className="text-sm text-[#2C312E]" data-testid={`return-total-${supplier}`}>
                     <span className="text-[11px] uppercase tracking-wider text-[#6B726C] mr-2">Total amount</span>
-                    <span className="font-semibold text-base">₹{money(listTotal(list))}</span>
+                    <span className="font-semibold">₹{money(listTotal(list))}</span>
                   </div>
                 </div>
               </section>
