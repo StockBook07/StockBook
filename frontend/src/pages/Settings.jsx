@@ -4,8 +4,8 @@ import SupplierPicker from "../components/SupplierPicker";
 import { useAuth } from "../context/AuthContext";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square, Eye, EyeOff, Contact } from "lucide-react";
-import { askNotificationPermission, notificationsSupported, notify, canPickContact, pickContact } from "../lib/device";
+import { Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square, Eye, EyeOff, Contact, MessageCircle } from "lucide-react";
+import { askNotificationPermission, notificationsSupported, notify, canPickContact, pickContact, whatsappUrl, openExternal } from "../lib/device";
 
 // "HIND PHARMACEUTICAL TRADERS" and "Hind Pharmaceutical Traders (NEW)" -> same key
 const supplierKey = (name) =>
@@ -821,7 +821,40 @@ export default function Settings() {
               <b className="break-all" data-testid="server-address">{window.location.origin}</b>
             </li>
           </ol>
-          <p className="text-xs text-[#6B726C] mt-2">
+          {(() => {
+            const msg = [
+              "📱 Stockbook app – install kaise karein",
+              "",
+              "1. App download karein:",
+              `   ${APK_URL}`,
+              '   (Phone pooche to "Install unknown apps" ko Allow karein)',
+              "",
+              "2. App kholein aur ye web link daalein:",
+              `   ${window.location.origin}`,
+              "",
+              "3. Login karein:",
+              "   Username - ",
+              "   Password - ",
+            ].join("\n");
+            return (
+              <div className="mt-4 rounded-2xl border border-[#E5E1DB] bg-[#F9F8F6] p-3 sm:p-4" data-testid="install-message">
+                <div className="text-sm font-medium text-[#2C312E]">Message for an employee</div>
+                <div className="text-xs text-[#6B726C] mt-0.5">Copy it or send it on WhatsApp, then fill in their username and password.</div>
+                <pre className="mt-3 whitespace-pre-wrap [overflow-wrap:anywhere] text-[13px] leading-relaxed font-sans text-[#2C312E] bg-white rounded-xl border border-[#E5E1DB] p-3" data-testid="install-message-text">{msg}</pre>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button type="button" onClick={() => copy(msg, "Message")} data-testid="install-message-copy"
+                    className="pill-btn inline-flex items-center gap-2 px-5 py-2 bg-[#4A5D4E] text-white text-sm">
+                    <Copy size={15} /> Copy message
+                  </button>
+                  <button type="button" onClick={() => openExternal(whatsappUrl("", msg))} data-testid="install-message-whatsapp"
+                    className="pill-btn inline-flex items-center gap-2 px-5 py-2 border border-[#E5E1DB] bg-white text-sm text-[#2C312E]">
+                    <MessageCircle size={15} /> Send on WhatsApp
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+          <p className="text-xs text-[#6B726C] mt-3">
             New features reach the app automatically from the server; the APK itself rarely needs updating.
             If a newer APK ever says "App not installed", uninstall the old one first — no data is lost.
           </p>

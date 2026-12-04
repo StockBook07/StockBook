@@ -534,6 +534,7 @@ class LogOrder(BaseModel):
 class LogUpdate(BaseModel):
     medicine_name: Optional[str] = None
     quantity: Optional[str] = None
+    category: Optional[str] = None   # move the item to another section ("" = no section)
 
 
 class PasteImport(BaseModel):
@@ -1955,6 +1956,11 @@ def update_log(log_id: str, payload: LogUpdate, admin: dict = Depends(require_ad
         upd["medicine_name"] = name
     if payload.quantity is not None:
         upd["quantity"] = payload.quantity.strip()
+    if payload.category is not None:
+        cat = payload.category.strip().lower() or None
+        if cat and cat not in CATEGORIES:
+            raise HTTPException(status_code=400, detail="Category must be Ethical, Generic, Ayurvedic or Veterinary")
+        upd["category"] = cat
     if not upd:
         raise HTTPException(status_code=400, detail="Nothing to update")
     sets = ", ".join(f"{k} = ?" for k in upd)
@@ -1962,8 +1968,13 @@ def update_log(log_id: str, payload: LogUpdate, admin: dict = Depends(require_ad
     cur = conn.execute(f"UPDATE logs SET {sets} WHERE id = ?", list(upd.values()) + [log_id])
     if cur.rowcount == 0:
         raise HTTPException(status_code=404, detail="Not found")
-    log_activity(conn, admin, "Edited item", f"{before['medicine_name']} (qty {before['quantity']}) → "
-                 f"{upd.get('medicine_name', before['medicine_name'])} (qty {upd.get('quantity', before['quantity'])})")
+    if before and "category" in upd and upd["category"] != before.get("category") and set(upd) == {"category"}:
+        log_activity(conn, admin, "Moved item to another section",
+                     f"{before['medicine_name']}: {(before.get('category') or 'none').title()} → {(upd['category'] or 'none').title()}")
+    else:
+        log_activity(conn, admin, "Edited item", f"{before['medicine_name']} (qty {before['quantity']}) → "
+                     f"{upd.get('medicine_name', before['medicine_name'])} (qty {upd.get('quantity', before['quantity'])})"
+                     + (f", section {(upd['category'] or 'none').title()}" if "category" in upd and upd["category"] != before.get("category") else ""))
     return _get_log_decorated(conn, log_id)
 
 
