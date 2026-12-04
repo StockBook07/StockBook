@@ -2823,23 +2823,35 @@ def _tally_push_sync(raw: bytes, key: Optional[str], company: str = "", no_alter
 
 # ---------- Update Stockbook from Settings ----------
 @api_router.get("/system/version")
-def system_version(check: bool = False, _: dict = Depends(require_admin)):
+def system_version(check: bool = False, user: dict = Depends(get_current_user)):
     info = updater.current_version()
     if check and info["commit"]:
         latest = updater.latest_commit()
         info["latest"] = latest
         info["update_available"] = bool(latest) and latest != info["commit"]
     info["update"] = dict(updater.status)
+    if user["role"] != "admin":  # employees: only what the "Update app" button needs
+        info = {k: info[k] for k in ("commit", "can_update", "latest", "update_available", "update") if k in info}
     return info
 
 
 @api_router.post("/system/update")
-def system_update(admin: dict = Depends(require_admin)):
+def system_update(user: dict = Depends(get_current_user)):
+    """Admin: any time. Employee: only when GitHub has a newer version, so the app can't be
+    restarted for nothing in the middle of work."""
+    if user["role"] != "admin":
+        ok, reason = updater.can_update()
+        if not ok:
+            raise HTTPException(status_code=400, detail=reason)
+        commit = updater.current_version().get("commit", "")
+        latest = updater.latest_commit()
+        if not latest or latest == commit:
+            raise HTTPException(status_code=400, detail="Stockbook is already the newest version.")
     err = updater.start(lambda: backup.run_backup(DB_PATH, PHOTOS_DIR, DATA_DIR))
     if err:
         raise HTTPException(status_code=400, detail=err)
     with open_db() as conn:
-        log_activity(conn, admin, "Started a Stockbook update", updater.current_version().get("commit", ""))
+        log_activity(conn, user, "Started a Stockbook update", updater.current_version().get("commit", ""))
     return {"started": True}
 
 

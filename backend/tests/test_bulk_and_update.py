@@ -77,7 +77,8 @@ def test_update_from_settings(tmp_path, monkeypatch):
 
     with TestClient(server.app) as c:
         a, e, _ = logins(c)
-        assert c.get("/api/system/version", headers=e).status_code == 403
+        ev = c.get("/api/system/version", headers=e).json()  # employees see only the basics
+        assert "commit" in ev and "subject" not in ev and "reason" not in ev
         monkeypatch.delenv("INVOCATION_ID", raising=False)
         monkeypatch.delenv("STOCKBOOK_SELF_UPDATE", raising=False)
         v = c.get("/api/system/version", headers=a).json()
@@ -85,6 +86,9 @@ def test_update_from_settings(tmp_path, monkeypatch):
         assert c.post("/api/system/update", headers=a).status_code == 400  # not under systemd
 
         monkeypatch.setenv("STOCKBOOK_SELF_UPDATE", "1")
+        # Employee: refused while there is nothing new (no restart for nothing)
+        r = c.post("/api/system/update", headers=e)
+        assert r.status_code == 400 and "newest" in r.json()["detail"]
         (origin / "v.txt").write_text("2")
         subprocess.run(git + ["commit", "-qam", "second"], check=True)
         v = c.get("/api/system/version", params={"check": True}, headers=a).json()
