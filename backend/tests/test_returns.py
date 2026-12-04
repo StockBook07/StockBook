@@ -27,8 +27,8 @@ def test_return_list(tmp_path, monkeypatch):
         assert r3["supplier_id"] is None and r3["supplier_name"] == "NEW PARTY"
         assert len(c.get("/api/returns", headers=m).json()) == 3  # everyone sees the list
 
-        # Edit / delete: own items only (admin: all)
-        assert c.put(f"/api/returns/{r1['id']}", json={"quantity": "3*15"}, headers=m).status_code == 404
+        # Edit / delete: anyone in the team, also items someone else added
+        assert c.put(f"/api/returns/{r1['id']}", json={"mrp": "121"}, headers=m).json()["mrp"] == "121.00"
         assert c.put(f"/api/returns/{r1['id']}", json={"quantity": "3*15"}, headers=e).json()["quantity"] == "3*15"
         assert c.delete(f"/api/returns/{r3['id']}", headers=a).json()["ok"]
         assert len(c.get("/api/returns", headers=a).json()) == 2

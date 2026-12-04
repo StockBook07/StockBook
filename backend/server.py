@@ -2334,8 +2334,10 @@ def _return_supplier(conn: sqlite3.Connection, name: str, medicine_id: Optional[
 
 
 def _own_return(conn: sqlite3.Connection, rid: str, user: dict) -> dict:
+    """Return list items are shared by the whole team: anyone can edit or remove any item
+    (removing has Undo, and every change is in Activity with the person's name)."""
     r = row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone())
-    if not r or (user.get("role") != "admin" and r["added_by_id"] != user["id"]):
+    if not r:
         raise HTTPException(status_code=404, detail="Not found")
     return r
 
