@@ -3,12 +3,14 @@
 Works when Stockbook runs as the Linux server service made by server-setup/install.sh:
 the app folder is a git checkout owned by the service user, and systemd restarts the
 service when it exits. Steps: safety backup -> get the newest version from GitHub ->
-install Python packages -> exit (systemd starts the new version a few seconds later).
+install the new Python packages (the old version keeps running) -> switch files -> restart
+in place, so phones and computers only wait a second or two.
 """
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -66,23 +68,44 @@ def _run(make_backup: Callable[[], object], exit_after: bool):
         make_backup()
         status["step"] = "Getting the new version"
         _git("fetch", "--depth", "1", "origin", "main", timeout=300)
-        _git("reset", "--hard", "origin/main")
+        # Install the new version's packages while the old version keeps serving everyone,
+        # then switch the files and restart in one quick step (a second or two).
         status["step"] = "Installing parts"
-        req = BACKEND_DIR / "requirements.txt"
-        out = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "-r", str(req)],
-                             capture_output=True, text=True, timeout=900)
+        req_text = _git("show", "origin/main:backend/requirements.txt")
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
+            f.write(req_text + "\n")
+            req = f.name
+        try:
+            out = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "-r", req],
+                                 capture_output=True, text=True, timeout=900)
+        finally:
+            os.unlink(req)
         if out.returncode != 0:
             raise RuntimeError("Installing parts failed: " + (out.stderr or out.stdout).strip().splitlines()[-1])
+        status["step"] = "Switching to the new version"
+        _git("reset", "--hard", "origin/main")
         status["step"] = "Restarting"
         status["finished_at"] = time.strftime("%Y-%m-%d %H:%M")
         if exit_after:
-            time.sleep(1.5)  # let the last status request finish
-            os._exit(0)      # systemd (Restart=always) starts the new version
+            time.sleep(1.0)  # let the last status request finish
+            _restart()
     except Exception as e:  # shown to the admin
         status["error"] = str(e) or e.__class__.__name__
     finally:
         status["running"] = False
         _lock.release()
+
+
+def _restart():
+    """Start the new version in this same process right away (no 3-second systemd wait).
+    If that isn't possible, exit and systemd (Restart=always) starts it."""
+    argv = getattr(sys, "orig_argv", None)
+    if argv:
+        try:
+            os.execv(sys.executable, [sys.executable] + list(argv[1:]))
+        except Exception:
+            pass
+    os._exit(0)
 
 
 def start(make_backup: Callable[[], object], exit_after: bool = True) -> Optional[str]:

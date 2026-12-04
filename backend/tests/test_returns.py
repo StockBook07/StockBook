@@ -48,3 +48,28 @@ def test_return_list(tmp_path, monkeypatch):
         assert {x["id"] for x in c.get("/api/returns", params={"status": "returned"}, headers=a).json()} == {r1["id"], r2["id"]}
         c.post("/api/returns/status", json={"ids": [r2["id"]], "status": "pending"}, headers=a)
         assert len(c.get("/api/returns", headers=a).json()) == 2
+
+
+def test_return_list_numbers(tmp_path, monkeypatch):
+    """Lists are numbered (List 1, List 2 …) so employees can tell them apart without supplier names."""
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, e, _ = logins(c)
+        ahuja = c.post("/api/suppliers", json={"name": "AHUJA ASSOCIATES"}, headers=a).json()["id"]
+        hind = c.post("/api/suppliers", json={"name": "HIND PHARMACEUTICAL TRADERS"}, headers=a).json()["id"]
+        m1 = c.post("/api/medicines", json={"name": "STROMAXX-P", "default_supplier_id": ahuja}, headers=a).json()
+        m2 = c.post("/api/medicines", json={"name": "ATARAX 10MG", "default_supplier_id": hind}, headers=a).json()
+        x = c.post("/api/returns", json={"medicine_id": m1["id"], "medicine_name": "STROMAXX-P", "quantity": "2x10"}, headers=e).json()
+        y = c.post("/api/returns", json={"medicine_id": m2["id"], "medicine_name": "ATARAX 10MG", "quantity": "5*15"}, headers=e).json()
+        assert (x["list_no"], y["list_no"]) == (1, 2) and "supplier_name" not in y
+        # Employee "Add items" on List 2 goes to that list's party, whatever the medicine
+        z = c.post("/api/returns", json={"medicine_name": "DOLO 650", "list_no": 2}, headers=e).json()
+        assert z["list_no"] == 2
+        admin_view = {r["medicine_name"]: (r["list_no"], r["supplier_name"]) for r in c.get("/api/returns", headers=a).json()}
+        assert admin_view["DOLO 650"] == (2, "HIND PHARMACEUTICAL TRADERS") and admin_view["STROMAXX-P"] == (1, "AHUJA ASSOCIATES")
+        assert [r["list_no"] for r in c.get("/api/returns", headers=e).json()] == [1, 2, 2]
+        assert c.post("/api/returns", json={"medicine_name": "X", "list_no": 9}, headers=e).status_code == 400
+        # List 1 given back: the next list becomes List 1
+        c.post("/api/returns/status", json={"ids": [x["id"]], "status": "returned"}, headers=a)
+        assert {r["list_no"] for r in c.get("/api/returns", headers=e).json()} == {1}
+

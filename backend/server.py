@@ -588,9 +588,22 @@ app = FastAPI(title="Stockbook")
 api_router = APIRouter(prefix="/api")
 
 
+def _build_id() -> str:
+    """Name of the app's main script (changes with every new version), so open screens can
+    see that a new version is running and refresh by themselves."""
+    try:
+        m = re.search(r"main\.([0-9a-f]+)\.js", (FRONTEND_DIR / "index.html").read_text(encoding="utf-8"))
+        return m.group(1) if m else ""
+    except OSError:
+        return ""
+
+
+BUILD_ID = _build_id()
+
+
 @api_router.get("/health")
 def health():
-    return {"ok": True}
+    return {"ok": True, "build": BUILD_ID}
 
 
 # ---------- Auth ----------
@@ -2297,6 +2310,7 @@ class ReturnIn(BaseModel):
     medicine_name: str
     quantity: Optional[str] = ""
     mrp: Optional[str] = ""
+    list_no: Optional[int] = None   # add to this list (List 1, List 2 …) — employees don't see supplier names
 
 
 class ReturnUpdate(BaseModel):
@@ -2345,6 +2359,28 @@ def _own_return(conn: sqlite3.Connection, rid: str, user: dict) -> dict:
 RETURN_SUPPLIER_FIELDS = ("supplier_id", "supplier_name")
 
 
+def _list_key(r: dict) -> str:
+    return r["supplier_id"] or ("name:" + (r["supplier_name"] or "").upper())
+
+
+def _pending_lists(conn: sqlite3.Connection) -> dict:
+    """Each supplier's pending items form one list, numbered by which list was started first:
+    {list key: (number, supplier_id, supplier_name)}."""
+    out = {}
+    for r in rows(conn.execute("SELECT supplier_id, supplier_name FROM returns WHERE status = 'pending' ORDER BY created_at, id")):
+        k = _list_key(r)
+        if k not in out:
+            out[k] = (len(out) + 1, r["supplier_id"], r["supplier_name"])
+    return out
+
+
+def _with_list_no(conn: sqlite3.Connection, r: Optional[dict], lists: Optional[dict] = None) -> Optional[dict]:
+    if r is not None:
+        lists = lists if lists is not None else _pending_lists(conn)
+        r["list_no"] = lists.get(_list_key(r), (None,))[0] if r["status"] == "pending" else None
+    return r
+
+
 def _return_for(user: dict, r: Optional[dict]) -> Optional[dict]:
     """Employees note return items but never see which supplier (party) an item goes to."""
     if r is None or user.get("role") == "admin":
@@ -2354,14 +2390,17 @@ def _return_for(user: dict, r: Optional[dict]) -> Optional[dict]:
 
 @api_router.get("/returns")
 def list_returns(status: str = "pending", days: int = 60, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
-    if user.get("role") != "admin":  # one plain list, newest first, no supplier names
-        return [_return_for(user, r) for r in rows(conn.execute(
-            "SELECT * FROM returns WHERE status = 'pending' ORDER BY created_at DESC"))]
+    lists = _pending_lists(conn)
+    if user.get("role") != "admin":  # lists by number (List 1, List 2 …), no supplier names
+        found = [_with_list_no(conn, r, lists) for r in rows(conn.execute(
+            "SELECT * FROM returns WHERE status = 'pending' ORDER BY created_at, id"))]
+        return [_return_for(user, r) for r in sorted(found, key=lambda r: r["list_no"] or 0)]
     if status == "returned":
         since = (datetime.now(timezone.utc) - timedelta(days=max(1, min(days, 3650)))).isoformat()
         return rows(conn.execute("SELECT * FROM returns WHERE status = 'returned' AND returned_at >= ? "
                                  "ORDER BY returned_at DESC, supplier_name COLLATE NOCASE", (since,)))
-    return rows(conn.execute("SELECT * FROM returns WHERE status = 'pending' ORDER BY supplier_name COLLATE NOCASE, created_at"))
+    return [_with_list_no(conn, r, lists) for r in rows(conn.execute(
+        "SELECT * FROM returns WHERE status = 'pending' ORDER BY supplier_name COLLATE NOCASE, created_at"))]
 
 
 @api_router.get("/returns/suppliers")
@@ -2383,13 +2422,20 @@ def add_return(payload: ReturnIn, user: dict = Depends(get_current_user), conn: 
         mid = m["id"] if m else None
     # Employees can't choose the party: the item goes to the medicine's usual supplier (admin can change it)
     sid, sname = _return_supplier(conn, payload.supplier_name if user.get("role") == "admin" else "", mid)
+    if payload.list_no:  # "Add items" on a list: same party as that list
+        for no, l_sid, l_sname in _pending_lists(conn).values():
+            if no == payload.list_no:
+                sid, sname = l_sid, l_sname
+                break
+        else:
+            raise HTTPException(status_code=400, detail="That list is no longer there. Refresh the page.")
     rid = new_id()
     conn.execute("INSERT INTO returns (id, supplier_id, supplier_name, medicine_id, medicine_name, quantity, mrp, status, "
                  "created_at, added_by_id, added_by_name) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
                  (rid, sid, sname, mid, name, (payload.quantity or "").strip()[:40], _clean_mrp(payload.mrp),
                   datetime.now(timezone.utc).isoformat(), user["id"], user.get("name", "")))
     log_activity(conn, user, "Added to return list", f"{name} — {payload.quantity or ''} → {sname or 'no supplier'}")
-    return _return_for(user, row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone()))
+    return _return_for(user, _with_list_no(conn, row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone())))
 
 
 @api_router.put("/returns/{rid}")
@@ -2416,7 +2462,7 @@ def update_return(rid: str, payload: ReturnUpdate, user: dict = Depends(get_curr
     if upd:
         conn.execute(f"UPDATE returns SET {', '.join(k + ' = ?' for k in upd)} WHERE id = ?", list(upd.values()) + [rid])
         log_activity(conn, user, "Changed return item", upd.get("medicine_name", r["medicine_name"]))
-    return _return_for(user, row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone()))
+    return _return_for(user, _with_list_no(conn, row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone())))
 
 
 @api_router.delete("/returns/{rid}")

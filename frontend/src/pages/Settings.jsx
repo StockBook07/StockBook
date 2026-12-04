@@ -186,7 +186,7 @@ export default function Settings() {
   }, []);
   useEffect(() => { loadVersion(true); }, [loadVersion]);
   const updateNow = async () => {
-    if (!window.confirm("Update Stockbook now?\n\nA safety backup is made first. The app is unavailable for about a minute while it restarts.")) return;
+    if (!window.confirm("Update Stockbook now?\n\nA safety backup is made first. Everyone can keep working: the other phones and computers switch to the new version by themselves.")) return;
     const before = version?.commit;
     try { await api.post("/system/update"); }
     catch (err) { toast.error(formatApiError(err.response?.data?.detail), { duration: 10000 }); return; }
@@ -826,7 +826,7 @@ export default function Settings() {
                     <RefreshCw size={15} className={checking ? "animate-spin" : ""} /> Check again
                   </button>
                 </div>
-                <p className="text-xs text-[#6B726C] mt-2">Works from a phone too. A safety backup is made first; your data is kept.</p>
+                <p className="text-xs text-[#6B726C] mt-2">Works from a phone too. A safety backup is made first; your data is kept. Nobody has to stop working — every device switches to the new version by itself.</p>
               </>
             ) : (
               <p className="text-xs text-[#6B726C] mt-2">{version.reason}</p>
