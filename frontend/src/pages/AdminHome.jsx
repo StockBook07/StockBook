@@ -1,15 +1,16 @@
-import React, { useEffect, useState, useMemo, useCallback } from "react";
+import React, { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import { toast } from "sonner";
-import { Download, Copy, CopyPlus, Calendar, Trash2, PackageOpen, Pencil, LayoutGrid, List, Plus, Check, Camera, MessageCircle, AlertTriangle, Pin, PinOff, Search, X } from "lucide-react";
+import { Download, Copy, CopyPlus, Calendar, Trash2, PackageOpen, Pencil, LayoutGrid, List, Plus, Check, Camera, MessageCircle, AlertTriangle, Pin, PinOff, Search, X, ImagePlus } from "lucide-react";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
 import PhotoViewer from "../components/PhotoViewer";
 import ScanVoice from "../components/ScanVoice";
 import SupplierMultiPicker from "../components/SupplierMultiPicker";
 import { undoToast } from "../lib/undo";
 import { smartMatch } from "../lib/search";
+import { shrinkPhoto, uploadLogPhoto } from "../lib/photo";
 import { whatsappUrl, openExternal } from "../lib/device";
 import { CATEGORIES, SectionSwitch } from "../lib/categories";
 
@@ -32,6 +33,18 @@ export default function AdminHome() {
   const [selected, setSelected] = useState(null);
   const [quantity, setQuantity] = useState("");
   const [showQty, setShowQty] = useState(false);
+  const [urgent, setUrgent] = useState(false);
+  const [photo, setPhoto] = useState(null); // File
+  const [photoPreview, setPhotoPreview] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const fileRef = useRef(null);
+  const setPhotoFile = (file) => {
+    if (photoPreview) URL.revokeObjectURL(photoPreview);
+    setPhoto(file || null);
+    setPhotoPreview(file ? URL.createObjectURL(file) : null);
+    if (!file && fileRef.current) fileRef.current.value = "";
+  };
+  const closeQty = () => { setShowQty(false); setUrgent(false); setPhotoFile(null); };
 
   // Views: Supplier list (board) / Short item list
   const [view, setView] = useState("board");
@@ -328,15 +341,23 @@ export default function AdminHome() {
   // Typed a medicine that isn't in the database yet: note it as typed
   const addTyped = () => { if (!name.trim()) return; setSelected(null); setQuantity(""); setShowQty(true); };
   const submitAdd = async () => {
+    if (saving) return;
+    setSaving(true);
     try {
-      await api.post("/logs", {
+      const { data } = await api.post("/logs", {
         medicine_id: selected?.id || null, medicine_name: selected?.name || name.trim(),
-        quantity: quantity.trim(), category: quickCategory || null,
+        quantity: quantity.trim(), category: quickCategory || null, urgent,
       });
-      toast.success("Added");
-      setName(""); setSelected(null); setQuantity(""); setShowQty(false);
+      if (photo) {
+        try { await uploadLogPhoto(data.id, await shrinkPhoto(photo)); }
+        catch { toast.error("Saved, but the photo didn't upload"); }
+      }
+      toast.success(urgent ? "Added as urgent" : "Added");
+      setName(""); setSelected(null); setQuantity("");
+      closeQty();
       load();
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setSaving(false); }
   };
 
   const renderCard = (log, sid, index) => {
@@ -770,22 +791,65 @@ export default function AdminHome() {
       </div>
 
       {showQty && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-4">
-          <div className="bg-white rounded-3xl border border-[#E5E1DB] max-w-md w-full p-8">
-            <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Quantity left</div>
-            <h3 className="font-serif text-3xl mt-1 text-[#2C312E]">{selected?.name || name}</h3>
+        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="admin-quantity-dialog">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#E5E1DB] max-w-md w-full p-6 sm:p-8 max-h-[95vh] overflow-y-auto">
+            <div className="flex flex-wrap gap-1.5" data-testid="admin-quick-section">
+              {CATEGORIES.map((c) => (
+                <button key={c.id} type="button" onClick={() => setQuickCategory(quickCategory === c.id ? "" : c.id)}
+                  data-testid={`admin-quick-section-${c.id}`}
+                  className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider border"
+                  style={quickCategory === c.id ? { color: "white", backgroundColor: c.color, borderColor: c.color }
+                    : { color: c.color, backgroundColor: c.bg, borderColor: "transparent" }}>
+                  {c.label}
+                </button>
+              ))}
+            </div>
+            <h3 className="font-serif text-3xl mt-2 text-[#2C312E] [overflow-wrap:anywhere]">{selected?.name || name}</h3>
             {selected?.company && <div className="text-sm text-[#6B726C] mt-1">{selected.company}</div>}
+            {!selected && <div className="text-xs text-[#B04A3A] mt-1">New medicine — not in the medicine database yet.</div>}
+
+            <label className="block mt-5 text-xs uppercase tracking-wider text-[#6B726C]">Quantity left</label>
             <input
               data-testid="admin-quantity-input"
               autoFocus
               value={quantity}
               onChange={(e) => setQuantity(e.target.value)}
-              placeholder="e.g. 3 strips"
-              className="mt-6 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
+              onKeyDown={(e) => { if (e.key === "Enter") submitAdd(); }}
+              placeholder="e.g. 3 strips, 1 bottle, none"
+              className="mt-2 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
             />
+
+            <button
+              type="button"
+              data-testid="admin-urgent-toggle"
+              onClick={() => setUrgent((v) => !v)}
+              className={`mt-4 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium ${urgent ? "bg-[#B04A3A] border-[#B04A3A] text-white" : "border-[#E5E1DB] text-[#B04A3A] hover:bg-[#F7E9E4]"}`}
+            >
+              <AlertTriangle size={16} /> {urgent ? "URGENT — shown at the top of the list" : "Mark as urgent"}
+            </button>
+
+            <label className="block mt-5 text-xs uppercase tracking-wider text-[#6B726C]">Photo (optional)</label>
+            <input ref={fileRef} data-testid="admin-photo-input" type="file" accept="image/*" capture="environment"
+              className="hidden" onChange={(e) => setPhotoFile(e.target.files?.[0])} />
+            {photoPreview ? (
+              <div className="mt-2 relative">
+                <img src={photoPreview} alt="" className="w-full max-h-56 object-contain rounded-xl border border-[#E5E1DB] bg-[#F9F8F6]" data-testid="admin-photo-preview" />
+                <button onClick={() => setPhotoFile(null)} title="Remove photo"
+                  className="absolute top-2 right-2 p-1.5 rounded-full bg-white/90 border border-[#E5E1DB]"><X size={14} /></button>
+              </div>
+            ) : (
+              <button data-testid="admin-add-photo-btn" onClick={() => fileRef.current?.click()}
+                className="mt-2 w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-dashed border-[#C9C3BA] text-[#4A5D4E] hover:bg-[#F9F8F6]">
+                <ImagePlus size={18} /> Take or attach a photo
+              </button>
+            )}
+
             <div className="mt-6 flex justify-end gap-3">
-              <button onClick={() => setShowQty(false)} className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
-              <button data-testid="admin-submit-quantity" onClick={submitAdd} className="pill-btn px-6 py-2.5 bg-[#4A5D4E] text-white">Save</button>
+              <button onClick={closeQty} className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
+              <button data-testid="admin-submit-quantity" onClick={submitAdd} disabled={saving}
+                className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#4A5D4E] text-white disabled:opacity-60">
+                <Check size={16} /> {saving ? "Saving…" : "Save"}
+              </button>
             </div>
           </div>
         </div>
