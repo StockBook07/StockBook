@@ -159,7 +159,7 @@ export default function MedicineDatabase() {
       setDupes({ total: data.total, groups });
       setDupChoice((prev) => {
         const next = more ? { ...prev } : {};
-        data.groups.forEach((g) => { next[g.key] = { keep: g.medicines[0].id, skip: new Set(), off: g.different_companies }; });
+        data.groups.forEach((g) => { next[g.key] = { keep: g.medicines[0].id, skip: new Set(), off: g.different_companies || g.similar }; });
         return next;
       });
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
@@ -670,7 +670,7 @@ export default function MedicineDatabase() {
                 <button onClick={() => setDupes(null)} className="p-2 rounded-full hover:bg-[#F2EFEB]"><X size={18} /></button>
               </div>
               <p className="text-sm text-[#6B726C] mt-1">
-                {dupes.total.toLocaleString()} group{dupes.total === 1 ? "" : "s"} of names that differ only in spaces, dashes or brackets.
+                {dupes.total.toLocaleString()} group{dupes.total === 1 ? "" : "s"} of names that differ only in spaces, dashes or brackets, or by TAB / CAP (those are unticked: check them first).
                 Pick the one to <b>keep</b>; the others are merged into it (suppliers, board items and barcodes move over).
               </p>
             </div>
@@ -685,6 +685,9 @@ export default function MedicineDatabase() {
                       Merge this group
                       {g.different_companies && (
                         <span className="inline-flex items-center gap-1 text-[#B04A3A]"><AlertTriangle size={12} /> different companies — check first</span>
+                      )}
+                      {g.similar && !g.different_companies && (
+                        <span className="inline-flex items-center gap-1 text-[#B07A2A]" data-testid={`dup-similar-${g.key}`}><AlertTriangle size={12} /> names differ a little (TAB / CAP) — check first</span>
                       )}
                     </label>
                     <ul className="space-y-1.5">

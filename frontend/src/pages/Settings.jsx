@@ -6,6 +6,7 @@ import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
 import { Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square, Eye, EyeOff, Contact, MessageCircle } from "lucide-react";
 import { askNotificationPermission, notificationsSupported, notify, canPickContact, pickContact, whatsappUrl, openExternal } from "../lib/device";
+import { reloadToNewest } from "../lib/reload";
 
 // "HIND PHARMACEUTICAL TRADERS" and "Hind Pharmaceutical Traders (NEW)" -> same key
 const supplierKey = (name) =>
@@ -198,7 +199,7 @@ export default function Settings() {
       if (data?.update?.error) { setUpdating(""); toast.error(`Update failed: ${data.update.error}`, { duration: 15000 }); return; }
       if (data && data.commit && data.commit !== before && !data.update?.running) {
         setUpdating(""); toast.success("Stockbook is updated. Reloading…");
-        setTimeout(() => window.location.reload(), 1500);
+        setTimeout(() => reloadToNewest(), 1500);
         return;
       }
       if (data?.update?.step) setUpdating(data.update.step + "…");

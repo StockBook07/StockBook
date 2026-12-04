@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
 
+import functools
 import os
 import io
 import re
@@ -89,6 +90,7 @@ CREATE TABLE IF NOT EXISTS medicines (
     default_supplier_id TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_medicines_name ON medicines(name COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_medicines_supplier ON medicines(default_supplier_id);
 CREATE TABLE IF NOT EXISTS logs (
     id TEXT PRIMARY KEY,
     medicine_id TEXT,
@@ -104,6 +106,7 @@ CREATE TABLE IF NOT EXISTS logs (
 );
 CREATE INDEX IF NOT EXISTS idx_logs_date ON logs(date);
 CREATE INDEX IF NOT EXISTS idx_logs_supplier ON logs(supplier_id);
+CREATE INDEX IF NOT EXISTS idx_logs_medicine ON logs(medicine_id);
 -- Every supplier a medicine can come from (one medicine may have several).
 -- bills = number of Tally purchase bills seen; the default stays in medicines.default_supplier_id.
 CREATE TABLE IF NOT EXISTS medicine_suppliers (
@@ -190,9 +193,48 @@ CREATE TABLE IF NOT EXISTS tally_bills (
 """
 
 
+@functools.lru_cache(maxsize=200_000)
 def search_key(text: Optional[str]) -> str:
-    """Letters and digits only, small letters: "ARIP-MT 2 (TAB)" -> "aripmt2tab"."""
+    """Letters and digits only, small letters: "ARIP-MT 2 (TAB)" -> "aripmt2tab".
+    Remembered, so searching 20,000 names again on the next key press is quick."""
     return "".join(ch for ch in (text or "").lower() if ch.isalnum())
+
+
+TABLET_WORDS = re.compile(r"\b(TAB|TABS|TABLET|TABLETS|CAP|CAPS|CAPSULE|CAPSULES)\b", re.I)
+
+
+def loose_key(name: Optional[str]) -> str:
+    """Like search_key, without tablet/capsule words: "STROMAXX-500 (TAB)" ~ "STROMAXX 500".
+    Only used to SHOW possible duplicates for checking; never merged by itself."""
+    return search_key(TABLET_WORDS.sub(" ", name or ""))
+
+
+class MedicineKeys:
+    """Find a medicine by its letters and digits ("ARIP MT 2" = "ARIP-MT 2 "), quickly, when many
+    names are looked up at once (imports, Tally). The one with a supplier is preferred."""
+    def __init__(self, conn: sqlite3.Connection):
+        self.conn, self.map = conn, None
+
+    def get(self, name: str) -> Optional[str]:
+        if self.map is None:
+            self.map = {}
+            for r in self.conn.execute("SELECT id, name FROM medicines ORDER BY default_supplier_id IS NULL, rowid"):
+                self.map.setdefault(search_key(r[1]), r[0])
+        k = search_key(name)
+        return self.map.get(k) if k else None
+
+    def add(self, name: str, mid: str):
+        if self.map is not None:
+            self.map.setdefault(search_key(name), mid)
+
+
+def same_key_medicine(conn: sqlite3.Connection, name: str) -> Optional[sqlite3.Row]:
+    """The medicine whose name has the same letters and digits, if there is one."""
+    k = search_key(name)
+    if not k:
+        return None
+    return conn.execute("SELECT id, name, company, default_supplier_id FROM medicines WHERE sbkey(name) = ? "
+                        "ORDER BY default_supplier_id IS NULL, rowid LIMIT 1", (k,)).fetchone()
 
 
 def search_words(q: Optional[str]) -> list:
@@ -213,6 +255,10 @@ def connect() -> sqlite3.Connection:
     conn = sqlite3.connect(str(DB_PATH), timeout=15, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.create_function("sbkey", 1, search_key, deterministic=True)
+    # Faster, still safe with WAL: fewer disk syncs, more of the file kept in memory
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA cache_size=-20000")
+    conn.execute("PRAGMA temp_store=MEMORY")
     return conn
 
 
@@ -1092,27 +1138,46 @@ def _medicine_weight(conn: sqlite3.Connection, ids: List[str]) -> dict:
     return out
 
 
+def _ranked_group(conn: sqlite3.Connection, ids: List[str]) -> tuple:
+    """(medicines with the best one to keep first, different companies?)"""
+    meds = _with_other_suppliers(conn, rows(conn.execute(
+        MEDICINE_SELECT + f" WHERE m.id IN ({','.join('?' * len(ids))})", ids)))
+    w = _medicine_weight(conn, [m["id"] for m in meds])
+    for m in meds:
+        m.update(w[m["id"]])
+    meds.sort(key=lambda m: (bool(m["default_supplier_id"]), m["bills"], m["links"], m["entries"], -len(m["name"])), reverse=True)
+    companies = {(m["company"] or "").strip().lower() for m in meds} - {""}
+    return meds, len(companies) > 1
+
+
+def _duplicate_keys(conn: sqlite3.Connection) -> tuple:
+    """({exact key: ids}, {loose key: ids}) — exact: same letters and digits; loose (only to check):
+    differ just by TAB / CAP words and not already one exact group."""
+    exact, loose = {}, {}
+    for r in conn.execute("SELECT id, name FROM medicines"):
+        exact.setdefault(search_key(r[1]), []).append(r[0])
+        loose.setdefault(loose_key(r[1]), []).append((search_key(r[1]), r[0]))
+    exact = {k: ids for k, ids in exact.items() if k and len(ids) > 1}
+    similar = {}
+    for k, pairs in loose.items():
+        if k and len({ek for ek, _ in pairs}) > 1:
+            similar[k] = [mid for _, mid in pairs]
+    return exact, similar
+
+
 @api_router.get("/medicines/duplicates")
 def find_duplicates(limit: int = 100, offset: int = 0, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    """Groups of medicines whose names have the same letters and digits ("ARIP-MT 2" / "ARIP MT 2").
-    In each group the suggested one to keep comes first: has a supplier, most bills, most suppliers."""
-    by_key = {}
-    for r in conn.execute("SELECT id, name FROM medicines"):
-        by_key.setdefault(search_key(r[1]), []).append(r[0])
-    keys = sorted(k for k, ids in by_key.items() if k and len(ids) > 1)
+    """Groups of medicines whose names have the same letters and digits ("ARIP-MT 2" / "ARIP MT 2"),
+    then groups that differ only by TAB / CAP ("STROMAXX-500 (TAB)" / "STROMAXX 500") — those are
+    marked similar: check before merging. The suggested one to keep comes first."""
+    exact, similar = _duplicate_keys(conn)
+    keys = [(k, False) for k in sorted(exact)] + [(k, True) for k in sorted(similar)]
     groups = []
-    for k in keys[max(0, offset):max(0, offset) + max(1, min(limit, 500))]:
-        ids = by_key[k]
-        meds = _with_other_suppliers(conn, rows(conn.execute(
-            MEDICINE_SELECT + f" WHERE m.id IN ({','.join('?' * len(ids))})", ids)))
-        w = _medicine_weight(conn, [m["id"] for m in meds])
-        for m in meds:
-            m.update(w[m["id"]])
-        meds.sort(key=lambda m: (bool(m["default_supplier_id"]), m["bills"], m["links"], m["entries"], len(m["name"])), reverse=True)
-        companies = {(m["company"] or "").strip().lower() for m in meds} - {""}
-        # Two different companies: maybe two different products with the same name - check before merging
-        groups.append({"key": k, "medicines": meds, "different_companies": len(companies) > 1})
-    return {"total": len(keys), "groups": groups}
+    for k, is_similar in keys[max(0, offset):max(0, offset) + max(1, min(limit, 500))]:
+        meds, diff = _ranked_group(conn, similar[k] if is_similar else exact[k])
+        groups.append({"key": ("~" if is_similar else "") + k, "medicines": meds,
+                       "different_companies": diff, "similar": is_similar})
+    return {"total": len(keys), "exact": len(exact), "similar_total": len(similar), "groups": groups}
 
 
 class MergeGroup(BaseModel):
@@ -1124,39 +1189,76 @@ class MergeIn(BaseModel):
     groups: List[MergeGroup]
 
 
-@api_router.post("/medicines/merge")
-def merge_medicines(payload: MergeIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    """Merge duplicates into the one kept: their suppliers, board entries and barcodes move to it, and
-    their names are not added again by Tally sync. Can be undone (Recently deleted)."""
-    batch = secrets.token_urlsafe(12)
+def _merge_groups(conn: sqlite3.Connection, groups: list, actor: str, batch: str) -> int:
+    """groups: [(keep_id, [merge ids])]. Each merged medicine is kept in Recently deleted (batch) for undo."""
     now = datetime.now(timezone.utc).isoformat()
     merged = 0
-    for g in payload.groups:
-        keep = row(conn.execute("SELECT * FROM medicines WHERE id = ?", (g.keep_id,)).fetchone())
-        if not keep:
+    for keep_id, merge_ids in groups:
+        if not conn.execute("SELECT 1 FROM medicines WHERE id = ?", (keep_id,)).fetchone():
             continue
-        for mid in dict.fromkeys(g.merge_ids):
-            if mid == g.keep_id:
+        for mid in dict.fromkeys(merge_ids):
+            if mid == keep_id:
                 continue
             old = row(conn.execute("SELECT * FROM medicines WHERE id = ?", (mid,)).fetchone())
             if not old:
                 continue
             data = {
-                "medicine": old, "merged_into": g.keep_id,
+                "medicine": old, "merged_into": keep_id,
                 "links": rows(conn.execute("SELECT * FROM medicine_suppliers WHERE medicine_id = ?", (mid,))),
                 "logs": [r[0] for r in conn.execute("SELECT id FROM logs WHERE medicine_id = ?", (mid,))],
                 "barcodes": rows(conn.execute("SELECT code, medicine_id, medicine_name FROM barcodes WHERE medicine_id = ?", (mid,))),
-                "keep_before": {"medicine": row(conn.execute("SELECT * FROM medicines WHERE id = ?", (g.keep_id,)).fetchone()),
-                                "links": rows(conn.execute("SELECT * FROM medicine_suppliers WHERE medicine_id = ?", (g.keep_id,)))},
+                "keep_before": {"medicine": row(conn.execute("SELECT * FROM medicines WHERE id = ?", (keep_id,)).fetchone()),
+                                "links": rows(conn.execute("SELECT * FROM medicine_suppliers WHERE medicine_id = ?", (keep_id,)))},
             }
-            _merge_medicine(conn, mid, g.keep_id)
+            _merge_medicine(conn, mid, keep_id)
             conn.execute("INSERT OR REPLACE INTO deleted_medicines (id, name_key, name, batch, deleted_at, deleted_by, data, merged_into) "
                          "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                         (mid, _name_key(old["name"]), old["name"], batch, now, admin.get("name", ""), json.dumps(data), g.keep_id))
+                         (mid, _name_key(old["name"]), old["name"], batch, now, actor, json.dumps(data), keep_id))
             merged += 1
+    return merged
+
+
+@api_router.post("/medicines/merge")
+def merge_medicines(payload: MergeIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Merge duplicates into the one kept: their suppliers, board entries and barcodes move to it, and
+    their names are not added again by Tally sync. Can be undone (Recently deleted)."""
+    batch = secrets.token_urlsafe(12)
+    merged = _merge_groups(conn, [(g.keep_id, g.merge_ids) for g in payload.groups], admin.get("name", ""), batch)
     if merged:
         log_activity(conn, admin, f"Merged {merged} duplicate medicines", f"{len(payload.groups)} groups")
     return {"merged": merged, "undo_token": batch if merged else None}
+
+
+AUTO_DEDUPE_FLAG = "auto_dedupe_v1"
+
+
+def auto_merge_exact_duplicates(conn: sqlite3.Connection) -> int:
+    """Once: merge medicines whose names have exactly the same letters and digits ("ARIP-MT 2" and
+    "Arip MT 2") and no different companies. Kept in Recently deleted as one batch, so one
+    "Bring back" undoes it. Names that only look alike are left for the admin (Find duplicates)."""
+    exact, _ = _duplicate_keys(conn)
+    groups = []
+    for ids in exact.values():
+        meds, diff = _ranked_group(conn, ids)
+        if not diff:
+            groups.append((meds[0]["id"], [m["id"] for m in meds[1:]]))
+    merged = _merge_groups(conn, groups, "Stockbook (automatic)", secrets.token_urlsafe(12)) if groups else 0
+    if merged:
+        log_activity(conn, {"name": "Stockbook"}, f"Merged {merged} duplicate medicines automatically",
+                     f"{len(groups)} names written two ways (same letters and digits). Undo: Medicine Database > Recently deleted")
+    return merged
+
+
+def _auto_dedupe_once():
+    try:
+        with open_db() as conn:
+            if _get_settings(conn, [AUTO_DEDUPE_FLAG]).get(AUTO_DEDUPE_FLAG):
+                return
+            n = auto_merge_exact_duplicates(conn)
+            _put_settings(conn, {AUTO_DEDUPE_FLAG: datetime.now(timezone.utc).isoformat() + f" ({n})"})
+            logger.info("Automatic duplicate merge: %s medicines", n)
+    except Exception:
+        logger.exception("Automatic duplicate merge failed")
 
 
 @api_router.post("/medicines/bulk-supplier")
@@ -1202,6 +1304,10 @@ def create_medicine(payload: MedicineIn, admin: dict = Depends(require_admin), c
     name = clean_med_name(payload.name)
     if not name:
         raise HTTPException(status_code=400, detail="Name required")
+    twin = same_key_medicine(conn, name)
+    company = (payload.company or "").strip().lower()
+    if twin and (not company or not twin["company"] or twin["company"].strip().lower() == company):
+        raise HTTPException(status_code=409, detail=f"{twin['name']} is already in the medicine list")
     mid = new_id()
     conn.execute("DELETE FROM deleted_medicines WHERE name_key = ?", (_name_key(name),))  # wanted again
     conn.execute(
@@ -1339,11 +1445,17 @@ def _import_rows(conn: sqlite3.Connection, triples: list) -> dict:
                 sup_ids[s.lower()] = _get_or_create_supplier(conn, s)
     result["suppliers_added"] = conn.execute("SELECT COUNT(*) FROM suppliers").fetchone()[0] - before
 
+    keys = MedicineKeys(conn)
     for it in items.values():
         ids = [sup_ids[s.lower()] for s in it["suppliers"]]
         if len(ids) > 1:
             result["multi_supplier_items"] += 1
         med = _find_medicine(conn, it["name"], it["company"])
+        if not med:  # written another way ("ARIP MT 2" / "ARIP-MT 2"): the same medicine
+            kid = keys.get(it["name"])
+            twin = conn.execute("SELECT id, company, default_supplier_id FROM medicines WHERE id = ?", (kid,)).fetchone() if kid else None
+            if twin and (not it["company"] or not twin["company"] or twin["company"].lower() == it["company"].lower()):
+                med = twin
         if not med and _is_deleted_name(conn, it["name"]):
             result["skipped"] += 1  # deleted by the admin: not added again
             continue
@@ -1356,6 +1468,7 @@ def _import_rows(conn: sqlite3.Connection, triples: list) -> dict:
             mid, current = new_id(), None
             conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, ?, NULL)",
                          (mid, it["name"], it["company"]))
+            keys.add(it["name"], mid)
             result["added"] += 1
         for sid in ids:
             _link_supplier(conn, mid, sid)
@@ -1498,6 +1611,7 @@ def _record_tally_bills(conn: sqlite3.Connection, bills: list, result: dict, tou
     result["bills_found"] += len(bills)
     known_suppliers = {r["name"].lower() for r in conn.execute("SELECT name FROM suppliers")}
     now = datetime.now(timezone.utc).isoformat()
+    keys = MedicineKeys(conn)
     for bill in bills:
         if conn.execute("SELECT 1 FROM tally_bills WHERE key = ?", (bill.key,)).fetchone():
             result["bills_already_imported"] += 1
@@ -1513,17 +1627,15 @@ def _record_tally_bills(conn: sqlite3.Connection, bills: list, result: dict, tou
             if not item:
                 continue
             med = conn.execute("SELECT id FROM medicines WHERE name = ? COLLATE NOCASE LIMIT 1", (item,)).fetchone()
-            if not med and _is_deleted_name(conn, item):
-                # deleted (e.g. a duplicate): the bill counts for the medicine with the same letters and
-                # digits if there is one ("ARIP MT 2" -> "ARIP-MT 2"), else it is left out
-                med = conn.execute("SELECT id FROM medicines WHERE sbkey(name) = ? LIMIT 1", (search_key(item),)).fetchone()
-                if not med:
-                    continue
-            if med:
-                mid = med["id"]
-            else:
+            # Written another way ("ARIP MT 2" / "ARIP-MT 2"), or a deleted duplicate: the bill counts
+            # for the medicine with the same letters and digits
+            mid = med["id"] if med else keys.get(item)
+            if not mid and _is_deleted_name(conn, item):
+                continue
+            if not mid:
                 mid = new_id()
                 conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, '', NULL)", (mid, item))
+                keys.add(item, mid)
                 result["new_medicines"] += 1
             existed = conn.execute(
                 "SELECT 1 FROM medicine_suppliers WHERE medicine_id = ? AND supplier_id = ?", (mid, sid)
@@ -1587,11 +1699,13 @@ def _apply_tally_bills(conn: sqlite3.Connection, bills: list, update_defaults: b
 
 def _add_stock_items(conn: sqlite3.Connection, items, gentle: bool = False) -> int:
     added = 0
+    keys = MedicineKeys(conn)
     for n, (name, _group) in enumerate(items, 1):
         name = clean_med_name(name)
-        if name and not conn.execute("SELECT 1 FROM medicines WHERE name = ? COLLATE NOCASE", (name,)).fetchone() \
-                and not _is_deleted_name(conn, name):
-            conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, '', NULL)", (new_id(), name))
+        if name and not keys.get(name) and not _is_deleted_name(conn, name):
+            mid = new_id()
+            conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, '', NULL)", (mid, name))
+            keys.add(name, mid)
             added += 1
         if gentle and n % GENTLE_BATCH_ITEMS == 0:
             _rest(conn)
@@ -2061,6 +2175,8 @@ def _learn_supplier(conn: sqlite3.Connection, log: dict, supplier_id: str) -> tu
     if not med:
         name = clean_med_name(log.get("medicine_name"))
         med = conn.execute("SELECT id, default_supplier_id FROM medicines WHERE name = ? COLLATE NOCASE LIMIT 1", (name,)).fetchone() if name else None
+        if not med and name:
+            med = same_key_medicine(conn, name)
     became_default = False
     if med:
         medicine_id = med["id"]
@@ -2094,6 +2210,9 @@ def assign_log_supplier(log_id: str, payload: LogAssignSupplier, admin: dict = D
         medicine_id, learned = _learn_supplier(conn, log, payload.supplier_id)
     elif payload.remember and payload.supplier_id:
         if medicine_id and conn.execute("SELECT 1 FROM medicines WHERE id = ?", (medicine_id,)).fetchone():
+            conn.execute("UPDATE medicines SET default_supplier_id = ?, default_manual = 1 WHERE id = ?", (payload.supplier_id, medicine_id))
+        elif (twin := same_key_medicine(conn, log["medicine_name"])):
+            medicine_id = twin["id"]
             conn.execute("UPDATE medicines SET default_supplier_id = ?, default_manual = 1 WHERE id = ?", (payload.supplier_id, medicine_id))
         else:
             medicine_id = new_id()
@@ -3250,6 +3369,7 @@ def on_startup():
     if os.environ.get("STOCKBOOK_NO_BACKGROUND") != "1":
         _stop_background.clear()
         threading.Thread(target=_tally_auto_loop, args=(_stop_background,), daemon=True, name="tally-auto-sync").start()
+        threading.Thread(target=_auto_dedupe_once, daemon=True, name="auto-dedupe").start()
 
 
 @app.on_event("shutdown")
@@ -3269,7 +3389,16 @@ if _cors:
 # ---------- Serve the built web app ----------
 if (FRONTEND_DIR / "index.html").exists():
     if (FRONTEND_DIR / "static").is_dir():
-        app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR / "static")), name="static")
+        class _LongCacheStatic(StaticFiles):
+            """Built files have the version in their name (main.1a2b3c.js): phones and browsers may keep
+            them for a year instead of asking the server again on every visit."""
+            async def get_response(self, path, scope):
+                resp = await super().get_response(path, scope)
+                if resp.status_code == 200:
+                    resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+                return resp
+
+        app.mount("/static", _LongCacheStatic(directory=str(FRONTEND_DIR / "static")), name="static")
 
     @app.get("/{full_path:path}", include_in_schema=False)
     def spa(full_path: str):
@@ -3277,7 +3406,8 @@ if (FRONTEND_DIR / "index.html").exists():
             raise HTTPException(status_code=404, detail="Not found")
         candidate = (FRONTEND_DIR / full_path).resolve()
         if full_path and candidate.is_file() and FRONTEND_DIR.resolve() in candidate.parents:
-            return FileResponse(str(candidate))
-        return FileResponse(str(FRONTEND_DIR / "index.html"))
+            return FileResponse(str(candidate), headers={"Cache-Control": "no-cache"})
+        # Always check for a new version of the page itself (it is tiny); the big files above are kept
+        return FileResponse(str(FRONTEND_DIR / "index.html"), headers={"Cache-Control": "no-cache"})
 else:
     logger.warning("No built web app found in %s — only the API is available.", FRONTEND_DIR)

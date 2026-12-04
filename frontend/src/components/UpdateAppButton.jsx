@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
 import { RefreshCw } from "lucide-react";
+import { reloadToNewest } from "../lib/reload";
 
 /** Employee menu: get the newest Stockbook.
  *  - A newer version on the server's GitHub: update the server (backup first), then reload.
@@ -9,7 +10,7 @@ import { RefreshCw } from "lucide-react";
 export default function UpdateAppButton() {
   const [busy, setBusy] = useState("");
 
-  const reload = (msg) => { toast.success(msg); setTimeout(() => window.location.reload(), 1200); };
+  const reload = (msg) => { toast.success(msg); setTimeout(() => reloadToNewest(), 1200); };
 
   const waitForUpdate = (before) => {
     const started = Date.now();
