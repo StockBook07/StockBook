@@ -3,7 +3,7 @@ import { api } from "../lib/api";
 
 export default function MedicineAutocomplete({
   value, onChange, onSelect, testid = "medicine-input",
-  placeholder = "Start typing a medicine or company…", compact = false,
+  placeholder = "Start typing a medicine or company…", compact = false, autoFocus = false,
 }) {
   const [suggestions, setSuggestions] = useState([]);
   const [open, setOpen] = useState(false);
@@ -59,6 +59,7 @@ export default function MedicineAutocomplete({
     <div ref={wrapRef} className="relative">
       <input
         data-testid={testid}
+        autoFocus={autoFocus}
         type="text"
         value={value}
         onChange={(e) => onChange(e.target.value)}
