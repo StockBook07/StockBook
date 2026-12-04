@@ -116,3 +116,36 @@ export function openExternal(url) {
   if (android()) { window.location.href = url; return; } // the app opens WhatsApp itself
   window.open(url, "_blank", "noopener");
 }
+
+// ---- Saving a file (PDF / Word / backup) ----
+const toBase64 = (blob) => new Promise((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(String(r.result).split(",")[1]);
+  r.onerror = reject;
+  r.readAsDataURL(blob);
+});
+
+/** Android app: saved straight into the phone's Download/Stockbook folder (with an Open button).
+ *  Browser / laptop: a normal download. */
+export async function saveDownload(blob, name, mime) {
+  const { toast } = await import("sonner");
+  const file = blob.type === mime ? blob : new Blob([blob], { type: mime });
+  if (hasAndroid("downloadFile") || hasAndroid("saveFile")) {
+    const b64 = await toBase64(file);
+    const open = () => android().saveFile(b64, name, mime);
+    if (hasAndroid("downloadFile")) {
+      const where = android().downloadFile(b64, name, mime);
+      if (where === "permission") { toast.info("Allow Stockbook to save files, then tap again"); return; }
+      if (where) { toast.success(`Saved to ${where}`, { action: { label: "Open", onClick: open }, duration: 6000 }); return; }
+    } else {
+      toast.info("Install the new Android app (Settings → Android app) to save files straight to Downloads", { duration: 6000 });
+    }
+    open();
+    return;
+  }
+  const url = URL.createObjectURL(file);
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}

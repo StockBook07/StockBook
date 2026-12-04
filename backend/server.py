@@ -2808,6 +2808,30 @@ def bulk_delete_returns(payload: ReturnIds, admin: dict = Depends(require_admin)
     return {"deleted": len(found), "previous": found[0]["status"] if found else "pending"}
 
 
+class ReturnMove(BaseModel):
+    ids: List[str]
+    supplier_name: str = ""  # "" = no supplier
+
+
+@api_router.post("/returns/move")
+def move_returns(payload: ReturnMove, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Change the supplier (party) of a whole list: any supplier, or a new name typed in."""
+    ids = list(dict.fromkeys(i for i in payload.ids if i))
+    if not ids:
+        raise HTTPException(status_code=400, detail="Nothing to change")
+    marks = ",".join("?" * len(ids))
+    found = rows(conn.execute(f"SELECT id, supplier_name FROM returns WHERE id IN ({marks})", ids))
+    if not found:
+        raise HTTPException(status_code=404, detail="Not found")
+    name = " ".join(payload.supplier_name.split())
+    sid, sname = _return_supplier(conn, name, None) if name else (None, "")
+    conn.execute(f"UPDATE returns SET supplier_id = ?, supplier_name = ? WHERE id IN ({','.join('?' * len(found))})",
+                 [sid, sname] + [r["id"] for r in found])
+    before = found[0]["supplier_name"] or ""
+    log_activity(conn, admin, "Changed a return list's supplier", f"{before or 'No supplier'} → {sname or 'No supplier'} ({len(found)} items)")
+    return {"moved": len(found), "supplier_name": sname, "previous": before}
+
+
 def _xml_text(t: str) -> str:
     return (t or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 

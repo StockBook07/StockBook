@@ -114,3 +114,21 @@ def test_delete_whole_list_and_word_export(tmp_path, monkeypatch):
         assert d == {"deleted": 2, "previous": "pending"} and c.get("/api/returns", headers=a).json() == []
         c.post("/api/returns/status", json={"ids": ids, "status": "pending"}, headers=a)
         assert len(c.get("/api/returns", headers=a).json()) == 2
+
+
+def test_change_supplier_of_whole_list(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, e, _ = logins(c)
+        c.post("/api/suppliers", json={"name": "Gupta Medical Agencies"}, headers=a)
+        ids = [c.post("/api/returns", json={"supplier_name": "KESHO RAM & SONS", "medicine_name": n, "quantity": "1", "mrp": "10"}, headers=a).json()["id"]
+               for n in ("ONE TAB", "TWO TAB")]
+        assert c.post("/api/returns/move", json={"ids": ids, "supplier_name": "gupta medical agencies"}, headers=e).status_code == 403
+        r = c.post("/api/returns/move", json={"ids": ids, "supplier_name": "gupta medical agencies"}, headers=a).json()
+        assert r == {"moved": 2, "supplier_name": "Gupta Medical Agencies", "previous": "KESHO RAM & SONS"}
+        got = c.get("/api/returns", headers=a).json()
+        assert {x["supplier_name"] for x in got} == {"Gupta Medical Agencies"} and all(x["supplier_id"] for x in got)
+        # A new party name typed in, then no supplier
+        assert c.post("/api/returns/move", json={"ids": ids, "supplier_name": "new party"}, headers=a).json()["supplier_name"] == "NEW PARTY"
+        c.post("/api/returns/move", json={"ids": ids, "supplier_name": ""}, headers=a)
+        assert {x["supplier_name"] for x in c.get("/api/returns", headers=a).json()} == {""}
