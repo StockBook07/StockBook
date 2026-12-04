@@ -50,10 +50,63 @@ function SupplierNameInput({ value, onChange, suppliers, placeholder, testid }) 
 
 const emptyForm = { supplier_name: "", medicine_id: null, medicine_name: "", quantity: "", mrp: "" };
 
+/** "2*15" → 2, "2pc" → 2, "2 strip" → 2; no number typed counts as 1. */
+function qtyCount(q) {
+  const m = String(q || "").match(/\d+(\.\d+)?/);
+  return m ? parseFloat(m[0]) : 1;
+}
+function mrpValue(mrp) {
+  const n = parseFloat(String(mrp || "").replace(/,/g, "").replace(/[^\d.]/g, ""));
+  return Number.isFinite(n) ? n : 0;
+}
+const lineAmount = (r) => qtyCount(r.quantity) * mrpValue(r.mrp);
+const listTotal = (items) => items.reduce((sum, r) => sum + lineAmount(r), 0);
+const money = (n) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
 function returnText(supplier, items) {
   const lines = [`*Return list — ${supplier}*`, "Qty | Item | MRP"];
   items.forEach((r) => lines.push(`${r.quantity || "-"} | ${r.medicine_name} | ${r.mrp || "-"}`));
+  lines.push("", `*Total: ₹${money(listTotal(items))}*`);
   return lines.join("\n");
+}
+
+/** Small add-row at the bottom of a supplier's card: keeps adding to that party. */
+function GroupAddRow({ supplier, onAdded, onClose }) {
+  const [f, setF] = useState({ medicine_id: null, medicine_name: "", quantity: "", mrp: "" });
+  const [k, setK] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const cls = "w-full px-3 py-2 rounded-lg bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40";
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!f.medicine_name.trim()) { toast.error("Type the item name"); return; }
+    setSaving(true);
+    try {
+      const { data } = await api.post("/returns", { ...f, supplier_name: supplier === NO_SUPPLIER ? "" : supplier });
+      onAdded(data);
+      setF({ medicine_id: null, medicine_name: "", quantity: "", mrp: "" });
+      setK((x) => x + 1);
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setSaving(false); }
+  };
+  return (
+    <form onSubmit={submit} className="grid gap-2 grid-cols-2 md:grid-cols-12 items-center px-4 sm:px-5 py-3 bg-[#F9F8F6] border-t border-[#E5E1DB]" data-testid={`return-group-form-${supplier}`}>
+      <input value={f.quantity} onChange={(e) => setF((x) => ({ ...x, quantity: e.target.value }))} placeholder="Qty" aria-label="Quantity"
+        className={`${cls} md:col-span-2 order-2 md:order-1`} data-testid={`return-group-qty-${supplier}`} />
+      <div className="col-span-2 md:col-span-5 order-1 md:order-2">
+        <MedicineAutocomplete key={k} autoFocus value={f.medicine_name} compact placeholder="Item name…" testid={`return-group-item-${supplier}`}
+          onChange={(v) => setF((x) => ({ ...x, medicine_name: v, medicine_id: null }))}
+          onSelect={(m) => setF((x) => ({ ...x, medicine_id: m.id, medicine_name: m.name }))} />
+      </div>
+      <input value={f.mrp} inputMode="decimal" onChange={(e) => setF((x) => ({ ...x, mrp: e.target.value }))} placeholder="MRP" aria-label="MRP"
+        className={`${cls} md:col-span-2 order-3`} data-testid={`return-group-mrp-${supplier}`} />
+      <div className="col-span-2 md:col-span-3 order-4 flex gap-2">
+        <button type="submit" disabled={saving} data-testid={`return-group-add-${supplier}`}
+          className="flex-1 pill-btn inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-[#4A5D4E] text-white text-xs disabled:opacity-60">
+          <Plus size={14} /> {saving ? "Adding…" : "Add"}</button>
+        <button type="button" onClick={onClose} title="Done" className="pill-btn px-3 py-2 border border-[#E5E1DB] bg-white text-xs">Done</button>
+      </div>
+    </form>
+  );
 }
 
 export default function ReturnsPage() {
@@ -67,6 +120,7 @@ export default function ReturnsPage() {
   const [formKey, setFormKey] = useState(0); // remount the item box after adding
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(null);
+  const [addingTo, setAddingTo] = useState(null); // supplier whose card shows the add row
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -76,7 +130,7 @@ export default function ReturnsPage() {
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
     finally { setLoading(false); }
   }, [tab]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); setAddingTo(null); }, [load]);
   useEffect(() => {
     api.get(isAdmin ? "/suppliers" : "/returns/suppliers").then((r) => setSuppliers(r.data)).catch(() => {});
   }, [isAdmin]);
@@ -268,7 +322,12 @@ export default function ReturnsPage() {
                             by {r.added_by_name}{tab === "returned" && r.returned_at ? ` · returned ${new Date(r.returned_at).toLocaleDateString()}` : ""}
                           </div>
                         </td>
-                        <td className="px-2 py-2.5 text-right text-[#2C312E] whitespace-nowrap">{r.mrp || "—"}</td>
+                        <td className="px-2 py-2.5 text-right text-[#2C312E] whitespace-nowrap">
+                          {r.mrp || "—"}
+                          {mrpValue(r.mrp) > 0 && qtyCount(r.quantity) !== 1 && (
+                            <div className="text-[11px] text-[#9AA09B]">× {qtyCount(r.quantity)} = {money(lineAmount(r))}</div>
+                          )}
+                        </td>
                         <td className="pr-2 sm:pr-3 py-1.5 whitespace-nowrap text-right">
                           {tab === "pending" && canChange(r) && (
                             <>
@@ -283,6 +342,24 @@ export default function ReturnsPage() {
                     ))}
                   </tbody>
                 </table>
+                {tab === "pending" && addingTo === supplier && (
+                  <GroupAddRow supplier={supplier} onClose={() => setAddingTo(null)}
+                    onAdded={(data) => {
+                      setItems((p) => [...p, data]);
+                      toast.success(`${data.medicine_name} added to ${data.supplier_name || "the list"}`);
+                    }} />
+                )}
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 border-t border-[#E5E1DB] bg-[#F2EFEB]/50">
+                  {tab === "pending" && addingTo !== supplier ? (
+                    <button onClick={() => setAddingTo(supplier)} data-testid={`return-group-open-${supplier}`}
+                      className="pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#E5E1DB] bg-white text-[#2C312E] hover:bg-[#F2EFEB]">
+                      <Plus size={13} /> Add items</button>
+                  ) : <span />}
+                  <div className="text-sm text-[#2C312E]" data-testid={`return-total-${supplier}`}>
+                    <span className="text-[11px] uppercase tracking-wider text-[#6B726C] mr-2">Total amount</span>
+                    <span className="font-semibold text-base">₹{money(listTotal(list))}</span>
+                  </div>
+                </div>
               </section>
             ))}
           </div>
