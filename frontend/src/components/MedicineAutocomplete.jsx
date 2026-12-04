@@ -8,14 +8,21 @@ const remember = (q, data) => {
   if (suggestCache.size > 300) suggestCache.delete(suggestCache.keys().next().value);
 };
 
+/** After saving a return item: the remembered MRP / packing changed, ask the server again. */
+export function forgetReturnSuggestions() {
+  for (const k of Array.from(suggestCache.keys())) if (k.startsWith("r:")) suggestCache.delete(k);
+}
+
 export default function MedicineAutocomplete({
   value, onChange, onSelect, testid = "medicine-input",
   placeholder = "Start typing a medicine or company…", compact = false, autoFocus = false,
+  returns = false, // Item Return List: also show the MRP and packing used last time for each item
 }) {
   const [suggestions, setSuggestions] = useState([]);
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const wrapRef = useRef(null);
+  const picked = useRef(null); // name just chosen from the list: don't open the list again for it
 
   useEffect(() => {
     if (!value || value.trim().length < 1) {
@@ -23,13 +30,15 @@ export default function MedicineAutocomplete({
       setOpen(false);
       return;
     }
-    const key = value.trim().toLowerCase();
+    if (picked.current !== null && value === picked.current) { setOpen(false); return; }
+    picked.current = null;
+    const key = (returns ? "r:" : "") + value.trim().toLowerCase();
     const show = (data) => { setSuggestions(data); setOpen(true); setHighlight(0); };
     if (suggestCache.has(key)) { show(suggestCache.get(key)); return; }
     let cancel = false;
     const t = setTimeout(async () => {
       try {
-        const { data } = await api.get(`/medicines/suggest`, { params: { q: value } });
+        const { data } = await api.get(`/medicines/suggest`, { params: { q: value, ...(returns ? { returns: true } : {}) } });
         remember(key, data);
         if (!cancel) {
           setSuggestions(data);
@@ -41,7 +50,7 @@ export default function MedicineAutocomplete({
       }
     }, 150);
     return () => { cancel = true; clearTimeout(t); };
-  }, [value]);
+  }, [value, returns]);
 
   useEffect(() => {
     const onClickOutside = (e) => {
@@ -52,6 +61,7 @@ export default function MedicineAutocomplete({
   }, []);
 
   const pick = (s) => {
+    picked.current = s.name;
     onSelect(s);
     setOpen(false);
   };
@@ -97,10 +107,16 @@ export default function MedicineAutocomplete({
               onMouseDown={(e) => { e.preventDefault(); pick(s); }}
               onMouseEnter={() => setHighlight(i)}
             >
-              <div>
+              <div className="min-w-0">
                 <div className="font-medium text-[#2C312E]">{s.name}</div>
                 {s.company && <div className="text-xs text-[#6B726C] mt-0.5">{s.company}</div>}
               </div>
+              {(s.pack || s.last_mrp) && (
+                <div className="shrink-0 text-right text-xs text-[#4A5D4E] leading-tight" data-testid={`suggestion-memory-${s.id}`}>
+                  {s.pack && <div>Pack {s.pack}</div>}
+                  {s.last_mrp && <div className="font-medium">MRP {s.last_mrp}</div>}
+                </div>
+              )}
             </li>
           ))}
         </ul>

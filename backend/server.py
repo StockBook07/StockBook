@@ -1278,7 +1278,7 @@ def bulk_set_supplier(sel: MedicineSelection, admin: dict = Depends(require_admi
 
 
 @api_router.get("/medicines/suggest")
-def suggest_medicines(q: str = "", user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def suggest_medicines(q: str = "", returns: bool = False, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
     if not q.strip():
         return []
     by_name, p1 = smart_match("name", q)
@@ -1296,7 +1296,35 @@ def suggest_medicines(q: str = "", user: dict = Depends(get_current_user), conn:
     if user.get("role") != "admin":
         for f in found:
             f.pop("default_supplier_id", None)
+    if returns and found:  # Item Return List remembers the MRP and packing used last time
+        memory = _return_memory(conn, [f["id"] for f in found])
+        for f in found:
+            f.update(memory.get(f["id"], {}))
     return found
+
+
+_PACK_RE = re.compile(r"\d+(?:\.\d+)?\s*[x×*]\s*(\d+)", re.I)
+
+
+def pack_of(quantity: str) -> str:
+    """Packing typed in a quantity: "2×10" / "1*15" / "2x10" -> "10" / "15"; "2pc" -> ""."""
+    m = _PACK_RE.search(quantity or "")
+    return m.group(1) if m else ""
+
+
+def _return_memory(conn: sqlite3.Connection, ids: List[str]) -> dict:
+    """{medicine id: {"last_mrp": .., "pack": ..}} from the newest return items of each medicine."""
+    out = {}
+    marks = ",".join("?" * len(ids))
+    for r in conn.execute(f"SELECT medicine_id, mrp, quantity FROM returns WHERE medicine_id IN ({marks}) "
+                          "AND status != 'deleted' ORDER BY created_at DESC", ids):
+        m = out.setdefault(r["medicine_id"], {})
+        if r["mrp"] and "last_mrp" not in m:
+            m["last_mrp"] = r["mrp"]
+        pack = pack_of(r["quantity"])
+        if pack and "pack" not in m:
+            m["pack"] = pack
+    return out
 
 
 @api_router.post("/medicines", response_model=MedicineOut)
@@ -2537,7 +2565,7 @@ def add_return(payload: ReturnIn, user: dict = Depends(get_current_user), conn: 
         raise HTTPException(status_code=400, detail="Type the item name")
     mid = payload.medicine_id
     if not (mid and conn.execute("SELECT 1 FROM medicines WHERE id = ?", (mid,)).fetchone()):
-        m = conn.execute("SELECT id FROM medicines WHERE name = ? COLLATE NOCASE LIMIT 1", (name,)).fetchone()
+        m = conn.execute("SELECT id FROM medicines WHERE name = ? COLLATE NOCASE LIMIT 1", (name,)).fetchone() or same_key_medicine(conn, name)
         mid = m["id"] if m else None
     # Employees can't choose the party: the item goes to the medicine's usual supplier (admin can change it)
     sid, sname = _return_supplier(conn, payload.supplier_name if user.get("role") == "admin" else "", mid)

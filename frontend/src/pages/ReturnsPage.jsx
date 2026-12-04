@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AppShell from "../components/AppShell";
-import MedicineAutocomplete from "../components/MedicineAutocomplete";
+import MedicineAutocomplete, { forgetReturnSuggestions } from "../components/MedicineAutocomplete";
 import { api, formatApiError } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import { smartMatch } from "../lib/search";
@@ -48,7 +48,14 @@ function SupplierNameInput({ value, onChange, suppliers, placeholder, testid }) 
   );
 }
 
-const emptyForm = { supplier_name: "", medicine_id: null, medicine_name: "", quantity: "", mrp: "" };
+const emptyForm = { supplier_name: "", medicine_id: null, medicine_name: "", quantity: "", mrp: "", pack: "" };
+
+/** With the item's packing known (e.g. 10), a plain number of strips "2" is saved as "2×10". */
+function withPack({ pack, ...f }) {
+  const q = (f.quantity || "").trim();
+  return { ...f, quantity: pack && /^\d+$/.test(q) ? `${q}×${pack}` : q };
+}
+const qtyHint = (pack) => (pack ? `Pack of ${pack}: type 2 for 2×${pack}` : "");
 
 /** "2*15" → 2, "2pc" → 2, "2 strip" → 2; no number typed counts as 1. */
 function qtyCount(q) {
@@ -72,7 +79,7 @@ function returnText(supplier, items) {
 
 /** Small add-row at the bottom of a supplier's card: keeps adding to that party. */
 function GroupAddRow({ supplier, listNo, onAdded, onClose }) {
-  const [f, setF] = useState({ medicine_id: null, medicine_name: "", quantity: "", mrp: "" });
+  const [f, setF] = useState({ medicine_id: null, medicine_name: "", quantity: "", mrp: "", pack: "" });
   const [k, setK] = useState(0);
   const [saving, setSaving] = useState(false);
   const cls = "w-full px-3 py-2 rounded-lg bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40";
@@ -81,22 +88,24 @@ function GroupAddRow({ supplier, listNo, onAdded, onClose }) {
     if (!f.medicine_name.trim()) { toast.error("Type the item name"); return; }
     setSaving(true);
     try {
-      const { data } = await api.post("/returns", listNo ? { ...f, list_no: listNo }
-        : { ...f, supplier_name: supplier === NO_SUPPLIER ? "" : supplier });
+      const body = withPack(f);
+      const { data } = await api.post("/returns", listNo ? { ...body, list_no: listNo }
+        : { ...body, supplier_name: supplier === NO_SUPPLIER ? "" : supplier });
+      forgetReturnSuggestions();
       onAdded(data);
-      setF({ medicine_id: null, medicine_name: "", quantity: "", mrp: "" });
+      setF({ medicine_id: null, medicine_name: "", quantity: "", mrp: "", pack: "" });
       setK((x) => x + 1);
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
     finally { setSaving(false); }
   };
   return (
     <form onSubmit={submit} className="grid gap-2 grid-cols-2 md:grid-cols-12 items-center px-4 py-2.5 bg-[#F9F8F6] border-t border-[#E5E1DB]" data-testid={`return-group-form-${supplier}`}>
-      <input value={f.quantity} onChange={(e) => setF((x) => ({ ...x, quantity: e.target.value }))} placeholder="Qty" aria-label="Quantity"
+      <input value={f.quantity} onChange={(e) => setF((x) => ({ ...x, quantity: e.target.value }))} placeholder={f.pack ? `Qty (×${f.pack})` : "Qty"} title={qtyHint(f.pack)} aria-label="Quantity"
         className={`${cls} md:col-span-2 order-2 md:order-1`} data-testid={`return-group-qty-${supplier}`} />
       <div className="col-span-2 md:col-span-5 order-1 md:order-2">
-        <MedicineAutocomplete key={k} autoFocus value={f.medicine_name} compact placeholder="Item name…" testid={`return-group-item-${supplier}`}
-          onChange={(v) => setF((x) => ({ ...x, medicine_name: v, medicine_id: null }))}
-          onSelect={(m) => setF((x) => ({ ...x, medicine_id: m.id, medicine_name: m.name }))} />
+        <MedicineAutocomplete key={k} autoFocus returns value={f.medicine_name} compact placeholder="Item name…" testid={`return-group-item-${supplier}`}
+          onChange={(v) => setF((x) => ({ ...x, medicine_name: v, medicine_id: null, pack: "" }))}
+          onSelect={(m) => setF((x) => ({ ...x, medicine_id: m.id, medicine_name: m.name, mrp: x.mrp || m.last_mrp || "", pack: m.pack || "" }))} />
       </div>
       <input value={f.mrp} inputMode="decimal" onChange={(e) => setF((x) => ({ ...x, mrp: e.target.value }))} placeholder="MRP" aria-label="MRP"
         className={`${cls} md:col-span-2 order-3`} data-testid={`return-group-mrp-${supplier}`} />
@@ -151,7 +160,8 @@ export default function ReturnsPage() {
 
   const pickMedicine = (m) => {
     setForm((f) => {
-      const next = { ...f, medicine_id: m.id, medicine_name: m.name };
+      // Remembered from earlier returns: MRP (if none typed) and packing
+      const next = { ...f, medicine_id: m.id, medicine_name: m.name, mrp: f.mrp || m.last_mrp || "", pack: m.pack || "" };
       // Admin: fill in the medicine's usual supplier if none typed yet
       if (!f.supplier_name.trim() && m.default_supplier_id) {
         const s = suppliers.find((x) => x.id === m.default_supplier_id);
@@ -166,7 +176,8 @@ export default function ReturnsPage() {
     if (!form.medicine_name.trim()) { toast.error("Type the item name"); return; }
     setSaving(true);
     try {
-      const { data } = await api.post("/returns", form);
+      const { data } = await api.post("/returns", withPack(form));
+      forgetReturnSuggestions();
       if (tab === "pending") setItems((p) => [...p, data]);
       toast.success(isAdmin ? `Added to ${data.supplier_name || "the list"}` : `${data.medicine_name} added to List ${data.list_no}`);
       // Keep the supplier: usually several items go back to the same party
@@ -207,6 +218,7 @@ export default function ReturnsPage() {
         medicine_name: editing.medicine_name, quantity: editing.quantity, mrp: editing.mrp,
       });
       setItems((p) => p.map((r) => (r.id === data.id ? data : r)));
+      forgetReturnSuggestions();
       setEditing(null);
       load(true);
       toast.success("Changed");
@@ -251,14 +263,15 @@ export default function ReturnsPage() {
             )}
             <div className={isAdmin ? "md:col-span-8" : "md:col-span-12"}>
               <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Item name</label>
-              <MedicineAutocomplete key={formKey} value={form.medicine_name}
-                onChange={(v) => setForm((f) => ({ ...f, medicine_name: v, medicine_id: null }))}
+              <MedicineAutocomplete key={formKey} returns value={form.medicine_name}
+                onChange={(v) => setForm((f) => ({ ...f, medicine_name: v, medicine_id: null, pack: "" }))}
                 onSelect={pickMedicine} testid="return-item" placeholder="Type the medicine…" compact />
             </div>
             <div className="md:col-span-4">
               <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Quantity</label>
               <input data-testid="return-qty" value={form.quantity} onChange={(e) => setForm((f) => ({ ...f, quantity: e.target.value }))}
-                placeholder="e.g. 2*15, 2pc" className={inputCls} />
+                placeholder={form.pack ? `e.g. 2×${form.pack}` : "e.g. 2*15, 2pc"} className={inputCls} />
+              {form.pack && <div className="text-[11px] text-[#4A5D4E] mt-1" data-testid="return-pack-hint">{qtyHint(form.pack)}</div>}
             </div>
             <div className="md:col-span-4">
               <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">MRP</label>
