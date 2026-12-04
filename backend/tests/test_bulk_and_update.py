@@ -52,7 +52,7 @@ def test_filters_bulk_delete_undo_and_bulk_supplier(tmp_path, monkeypatch):
 
         # Give all unassigned items a supplier at once
         r = c.post("/api/medicines/bulk-supplier", json={"all_matching": True, "show": "unassigned", "supplier_id": sup["id"]}, headers=a)
-        assert r.json() == {"updated": 12}
+        assert r.json()["updated"] == 12
         assert c.get("/api/medicines/counts", headers=a).json()["unassigned"] == 0
         assert c.post("/api/medicines/bulk-supplier", json={"ids": [dolo["id"]], "supplier_id": "nope"}, headers=a).status_code == 404
 

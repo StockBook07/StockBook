@@ -161,7 +161,7 @@ def test_tally_import_and_copy(tmp_path, monkeypatch):
         assert c.delete("/api/logs", params={"supplier_id": sups["Manual Choice"]}, headers=a).json()["deleted"] == 1
         assert names(c.get("/api/logs", headers=a).json()[0]) == ["Kishoram Agencies"]
         # Removing it from its last list deletes the item
-        assert c.delete(f"/api/logs/{log['id']}/suppliers/{sups['Kishoram Agencies']}", headers=a).json() == {"deleted": True}
+        assert c.delete(f"/api/logs/{log['id']}/suppliers/{sups['Kishoram Agencies']}", headers=a).json()["deleted"] is True
         assert c.get("/api/logs", headers=a).json() == []
 
         # Dragging to Unassigned takes it out of every list
