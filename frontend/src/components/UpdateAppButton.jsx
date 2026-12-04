@@ -31,7 +31,7 @@ export default function UpdateAppButton() {
     try { v = (await api.get("/system/version", { params: { check: true } })).data; } catch { /* reload anyway */ }
     if (v?.update?.running) { waitForUpdate(v.commit); return; }
     if (v?.can_update && v?.update_available) {
-      if (!window.confirm("A new version of Stockbook is ready.\n\nUpdate now? A safety backup is made first. Stockbook stops for about a minute for everyone.")) { setBusy(""); return; }
+      if (!window.confirm("A new version of Stockbook is ready.\n\nUpdate now? A safety backup is made first. Everyone can keep working: the other phones and computers switch to the new version by themselves.")) { setBusy(""); return; }
       try { await api.post("/system/update"); }
       catch (err) { setBusy(""); toast.error(formatApiError(err.response?.data?.detail)); return; }
       setBusy("Starting…");

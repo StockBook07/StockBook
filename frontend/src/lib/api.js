@@ -22,6 +22,36 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+// While Stockbook restarts for an update (a second or two), the web server answers 502/503/504
+// or the connection drops. Wait and try again quietly instead of showing an error,
+// so every phone and computer keeps working through an update.
+const RETRY_FOR_MS = 90 * 1000;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let reconnecting = 0;
+const setReconnecting = (delta) => {
+  const was = reconnecting > 0;
+  reconnecting = Math.max(0, reconnecting + delta);
+  if (was !== reconnecting > 0) window.dispatchEvent(new CustomEvent("stockbook-reconnecting", { detail: reconnecting > 0 }));
+};
+api.interceptors.response.use(undefined, async (error) => {
+  const config = error.config;
+  const status = error.response?.status;
+  const restarting = status === 502 || status === 503 || status === 504;
+  // No answer at all: only repeat reads (a save might have arrived before the line dropped)
+  const dropped = !error.response && error.code !== "ERR_CANCELED" && (config?.method || "get") === "get";
+  if (!config || !(restarting || dropped)) throw error;
+  config._retryStart = config._retryStart || Date.now();
+  if (Date.now() - config._retryStart > RETRY_FOR_MS) throw error;
+  config._tries = (config._tries || 0) + 1;
+  if (config._tries === 1) setReconnecting(1);
+  try {
+    await sleep(Math.min(500 * config._tries, 3000));
+    return await api.request(config);
+  } finally {
+    if (config._tries === 1) setReconnecting(-1);
+  }
+});
+
 export function formatApiError(detail) {
   if (detail == null) return "Something went wrong. Please try again.";
   if (typeof detail === "string") return detail;

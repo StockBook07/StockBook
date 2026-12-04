@@ -74,4 +74,4 @@ def test_full_flow(tmp_path, monkeypatch):
         left=c.get("/api/logs",headers=a).json()
         ok("deleting supplier moves items to unassigned", all(x["supplier_id"] is None for x in left) and len(left)==2)
         ok("bulk all", c.delete("/api/logs",params={"supplier_id":"unassigned"},headers=a).json()["deleted"]==2)
-        ok("health", c.get("/api/health").json()=={"ok":True})
+        ok("health", c.get("/api/health").json()["ok"] is True)

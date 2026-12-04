@@ -9,7 +9,6 @@ import { toast } from "sonner";
 import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X } from "lucide-react";
 
 const NO_SUPPLIER = "No supplier";
-const TEAM_LIST = "Items to return"; // employees: one list, suppliers are not shown to them
 
 /** Type a supplier name; matching suppliers are suggested, a new name can be typed too. */
 function SupplierNameInput({ value, onChange, suppliers, placeholder, testid }) {
@@ -72,7 +71,7 @@ function returnText(supplier, items) {
 }
 
 /** Small add-row at the bottom of a supplier's card: keeps adding to that party. */
-function GroupAddRow({ supplier, onAdded, onClose }) {
+function GroupAddRow({ supplier, listNo, onAdded, onClose }) {
   const [f, setF] = useState({ medicine_id: null, medicine_name: "", quantity: "", mrp: "" });
   const [k, setK] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -82,7 +81,8 @@ function GroupAddRow({ supplier, onAdded, onClose }) {
     if (!f.medicine_name.trim()) { toast.error("Type the item name"); return; }
     setSaving(true);
     try {
-      const { data } = await api.post("/returns", { ...f, supplier_name: supplier === NO_SUPPLIER ? "" : supplier });
+      const { data } = await api.post("/returns", listNo ? { ...f, list_no: listNo }
+        : { ...f, supplier_name: supplier === NO_SUPPLIER ? "" : supplier });
       onAdded(data);
       setF({ medicine_id: null, medicine_name: "", quantity: "", mrp: "" });
       setK((x) => x + 1);
@@ -123,13 +123,13 @@ export default function ReturnsPage() {
   const [editing, setEditing] = useState(null);
   const [addingTo, setAddingTo] = useState(null); // supplier whose card shows the add row
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (quiet = false) => {
+    if (quiet !== true) setLoading(true);
     try {
       const { data } = await api.get("/returns", { params: { status: tab } });
       setItems(data);
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
-    finally { setLoading(false); }
+    finally { if (quiet !== true) setLoading(false); }
   }, [tab]);
   useEffect(() => { load(); setAddingTo(null); }, [load]);
   useEffect(() => {
@@ -137,14 +137,16 @@ export default function ReturnsPage() {
   }, [isAdmin]);
 
   const groups = useMemo(() => {
-    if (!isAdmin) return items.length ? [[TEAM_LIST, items]] : [];
+    // [title, items, list number]. Employees: "List 1", "List 2" … (no supplier names)
     const map = new Map();
     items.forEach((r) => {
-      const k = r.supplier_name || NO_SUPPLIER;
+      const k = isAdmin ? r.supplier_name || NO_SUPPLIER : `List ${r.list_no || "?"}`;
       if (!map.has(k)) map.set(k, []);
       map.get(k).push(r);
     });
-    return Array.from(map.entries()).sort((a, b) => (a[0] === NO_SUPPLIER) - (b[0] === NO_SUPPLIER) || a[0].localeCompare(b[0]));
+    return Array.from(map.entries())
+      .map(([k, list]) => [k, list, list[0].list_no || null])
+      .sort((a, b) => (a[2] || 9999) - (b[2] || 9999) || (a[0] === NO_SUPPLIER) - (b[0] === NO_SUPPLIER) || a[0].localeCompare(b[0]));
   }, [items, isAdmin]);
 
   const pickMedicine = (m) => {
@@ -165,8 +167,8 @@ export default function ReturnsPage() {
     setSaving(true);
     try {
       const { data } = await api.post("/returns", form);
-      if (tab === "pending") setItems((p) => (isAdmin ? [...p, data] : [data, ...p]));
-      toast.success(isAdmin ? `Added to ${data.supplier_name || "the list"}` : `${data.medicine_name} added to the return list`);
+      if (tab === "pending") setItems((p) => [...p, data]);
+      toast.success(isAdmin ? `Added to ${data.supplier_name || "the list"}` : `${data.medicine_name} added to List ${data.list_no}`);
       // Keep the supplier: usually several items go back to the same party
       setForm({ ...emptyForm, supplier_name: data.supplier_name || form.supplier_name });
       setFormKey((k) => k + 1);
@@ -178,6 +180,7 @@ export default function ReturnsPage() {
     try {
       await api.post("/returns/status", { ids, status });
       setItems((p) => p.filter((r) => !ids.includes(r.id)));
+      load(true); // list numbers move up when a list is finished
       toast.success(message, {
         duration: 8000,
         action: { label: "Undo", onClick: async () => { await api.post("/returns/status", { ids, status: undoStatus }); load(); } },
@@ -189,6 +192,7 @@ export default function ReturnsPage() {
     try {
       const { data } = await api.delete(`/returns/${r.id}`);
       setItems((p) => p.filter((x) => x.id !== r.id));
+      load(true);
       toast.success(`${r.medicine_name} removed`, {
         duration: 8000,
         action: { label: "Undo", onClick: async () => { await api.post("/returns/status", { ids: [r.id], status: data.previous || "pending" }); load(); } },
@@ -204,6 +208,7 @@ export default function ReturnsPage() {
       });
       setItems((p) => p.map((r) => (r.id === data.id ? data : r)));
       setEditing(null);
+      load(true);
       toast.success("Changed");
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
@@ -231,7 +236,7 @@ export default function ReturnsPage() {
         <h1 className="font-serif text-4xl md:text-5xl mt-1 text-[#2C312E]">Item Return List</h1>
         <p className="mt-2 text-[#6B726C] text-sm">
           {isAdmin ? "Items to give back to a party: quantity, item and MRP, listed under each supplier."
-            : "Note items that have to go back: item name, quantity and MRP."}
+            : "Note items that have to go back: item name, quantity and MRP. Each party's items are kept together as List 1, List 2 …"}
         </p>
 
         {/* Add an item */}
@@ -288,12 +293,16 @@ export default function ReturnsPage() {
           </div>
         ) : (
           <div className="space-y-4">
-            {groups.map(([supplier, list]) => (
+            {groups.map(([supplier, list, listNo]) => (
               <section key={supplier} className="bg-white rounded-2xl border border-[#E5E1DB] overflow-hidden" data-testid={`return-group-${supplier}`}>
                 <header className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 bg-[#F2EFEB] border-b border-[#E5E1DB]">
                   <div className="min-w-0">
-                    {isAdmin && <div className="text-[10px] uppercase tracking-[0.25em] text-[#6B726C]">Supplier</div>}
-                    <h2 className="font-serif text-xl sm:text-2xl text-[#2C312E] break-words">{supplier}</h2>
+                    {isAdmin && (
+                      <div className="text-[10px] uppercase tracking-[0.25em] text-[#6B726C]">
+                        {listNo ? <span className="font-semibold text-[#4A5D4E]" data-testid={`return-listno-${supplier}`}>List {listNo}</span> : "Supplier"}
+                      </div>
+                    )}
+                    <h2 className={`${isAdmin ? "font-serif text-xl sm:text-2xl" : "text-lg sm:text-xl font-semibold tabular-nums"} text-[#2C312E] break-words`}>{supplier}</h2>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-white text-[11px] font-medium text-[#4A5D4E] border border-[#E5E1DB]">{list.length}</span>
@@ -353,10 +362,10 @@ export default function ReturnsPage() {
                   </tbody>
                 </table>
                 {tab === "pending" && addingTo === supplier && (
-                  <GroupAddRow supplier={supplier} onClose={() => setAddingTo(null)}
+                  <GroupAddRow supplier={supplier} listNo={isAdmin ? null : listNo} onClose={() => setAddingTo(null)}
                     onAdded={(data) => {
-                      setItems((p) => (isAdmin ? [...p, data] : [data, ...p]));
-                      toast.success(`${data.medicine_name} added to ${isAdmin ? data.supplier_name || "the list" : "the return list"}`);
+                      setItems((p) => [...p, data]);
+                      toast.success(`${data.medicine_name} added to ${isAdmin ? data.supplier_name || "the list" : `List ${data.list_no}`}`);
                     }} />
                 )}
                 <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 border-t border-[#E5E1DB] bg-[#F2EFEB]/50">
