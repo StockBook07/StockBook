@@ -31,6 +31,11 @@ def test_merge_suppliers(tmp_path, monkeypatch):
         old, new, jai = sups["HIND PHARMACEUTICAL TRADERS"], sups["Hind Pharmaceutical Traders (NEW)"], sups["JAI SHREE MEDICOS"]
 
         avas = c.post("/api/logs", json={"medicine_name": "AVAS 40", "quantity": "1"}, headers=a).json()
+        # A new note goes to the default list only; the admin adds it to the other two
+        assert len(avas["suppliers"]) == 1 and len(avas["alt_suppliers"]) == 2
+        for sid in (old, new, jai):
+            if sid not in [s["id"] for s in avas["suppliers"]]:
+                avas = c.post(f"/api/logs/{avas['id']}/suppliers", json={"supplier_id": sid}, headers=a).json()
         assert len(avas["suppliers"]) == 3
         c.put(f"/api/logs/{avas['id']}/order", json={"supplier_id": old}, headers=a)
         only_old = c.post("/api/logs", json={"medicine_name": "OLD ONLY", "quantity": "2"}, headers=a).json()

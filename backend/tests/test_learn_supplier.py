@@ -59,6 +59,7 @@ def test_first_list_is_default_others_are_also_from(tmp_path, monkeypatch):
         m = c.get("/api/medicines", params={"q": "pan 40"}, headers=a).json()[0]
         assert m["default_supplier_name"] == "FIRST"
         assert sorted(m["other_suppliers"]) == ["SECOND", "THIRD"]
-        # Next time: in all three lists, the first one first
+        # Next time: only in the default (first) list; the other two show as "also from" on the card
         again = c.post("/api/logs", json={"medicine_name": "PAN 40", "medicine_id": m["id"], "quantity": "1", "category": "Ethical"}, headers=a).json()
-        assert [s["name"] for s in again["suppliers"]][0] == "FIRST" and len(again["suppliers"]) == 3
+        assert [s["name"] for s in again["suppliers"]] == ["FIRST"]
+        assert sorted(s["name"] for s in again["alt_suppliers"]) == ["SECOND", "THIRD"]
