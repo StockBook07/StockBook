@@ -160,7 +160,8 @@ CREATE TABLE IF NOT EXISTS deleted_medicines (
     batch TEXT NOT NULL,
     deleted_at TEXT NOT NULL,
     deleted_by TEXT NOT NULL DEFAULT '',
-    data TEXT NOT NULL
+    data TEXT NOT NULL,
+    merged_into TEXT NOT NULL DEFAULT ''  -- set when it was merged into another medicine
 );
 CREATE INDEX IF NOT EXISTS idx_delmed_name ON deleted_medicines(name_key);
 CREATE INDEX IF NOT EXISTS idx_delmed_batch ON deleted_medicines(batch);
@@ -227,6 +228,9 @@ def init_db():
         if "password_view" not in user_cols:
             # The password an admin set, kept so admins can look it up (sealed with the server's key)
             conn.execute("ALTER TABLE users ADD COLUMN password_view TEXT")
+        delmed_cols = {r["name"] for r in conn.execute("PRAGMA table_info(deleted_medicines)")}
+        if "merged_into" not in delmed_cols:
+            conn.execute("ALTER TABLE deleted_medicines ADD COLUMN merged_into TEXT NOT NULL DEFAULT ''")
         med_cols = {r["name"] for r in conn.execute("PRAGMA table_info(medicines)")}
         if "default_manual" not in med_cols:
             # 1 = the admin chose this default by hand: imports and Tally sync never change it
@@ -968,10 +972,32 @@ def _forget_medicines(conn: sqlite3.Connection, ids: List[str], admin: dict) -> 
     return batch, names
 
 
+def _put_medicine_back(conn: sqlite3.Connection, m: dict, links: list):
+    """Make this medicine row and its supplier links exactly as saved."""
+    conn.execute("DELETE FROM medicines WHERE id = ?", (m["id"],))
+    conn.execute("DELETE FROM medicine_suppliers WHERE medicine_id = ?", (m["id"],))
+    cols = list(m.keys())
+    conn.execute(f"INSERT INTO medicines ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", [m[c] for c in cols])
+    for l in links:
+        lc = list(l.keys())
+        conn.execute(f"INSERT OR IGNORE INTO medicine_suppliers ({','.join(lc)}) VALUES ({','.join('?' * len(lc))})", [l[c] for c in lc])
+
+
 def _restore_deleted(conn: sqlite3.Connection, batch: str) -> int:
-    saved = rows(conn.execute("SELECT data FROM deleted_medicines WHERE batch = ?", (batch,)))
+    saved = rows(conn.execute("SELECT data FROM deleted_medicines WHERE batch = ? ORDER BY rowid DESC", (batch,)))
     for r in saved:
         d = json.loads(r["data"])
+        if d.get("merged_into"):
+            # Undo a merge: the kept medicine as it was, this one back, and its entries/barcodes back
+            keep = d["keep_before"]
+            _put_medicine_back(conn, keep["medicine"], keep["links"])
+            _put_medicine_back(conn, d["medicine"], d["links"])
+            for lid in d.get("logs", []):
+                conn.execute("UPDATE logs SET medicine_id = ? WHERE id = ?", (d["medicine"]["id"], lid))
+            for b in d.get("barcodes", []):
+                conn.execute("UPDATE barcodes SET medicine_id = ?, medicine_name = ? WHERE code = ?",
+                             (b["medicine_id"], b["medicine_name"], b["code"]))
+            continue
         m = d["medicine"]
         cols = list(m.keys())
         conn.execute(f"INSERT OR IGNORE INTO medicines ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", [m[c] for c in cols])
@@ -1010,13 +1036,93 @@ def undo_delete_medicines(payload: UndoIn, admin: dict = Depends(require_admin),
 def recently_deleted_medicines(limit: int = 30, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     """Deletes that can be brought back, newest first: one entry per delete."""
     out = rows(conn.execute(
-        "SELECT batch, MAX(deleted_at) AS deleted_at, MAX(deleted_by) AS deleted_by, COUNT(*) AS count "
+        "SELECT batch, MAX(deleted_at) AS deleted_at, MAX(deleted_by) AS deleted_by, COUNT(*) AS count, "
+        "MAX(merged_into != '') AS merged "
         "FROM deleted_medicines GROUP BY batch ORDER BY MAX(deleted_at) DESC LIMIT ?", (max(1, min(limit, 200)),)))
     for b in out:
         b["names"] = [r[0] for r in conn.execute(
             "SELECT name FROM deleted_medicines WHERE batch = ? ORDER BY name COLLATE NOCASE LIMIT 6", (b["batch"],))]
     total = conn.execute("SELECT COUNT(*) FROM deleted_medicines").fetchone()[0]
     return {"total": total, "batches": out}
+
+
+# ---------- Duplicates: the same medicine under names that differ only in spaces, dashes, brackets ----------
+def _medicine_weight(conn: sqlite3.Connection, ids: List[str]) -> dict:
+    out = {i: {"bills": 0, "links": 0, "entries": 0} for i in ids}
+    marks = ",".join("?" * len(ids))
+    for r in conn.execute(f"SELECT medicine_id, COUNT(*) n, COALESCE(SUM(bills), 0) b FROM medicine_suppliers "
+                          f"WHERE medicine_id IN ({marks}) GROUP BY medicine_id", ids):
+        out[r[0]].update(links=r[1], bills=r[2])
+    for r in conn.execute(f"SELECT medicine_id, COUNT(*) FROM logs WHERE medicine_id IN ({marks}) GROUP BY medicine_id", ids):
+        out[r[0]]["entries"] = r[1]
+    return out
+
+
+@api_router.get("/medicines/duplicates")
+def find_duplicates(limit: int = 100, offset: int = 0, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Groups of medicines whose names have the same letters and digits ("ARIP-MT 2" / "ARIP MT 2").
+    In each group the suggested one to keep comes first: has a supplier, most bills, most suppliers."""
+    by_key = {}
+    for r in conn.execute("SELECT id, name FROM medicines"):
+        by_key.setdefault(search_key(r[1]), []).append(r[0])
+    keys = sorted(k for k, ids in by_key.items() if k and len(ids) > 1)
+    groups = []
+    for k in keys[max(0, offset):max(0, offset) + max(1, min(limit, 500))]:
+        ids = by_key[k]
+        meds = _with_other_suppliers(conn, rows(conn.execute(
+            MEDICINE_SELECT + f" WHERE m.id IN ({','.join('?' * len(ids))})", ids)))
+        w = _medicine_weight(conn, [m["id"] for m in meds])
+        for m in meds:
+            m.update(w[m["id"]])
+        meds.sort(key=lambda m: (bool(m["default_supplier_id"]), m["bills"], m["links"], m["entries"], len(m["name"])), reverse=True)
+        companies = {(m["company"] or "").strip().lower() for m in meds} - {""}
+        # Two different companies: maybe two different products with the same name - check before merging
+        groups.append({"key": k, "medicines": meds, "different_companies": len(companies) > 1})
+    return {"total": len(keys), "groups": groups}
+
+
+class MergeGroup(BaseModel):
+    keep_id: str
+    merge_ids: List[str]
+
+
+class MergeIn(BaseModel):
+    groups: List[MergeGroup]
+
+
+@api_router.post("/medicines/merge")
+def merge_medicines(payload: MergeIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Merge duplicates into the one kept: their suppliers, board entries and barcodes move to it, and
+    their names are not added again by Tally sync. Can be undone (Recently deleted)."""
+    batch = secrets.token_urlsafe(12)
+    now = datetime.now(timezone.utc).isoformat()
+    merged = 0
+    for g in payload.groups:
+        keep = row(conn.execute("SELECT * FROM medicines WHERE id = ?", (g.keep_id,)).fetchone())
+        if not keep:
+            continue
+        for mid in dict.fromkeys(g.merge_ids):
+            if mid == g.keep_id:
+                continue
+            old = row(conn.execute("SELECT * FROM medicines WHERE id = ?", (mid,)).fetchone())
+            if not old:
+                continue
+            data = {
+                "medicine": old, "merged_into": g.keep_id,
+                "links": rows(conn.execute("SELECT * FROM medicine_suppliers WHERE medicine_id = ?", (mid,))),
+                "logs": [r[0] for r in conn.execute("SELECT id FROM logs WHERE medicine_id = ?", (mid,))],
+                "barcodes": rows(conn.execute("SELECT code, medicine_id, medicine_name FROM barcodes WHERE medicine_id = ?", (mid,))),
+                "keep_before": {"medicine": row(conn.execute("SELECT * FROM medicines WHERE id = ?", (g.keep_id,)).fetchone()),
+                                "links": rows(conn.execute("SELECT * FROM medicine_suppliers WHERE medicine_id = ?", (g.keep_id,)))},
+            }
+            _merge_medicine(conn, mid, g.keep_id)
+            conn.execute("INSERT OR REPLACE INTO deleted_medicines (id, name_key, name, batch, deleted_at, deleted_by, data, merged_into) "
+                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                         (mid, _name_key(old["name"]), old["name"], batch, now, admin.get("name", ""), json.dumps(data), g.keep_id))
+            merged += 1
+    if merged:
+        log_activity(conn, admin, f"Merged {merged} duplicate medicines", f"{len(payload.groups)} groups")
+    return {"merged": merged, "undo_token": batch if merged else None}
 
 
 @api_router.post("/medicines/bulk-supplier")
