@@ -2571,7 +2571,7 @@ def tally_push_state(request: Request, company: str = "", single: bool = False, 
 
 # ---------- "Sync now" from anywhere: the Tally computer checks in every 2 minutes ----------
 AGENT_KEYS = ["tally_agent_seen", "tally_agent_request", "tally_agent_requested_at", "tally_agent_running",
-              "tally_agent_progress", "tally_agent_started", "tally_agent_tally"]
+              "tally_agent_progress", "tally_agent_started", "tally_agent_tally", "tally_agent_auto"]
 
 
 # "... no purchase bills came from Tally - <company> - is the right company open?" /
@@ -2607,6 +2607,7 @@ def _agent_state(conn: sqlite3.Connection) -> dict:
     except ValueError:
         tally = None
     return {"tally_agent_seen": st["tally_agent_seen"], "tally_agent_request": st["tally_agent_request"],
+            "tally_agent_auto": st["tally_agent_auto"] != "0",  # sync by itself every 30 minutes
             "tally_agent_tally": tally,
             "tally_agent_requested_at": st["tally_agent_requested_at"], "tally_agent_running": running,
             "tally_agent_progress": st["tally_agent_progress"] if running else ""}
@@ -2619,15 +2620,29 @@ def tally_agent(payload: TallyAgentEvent, request: Request, conn: sqlite3.Connec
     now = datetime.now(timezone.utc).isoformat()
     values = {"tally_agent_seen": now}
     out = {"ok": True}
+    st = _get_settings(conn, ["tally_agent_request", "tally_agent_auto", "tally_agent_asked", "tally_agent_skip"])
+    auto = st["tally_agent_auto"] != "0"
     if payload.event == "check":
-        req = _get_settings(conn, ["tally_agent_request"])["tally_agent_request"]
+        req = st["tally_agent_request"]
         out["request"] = req or None
+        out["auto"] = auto
         values["tally_agent_stop"] = ""  # a new run: an old "stop" no longer applies
+        # Was this run asked for (Sync now / Read all old bills)? Needed when automatic sync is off.
+        values["tally_agent_asked"] = "1" if req in ("new", "all") else ""
         if req:
             values["tally_agent_request"] = ""
+    elif payload.event == "start" and not auto and st["tally_agent_asked"] != "1":
+        # Automatic sync is off and nobody pressed Sync: the shop computer is told to stop at once
+        # (older upload scripts don't know the switch). Nothing is shown or saved for this run.
+        values["tally_agent_skip"] = "1"
+    elif payload.event in ("progress", "done", "error") and st["tally_agent_skip"] == "1":
+        if payload.event == "progress":
+            out["stop"] = True
+        else:
+            values["tally_agent_skip"] = ""
     elif payload.event == "start":
         values.update({"tally_agent_running": "1", "tally_agent_started": now, "tally_agent_progress": payload.text[:300],
-                       "tally_agent_stop": ""})
+                       "tally_agent_stop": "", "tally_agent_skip": ""})
     elif payload.event == "progress":
         if _get_settings(conn, ["tally_agent_stop"])["tally_agent_stop"] == "1":
             out["stop"] = True  # someone pressed "Stop" in Stockbook
@@ -2659,6 +2674,18 @@ def tally_agent(payload: TallyAgentEvent, request: Request, conn: sqlite3.Connec
             pass
     _put_settings(conn, values)
     return out
+
+
+class TallyAutoIn(BaseModel):
+    auto: bool
+
+
+@api_router.put("/tally/auto")
+def set_tally_auto(payload: TallyAutoIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Automatic sync every 30 minutes on/off. Off = Tally is read only when Sync now / Read all old bills is pressed."""
+    _put_settings(conn, {"tally_agent_auto": "1" if payload.auto else "0"})
+    log_activity(conn, admin, "Automatic Tally sync: " + ("on" if payload.auto else "off"))
+    return _agent_state(conn)
 
 
 @api_router.post("/tally/stop-sync")

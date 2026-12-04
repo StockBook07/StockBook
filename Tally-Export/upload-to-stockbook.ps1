@@ -362,6 +362,8 @@ try {
     try {
         $ans = Agent-Event $cfg "check"
         if ($ans -match '"request"\s*:\s*"(new|all|connect)"') { $mode = $Matches[1] }
+        # Automatic sync switched off in Stockbook: Tally is read only when Sync is pressed there
+        if (-not $mode -and $ans -match '"auto"\s*:\s*false') { exit 0 }
     } catch {
         $we = Find-WebException $_.Exception
         if ($we -and $we.Response -and [int]$we.Response.StatusCode -eq 401) { throw "the Tally upload key is wrong (copy it again from Stockbook > Settings)" }

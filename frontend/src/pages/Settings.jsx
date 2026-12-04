@@ -263,6 +263,18 @@ export default function Settings() {
   // ---- Tally connection ----
   const [tally, setTally] = useState(null);
   const [syncing, setSyncing] = useState(false);
+  const toggleAuto = async () => {
+    const auto = tally?.tally_agent_auto === false;
+    setTally((t) => ({ ...t, tally_agent_auto: auto }));
+    try {
+      const { data } = await api.put("/tally/auto", { auto });
+      setTally((t) => ({ ...t, ...data }));
+      toast.success(auto ? "Automatic sync on: every 30 minutes" : "Automatic sync off: Tally syncs only when you press Sync now");
+    } catch (err) {
+      setTally((t) => ({ ...t, tally_agent_auto: !auto }));
+      toast.error(formatApiError(err.response?.data?.detail));
+    }
+  };
   const loadTally = useCallback(async () => {
     try { const { data } = await api.get("/tally/settings"); setTally(data); } catch { /* shown on save */ }
   }, []);
@@ -607,6 +619,21 @@ export default function Settings() {
                     </button>
                   )}
                 </div>
+                <label className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-[#E5E1DB] px-4 py-3 cursor-pointer" data-testid="tally-auto-row">
+                  <span className="text-sm text-[#2C312E]">
+                    <b>Automatic sync</b>
+                    <span className="block text-xs text-[#6B726C]">
+                      {tally.tally_agent_auto !== false
+                        ? "On: new items and bills come by themselves every 30 minutes."
+                        : "Off: Tally is read only when you press Sync now or Read all old bills."}
+                    </span>
+                  </span>
+                  <button type="button" role="switch" aria-checked={tally.tally_agent_auto !== false} data-testid="tally-auto"
+                    onClick={toggleAuto}
+                    className={`relative shrink-0 w-12 h-7 rounded-full transition-colors ${tally.tally_agent_auto !== false ? "bg-[#4A5D4E]" : "bg-[#C9C3BA]"}`}>
+                    <span className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white shadow transition-transform ${tally.tally_agent_auto !== false ? "translate-x-5" : ""}`} />
+                  </button>
+                </label>
                 <div className="mt-3 text-sm" aria-live="polite">
                   {tally.tally_agent_running ? (
                     <span data-testid="tally-progress" className="text-[#4A5D4E]">{tally.tally_agent_progress || "Syncing on the shop computer…"}</span>
@@ -622,7 +649,7 @@ export default function Settings() {
                 </div>
                 <p className="text-xs text-[#6B726C] mt-3">
                   <b>Connect to Tally</b> only checks that Tally is open and which companies, without syncing.<br />
-                  <b>Sync now</b> brings new items and bills. It also runs by itself every 30 minutes.<br />
+                  <b>Sync now</b> brings new items and bills{tally.tally_agent_auto !== false ? ". It also runs by itself every 30 minutes" : ""}.<br />
                   <b>Read all old bills</b> gives suppliers to more medicines: first open every company in Tally on the shop
                   computer (older years too, with F3), then press it. It reads gently so this website stays quick, and can run
                   all night; if something goes wrong it goes on by itself. Bills already here are skipped.

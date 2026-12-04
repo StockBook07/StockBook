@@ -161,3 +161,40 @@ def test_company_without_bills_is_not_read_again(tmp_path, monkeypatch):
         c.post("/api/tally/agent", json={"event": "done", "text": "OK", "alters": {"GARG MEDICOS": 500}}, headers=k)
         c.post("/api/tally/agent", json={"event": "done", "text": "waiting to read all bills - GARG MEDICOS (tried in the last 12 hours)"}, headers=k)
         assert state("GARG MEDICOS") == 500
+
+
+def test_automatic_sync_switch(tmp_path, monkeypatch):
+    """Automatic sync off: the shop computer only syncs when Sync now / Read all old bills is pressed."""
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, e, _ = logins(c)
+        k = {"X-Stockbook-Key": c.get("/api/keys", headers=a).json()["tally_push_key"]["key"]}
+        ev = lambda kind, text="": c.post("/api/tally/agent", json={"event": kind, "text": text}, headers=k).json()  # noqa: E731
+        assert c.get("/api/tally/settings", headers=a).json()["tally_agent_auto"] is True
+        assert ev("check")["auto"] is True
+        assert c.put("/api/tally/auto", json={"auto": False}, headers=e).status_code == 403
+        assert c.put("/api/tally/auto", json={"auto": False}, headers=a).json()["tally_agent_auto"] is False
+
+        # New script: told auto is off
+        assert ev("check") == {"ok": True, "request": None, "auto": False}
+        # Old script doesn't know the switch: its automatic run is stopped at once and nothing is shown
+        ev("start", "Syncing with Tally...")
+        assert ev("progress", "Reading stock items").get("stop") is True
+        ev("error", "Stopped. 0 new bills were saved before it stopped.")
+        st = c.get("/api/tally/settings", headers=a).json()
+        assert not st["tally_agent_running"] and "Stopped" not in (st.get("tally_last_status") or "")
+
+        # Sync now still works
+        c.post("/api/tally/request-sync", json={"mode": "new"}, headers=a)
+        assert ev("check")["request"] == "new"
+        ev("start", "Syncing with Tally...")
+        assert not ev("progress", "Reading stock items").get("stop")
+        ev("done", "OK: 1 new items")
+        assert c.get("/api/tally/settings", headers=a).json()["tally_last_status"] == "OK: 1 new items"
+        # The next automatic run is stopped again
+        ev("check"); ev("start")
+        assert ev("progress", "x").get("stop") is True
+        ev("error", "Stopped.")
+        c.put("/api/tally/auto", json={"auto": True}, headers=a)
+        ev("check"); ev("start")
+        assert not ev("progress", "x").get("stop")
