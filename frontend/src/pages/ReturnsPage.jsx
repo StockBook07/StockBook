@@ -64,9 +64,9 @@ const listTotal = (items) => items.reduce((sum, r) => sum + lineAmount(r), 0);
 const money = (n) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 function returnText(supplier, items) {
-  const lines = [`*Return list — ${supplier}*`, "Qty | Item | MRP"];
-  items.forEach((r) => lines.push(`${r.quantity || "-"} | ${r.medicine_name} | ${r.mrp || "-"}`));
-  lines.push("", `*Total: ₹${money(listTotal(items))}*`);
+  // WhatsApp layout: heading, party in bold, blank line, then "qty  item  mrp" per line
+  const lines = ["Return List", `*${supplier}*`, ""];
+  items.forEach((r) => lines.push([r.quantity, r.medicine_name, r.mrp].filter((x) => String(x || "").trim()).join("  ")));
   return lines.join("\n");
 }
 
