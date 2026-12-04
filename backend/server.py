@@ -3679,7 +3679,8 @@ def _gbackup_creds(st: dict) -> tuple:
 
 
 def run_gmail_backup(actor: Optional[dict] = None) -> dict:
-    """Whole Stockbook (database + photos) as one .zip into Gmail > Stockbook Backup; older one to Trash."""
+    """Whole Stockbook (database + photos) as one .zip into Gmail > Stockbook Backup; older one to Trash.
+    Runs every 12 hours (12:00 AM and 12:00 PM)."""
     with _gbackup_lock:
         with open_db() as conn:
             st = _get_settings(conn, GBACKUP_KEYS)
@@ -3714,13 +3715,14 @@ def run_gmail_backup(actor: Optional[dict] = None) -> dict:
 
 
 def _gbackup_due(st: dict, now: datetime) -> bool:
-    """Once a day from 12:00 AM (shop time): due when there is no good backup since last midnight."""
+    """Every 12 hours, at 12:00 AM and 12:00 PM (shop time): due when there is no good backup since the
+    last of those times (a missed one is made as soon as the server is back)."""
     if st["gbackup_on"] != "1":
         return False
-    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    slot = now.replace(hour=0 if now.hour < 12 else 12, minute=0, second=0, microsecond=0).timestamp()
     last_ok = monitor._parse_time(st["gbackup_last_ok"]) or 0
     last_try = monitor._parse_time(st["gbackup_last_try"]) or 0
-    return last_ok < midnight and now.timestamp() - last_try > 30 * 60  # after a failure: try again in 30 min
+    return last_ok < slot and now.timestamp() - last_try > 30 * 60  # after a failure: try again in 30 min
 
 
 def _gbackup_loop(stop: threading.Event):

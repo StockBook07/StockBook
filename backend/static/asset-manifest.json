@@ -1,7 +1,7 @@
 {
   "files": {
     "main.css": "/static/css/main.31da96de.css",
-    "main.js": "/static/js/main.be2dddeb.js",
+    "main.js": "/static/js/main.6456d9c1.js",
     "static/media/cormorant-garamond-latin-500-normal.woff": "/static/media/cormorant-garamond-latin-500-normal.386b16016e3443b93cb5.woff",
     "static/media/cormorant-garamond-latin-600-normal.woff": "/static/media/cormorant-garamond-latin-600-normal.53d922b52431a18a848c.woff",
     "static/media/cormorant-garamond-latin-400-normal.woff": "/static/media/cormorant-garamond-latin-400-normal.411da0b03f7b5266c0aa.woff",
@@ -104,10 +104,10 @@
     "static/media/manrope-cyrillic-ext-700-normal.woff2": "/static/media/manrope-cyrillic-ext-700-normal.4ee2708831b279ef20f1.woff2",
     "index.html": "/index.html",
     "main.31da96de.css.map": "/static/css/main.31da96de.css.map",
-    "main.be2dddeb.js.map": "/static/js/main.be2dddeb.js.map"
+    "main.6456d9c1.js.map": "/static/js/main.6456d9c1.js.map"
   },
   "entrypoints": [
     "static/css/main.31da96de.css",
-    "static/js/main.be2dddeb.js"
+    "static/js/main.6456d9c1.js"
   ]
 }
