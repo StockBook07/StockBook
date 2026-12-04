@@ -332,6 +332,57 @@ def init_db():
             "SELECT id, default_supplier_id FROM medicines WHERE default_supplier_id IS NOT NULL"
         )
         _remove_hash_from_names(conn)
+        _seed_supplier_sections_once(conn)
+
+
+# The owner's sections for the shop's suppliers (set once; changeable later in Settings)
+SECTION_SEED = (
+    ("ayurvedic", ("Rama Ayurvedic", "Ved Prakash and Sons")),
+    ("generic", ("Monu", "N Gee Pharma", "Kiran Medicine Traders")),
+    ("veterinary", ("Durga Medical Hall",)),
+)
+
+
+def _name_words(name: str) -> List[str]:
+    return re.findall(r"[a-z0-9]+", (name or "").lower().replace("&", " and "))
+
+
+def _supplier_name_matches(name: str, wanted: str) -> bool:
+    """'Ved Prakash & Sons (NEW)' matches 'Ved Prakash and Sons'; 'KIRAN MEDICINES TRADERS' matches
+    'Kiran Medicine Traders'; 'N.GEE PHARMA' / 'NGEE PHARMA' match 'N Gee Pharma'."""
+    have, want = _name_words(name), _name_words(wanted)
+    if not want:
+        return False
+    if all(any(h == w or (len(w) >= 3 and h.startswith(w)) for h in have) for w in want):
+        return True
+    compact = "".join(want)
+    return len(compact) >= 6 and compact in "".join(have)
+
+
+def _seed_supplier_sections_once(conn: sqlite3.Connection):
+    if conn.execute("SELECT 1 FROM settings WHERE key = 'deals_seed_v1'").fetchone():
+        return
+    conn.execute("INSERT INTO settings (key, value) VALUES ('deals_seed_v1', ?)", (today_str(),))
+    sups = rows(conn.execute("SELECT id, name, deals_in FROM suppliers"))
+    if not sups:
+        return
+    chosen, notes = {}, []
+    for section, names in SECTION_SEED:
+        for wanted in names:
+            found = [x for x in sups if _supplier_name_matches(x["name"], wanted)]
+            for x in found:
+                chosen[x["id"]] = section
+            notes.append(f"{wanted} → {section.title()}: " + (", ".join(x["name"] for x in found) or "no supplier with this name"))
+    rest = 0
+    for x in sups:
+        deals = chosen.get(x["id"]) or (x["deals_in"] or "ethical")
+        if x["id"] not in chosen and not x["deals_in"]:
+            rest += 1
+        if deals != x["deals_in"]:
+            conn.execute("UPDATE suppliers SET deals_in = ? WHERE id = ?", (deals, x["id"]))
+            _fit_supplier_items(conn, x["id"])
+    notes.append(f"{rest} other suppliers → Ethical")
+    log_activity(conn, None, "Set supplier sections", "; ".join(notes))
 
 
 def _merge_medicine(conn: sqlite3.Connection, old_id: str, keep_id: str):
@@ -896,6 +947,8 @@ def update_supplier(supplier_id: str, payload: SupplierUpdate, admin: dict = Dep
     phone = _clean_phone(payload.phone) if payload.phone is not None else cur["phone"]
     deals = _deals_text(payload.deals_in) if payload.deals_in is not None else cur["deals_in"]
     conn.execute("UPDATE suppliers SET name = ?, phone = ?, deals_in = ? WHERE id = ?", (name, phone, deals, supplier_id))
+    if deals != cur["deals_in"]:
+        _fit_supplier_items(conn, supplier_id)
     log_activity(conn, admin, "Changed supplier", f"{cur['name']}" + (f" → {name}" if name != cur["name"] else "")
                  + (f", phone {phone}" if phone != cur["phone"] else "")
                  + (f", deals in {deals.replace(',', ', ') or 'nothing set'}" if deals != cur["deals_in"] else ""))
@@ -951,6 +1004,7 @@ def merge_supplier(supplier_id: str, payload: SupplierMerge, admin: dict = Depen
     # The kept supplier deals in the sections of both
     deals = [r["deals_in"] for r in conn.execute("SELECT deals_in FROM suppliers WHERE id IN (?, ?)", (supplier_id, keep))]
     conn.execute("UPDATE suppliers SET deals_in = ? WHERE id = ?", (_deals_text(",".join(deals).split(",")), keep))
+    _fit_supplier_items(conn, keep)
     conn.execute("DELETE FROM suppliers WHERE id = ?", (supplier_id,))
     log_activity(conn, admin, "Merged suppliers", f"{names[supplier_id]} → {names[keep]}")
     return {"kept": names[keep], "removed": names[supplier_id], "medicines_moved": moved_medicines, "items_moved": len(log_ids)}
@@ -1970,6 +2024,25 @@ def _log_supplier_ids(conn: sqlite3.Connection, log_id: str) -> List[str]:
         "SELECT supplier_id FROM log_suppliers WHERE log_id = ? ORDER BY position", (log_id,))]
 
 
+def _fit_section(conn: sqlite3.Connection, log_id: str):
+    """An item belongs in a section its supplier deals in: noted under Ethical but its supplier is
+    Rama Ayurvedic (deals only in Ayurvedic) -> it moves to Ayurvedic. Decided by the item's first
+    (default) supplier; suppliers with no sections set change nothing."""
+    r = conn.execute("SELECT l.category, s.deals_in FROM logs l JOIN suppliers s ON s.id = l.supplier_id WHERE l.id = ?",
+                     (log_id,)).fetchone()
+    if not r or not r["deals_in"]:
+        return
+    deals = r["deals_in"].split(",")
+    if r["category"] not in deals:
+        conn.execute("UPDATE logs SET category = ? WHERE id = ?", (deals[0], log_id))
+
+
+def _fit_supplier_items(conn: sqlite3.Connection, supplier_id: str):
+    """After a supplier's sections change: move the items on today's board (and later) to match."""
+    for r in conn.execute("SELECT id FROM logs WHERE supplier_id = ? AND date >= ?", (supplier_id, today_str())).fetchall():
+        _fit_section(conn, r["id"])
+
+
 def _set_log_suppliers(conn: sqlite3.Connection, log_id: str, supplier_ids: List[str]):
     """Replace the supplier lists an item appears in. Keeps logs.supplier_id (first list)
     and status in sync, and clears the 'ordered' tick if that supplier is no longer listed."""
@@ -1987,6 +2060,7 @@ def _set_log_suppliers(conn: sqlite3.Connection, log_id: str, supplier_ids: List
     ordered = conn.execute("SELECT ordered_supplier_id FROM logs WHERE id = ?", (log_id,)).fetchone()
     if ordered and ordered["ordered_supplier_id"] and ordered["ordered_supplier_id"] not in ids:
         conn.execute("UPDATE logs SET ordered_supplier_id = NULL, ordered_at = NULL, ordered_by_name = NULL WHERE id = ?", (log_id,))
+    _fit_section(conn, log_id)
 
 
 def _decorate_logs(conn: sqlite3.Connection, logs: List[dict]) -> List[dict]:
@@ -2166,6 +2240,7 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
     conn.execute(f"INSERT INTO logs ({cols}) VALUES ({', '.join('?' * len(doc))})", list(doc.values()))
     doc["photo"] = None
     _set_log_suppliers(conn, doc["id"], supplier_ids)
+    doc["category"] = conn.execute("SELECT category FROM logs WHERE id = ?", (doc["id"],)).fetchone()["category"]
     code = re.sub(r"\s", "", payload.barcode or "")[:64]
     if code:
         conn.execute("INSERT OR REPLACE INTO barcodes (code, medicine_id, medicine_name, created_at) VALUES (?, ?, ?, ?)",
@@ -2443,6 +2518,9 @@ def update_log(log_id: str, payload: LogUpdate, user: dict = Depends(get_current
             sid = known[0]["id"] if known else None
         if sid:
             _set_log_suppliers(conn, log_id, [sid])
+    if "category" in upd:
+        _fit_section(conn, log_id)  # stays in a section its supplier deals in
+        upd["category"] = conn.execute("SELECT category FROM logs WHERE id = ?", (log_id,)).fetchone()["category"]
     changed = set(upd) - {"medicine_id", "company"}
     if changed == {"order_qty"}:
         log_activity(conn, user, "Order quantity", f"{before['medicine_name']}: {upd['order_qty'] or '—'}")
