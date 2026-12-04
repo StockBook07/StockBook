@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X } from "lucide-react";
 
 const NO_SUPPLIER = "No supplier";
+const TEAM_LIST = "Items to return"; // employees: one list, suppliers are not shown to them
 
 /** Type a supplier name; matching suppliers are suggested, a new name can be typed too. */
 function SupplierNameInput({ value, onChange, suppliers, placeholder, testid }) {
@@ -132,10 +133,11 @@ export default function ReturnsPage() {
   }, [tab]);
   useEffect(() => { load(); setAddingTo(null); }, [load]);
   useEffect(() => {
-    api.get(isAdmin ? "/suppliers" : "/returns/suppliers").then((r) => setSuppliers(r.data)).catch(() => {});
+    if (isAdmin) api.get("/suppliers").then((r) => setSuppliers(r.data)).catch(() => {});
   }, [isAdmin]);
 
   const groups = useMemo(() => {
+    if (!isAdmin) return items.length ? [[TEAM_LIST, items]] : [];
     const map = new Map();
     items.forEach((r) => {
       const k = r.supplier_name || NO_SUPPLIER;
@@ -143,7 +145,7 @@ export default function ReturnsPage() {
       map.get(k).push(r);
     });
     return Array.from(map.entries()).sort((a, b) => (a[0] === NO_SUPPLIER) - (b[0] === NO_SUPPLIER) || a[0].localeCompare(b[0]));
-  }, [items]);
+  }, [items, isAdmin]);
 
   const pickMedicine = (m) => {
     setForm((f) => {
@@ -163,8 +165,8 @@ export default function ReturnsPage() {
     setSaving(true);
     try {
       const { data } = await api.post("/returns", form);
-      if (tab === "pending") setItems((p) => [...p, data]);
-      toast.success(`Added to ${data.supplier_name || "the list"}`);
+      if (tab === "pending") setItems((p) => (isAdmin ? [...p, data] : [data, ...p]));
+      toast.success(isAdmin ? `Added to ${data.supplier_name || "the list"}` : `${data.medicine_name} added to the return list`);
       // Keep the supplier: usually several items go back to the same party
       setForm({ ...emptyForm, supplier_name: data.supplier_name || form.supplier_name });
       setFormKey((k) => k + 1);
@@ -197,7 +199,8 @@ export default function ReturnsPage() {
   const saveEdit = async () => {
     try {
       const { data } = await api.put(`/returns/${editing.id}`, {
-        supplier_name: editing.supplier_name, medicine_name: editing.medicine_name, quantity: editing.quantity, mrp: editing.mrp,
+        ...(isAdmin ? { supplier_name: editing.supplier_name } : {}),
+        medicine_name: editing.medicine_name, quantity: editing.quantity, mrp: editing.mrp,
       });
       setItems((p) => p.map((r) => (r.id === data.id ? data : r)));
       setEditing(null);
@@ -226,17 +229,22 @@ export default function ReturnsPage() {
       <div className="px-3 sm:px-4 md:px-10 py-6 md:py-8 max-w-5xl">
         <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Returns</div>
         <h1 className="font-serif text-4xl md:text-5xl mt-1 text-[#2C312E]">Item Return List</h1>
-        <p className="mt-2 text-[#6B726C] text-sm">Items to give back to a party: quantity, item and MRP, listed under each supplier.</p>
+        <p className="mt-2 text-[#6B726C] text-sm">
+          {isAdmin ? "Items to give back to a party: quantity, item and MRP, listed under each supplier."
+            : "Note items that have to go back: item name, quantity and MRP."}
+        </p>
 
         {/* Add an item */}
         <form onSubmit={add} className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-5" data-testid="return-form">
           <div className="grid gap-3 md:grid-cols-12">
-            <div className="md:col-span-4">
-              <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Supplier</label>
-              <SupplierNameInput value={form.supplier_name} onChange={(v) => setForm((f) => ({ ...f, supplier_name: v }))}
-                suppliers={suppliers} placeholder="Party name (empty = usual supplier)" testid="return-supplier" />
-            </div>
-            <div className="md:col-span-8">
+            {isAdmin && (
+              <div className="md:col-span-4">
+                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Supplier</label>
+                <SupplierNameInput value={form.supplier_name} onChange={(v) => setForm((f) => ({ ...f, supplier_name: v }))}
+                  suppliers={suppliers} placeholder="Party name (empty = usual supplier)" testid="return-supplier" />
+              </div>
+            )}
+            <div className={isAdmin ? "md:col-span-8" : "md:col-span-12"}>
               <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Item name</label>
               <MedicineAutocomplete key={formKey} value={form.medicine_name}
                 onChange={(v) => setForm((f) => ({ ...f, medicine_name: v, medicine_id: null }))}
@@ -263,7 +271,7 @@ export default function ReturnsPage() {
 
         {/* Tabs */}
         <div className="flex gap-2 mt-6 mb-4" role="tablist">
-          {[["pending", "To return"], ["returned", "Returned"]].map(([k, label]) => (
+          {(isAdmin ? [["pending", "To return"], ["returned", "Returned"]] : [["pending", "To return"]]).map(([k, label]) => (
             <button key={k} role="tab" aria-selected={tab === k} data-testid={`returns-tab-${k}`} onClick={() => setTab(k)}
               className={`pill-btn px-4 py-2 text-sm border ${tab === k ? "bg-[#2C312E] text-white border-[#2C312E]" : "bg-white border-[#E5E1DB] text-[#2C312E] hover:bg-[#F2EFEB]"}`}>
               {label}{tab === k && !loading ? ` (${items.length})` : ""}
@@ -284,11 +292,12 @@ export default function ReturnsPage() {
               <section key={supplier} className="bg-white rounded-2xl border border-[#E5E1DB] overflow-hidden" data-testid={`return-group-${supplier}`}>
                 <header className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 bg-[#F2EFEB] border-b border-[#E5E1DB]">
                   <div className="min-w-0">
-                    <div className="text-[10px] uppercase tracking-[0.25em] text-[#6B726C]">Supplier</div>
+                    {isAdmin && <div className="text-[10px] uppercase tracking-[0.25em] text-[#6B726C]">Supplier</div>}
                     <h2 className="font-serif text-xl sm:text-2xl text-[#2C312E] break-words">{supplier}</h2>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-white text-[11px] font-medium text-[#4A5D4E] border border-[#E5E1DB]">{list.length}</span>
+                    {isAdmin && (<>
                     <button onClick={() => copyList(supplier, list)} title="Copy this list" data-testid={`return-copy-${supplier}`}
                       className="p-2 rounded-full text-[#6B726C] hover:bg-white hover:text-[#2C312E]"><Copy size={15} /></button>
                     <button onClick={() => sendList(supplier, list)} title="Send this list on WhatsApp" data-testid={`return-whatsapp-${supplier}`}
@@ -301,6 +310,7 @@ export default function ReturnsPage() {
                       <button onClick={() => setStatus(list.map((r) => r.id), "pending", `${supplier}: back on the list`, "returned")}
                         className="pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#E5E1DB] bg-white"><Undo2 size={13} /> Put back</button>
                     )}
+                    </>)}
                   </div>
                 </header>
                 <table className="w-full text-sm">
@@ -345,8 +355,8 @@ export default function ReturnsPage() {
                 {tab === "pending" && addingTo === supplier && (
                   <GroupAddRow supplier={supplier} onClose={() => setAddingTo(null)}
                     onAdded={(data) => {
-                      setItems((p) => [...p, data]);
-                      toast.success(`${data.medicine_name} added to ${data.supplier_name || "the list"}`);
+                      setItems((p) => (isAdmin ? [...p, data] : [data, ...p]));
+                      toast.success(`${data.medicine_name} added to ${isAdmin ? data.supplier_name || "the list" : "the return list"}`);
                     }} />
                 )}
                 <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 border-t border-[#E5E1DB] bg-[#F2EFEB]/50">
@@ -373,9 +383,11 @@ export default function ReturnsPage() {
               <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Edit return item</div>
               <button onClick={() => setEditing(null)} className="p-2 rounded-full hover:bg-[#F2EFEB]"><X size={18} /></button>
             </div>
-            <label className="block mt-4 text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Supplier</label>
-            <SupplierNameInput value={editing.supplier_name} onChange={(v) => setEditing((x) => ({ ...x, supplier_name: v }))}
-              suppliers={suppliers} placeholder="Party name" testid="return-edit-supplier" />
+            {isAdmin && (<>
+              <label className="block mt-4 text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Supplier</label>
+              <SupplierNameInput value={editing.supplier_name} onChange={(v) => setEditing((x) => ({ ...x, supplier_name: v }))}
+                suppliers={suppliers} placeholder="Party name" testid="return-edit-supplier" />
+            </>)}
             <label className="block mt-4 text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Item name</label>
             <MedicineAutocomplete value={editing.medicine_name} onChange={(v) => setEditing((x) => ({ ...x, medicine_name: v }))}
               onSelect={(m) => setEditing((x) => ({ ...x, medicine_name: m.name }))} testid="return-edit-item" compact />
