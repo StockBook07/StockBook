@@ -73,3 +73,16 @@ def test_return_list_numbers(tmp_path, monkeypatch):
         c.post("/api/returns/status", json={"ids": [x["id"]], "status": "returned"}, headers=a)
         assert {r["list_no"] for r in c.get("/api/returns", headers=e).json()} == {1}
 
+
+
+def test_return_memory_mrp_and_pack(tmp_path, monkeypatch):
+    """Suggestions on the return list remember the last MRP and the packing (2×10 -> pack 10)."""
+    server = make_app(tmp_path, monkeypatch)
+    assert [server.pack_of(q) for q in ("2×10", "1*15", "2x10", "3 X 30", "2pc", "")] == ["10", "15", "10", "30", "", ""]
+    with TestClient(server.app) as c:
+        a, e, _ = logins(c)
+        med = c.post("/api/medicines", json={"name": "STROMAXX-500 (TAB)"}, headers=a).json()
+        c.post("/api/returns", json={"medicine_name": "stromaxx 500 tab", "quantity": "2×10", "mrp": "725"}, headers=e)
+        s = c.get("/api/medicines/suggest", params={"q": "stroma", "returns": True}, headers=e).json()
+        assert s[0]["id"] == med["id"] and s[0]["last_mrp"] == "725.00" and s[0]["pack"] == "10"
+        assert "last_mrp" not in c.get("/api/medicines/suggest", params={"q": "stroma"}, headers=e).json()[0]
