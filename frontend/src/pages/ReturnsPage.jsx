@@ -218,7 +218,7 @@ export default function ReturnsPage() {
     openExternal(whatsappUrl(phone, returnText(supplier, list)));
   };
 
-  const canChange = (r) => isAdmin || r.added_by_id === user?.id;
+  const canChange = () => true; // shared team list: anyone can edit / remove (Undo + Activity)
   const inputCls = "w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40";
 
   return (
