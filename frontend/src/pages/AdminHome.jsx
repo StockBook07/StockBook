@@ -9,7 +9,7 @@ import PhotoViewer from "../components/PhotoViewer";
 import ScanVoice from "../components/ScanVoice";
 import SupplierPicker from "../components/SupplierPicker";
 import { whatsappUrl, openExternal } from "../lib/device";
-import { CATEGORIES, CategoryBadge } from "../lib/categories";
+import { CATEGORIES, SectionSwitch } from "../lib/categories";
 
 const UNASSIGNED = "unassigned";
 const SEP = "__"; // draggable id = <logId>__<supplierId | unassigned>
@@ -191,11 +191,26 @@ export default function AdminHome() {
     }
   };
 
+  // Wrong section (e.g. noted under Ethical but it is Generic): move it
+  const changeSection = async (log, cat) => {
+    const label = CATEGORIES.find((c) => c.id === cat)?.label || "no section";
+    replaceLog({ ...log, category: cat });
+    try {
+      const { data } = await api.put(`/logs/${log.id}`, { category: cat });
+      replaceLog(data);
+      toast.success(`${log.medicine_name} moved to ${label}`);
+    } catch (err) {
+      toast.error(formatApiError(err.response?.data?.detail));
+      load();
+    }
+  };
+
   const saveEdit = async () => {
     try {
       const { data } = await api.put(`/logs/${editing.id}`, {
         medicine_name: editing.medicine_name,
         quantity: editing.quantity,
+        category: editing.category || "",
       });
       replaceLog(data);
       setEditing(null);
@@ -328,9 +343,9 @@ export default function AdminHome() {
                   {log.urgent ? <span className="inline-flex items-center gap-0.5 mr-1.5 px-1.5 py-0.5 rounded bg-[#B04A3A] text-white text-[9px] font-bold uppercase tracking-wider align-middle no-underline" data-testid={`urgent-${key}`}><AlertTriangle size={9} /> Urgent</span> : null}
                   {log.medicine_name}
                 </div>
-                {(log.category || log.photo) && (
+                {(
                   <div className={`flex flex-wrap items-center gap-1.5 mt-1 ${crossed ? "opacity-60" : ""}`}>
-                    <CategoryBadge id={log.category} />
+                    <SectionSwitch id={log.category} onChange={(cat) => changeSection(log, cat)} testid={`-${key}`} />
                     {log.photo && (
                       <button
                         data-testid={`view-photo-${key}`}
@@ -401,7 +416,7 @@ export default function AdminHome() {
                 </button>
                 <button
                   data-testid={`edit-log-${key}`}
-                  onClick={() => setEditing({ id: log.id, medicine_name: log.medicine_name, quantity: log.quantity || "" })}
+                  onClick={() => setEditing({ id: log.id, medicine_name: log.medicine_name, quantity: log.quantity || "", category: log.category || "" })}
                   className="p-1.5 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-[#F2EFEB]"
                   title="Edit"
                 >
@@ -572,7 +587,7 @@ export default function AdminHome() {
                       <div className="font-medium text-[#2C312E]">{l.medicine_name}</div>
                       {l.company && <div className="text-xs text-[#6B726C]">{l.company}</div>}
                       <div className="flex items-center gap-1.5 mt-1">
-                        <CategoryBadge id={l.category} />
+                        <SectionSwitch id={l.category} onChange={(cat) => changeSection(l, cat)} testid={`-list-${l.id}`} />
                         {l.photo && (
                           <button onClick={() => setViewing(l)} className="inline-flex items-center gap-1 text-[11px] text-[#4A5D4E] underline" data-testid={`list-photo-${l.id}`}>
                             <Camera size={12} /> Photo
@@ -597,7 +612,7 @@ export default function AdminHome() {
                       )}
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
-                      <button onClick={() => setEditing({ id: l.id, medicine_name: l.medicine_name, quantity: l.quantity || "" })} className="p-1.5 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-[#F2EFEB]" title="Edit"><Pencil size={14} /></button>
+                      <button onClick={() => setEditing({ id: l.id, medicine_name: l.medicine_name, quantity: l.quantity || "", category: l.category || "" })} className="p-1.5 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-[#F2EFEB]" title="Edit"><Pencil size={14} /></button>
                       <button onClick={() => removeLog(l.id)} className="p-1.5 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]" title="Delete"><Trash2 size={14} /></button>
                     </td>
                   </tr>
@@ -630,7 +645,7 @@ export default function AdminHome() {
                         <div className="font-medium text-[#2C312E]">{l.medicine_name}</div>
                         {!l.medicine_id && <div className="text-[11px] text-[#B04A3A]">Not in medicine database</div>}
                         <div className="flex items-center gap-1.5 mt-1">
-                          <CategoryBadge id={l.category} />
+                          <SectionSwitch id={l.category} onChange={(cat) => changeSection(l, cat)} testid={`-unc-${l.id}`} />
                           {l.photo && (
                             <button
                               onClick={() => setViewing(l)}
@@ -790,6 +805,18 @@ export default function AdminHome() {
               onChange={(e) => setEditing({ ...editing, quantity: e.target.value })}
               className="mt-1 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
             />
+            <label className="block mt-4 text-xs text-[#6B726C]">Section</label>
+            <div className="mt-1 grid grid-cols-2 gap-2" data-testid="edit-log-section">
+              {CATEGORIES.map((c) => (
+                <button key={c.id} type="button" onClick={() => setEditing({ ...editing, category: c.id })}
+                  data-testid={`edit-section-${c.id}`}
+                  className="px-3 py-2 rounded-xl text-sm font-medium border-2 transition-colors"
+                  style={editing.category === c.id ? { color: "white", backgroundColor: c.color, borderColor: c.color }
+                    : { color: c.color, backgroundColor: c.bg, borderColor: "transparent" }}>
+                  {c.label}
+                </button>
+              ))}
+            </div>
             <div className="mt-6 flex justify-end gap-3">
               <button onClick={() => setEditing(null)} className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
               <button data-testid="edit-log-save" onClick={saveEdit} className="pill-btn px-6 py-2.5 bg-[#4A5D4E] text-white">Save</button>
