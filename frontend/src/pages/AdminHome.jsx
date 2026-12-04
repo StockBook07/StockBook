@@ -631,7 +631,7 @@ export default function AdminHome() {
         {/* Section filter */}
         <div className="flex flex-wrap items-center gap-2 mb-4" data-testid="category-filter">
           <span className="text-xs uppercase tracking-[0.2em] text-[#6B726C] mr-1">Section</span>
-          {[{ id: "", label: "All", color: "#2C312E", bg: "#F2EFEB" }, ...CATEGORIES].map((c) => {
+          {[{ id: "", label: "All", color: "var(--chip-all)", bg: "var(--surface-alt)" }, ...CATEGORIES].map((c) => {
             const n = c.id ? logs.filter((l) => l.category === c.id).length : logs.length;
             const on = catFilter === c.id;
             return (

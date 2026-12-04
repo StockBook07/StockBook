@@ -13,6 +13,18 @@
         <meta name="apple-mobile-web-app-title" content="Stockbook" />
         <meta name="apple-mobile-web-app-status-bar-style" content="default" />
         <title>Stockbook</title>
+        <script>
+          // Dark mode straight away (no white flash): same choice as lib/theme.js
+          (function () {
+            try {
+              var c = localStorage.getItem("stockbook-theme") || "system";
+              if (c === "dark" || (c === "system" && window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches)) {
+                document.documentElement.classList.add("dark");
+                document.documentElement.style.background = "#121513";
+              }
+            } catch (e) {}
+          })();
+        </script>
     </head>
     <body>
         <noscript>You need to enable JavaScript to run this app.</noscript>

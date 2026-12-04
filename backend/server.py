@@ -50,6 +50,7 @@ from xml.sax.saxutils import escape as xml_escape
 
 from tally_import import parse_purchase_bills, clean_med_name
 import backup
+import gmail_backup
 import monitor
 import updater
 from collections import deque
@@ -3575,7 +3576,7 @@ async def tally_push(request: Request):
         _tally_push_pool, _tally_push_sync, raw, request.headers.get("X-Stockbook-Key"), company, no_alter)
 
 
-def _full_backup_zip() -> bytes:
+def _full_backup_zip(photos: bool = True) -> bytes:
     """A zip with the whole database (consistent copy) and all medicine photos."""
     with tempfile.TemporaryDirectory() as tmp:
         db_copy = Path(tmp) / "stockbook.db"
@@ -3588,7 +3589,7 @@ def _full_backup_zip() -> bytes:
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(db_copy, "stockbook.db")
-            if PHOTOS_DIR.is_dir():
+            if photos and PHOTOS_DIR.is_dir():
                 for f in PHOTOS_DIR.iterdir():
                     if f.is_file():
                         z.write(f, f"photos/{f.name}")
@@ -3658,6 +3659,128 @@ def backup_restore(file: UploadFile = File(...), _: dict = Depends(require_admin
     return {"ok": True, "photos": len(photos)}
 
 
+# ---------- Daily backup into Gmail ----------
+GBACKUP_KEYS = ("gbackup_on", "gbackup_user", "gbackup_password", "gbackup_last_ok", "gbackup_last_try",
+                "gbackup_error", "gbackup_size", "gbackup_photos", "smtp_host", "smtp_user", "smtp_password")
+_gbackup_lock = threading.Lock()
+
+
+def _gbackup_creds(st: dict) -> tuple:
+    """Gmail address + app password: the backup card's own, or the alert email's Gmail account."""
+    user = (st["gbackup_user"] or "").strip()
+    pw = unseal_password(st["gbackup_password"]) if st["gbackup_password"] else ""
+    alert_user = (st["smtp_user"] or "").strip()
+    if "gmail" in (st["smtp_host"] or "") and alert_user:
+        if not user:
+            user = alert_user
+        if not pw and user.lower() == alert_user.lower():
+            pw = unseal_password(st["smtp_password"]) or ""
+    return user, pw
+
+
+def run_gmail_backup(actor: Optional[dict] = None) -> dict:
+    """Whole Stockbook (database + photos) as one .zip into Gmail > Stockbook Backup; older one to Trash."""
+    with _gbackup_lock:
+        with open_db() as conn:
+            st = _get_settings(conn, GBACKUP_KEYS)
+            _put_settings(conn, {"gbackup_last_try": datetime.now(timezone.utc).isoformat()})
+        user, pw = _gbackup_creds(st)
+        if not user or not pw:
+            raise RuntimeError("Add the Gmail address and its app password first")
+        data, with_photos = _full_backup_zip(), True
+        if len(data) > gmail_backup.MAX_ATTACHMENT:
+            data, with_photos = _full_backup_zip(photos=False), False  # too big for Gmail: data only
+        if len(data) > gmail_backup.MAX_ATTACHMENT:
+            raise RuntimeError(f"The backup is {len(data) // 2**20} MB — too big for Gmail. Use Download full backup.")
+        name = f"stockbook-backup-{datetime.now():%Y-%m-%d}.zip"
+        body = ("Stockbook backup — all data" + (" and medicine photos" if with_photos else " (photos left out: too big for Gmail)")
+                + f", made {datetime.now():%d %b %Y %H:%M}.\n\n"
+                "To put it back: download the attached .zip, then in Stockbook open Settings > Backups > "
+                "Restore from a backup file and choose it.\n\n"
+                "Only the newest backup is kept here; the one before goes to Gmail's Trash (kept 30 days).\n")
+        try:
+            res = gmail_backup.upload(user, pw, data, name, body)
+        except Exception as e:
+            msg = str(e) or e.__class__.__name__
+            with open_db() as conn:
+                _put_settings(conn, {"gbackup_error": f"{datetime.now():%d %b %H:%M}: {msg}"[:400]})
+            raise RuntimeError(msg)
+        with open_db() as conn:
+            _put_settings(conn, {"gbackup_last_ok": datetime.now(timezone.utc).isoformat(), "gbackup_error": "",
+                                 "gbackup_size": str(len(data)), "gbackup_photos": "1" if with_photos else "0"})
+            log_activity(conn, actor, "Backup saved to Gmail", f"{name}, {len(data) / 2**20:.1f} MB"
+                         + ("" if with_photos else " (without photos)"))
+        return {**res, "size": len(data), "photos": with_photos, "file": name}
+
+
+def _gbackup_due(st: dict, now: datetime) -> bool:
+    """Once a day from 12:00 AM (shop time): due when there is no good backup since last midnight."""
+    if st["gbackup_on"] != "1":
+        return False
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    last_ok = monitor._parse_time(st["gbackup_last_ok"]) or 0
+    last_try = monitor._parse_time(st["gbackup_last_try"]) or 0
+    return last_ok < midnight and now.timestamp() - last_try > 30 * 60  # after a failure: try again in 30 min
+
+
+def _gbackup_loop(stop: threading.Event):
+    if stop.wait(60):
+        return
+    while not stop.is_set():
+        try:
+            with open_db() as conn:
+                st = _get_settings(conn, GBACKUP_KEYS)
+            if _gbackup_due(st, datetime.now()) and all(_gbackup_creds(st)):
+                run_gmail_backup()
+        except Exception as e:
+            logger.warning("Gmail backup failed: %s", e)
+        if stop.wait(60):
+            return
+
+
+def _gbackup_status(conn: sqlite3.Connection) -> dict:
+    st = _get_settings(conn, GBACKUP_KEYS)
+    user, pw = _gbackup_creds(st)
+    return {"on": st["gbackup_on"] == "1", "user": user, "password_saved": bool(pw),
+            "own_account": bool(st["gbackup_user"]), "last_ok": st["gbackup_last_ok"], "error": st["gbackup_error"],
+            "size": int(st["gbackup_size"] or 0), "photos": st["gbackup_photos"] != "0", "label": gmail_backup.LABEL}
+
+
+class GmailBackupIn(BaseModel):
+    on: bool = True
+    user: str = ""
+    password: Optional[str] = None  # None = keep the saved one
+
+
+@api_router.get("/gbackup")
+def gbackup_status(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    return _gbackup_status(conn)
+
+
+@api_router.put("/gbackup/settings")
+def gbackup_settings(payload: GmailBackupIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    user = payload.user.strip()
+    if user and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", user):
+        raise HTTPException(status_code=400, detail="Check the Gmail address")
+    values = {"gbackup_on": "1" if payload.on else "0", "gbackup_user": user}
+    if payload.password is not None:
+        pw = payload.password.replace(" ", "")
+        values["gbackup_password"] = seal_password(pw) if pw else ""
+    _put_settings(conn, values)
+    log_activity(conn, admin, "Changed Gmail backup", ("on" if payload.on else "off") + (f", {user}" if user else ""))
+    return _gbackup_status(conn)
+
+
+@api_router.post("/gbackup/now")
+def gbackup_now(admin: dict = Depends(require_admin)):
+    try:
+        res = run_gmail_backup(admin)
+    except RuntimeError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    with open_db() as conn:
+        return {**_gbackup_status(conn), "result": res}
+
+
 # ---------- Backups ----------
 @api_router.get("/backup/status")
 def backup_status(_: dict = Depends(require_admin)):
@@ -3695,7 +3818,7 @@ def seed_admin():
 
 
 # ---------- Health & threat monitor (email alerts) ----------
-MONITOR_KEYS = ("alert_email", "smtp_host", "smtp_port", "smtp_user", "smtp_password", "site_host",
+MONITOR_KEYS = ("gbackup_on", "gbackup_last_ok", "gbackup_error", "alert_email", "smtp_host", "smtp_port", "smtp_user", "smtp_password", "site_host",
                 "monitor_last", "monitor_sent", "monitor_admins", "monitor_counts", "monitor_heavy_at",
                 "monitor_email_error", "monitor_email_at", "backup_last_download")
 _monitor_wake = threading.Event()
@@ -3725,7 +3848,8 @@ def run_monitor(heavy: Optional[bool] = None, send: bool = True) -> dict:
         checks = [
             monitor.check_disk(DATA_DIR),
             monitor.check_memory(),
-            monitor.check_backups(backup.read_status(DATA_DIR), st["backup_last_download"], db_age_days, now),
+            monitor.check_backups(backup.read_status(DATA_DIR), max(st["backup_last_download"], st["gbackup_last_ok"]), db_age_days, now),
+            monitor.check_gmail_backup(st["gbackup_on"] == "1", st["gbackup_last_ok"], st["gbackup_error"], now),
             monitor.check_logins(list(_failed_logins), now),
             monitor.check_errors(list(_server_errors), now),
         ]
@@ -3878,6 +4002,7 @@ def on_startup():
         threading.Thread(target=_tally_auto_loop, args=(_stop_background,), daemon=True, name="tally-auto-sync").start()
         threading.Thread(target=_auto_dedupe_once, daemon=True, name="auto-dedupe").start()
         threading.Thread(target=_monitor_loop, args=(_stop_background,), daemon=True, name="health-monitor").start()
+        threading.Thread(target=_gbackup_loop, args=(_stop_background,), daemon=True, name="gmail-backup").start()
 
 
 @app.on_event("shutdown")

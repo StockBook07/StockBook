@@ -3,6 +3,9 @@ import ReactDOM from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "@/index.css";
 import App from "@/App";
+import { applyTheme } from "@/lib/theme";
+
+applyTheme(); // light / dark / same as the phone, before the first screen
 
 const queryClient = new QueryClient({
   defaultOptions: {

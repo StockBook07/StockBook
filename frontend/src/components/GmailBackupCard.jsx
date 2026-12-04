@@ -1,0 +1,105 @@
+import React, { useEffect, useState } from "react";
+import { api, formatApiError } from "../lib/api";
+import { toast } from "sonner";
+import { CloudUpload, Mail } from "lucide-react";
+
+const when = (iso) => (iso ? new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
+const mb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+// Settings card: every night at 12:00 AM the whole Stockbook goes into the owner's Gmail (label "Stockbook Backup")
+export default function GmailBackupCard() {
+  const [st, setSt] = useState(null);
+  const [user, setUser] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState("");
+
+  const fill = (data) => { setSt(data); setUser(data.own_account ? data.user : ""); setPassword(""); };
+  useEffect(() => { api.get("/gbackup").then((r) => fill(r.data)).catch(() => {}); }, []);
+  if (!st) return null;
+
+  const save = async (on) => {
+    setBusy("save");
+    try {
+      const { data } = await api.put("/gbackup/settings", { on, user: user.trim(), password: password ? password : null });
+      fill(data);
+      return data;
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); return null; }
+    finally { setBusy(""); }
+  };
+  const backupNow = async () => {
+    if (user.trim() || password) { if (!(await save(true))) return; }
+    setBusy("now");
+    try {
+      const { data } = await api.post("/gbackup/now");
+      fill(data);
+      toast.success(`Backup saved in Gmail → ${data.label} (${mb(data.size)})`);
+    } catch (err) {
+      toast.error(formatApiError(err.response?.data?.detail));
+      api.get("/gbackup").then((r) => fill(r.data)).catch(() => {});
+    } finally { setBusy(""); }
+  };
+
+  const input = "w-full px-3 py-2 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30";
+  const ready = st.user && st.password_saved;
+
+  return (
+    <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="gmail-backup-card">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <h2 className="font-serif font-bold text-2xl text-[#2C312E] flex items-center gap-2"><CloudUpload size={20} /> Gmail backup</h2>
+        <label className="inline-flex items-center gap-2 text-sm cursor-pointer select-none" data-testid="gbackup-toggle">
+          <input type="checkbox" checked={st.on} disabled={!!busy} onChange={(e) => save(e.target.checked)}
+            className="w-[18px] h-[18px] accent-[#4A5D4E]" />
+          Every night at 12:00 AM
+        </label>
+      </div>
+      <p className="text-sm text-[#6B726C] mt-1">
+        All data and medicine photos go into your Gmail, in the label <b>{st.label}</b>, as one <b>.zip</b> file.
+        Each night the new backup replaces the old one; the old one goes to Gmail's Trash for 30 days, just in case.
+      </p>
+
+      <div className="mt-4 rounded-2xl border border-[#E5E1DB] bg-[#F9F8F6] p-4 text-sm" data-testid="gbackup-status">
+        {st.last_ok ? (
+          <div className="text-[#2C312E]">
+            ✓ Last backup <b>{when(st.last_ok)}</b>{st.size ? ` · ${mb(st.size)}` : ""}{!st.photos && " · without photos (too big for Gmail)"}
+          </div>
+        ) : (
+          <div className="text-[#6B726C]">No Gmail backup yet.</div>
+        )}
+        {st.on && ready && <div className="text-xs text-[#6B726C] mt-1">Next: tonight at 12:00 AM{!st.last_ok && " (the first one goes as soon as you turn it on)"}.</div>}
+        {st.error && <div className="text-xs text-[#B04A3A] mt-1" data-testid="gbackup-error">Last try failed — {st.error}</div>}
+      </div>
+
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <label className="text-sm">
+          <span className="text-xs uppercase tracking-wider text-[#6B726C]">Gmail address</span>
+          <input type="email" value={user} onChange={(e) => setUser(e.target.value)} autoComplete="off" data-testid="gbackup-user"
+            placeholder={st.user && !st.own_account ? `${st.user} (same as alerts)` : "you@gmail.com"} className={`${input} mt-1`} />
+        </label>
+        <label className="text-sm">
+          <span className="text-xs uppercase tracking-wider text-[#6B726C]">Its app password (16 letters)</span>
+          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" data-testid="gbackup-password"
+            placeholder={st.password_saved ? "Saved — leave empty to keep it" : "abcd efgh ijkl mnop"} className={`${input} mt-1`} />
+        </label>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button onClick={() => save(true)} disabled={!!busy} data-testid="gbackup-save"
+          className="pill-btn px-5 py-2 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">{busy === "save" ? "Saving…" : "Save"}</button>
+        <button onClick={backupNow} disabled={!!busy || (!ready && !(user && password))} data-testid="gbackup-now"
+          className="pill-btn inline-flex items-center gap-1.5 px-5 py-2 border border-[#E5E1DB] text-sm disabled:opacity-40">
+          <Mail size={14} /> {busy === "now" ? "Backing up…" : "Back up now"}
+        </button>
+      </div>
+
+      <div className="text-xs text-[#6B726C] mt-4 space-y-1.5">
+        <p>
+          <b>App password:</b> open <b>myaccount.google.com</b> → Security → turn on <b>2-Step Verification</b> → search <b>App passwords</b> →
+          make one named "Stockbook" → copy the 16 letters here. The same app password also works for the alert emails (Health &amp; alerts).
+        </p>
+        <p>
+          <b>If Stockbook ever breaks:</b> open Gmail → <b>{st.label}</b> → download the .zip → in Stockbook (new or repaired) open
+          Settings → Backups → <b>Restore from a backup file</b> and choose it. Everything comes back.
+        </p>
+      </div>
+    </div>
+  );
+}

@@ -22,7 +22,43 @@
     --text-main: #2C312E;
     --text-muted: #6B726C;
     --border: #E5E1DB;
+    --cat-ethical: #3B5B7A; --cat-ethical-bg: #E6EDF4;
+    --cat-generic: #2F6B5E; --cat-generic-bg: #E3F0EC;
+    --cat-ayurvedic: #7A5A1E; --cat-ayurvedic-bg: #F5EDDC;
+    --cat-veterinary: #6A4A7A; --cat-veterinary-bg: #EFE7F4;
+    --chip-all: #2C312E;
 }
+
+/* Dark mode: the main colours (the rest is made by lib/theme.js from the light colours) */
+html.dark {
+    color-scheme: dark;
+    --bg: #121513;
+    --surface: #1C201E;
+    --surface-alt: #262B28;
+    --primary-hover: #5A7060;
+    --text-main: #E6E8E4;
+    --text-muted: #A3AAA4;
+    --border: 140 5% 22%;
+    --background: 140 6% 8%;
+    --foreground: 90 6% 90%;
+    --card: 150 6% 12%;
+    --card-foreground: 90 6% 90%;
+    --popover: 150 6% 12%;
+    --popover-foreground: 90 6% 90%;
+    --secondary: 150 5% 16%;
+    --secondary-foreground: 90 6% 90%;
+    --muted: 150 5% 16%;
+    --muted-foreground: 120 4% 65%;
+    --input: 140 5% 22%;
+    --cat-ethical: #5F8AB4; --cat-ethical-bg: #1D2834;
+    --cat-generic: #4F9C89; --cat-generic-bg: #1A2B27;
+    --cat-ayurvedic: #B48E42; --cat-ayurvedic-bg: #2E2718;
+    --cat-veterinary: #9E7AB2; --cat-veterinary-bg: #2A2130;
+    --chip-all: #5A6B5E;
+    background: #121513;
+}
+html.dark ::-webkit-scrollbar-thumb { background: #3A403C; }
+html.dark ::placeholder { color: #7D847E; }
 
 body {
     margin: 0;

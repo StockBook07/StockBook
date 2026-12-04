@@ -6,6 +6,7 @@ import { useState } from "react";
 import InstallAppButton from "./InstallAppButton";
 import AdminAlerts from "./AdminAlerts";
 import UpdateAppButton from "./UpdateAppButton";
+import ThemeSwitch from "./ThemeSwitch";
 
 const adminNav = [
   { to: "/admin", label: "Today's Board", icon: LayoutDashboard, testid: "nav-admin-home" },
@@ -119,12 +120,13 @@ export default function AppShell({ children }) {
                 <div className="font-serif text-xl md:text-2xl text-[#2C312E] truncate">Welcome, {user?.name}</div>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
+            <ThemeSwitch />
             <InstallAppButton />
             <button
               data-testid="logout-btn"
               onClick={handleLogout}
-              className="pill-btn inline-flex items-center gap-2 px-5 py-2 border border-[#E5E1DB] bg-white text-[#2C312E] hover:bg-[#F2EFEB]"
+              className="pill-btn inline-flex items-center gap-2 px-3 sm:px-5 py-2 border border-[#E5E1DB] bg-white text-[#2C312E] hover:bg-[#F2EFEB]"
             >
               <LogOut size={16} />
               <span className="text-sm hidden sm:inline">Logout</span>

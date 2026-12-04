@@ -86,6 +86,21 @@ def check_backups(status: dict, last_download: str, db_age_days: float, now: Opt
     return "Backups", out
 
 
+def check_gmail_backup(on: bool, last_ok: str, error: str, now: Optional[float] = None) -> Tuple[str, list]:
+    now = now or time.time()
+    if not on:
+        return "Gmail backup", []
+    got = _parse_time(last_ok)
+    if got is None and not error:
+        return "Gmail backup", []  # just switched on: the first one is on its way
+    if got is None or now - got > 30 * 3600:
+        when = "never" if got is None else f"{int((now - got) // 3600)} hours ago"
+        return "Gmail backup", [issue("gmail-backup", "warning", "The nightly Gmail backup is not working",
+                                      f"Last good Gmail backup: {when}." + (f" Error: {error}" if error else ""),
+                                      "Open Settings → Gmail backup and tap Back up now. " + BACKUP_FIRST, 24)]
+    return "Gmail backup", []
+
+
 def check_database(conn) -> Tuple[str, list]:
     try:
         res = [r[0] for r in conn.execute("PRAGMA quick_check").fetchall()]
