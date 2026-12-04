@@ -8,10 +8,10 @@ import { api, formatApiError } from "../lib/api";
 import { CATEGORIES, categoryById } from "../lib/categories";
 import { shrinkPhoto, uploadLogPhoto } from "../lib/photo";
 import { toast } from "sonner";
-import { Check, Trash2, PackageOpen, Camera, ImagePlus, X, AlertTriangle, CloudOff } from "lucide-react";
+import { Check, Trash2, PackageOpen, Camera, ImagePlus, X, AlertTriangle, CloudOff, Pencil } from "lucide-react";
 
 // One section of the employee screen: Ethical / Generic / Ayurvedic / Veterinary
-function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onScan, onToggleUrgent }) {
+function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onScan, onToggleUrgent, onEdit }) {
   const [name, setName] = useState("");
   return (
     <section className="bg-white rounded-2xl border border-[#E5E1DB] flex flex-col min-h-[360px]" data-testid={`category-column-${cat.id}`}>
@@ -90,6 +90,14 @@ function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onS
                 </button>
               )}
               <button
+                data-testid={`edit-log-${l.id}`}
+                onClick={() => onEdit(l)}
+                className="p-2 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-[#F2EFEB]"
+                title="Edit"
+              >
+                <Pencil size={15} />
+              </button>
+              <button
                 data-testid={`delete-log-${l.id}`}
                 onClick={() => onRemove(l.id)}
                 className="p-2 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"
@@ -118,6 +126,21 @@ export default function EmployeeHome() {
   const [urgent, setUrgent] = useState(false);
   const [waiting, setWaiting] = useState(pending);
   const fileRef = useRef(null);
+  const [editing, setEditing] = useState(null); // { id, medicine_name, quantity, category }
+  const [savingEdit, setSavingEdit] = useState(false);
+  const saveEdit = async () => {
+    if (!editing.medicine_name.trim()) { toast.error("Type the medicine name"); return; }
+    setSavingEdit(true);
+    try {
+      const { data } = await api.put(`/logs/${editing.id}`, {
+        medicine_name: editing.medicine_name.trim(), quantity: editing.quantity, category: editing.category,
+      });
+      setLogs((prev) => prev.map((x) => (x.id === data.id ? { ...x, ...data } : x)));
+      setEditing(null);
+      toast.success("Changed");
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setSavingEdit(false); }
+  };
 
   const loadLogs = useCallback(async () => {
     try {
@@ -267,11 +290,58 @@ export default function EmployeeHome() {
           {CATEGORIES.map((c) => (
             <div key={c.id} className={tab === c.id ? "" : "hidden md:block"}>
               <CategoryColumn cat={c} logs={byCategory(c.id)} waiting={waitingIn(c.id)} onPick={openEntry} onRemove={remove}
-                onViewPhoto={setViewing} onScan={onScan} onToggleUrgent={toggleUrgent} />
+                onViewPhoto={setViewing} onScan={onScan} onToggleUrgent={toggleUrgent}
+                onEdit={(l) => setEditing({ id: l.id, medicine_name: l.medicine_name, quantity: l.quantity || "", category: l.category || c.id })} />
             </div>
           ))}
         </div>
       </div>
+
+      {/* Edit a noted item */}
+      {editing && (
+        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="employee-edit-dialog">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#E5E1DB] max-w-md w-full p-6 sm:p-8 max-h-[95vh] overflow-y-auto">
+            <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Edit</div>
+            <label className="block mt-4 text-xs uppercase tracking-wider text-[#6B726C]">Medicine name</label>
+            <div className="mt-2">
+              <MedicineAutocomplete
+                value={editing.medicine_name}
+                onChange={(v) => setEditing((e) => ({ ...e, medicine_name: v }))}
+                onSelect={(m) => setEditing((e) => ({ ...e, medicine_name: m.name }))}
+                testid="employee-edit-name"
+                compact
+              />
+            </div>
+            <label className="block mt-4 text-xs uppercase tracking-wider text-[#6B726C]">Quantity left</label>
+            <input
+              data-testid="employee-edit-quantity"
+              value={editing.quantity}
+              onChange={(e) => setEditing((x) => ({ ...x, quantity: e.target.value }))}
+              placeholder="e.g. 3 strips, 1 bottle, none"
+              className="mt-2 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
+            />
+            <label className="block mt-4 text-xs uppercase tracking-wider text-[#6B726C]">Section</label>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              {CATEGORIES.map((c) => (
+                <button key={c.id} type="button" onClick={() => setEditing((x) => ({ ...x, category: c.id }))}
+                  data-testid={`employee-edit-section-${c.id}`}
+                  className="px-3 py-2 rounded-xl text-sm font-medium border-2"
+                  style={editing.category === c.id ? { color: "white", backgroundColor: c.color, borderColor: c.color }
+                    : { color: c.color, backgroundColor: c.bg, borderColor: "transparent" }}>
+                  {c.label}
+                </button>
+              ))}
+            </div>
+            <div className="mt-6 flex justify-end gap-3">
+              <button onClick={() => setEditing(null)} className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
+              <button data-testid="employee-edit-save" onClick={saveEdit} disabled={savingEdit}
+                className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#4A5D4E] text-white disabled:opacity-60">
+                <Check size={16} /> {savingEdit ? "Saving…" : "Save"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Quantity (+ optional photo) dialog */}
       {entry && (
