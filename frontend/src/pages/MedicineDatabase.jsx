@@ -166,6 +166,12 @@ export default function MedicineDatabase() {
     finally { setDupBusy(false); }
   };
   const setChoice = (key, patch) => setDupChoice((p) => ({ ...p, [key]: { ...p[key], ...patch } }));
+  const allDupsOn = !!dupes?.groups.length && dupes.groups.every((g) => !dupChoice[g.key]?.off);
+  const selectAllDups = (on) => setDupChoice((p) => {
+    const next = { ...p };
+    (dupes?.groups || []).forEach((g) => { next[g.key] = { ...next[g.key], off: !on }; });
+    return next;
+  });
   const toggleSkip = (key, id) => setDupChoice((p) => {
     const skip = new Set(p[key].skip);
     if (skip.has(id)) skip.delete(id); else skip.add(id);
@@ -186,7 +192,9 @@ export default function MedicineDatabase() {
     try {
       const { data } = await api.post("/medicines/merge", { groups: plan.map(({ keep_id, merge_ids }) => ({ keep_id, merge_ids })) });
       const done = new Set(plan.map((g) => g.key));
+      const left = dupes.groups.filter((g) => !done.has(g.key));
       setDupes((d) => ({ total: Math.max(0, d.total - done.size), groups: d.groups.filter((g) => !done.has(g.key)) }));
+      if (!left.length && dupes.total - done.size > 0) setTimeout(() => loadDupes(), 300); // next batch
       quietReload(); refreshCounts();
       toast.success(`${data.merged} merged`, {
         duration: 20000,
@@ -674,7 +682,14 @@ export default function MedicineDatabase() {
                 Pick the one to <b>keep</b>; the others are merged into it (suppliers, board items and barcodes move over).
               </p>
             </div>
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 pt-0 sm:pt-0 space-y-3">
+              {dupes.groups.length > 0 && (
+                <label className="sticky top-0 z-10 -mx-4 sm:-mx-6 px-4 sm:px-6 py-3 bg-white border-b border-[#E5E1DB] flex items-center gap-2.5 text-sm font-medium text-[#2C312E] cursor-pointer" data-testid="dup-select-all-row">
+                  <input type="checkbox" checked={allDupsOn} onChange={(e) => selectAllDups(e.target.checked)} data-testid="dup-select-all" className="w-4 h-4 accent-[#4A5D4E]" />
+                  Select all
+                  <span className="text-xs font-normal text-[#6B726C]">({dupes.groups.length.toLocaleString()} groups shown{dupes.total > dupes.groups.length ? ` of ${dupes.total.toLocaleString()}` : ""})</span>
+                </label>
+              )}
               {dupes.groups.length === 0 && <div className="text-sm text-[#6B726C] py-10 text-center">No duplicates found.</div>}
               {dupes.groups.map((g) => {
                 const c = dupChoice[g.key] || {};
