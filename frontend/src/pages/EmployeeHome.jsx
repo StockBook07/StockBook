@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import AppShell from "../components/AppShell";
+import { Link } from "react-router-dom";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
 import PhotoViewer from "../components/PhotoViewer";
 import ScanVoice from "../components/ScanVoice";
@@ -8,7 +9,7 @@ import { api, formatApiError } from "../lib/api";
 import { CATEGORIES, categoryById } from "../lib/categories";
 import { shrinkPhoto, uploadLogPhoto } from "../lib/photo";
 import { toast } from "sonner";
-import { Check, Trash2, PackageOpen, Camera, ImagePlus, X, AlertTriangle, CloudOff, Pencil } from "lucide-react";
+import { Check, Trash2, PackageOpen, Camera, ImagePlus, X, AlertTriangle, CloudOff, Pencil, Undo2 } from "lucide-react";
 
 // One section of the employee screen: Ethical / Generic / Ayurvedic / Veterinary
 function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onScan, onToggleUrgent, onEdit }) {
@@ -266,6 +267,10 @@ export default function EmployeeHome() {
           <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Today · {new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</div>
           <h1 className="font-serif text-4xl md:text-5xl mt-2 text-[#2C312E] leading-none">Note a medicine that's running low</h1>
           <p className="mt-3 text-[#6B726C]">Type it in the right section, pick it from the list, then enter what's left on the shelf.</p>
+          <Link to="/returns" data-testid="open-returns"
+            className="pill-btn mt-4 inline-flex items-center gap-2 px-4 py-2 border border-[#E5E1DB] bg-white text-sm text-[#2C312E] hover:bg-[#F2EFEB]">
+            <Undo2 size={15} /> Item Return List
+          </Link>
         </div>
 
         {/* Phones: one section at a time */}
