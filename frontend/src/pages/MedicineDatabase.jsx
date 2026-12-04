@@ -32,6 +32,7 @@ export default function MedicineDatabase() {
   const [allMatching, setAllMatching] = useState(false);
   const lastClicked = useRef(null);
   const [bulkSupplier, setBulkSupplier] = useState("");
+  const [deletedList, setDeletedList] = useState(null); // "Recently deleted" box: { total, batches }
 
   const params = useCallback((offset = 0) => ({
     q: q || undefined, show: show === "all" ? undefined : show, limit: PAGE, offset,
@@ -126,23 +127,33 @@ export default function MedicineDatabase() {
     ? { all_matching: true, q: q || null, show: show === "all" ? null : show }
     : { ids: [...selected] };
 
+  // Bring back a delete (any time: deletes are kept in "Recently deleted")
+  const undoDelete = async (token) => {
+    try {
+      const r = await api.post("/medicines/undo-delete", { undo_token: token });
+      toast.success(`${r.data.restored} brought back`);
+      quietReload(); refreshCounts();
+      if (deletedList) openDeleted();
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+  const deletedToast = (n, token) => toast.success(`${n} deleted`, {
+    duration: 20000,
+    description: "Tally sync won't add it back. Undo any time from Recently deleted.",
+    action: { label: "Undo", onClick: () => undoDelete(token) },
+  });
+  const openDeleted = async () => {
+    try { const { data } = await api.get("/medicines/deleted"); setDeletedList(data); }
+    catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+
   const bulkDelete = async () => {
     if (!selectedCount) return;
-    if (!window.confirm(`Delete ${selectedCount} medicine${selectedCount === 1 ? "" : "s"} from the database?\n\nYou can undo this for a short while.`)) return;
+    if (!window.confirm(`Delete ${selectedCount} medicine${selectedCount === 1 ? "" : "s"} for good?\n\nTally sync won't add ${selectedCount === 1 ? "it" : "them"} back. If it was a mistake, press Undo, or bring ${selectedCount === 1 ? "it" : "them"} back later from "Recently deleted".`)) return;
     try {
       const { data } = await api.post("/medicines/bulk-delete", selectionBody());
       clearSelection();
       quietReload();
-      toast.success(`${data.deleted} deleted`, {
-        duration: 20000,
-        action: {
-          label: "Undo",
-          onClick: async () => {
-            try { const r = await api.post("/medicines/undo-delete", { undo_token: data.undo_token }); toast.success(`${r.data.restored} brought back`); quietReload(); }
-            catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
-          },
-        },
-      });
+      deletedToast(data.deleted, data.undo_token);
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
 
@@ -201,9 +212,10 @@ export default function MedicineDatabase() {
   };
 
   const remove = async (id) => {
-    if (!window.confirm("Delete this medicine?")) return;
+    if (!window.confirm("Delete this medicine for good? Tally sync won't add it back (you can Undo).")) return;
     try {
-      await api.delete(`/medicines/${id}`);
+      const { data } = await api.delete(`/medicines/${id}`);
+      deletedToast(1, data.undo_token);
       setMedicines((list) => list.filter((x) => x.id !== id));
       setTotal((t) => Math.max(0, t - 1));
       setSelected((sel) => { if (!sel.has(id)) return sel; const n = new Set(sel); n.delete(id); return n; });
@@ -315,6 +327,10 @@ export default function MedicineDatabase() {
               {label}{n != null && <span className="ml-1 opacity-75">({n.toLocaleString()})</span>}
             </button>
           ))}
+          <button data-testid="recently-deleted-btn" onClick={openDeleted}
+            className="pill-btn inline-flex items-center gap-1.5 px-4 py-1.5 text-sm border border-dashed border-[#C9C3BA] bg-white text-[#6B726C] hover:bg-[#F2EFEB]">
+            <Trash2 size={13} /> Recently deleted
+          </button>
           <span className="text-xs text-[#6B726C] ml-1 hidden md:inline">
             Tip: click a row to select it, Ctrl+click to add more, Shift+click for a range, Ctrl+A for all.
           </span>
@@ -584,6 +600,39 @@ export default function MedicineDatabase() {
               <button data-testid="save-medicine-btn" type="submit" className="pill-btn px-6 py-2.5 bg-[#4A5D4E] text-white">Save</button>
             </div>
           </form>
+        </div>
+      )}
+
+      {deletedList && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-4" data-testid="deleted-dialog">
+          <div className="bg-white rounded-3xl border border-[#E5E1DB] max-w-lg w-full p-6 sm:p-8 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between mb-2">
+              <div>
+                <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Medicines</div>
+                <h3 className="font-serif text-3xl mt-1 text-[#2C312E]">Recently deleted</h3>
+              </div>
+              <button onClick={() => setDeletedList(null)} className="p-2 rounded-full hover:bg-[#F2EFEB]"><X size={18} /></button>
+            </div>
+            <p className="text-sm text-[#6B726C] mb-4">These stay deleted: Tally sync won't add them back. Bring one back if it was deleted by mistake.</p>
+            {deletedList.batches.length === 0 && <div className="text-sm text-[#6B726C] py-6 text-center">Nothing deleted.</div>}
+            <ul className="space-y-2">
+              {deletedList.batches.map((b) => (
+                <li key={b.batch} className="flex items-start justify-between gap-3 rounded-xl border border-[#E5E1DB] px-4 py-3" data-testid={`deleted-${b.batch}`}>
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-[#2C312E]">
+                      {b.count} medicine{b.count === 1 ? "" : "s"}
+                      <span className="font-normal text-xs text-[#6B726C] ml-2">{new Date(b.deleted_at).toLocaleString()}</span>
+                    </div>
+                    <div className="text-xs text-[#6B726C] mt-0.5 [overflow-wrap:anywhere]">
+                      {b.names.slice(0, 5).join(", ")}{b.count > 5 ? ` and ${b.count - 5} more` : ""}
+                    </div>
+                  </div>
+                  <button onClick={() => undoDelete(b.batch)} data-testid={`bring-back-${b.batch}`}
+                    className="pill-btn shrink-0 px-3 py-1.5 text-xs bg-[#4A5D4E] text-white">Bring back</button>
+                </li>
+              ))}
+            </ul>
+          </div>
         </div>
       )}
 

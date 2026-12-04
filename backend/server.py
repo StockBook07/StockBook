@@ -151,6 +151,19 @@ CREATE TABLE IF NOT EXISTS deleted_logs (
     deleted_by TEXT NOT NULL DEFAULT '',
     data TEXT NOT NULL
 );
+-- Medicines the admin deleted (e.g. duplicates). Tally sync and imports don't add these names
+-- again, and the admin can bring a delete back (by batch) at any time.
+CREATE TABLE IF NOT EXISTS deleted_medicines (
+    id TEXT PRIMARY KEY,
+    name_key TEXT NOT NULL,
+    name TEXT NOT NULL,
+    batch TEXT NOT NULL,
+    deleted_at TEXT NOT NULL,
+    deleted_by TEXT NOT NULL DEFAULT '',
+    data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_delmed_name ON deleted_medicines(name_key);
+CREATE INDEX IF NOT EXISTS idx_delmed_batch ON deleted_medicines(batch);
 -- Tally bills already imported, so importing the same file twice doesn't double-count.
 CREATE TABLE IF NOT EXISTS tally_bills (
     key TEXT PRIMARY KEY,
@@ -924,29 +937,60 @@ def _selected_ids(conn: sqlite3.Connection, sel: MedicineSelection) -> List[str]
     return list(dict.fromkeys(i for i in sel.ids if i))
 
 
-# Recently deleted medicines, so a bulk delete can be undone (kept in memory, last few only)
-_UNDO: dict = {}
-_UNDO_KEEP = 5
+def _name_key(name: Optional[str]) -> str:
+    return clean_med_name(name).lower()
+
+
+def _is_deleted_name(conn: sqlite3.Connection, name: str) -> bool:
+    return bool(conn.execute("SELECT 1 FROM deleted_medicines WHERE name_key = ? LIMIT 1", (_name_key(name),)).fetchone())
+
+
+def _forget_medicines(conn: sqlite3.Connection, ids: List[str], admin: dict) -> tuple:
+    """Delete medicines for good: Tally sync and imports won't add them back. Kept (with their
+    suppliers) so the delete can be undone later. Returns (batch, [names])."""
+    batch = secrets.token_urlsafe(12)
+    now = datetime.now(timezone.utc).isoformat()
+    names = []
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        marks = ",".join("?" * len(chunk))
+        links = {}
+        for l in rows(conn.execute(f"SELECT * FROM medicine_suppliers WHERE medicine_id IN ({marks})", chunk)):
+            links.setdefault(l["medicine_id"], []).append(l)
+        for m in rows(conn.execute(f"SELECT * FROM medicines WHERE id IN ({marks})", chunk)):
+            names.append(m["name"])
+            conn.execute("INSERT OR REPLACE INTO deleted_medicines (id, name_key, name, batch, deleted_at, deleted_by, data) "
+                         "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                         (m["id"], _name_key(m["name"]), m["name"], batch, now, admin.get("name", ""),
+                          json.dumps({"medicine": m, "links": links.get(m["id"], [])})))
+        conn.execute(f"DELETE FROM medicine_suppliers WHERE medicine_id IN ({marks})", chunk)
+        conn.execute(f"DELETE FROM medicines WHERE id IN ({marks})", chunk)
+    return batch, names
+
+
+def _restore_deleted(conn: sqlite3.Connection, batch: str) -> int:
+    saved = rows(conn.execute("SELECT data FROM deleted_medicines WHERE batch = ?", (batch,)))
+    for r in saved:
+        d = json.loads(r["data"])
+        m = d["medicine"]
+        cols = list(m.keys())
+        conn.execute(f"INSERT OR IGNORE INTO medicines ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", [m[c] for c in cols])
+        for l in d.get("links", []):
+            lc = list(l.keys())
+            conn.execute(f"INSERT OR IGNORE INTO medicine_suppliers ({','.join(lc)}) VALUES ({','.join('?' * len(lc))})", [l[c] for c in lc])
+    conn.execute("DELETE FROM deleted_medicines WHERE batch = ?", (batch,))
+    return len(saved)
+
+
+def _sample(names: List[str]) -> str:
+    return ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
 
 
 @api_router.post("/medicines/bulk-delete")
 def bulk_delete_medicines(sel: MedicineSelection, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    ids = _selected_ids(conn, sel)
-    meds, links = [], []
-    for start in range(0, len(ids), 500):
-        chunk = ids[start:start + 500]
-        marks = ",".join("?" * len(chunk))
-        meds += rows(conn.execute(f"SELECT * FROM medicines WHERE id IN ({marks})", chunk))
-        links += rows(conn.execute(f"SELECT * FROM medicine_suppliers WHERE medicine_id IN ({marks})", chunk))
-        conn.execute(f"DELETE FROM medicine_suppliers WHERE medicine_id IN ({marks})", chunk)
-        conn.execute(f"DELETE FROM medicines WHERE id IN ({marks})", chunk)
-    token = secrets.token_urlsafe(12)
-    _UNDO[token] = (meds, links)
-    while len(_UNDO) > _UNDO_KEEP:
-        _UNDO.pop(next(iter(_UNDO)))
-    sample = ", ".join(m["name"] for m in meds[:5]) + (f" and {len(meds) - 5} more" if len(meds) > 5 else "")
-    log_activity(conn, admin, f"Deleted {len(meds)} medicines", sample)
-    return {"deleted": len(meds), "undo_token": token}
+    batch, names = _forget_medicines(conn, _selected_ids(conn, sel), admin)
+    log_activity(conn, admin, f"Deleted {len(names)} medicines", _sample(names))
+    return {"deleted": len(names), "undo_token": batch}
 
 
 class UndoIn(BaseModel):
@@ -955,18 +999,24 @@ class UndoIn(BaseModel):
 
 @api_router.post("/medicines/undo-delete")
 def undo_delete_medicines(payload: UndoIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    saved = _UNDO.pop(payload.undo_token, None)
-    if not saved:
-        raise HTTPException(status_code=404, detail="Too late to undo (the server was restarted or newer deletes happened)")
-    meds, links = saved
-    for m in meds:
-        cols = list(m.keys())
-        conn.execute(f"INSERT OR IGNORE INTO medicines ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", [m[c] for c in cols])
-    for l in links:
-        cols = list(l.keys())
-        conn.execute(f"INSERT OR IGNORE INTO medicine_suppliers ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", [l[c] for c in cols])
-    log_activity(conn, admin, f"Brought back {len(meds)} deleted medicines")
-    return {"restored": len(meds)}
+    n = _restore_deleted(conn, payload.undo_token)
+    if not n:
+        raise HTTPException(status_code=404, detail="Already brought back")
+    log_activity(conn, admin, f"Brought back {n} deleted medicines")
+    return {"restored": n}
+
+
+@api_router.get("/medicines/deleted")
+def recently_deleted_medicines(limit: int = 30, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Deletes that can be brought back, newest first: one entry per delete."""
+    out = rows(conn.execute(
+        "SELECT batch, MAX(deleted_at) AS deleted_at, MAX(deleted_by) AS deleted_by, COUNT(*) AS count "
+        "FROM deleted_medicines GROUP BY batch ORDER BY MAX(deleted_at) DESC LIMIT ?", (max(1, min(limit, 200)),)))
+    for b in out:
+        b["names"] = [r[0] for r in conn.execute(
+            "SELECT name FROM deleted_medicines WHERE batch = ? ORDER BY name COLLATE NOCASE LIMIT 6", (b["batch"],))]
+    total = conn.execute("SELECT COUNT(*) FROM deleted_medicines").fetchone()[0]
+    return {"total": total, "batches": out}
 
 
 @api_router.post("/medicines/bulk-supplier")
@@ -1013,6 +1063,7 @@ def create_medicine(payload: MedicineIn, admin: dict = Depends(require_admin), c
     if not name:
         raise HTTPException(status_code=400, detail="Name required")
     mid = new_id()
+    conn.execute("DELETE FROM deleted_medicines WHERE name_key = ?", (_name_key(name),))  # wanted again
     conn.execute(
         "INSERT INTO medicines (id, name, company, default_supplier_id, default_manual) VALUES (?, ?, ?, ?, ?)",
         (mid, name, (payload.company or "").strip(), payload.default_supplier_id, 1 if payload.default_supplier_id else 0),
@@ -1050,13 +1101,11 @@ def update_medicine(medicine_id: str, payload: MedicineIn, admin: dict = Depends
 
 @api_router.delete("/medicines/{medicine_id}")
 def delete_medicine(medicine_id: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    who = conn.execute("SELECT name FROM medicines WHERE id = ?", (medicine_id,)).fetchone()
-    cur = conn.execute("DELETE FROM medicines WHERE id = ?", (medicine_id,))
-    if cur.rowcount == 0:
+    batch, names = _forget_medicines(conn, [medicine_id], admin)
+    if not names:
         raise HTTPException(status_code=404, detail="Not found")
-    conn.execute("DELETE FROM medicine_suppliers WHERE medicine_id = ?", (medicine_id,))
-    log_activity(conn, admin, "Deleted medicine", who["name"] if who else "")
-    return {"ok": True}
+    log_activity(conn, admin, "Deleted medicine", names[0])
+    return {"ok": True, "undo_token": batch}
 
 
 def _cell(v) -> str:
@@ -1155,6 +1204,9 @@ def _import_rows(conn: sqlite3.Connection, triples: list) -> dict:
         if len(ids) > 1:
             result["multi_supplier_items"] += 1
         med = _find_medicine(conn, it["name"], it["company"])
+        if not med and _is_deleted_name(conn, it["name"]):
+            result["skipped"] += 1  # deleted by the admin: not added again
+            continue
         if med:
             mid, current = med["id"], med["default_supplier_id"]
             if it["company"] and not med["company"]:
@@ -1321,6 +1373,12 @@ def _record_tally_bills(conn: sqlite3.Connection, bills: list, result: dict, tou
             if not item:
                 continue
             med = conn.execute("SELECT id FROM medicines WHERE name = ? COLLATE NOCASE LIMIT 1", (item,)).fetchone()
+            if not med and _is_deleted_name(conn, item):
+                # deleted (e.g. a duplicate): the bill counts for the medicine with the same letters and
+                # digits if there is one ("ARIP MT 2" -> "ARIP-MT 2"), else it is left out
+                med = conn.execute("SELECT id FROM medicines WHERE sbkey(name) = ? LIMIT 1", (search_key(item),)).fetchone()
+                if not med:
+                    continue
             if med:
                 mid = med["id"]
             else:
@@ -1391,7 +1449,8 @@ def _add_stock_items(conn: sqlite3.Connection, items, gentle: bool = False) -> i
     added = 0
     for n, (name, _group) in enumerate(items, 1):
         name = clean_med_name(name)
-        if name and not conn.execute("SELECT 1 FROM medicines WHERE name = ? COLLATE NOCASE", (name,)).fetchone():
+        if name and not conn.execute("SELECT 1 FROM medicines WHERE name = ? COLLATE NOCASE", (name,)).fetchone() \
+                and not _is_deleted_name(conn, name):
             conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, '', NULL)", (new_id(), name))
             added += 1
         if gentle and n % GENTLE_BATCH_ITEMS == 0:
