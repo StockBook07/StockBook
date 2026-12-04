@@ -189,8 +189,11 @@ def test_gmail_backup(tmp_path, monkeypatch):
             st = server._get_settings(conn, server.GBACKUP_KEYS)
         st = {**st, "gbackup_on": "1", "gbackup_last_try": ""}
         now = datetime(2026, 12, 5, 0, 1)
-        assert server._gbackup_due({**st, "gbackup_last_ok": "2026-12-04T00:05:00"}, now)
+        assert server._gbackup_due({**st, "gbackup_last_ok": "2026-12-04T12:05:00"}, now)
         assert not server._gbackup_due({**st, "gbackup_last_ok": "2026-12-05T00:00:30"}, now)
+        noon = datetime(2026, 12, 5, 12, 2)  # and again at 12:00 PM
+        assert server._gbackup_due({**st, "gbackup_last_ok": "2026-12-05T00:00:30"}, noon)
+        assert not server._gbackup_due({**st, "gbackup_last_ok": "2026-12-05T12:00:40"}, datetime(2026, 12, 5, 23, 59))
         assert not server._gbackup_due({**st, "gbackup_on": "0", "gbackup_last_ok": ""}, now)
     name, found = monitor.check_gmail_backup(True, "", "Gmail did not accept the login")
     assert found and found[0]["key"] == "gmail-backup"

@@ -6,7 +6,7 @@ import { CloudUpload, Mail } from "lucide-react";
 const when = (iso) => (iso ? new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
 const mb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
-// Settings card: every night at 12:00 AM the whole Stockbook goes into the owner's Gmail (label "Stockbook Backup")
+// Settings card: every 12 hours (12:00 AM and 12:00 PM) the whole Stockbook goes into the owner's Gmail (label "Stockbook Backup")
 export default function GmailBackupCard() {
   const [st, setSt] = useState(null);
   const [user, setUser] = useState("");
@@ -49,12 +49,12 @@ export default function GmailBackupCard() {
         <label className="inline-flex items-center gap-2 text-sm cursor-pointer select-none" data-testid="gbackup-toggle">
           <input type="checkbox" checked={st.on} disabled={!!busy} onChange={(e) => save(e.target.checked)}
             className="w-[18px] h-[18px] accent-[#4A5D4E]" />
-          Every night at 12:00 AM
+          Every 12 hours (12 AM &amp; 12 PM)
         </label>
       </div>
       <p className="text-sm text-[#6B726C] mt-1">
         All data and medicine photos go into your Gmail, in the label <b>{st.label}</b>, as one <b>.zip</b> file.
-        Each night the new backup replaces the old one; the old one goes to Gmail's Trash for 30 days, just in case.
+        Every 12 hours — at 12:00 AM and 12:00 PM — the new backup replaces the old one; the old one goes to Gmail's Trash for 30 days, just in case.
       </p>
 
       <div className="mt-4 rounded-2xl border border-[#E5E1DB] bg-[#F9F8F6] p-4 text-sm" data-testid="gbackup-status">
@@ -65,7 +65,7 @@ export default function GmailBackupCard() {
         ) : (
           <div className="text-[#6B726C]">No Gmail backup yet.</div>
         )}
-        {st.on && ready && <div className="text-xs text-[#6B726C] mt-1">Next: tonight at 12:00 AM{!st.last_ok && " (the first one goes as soon as you turn it on)"}.</div>}
+        {st.on && ready && <div className="text-xs text-[#6B726C] mt-1">Next: {new Date().getHours() < 12 ? "today at 12:00 PM" : "tonight at 12:00 AM"}{!st.last_ok && " (the first one goes as soon as you turn it on)"}.</div>}
         {st.error && <div className="text-xs text-[#B04A3A] mt-1" data-testid="gbackup-error">Last try failed — {st.error}</div>}
       </div>
 

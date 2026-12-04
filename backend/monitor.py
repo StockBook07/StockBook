@@ -93,9 +93,9 @@ def check_gmail_backup(on: bool, last_ok: str, error: str, now: Optional[float] 
     got = _parse_time(last_ok)
     if got is None and not error:
         return "Gmail backup", []  # just switched on: the first one is on its way
-    if got is None or now - got > 30 * 3600:
+    if got is None or now - got > 18 * 3600:  # it runs every 12 hours
         when = "never" if got is None else f"{int((now - got) // 3600)} hours ago"
-        return "Gmail backup", [issue("gmail-backup", "warning", "The nightly Gmail backup is not working",
+        return "Gmail backup", [issue("gmail-backup", "warning", "The Gmail backup is not working",
                                       f"Last good Gmail backup: {when}." + (f" Error: {error}" if error else ""),
                                       "Open Settings → Gmail backup and tap Back up now. " + BACKUP_FIRST, 24)]
     return "Gmail backup", []
