@@ -2641,6 +2641,111 @@ def set_return_status(payload: ReturnStatusIn, user: dict = Depends(get_current_
     return {"updated": n}
 
 
+class ReturnIds(BaseModel):
+    ids: List[str]
+
+
+@api_router.post("/returns/bulk-delete")
+def bulk_delete_returns(payload: ReturnIds, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Delete a whole list at once (kept, so Undo puts it back)."""
+    ids = list(dict.fromkeys(i for i in payload.ids if i))
+    if not ids:
+        return {"deleted": 0}
+    marks = ",".join("?" * len(ids))
+    found = rows(conn.execute(f"SELECT id, status, supplier_name FROM returns WHERE id IN ({marks}) AND status != 'deleted'", ids))
+    if found:
+        conn.execute(f"UPDATE returns SET status = 'deleted' WHERE id IN ({','.join('?' * len(found))})", [r["id"] for r in found])
+        log_activity(conn, admin, "Deleted a return list", f"{found[0]['supplier_name'] or 'No supplier'} — {len(found)} items")
+    return {"deleted": len(found), "previous": found[0]["status"] if found else "pending"}
+
+
+def _money(v: float) -> str:
+    return f"{v:,.2f}"
+
+
+def _return_amount(r: dict) -> float:
+    m = re.search(r"\d+(?:\.\d+)?", r.get("quantity") or "")
+    qty = float(m.group(0)) if m else 1.0
+    try:
+        mrp = float(re.sub(r"[^\d.]", "", (r.get("mrp") or "").replace(",", "")) or 0)
+    except ValueError:
+        mrp = 0.0
+    return qty * mrp
+
+
+def _xml_text(t: str) -> str:
+    return (t or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def returns_docx(title: str, subtitle: str, items: list) -> bytes:
+    """A small Word file: heading, then a table Quantity | Item Name | MRP with bold headings, and the total."""
+    def run(text, bold=False, size=None):
+        props = ("<w:b/>" if bold else "") + (f'<w:sz w:val="{size}"/>' if size else "")
+        return f'<w:r>{"<w:rPr>" + props + "</w:rPr>" if props else ""}<w:t xml:space="preserve">{_xml_text(text)}</w:t></w:r>'
+
+    def para(text, bold=False, size=None, align=None):
+        ppr = f'<w:pPr><w:jc w:val="{align}"/></w:pPr>' if align else ""
+        return f"<w:p>{ppr}{run(text, bold, size)}</w:p>"
+
+    widths = (1800, 5400, 1800)
+
+    def cell(text, width, bold=False, align=None, shade=False):
+        tcpr = f'<w:tcW w:w="{width}" w:type="dxa"/>' + ('<w:shd w:val="clear" w:color="auto" w:fill="EEF1EE"/>' if shade else "")
+        return f"<w:tc><w:tcPr>{tcpr}</w:tcPr>{para(text, bold, None, align)}</w:tc>"
+
+    def table_row(values, bold=False, shade=False):
+        aligns = (None, None, "right")
+        return "<w:tr>" + "".join(cell(v, w, bold, a, shade) for v, w, a in zip(values, widths, aligns)) + "</w:tr>"
+
+    border = '<w:{0} w:val="single" w:sz="6" w:space="0" w:color="999999"/>'
+    borders = "".join(border.format(b) for b in ("top", "left", "bottom", "right", "insideH", "insideV"))
+    table = ('<w:tbl><w:tblPr><w:tblW w:w="9000" w:type="dxa"/><w:tblBorders>' + borders + "</w:tblBorders>"
+             '<w:tblCellMar><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr>'
+             "<w:tblGrid>" + "".join(f'<w:gridCol w:w="{w}"/>' for w in widths) + "</w:tblGrid>"
+             + table_row(("Quantity", "Item Name", "MRP"), bold=True, shade=True)
+             + "".join(table_row((r.get("quantity") or "-", r.get("medicine_name") or "", r.get("mrp") or "-")) for r in items)
+             + table_row(("", "Total amount", "₹" + _money(sum(_return_amount(r) for r in items))), bold=True)
+             + "</w:tbl>")
+    body = para(title, bold=True, size=32) + (para(subtitle, size=22) if subtitle else "") + para("") + table
+    document = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+                + body + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" '
+                'w:left="1134" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>')
+    content_types = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                     '<Default Extension="xml" ContentType="application/xml"/>'
+                     '<Override PartName="/word/document.xml" '
+                     'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+    rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+            'Target="word/document.xml"/></Relationships>')
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", content_types)
+        z.writestr("_rels/.rels", rels)
+        z.writestr("word/document.xml", document)
+    return buf.getvalue()
+
+
+@api_router.post("/returns/export/docx")
+def export_returns_docx(payload: ReturnIds, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """One list (the items shown in a supplier's card) as a Word file."""
+    ids = list(dict.fromkeys(i for i in payload.ids if i))
+    if not ids:
+        raise HTTPException(status_code=400, detail="Nothing to export")
+    marks = ",".join("?" * len(ids))
+    items = rows(conn.execute(f"SELECT * FROM returns WHERE id IN ({marks}) ORDER BY created_at, id", ids))
+    if not items:
+        raise HTTPException(status_code=404, detail="Not found")
+    supplier = items[0]["supplier_name"] or "No supplier"
+    data = returns_docx(f"Return List — {supplier}", datetime.now().strftime("%d %b %Y"), items)
+    safe = re.sub(r"[^A-Za-z0-9]+", "-", supplier).strip("-") or "list"
+    return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    headers={"Content-Disposition": f'attachment; filename="return-list-{safe}.docx"'})
+
+
 # ---------- History & reports ----------
 def _history_where(date_from: Optional[str], date_to: Optional[str], q: Optional[str], status: Optional[str], supplier_id: Optional[str]):
     parts, params = [], []
