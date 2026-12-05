@@ -858,6 +858,7 @@ class MedicineOut(BaseModel):
     mrp: Optional[str] = ""
     mrp_count: int = 0  # MRPs remembered (current + old)
     undo: Optional[str] = None  # token to take back the change just made
+    board_moved: int = 0  # items on today's board that moved to the new supplier
 
 
 class LogCreate(BaseModel):
@@ -1259,6 +1260,47 @@ def _set_other_suppliers(conn: sqlite3.Connection, medicine_id: str, default_id:
         _link_supplier(conn, medicine_id, sid)
 
 
+def _board_logs_of(conn: sqlite3.Connection, medicine_ids: List[str]) -> List[str]:
+    """Items of these medicines on today's board (or later) that aren't ordered yet."""
+    out = []
+    for mid in medicine_ids:
+        name = conn.execute("SELECT name FROM medicines WHERE id = ?", (mid,)).fetchone()
+        out += [r[0] for r in conn.execute(
+            "SELECT id FROM logs WHERE date >= ? AND ordered_supplier_id IS NULL "
+            "AND (medicine_id = ? OR (medicine_id IS NULL AND medicine_name = ? COLLATE NOCASE))",
+            (today_str(), mid, name["name"] if name else ""))]
+    return list(dict.fromkeys(out))
+
+
+def _medicine_links(conn: sqlite3.Connection, mid: str) -> set:
+    d = conn.execute("SELECT default_supplier_id FROM medicines WHERE id = ?", (mid,)).fetchone()
+    return {r[0] for r in conn.execute("SELECT supplier_id FROM medicine_suppliers WHERE medicine_id = ?", (mid,))} | (
+        {d[0]} if d and d[0] else set())
+
+
+def _board_follows_medicine(conn: sqlite3.Connection, mid: str, old_default: Optional[str], old_links: set) -> int:
+    """The medicine's suppliers were changed in the Medicine Database: its items on today's board follow at once.
+    An item in the old default supplier's list moves to the new default; it leaves the lists of suppliers taken off
+    the medicine ("Also from" ✕); an item in no list gets the new default. Ordered items stay as they are.
+    Returns how many items moved."""
+    new_default = conn.execute("SELECT default_supplier_id FROM medicines WHERE id = ?", (mid,)).fetchone()[0]
+    drop = old_links - _medicine_links(conn, mid)
+    if old_default and old_default != new_default:
+        drop.add(old_default)
+    moved = 0
+    for lid in _board_logs_of(conn, [mid]):
+        conn.execute("UPDATE logs SET medicine_id = ? WHERE id = ? AND medicine_id IS NULL", (mid, lid))
+        have = [r[0] for r in conn.execute("SELECT supplier_id FROM log_suppliers WHERE log_id = ? ORDER BY position", (lid,))]
+        keep = [x for x in have if x not in drop]
+        if new_default and new_default not in keep and (len(keep) < len(have) or not keep):
+            at = have.index(old_default) if old_default in have else 0
+            keep.insert(min(at, len(keep)), new_default)
+        if keep != have:
+            _set_log_suppliers(conn, lid, keep)
+            moved += 1
+    return moved
+
+
 def _get_medicine(conn: sqlite3.Connection, medicine_id: str) -> Optional[dict]:
     m = row(conn.execute(MEDICINE_SELECT + " WHERE m.id = ?", (medicine_id,)).fetchone())
     return _with_other_suppliers(conn, [m])[0] if m else None
@@ -1561,14 +1603,18 @@ def bulk_set_supplier(sel: MedicineSelection, admin: dict = Depends(require_admi
     if sel.supplier_id and not conn.execute("SELECT 1 FROM suppliers WHERE id = ?", (sel.supplier_id,)).fetchone():
         raise HTTPException(status_code=404, detail="Supplier not found")
     ids = _selected_ids(conn, sel)
-    snap = _snapshot(conn, medicine_ids=ids)
+    snap = _snapshot(conn, log_ids=_board_logs_of(conn, ids), medicine_ids=ids)
+    moved = 0
     for mid in ids:
+        old = conn.execute("SELECT default_supplier_id FROM medicines WHERE id = ?", (mid,)).fetchone()
+        old_links = _medicine_links(conn, mid)
         conn.execute("UPDATE medicines SET default_supplier_id = ?, default_manual = ? WHERE id = ?",
                      (sel.supplier_id, 1 if sel.supplier_id else 0, mid))
         _link_supplier(conn, mid, sel.supplier_id)
+        moved += _board_follows_medicine(conn, mid, old[0] if old else None, old_links)
     sup = conn.execute("SELECT name FROM suppliers WHERE id = ?", (sel.supplier_id,)).fetchone() if sel.supplier_id else None
     log_activity(conn, admin, f"Set supplier of {len(ids)} medicines", sup["name"] if sup else "Unassigned")
-    return {"updated": len(ids), "undo": _save_undo(conn, snap, f"Set supplier of {len(ids)} medicines")}
+    return {"updated": len(ids), "board_moved": moved, "undo": _save_undo(conn, snap, f"Set supplier of {len(ids)} medicines")}
 
 
 @api_router.get("/medicines/suggest")
@@ -1717,7 +1763,8 @@ def update_medicine(medicine_id: str, payload: MedicineIn, admin: dict = Depends
     before = conn.execute("SELECT default_supplier_id, default_manual FROM medicines WHERE id = ?", (medicine_id,)).fetchone()
     if not before:
         raise HTTPException(status_code=404, detail="Not found")
-    snap = _snapshot(conn, medicine_ids=[medicine_id])
+    snap = _snapshot(conn, log_ids=_board_logs_of(conn, [medicine_id]), medicine_ids=[medicine_id])
+    old_links = _medicine_links(conn, medicine_id)
     # Picking a (different) default by hand pins it, so Tally sync won't change it later
     manual = before["default_manual"] if payload.default_supplier_id == before["default_supplier_id"] else (1 if payload.default_supplier_id else 0)
     conn.execute(
@@ -1731,8 +1778,10 @@ def update_medicine(medicine_id: str, payload: MedicineIn, admin: dict = Depends
         conn.execute("UPDATE medicines SET pack = ? WHERE id = ?", (_clean_pack(payload.pack), medicine_id))
     if payload.mrp is not None:
         _remember_price(conn, medicine_id, payload.mrp, "", admin, "Medicine Database", clear=True)
-    log_activity(conn, admin, "Changed medicine", name)
+    moved = _board_follows_medicine(conn, medicine_id, before["default_supplier_id"], old_links)
+    log_activity(conn, admin, "Changed medicine", name + (f" ({moved} item{'s' if moved != 1 else ''} moved on today's board)" if moved else ""))
     out = _get_medicine(conn, medicine_id)
+    out["board_moved"] = moved
     out["undo"] = _save_undo(conn, snap, f"Changed medicine {name}")
     return out
 
@@ -4846,6 +4895,31 @@ def on_startup():
 def on_shutdown():
     _stop_background.set()
     _monitor_wake.set()
+
+
+# ---------- Live updates ----------
+# Every saved change (any POST / PUT / DELETE that worked) gets a new number. Open screens ask for it
+# every few seconds (a tiny request) and fetch their lists again only when it changed, so a change made
+# on one phone or page shows everywhere within seconds, without reloading.
+_CHANGE = {"boot": secrets.token_hex(4), "n": 0}
+
+
+def _changed():
+    _CHANGE["n"] += 1
+
+
+@app.middleware("http")
+async def _count_changes(request: Request, call_next):
+    response = await call_next(request)
+    if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/api/") \
+            and response.status_code < 400 and not request.url.path.startswith("/api/auth/"):
+        _changed()
+    return response
+
+
+@api_router.get("/changes")
+def changes(_: dict = Depends(get_current_user)):
+    return {"stamp": f"{_CHANGE['boot']}-{_CHANGE['n']}"}
 
 
 app.include_router(api_router)

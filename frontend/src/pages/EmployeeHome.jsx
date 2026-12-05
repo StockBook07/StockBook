@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback, useRef } from "react";
 import AppShell from "../components/AppShell";
 import { Link } from "react-router-dom";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
+import { useLiveRefresh } from "../lib/live";
 import PhotoViewer from "../components/PhotoViewer";
 import ScanVoice from "../components/ScanVoice";
 import { newClientId, enqueue, flush, pending, isNetworkError, blobToDataUrl } from "../lib/offlineQueue";
@@ -154,6 +155,7 @@ export default function EmployeeHome() {
   }, []);
 
   useEffect(() => { loadLogs(); }, [loadLogs]);
+  useLiveRefresh(loadLogs); // notes from other phones show within seconds
 
   // Entries saved while offline: send them as soon as the internet is back
   useEffect(() => {

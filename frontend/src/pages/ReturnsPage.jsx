@@ -6,6 +6,7 @@ import { useAuth } from "../context/AuthContext";
 import SupplierNameInput from "../components/SupplierNameInput";
 import UnsortedReturns from "../components/UnsortedReturns";
 import { joinQty, splitQty } from "../lib/returnsQty";
+import { useLiveRefresh } from "../lib/live";
 import { whatsappUrl, openExternal, saveDownload } from "../lib/device";
 import { toast } from "sonner";
 import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X, FileText } from "lucide-react";
@@ -120,7 +121,10 @@ export default function ReturnsPage() {
   const [view, setView] = useState(() => localStorage.getItem("stockbook-returns-view") || "lists");
   const [poolCount, setPoolCount] = useState(0); // items in "Unsorted items"
   const changeView = (v) => { setView(v); localStorage.setItem("stockbook-returns-view", v); };
-  useEffect(() => { api.get("/returns/pool").then((r) => setPoolCount(r.data.length)).catch(() => {}); }, []);
+  const countPool = useCallback(() => { api.get("/returns/pool").then((r) => setPoolCount(r.data.length)).catch(() => {}); }, []);
+  useEffect(() => { countPool(); }, [countPool]);
+  // Items added on other phones show within seconds
+  useLiveRefresh(() => { if (view === "lists") { load(true); countPool(); } });
 
   const load = useCallback(async (quiet = false) => {
     if (quiet !== true) setLoading(true);

@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Download, Copy, CopyPlus, Trash2, PackageOpen, Pencil, LayoutGrid, List, Plus, Check, Camera, MessageCircle, AlertTriangle, Pin, PinOff, Search, X, ImagePlus } from "lucide-react";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
 import DateField from "../components/DateField";
+import { useLiveRefresh } from "../lib/live";
 import PhotoViewer from "../components/PhotoViewer";
 import ScanVoice from "../components/ScanVoice";
 import SupplierMultiPicker from "../components/SupplierMultiPicker";
@@ -89,8 +90,9 @@ export default function AdminHome() {
   const [catFilter, setCatFilter] = useState(""); // "" = all categories
   const [quickCategory, setQuickCategory] = useState("");
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  // quiet: refresh the lists in place (no "Loading…" over the board)
+  const load = useCallback(async (quiet) => {
+    if (quiet !== true) setLoading(true);
     try {
       const [sRes, lRes, pRes] = await Promise.all([
         api.get("/suppliers"),
@@ -106,6 +108,9 @@ export default function AdminHome() {
   }, [date]);
 
   useEffect(() => { load(); }, [load]);
+  // Changes from other phones / pages (e.g. a new default supplier in the Medicine Database) show within seconds
+  const dragging = useRef(false);
+  useLiveRefresh(() => load(true), { paused: () => dragging.current });
 
   // New items noted by the team (see AppShell alerts): refresh today's board quietly
   useEffect(() => {
@@ -193,17 +198,17 @@ export default function AdminHome() {
       const { data } = await api.put(`/logs/${logId}/assign`, { supplier_id: to, from_supplier_id: from });
       replaceLog(data);
       if (to && data.learned) {
-        undoToast(`${data.medicine_name}: remembered — next time it goes to ${supplierName(to)} by itself`, data.undo, load);
+        undoToast(`${data.medicine_name}: remembered — next time it goes to ${supplierName(to)} by itself`, data.undo, () => load(true));
       } else if (!from && to) {
-        undoToast(`Moved to ${supplierName(to)} for today`, data.undo, load, {
+        undoToast(`Moved to ${supplierName(to)} for today`, data.undo, () => load(true), {
           action: { label: "Always use this supplier", onClick: () => assign(logId, to, true) },
         });
       } else {
-        undoToast(`Moved to ${supplierName(to)}`, data.undo, load);
+        undoToast(`Moved to ${supplierName(to)}`, data.undo, () => load(true));
       }
     } catch (err) {
       toast.error("Failed to move");
-      load();
+      load(true);
     }
   };
 
@@ -226,7 +231,7 @@ export default function AdminHome() {
       replaceLog(data);
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
-      load();
+      load(true);
     }
   };
 
@@ -248,7 +253,7 @@ export default function AdminHome() {
       setLogs((prev) => prev.map((l) => byId.get(l.id) || l));
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
-      load();
+      load(true);
     }
   };
 
@@ -269,10 +274,10 @@ export default function AdminHome() {
       const names = ids.map(supplierName).join(", ");
       undoToast(learned
         ? `${log.medicine_name}: remembered — next time it goes to ${supplierName(ids[0])} by itself${ids.length > 1 ? ` (also from ${ids.slice(1).map(supplierName).join(", ")})` : ""}`
-        : `Also added to ${names}`, undos, load);
+        : `Also added to ${names}`, undos, () => load(true));
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
-      load();
+      load(true);
     }
   };
 
@@ -284,7 +289,7 @@ export default function AdminHome() {
       const { data } = await api.delete(`/logs/${log.id}/suppliers/${sid}`);
       if (data.deleted) setLogs((p) => p.filter((l) => l.id !== log.id));
       else replaceLog(data);
-      undoToast(data.deleted ? `${log.medicine_name} deleted` : `Removed from ${supplierName(sid)}'s list`, data.undo, load);
+      undoToast(data.deleted ? `${log.medicine_name} deleted` : `Removed from ${supplierName(sid)}'s list`, data.undo, () => load(true));
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
     }
@@ -299,7 +304,7 @@ export default function AdminHome() {
       replaceLog(data);
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
-      load();
+      load(true);
     }
   };
 
@@ -313,10 +318,10 @@ export default function AdminHome() {
       if ((data.category || "") !== (cat || "")) {
         const kept = CATEGORIES.find((c) => c.id === data.category)?.label;
         toast.info(`${log.medicine_name} stays in ${kept} — ${data.suppliers?.[0]?.name || "its supplier"} doesn't deal in ${label}. Change "Deals in" in Settings if needed.`);
-      } else undoToast(`${log.medicine_name} moved to ${label}`, data.undo, load);
+      } else undoToast(`${log.medicine_name} moved to ${label}`, data.undo, () => load(true));
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
-      load();
+      load(true);
     }
   };
 
@@ -330,7 +335,7 @@ export default function AdminHome() {
       });
       replaceLog(data);
       setEditing(null);
-      undoToast("Updated", data.undo, load);
+      undoToast("Updated", data.undo, () => load(true));
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
     }
@@ -342,8 +347,8 @@ export default function AdminHome() {
       const params = { date };
       if (supplierId) params.supplier_id = supplierId;
       const { data } = await api.delete(`/logs`, { params });
-      undoToast(`${supplierId && supplierId !== UNASSIGNED ? "Removed" : "Deleted"} ${data.deleted} item${data.deleted === 1 ? "" : "s"}`, data.undo, load);
-      load();
+      undoToast(`${supplierId && supplierId !== UNASSIGNED ? "Removed" : "Deleted"} ${data.deleted} item${data.deleted === 1 ? "" : "s"}`, data.undo, () => load(true));
+      load(true);
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
     }
@@ -353,7 +358,7 @@ export default function AdminHome() {
     try {
       const { data } = await api.delete(`/logs/${id}`);
       setLogs((p) => p.filter((l) => l.id !== id));
-      undoToast("Deleted", data.undo, load);
+      undoToast("Deleted", data.undo, () => load(true));
     } catch { toast.error("Failed"); }
   };
 
@@ -415,7 +420,7 @@ export default function AdminHome() {
       toast.success(urgent ? "Added as urgent" : "Added");
       setName(""); setSelected(null); setQuantity("");
       closeQty();
-      load();
+      load(true);
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
     finally { setSaving(false); }
   };
@@ -751,7 +756,7 @@ export default function AdminHome() {
             </table>
           </div>
         ) : (
-          <DragDropContext onDragEnd={onDragEnd}>
+          <DragDropContext onDragStart={() => { dragging.current = true; }} onDragEnd={(r) => { dragging.current = false; onDragEnd(r); }}>
             <div className="flex gap-5 overflow-x-auto pb-6" data-testid="kanban-board">
               {columns.map((col) => (
                 <Droppable droppableId={col.id} key={col.id}>
