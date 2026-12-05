@@ -3487,7 +3487,8 @@ def _xml_text(t: str) -> str:
 
 
 def returns_docx(title: str, subtitle: str, items: list) -> bytes:
-    """A small Word file: heading, then a table Quantity | Item Name | MRP with bold headings (no total)."""
+    """A small Word file: heading, then a table Quantity | Item Name | MRP with bold headings (no total),
+    the items under the day they were noted."""
     def run(text, bold=False, size=None):
         props = ("<w:b/>" if bold else "") + (f'<w:sz w:val="{size}"/>' if size else "")
         return f'<w:r>{"<w:rPr>" + props + "</w:rPr>" if props else ""}<w:t xml:space="preserve">{_xml_text(text)}</w:t></w:r>'
@@ -3506,13 +3507,19 @@ def returns_docx(title: str, subtitle: str, items: list) -> bytes:
         aligns = (None, None, "right")
         return "<w:tr>" + "".join(cell(v, w, bold, a, shade) for v, w, a in zip(values, widths, aligns)) + "</w:tr>"
 
+    def day_row(day):  # "4 December 2026" across the whole table, above that day's items
+        return (f'<w:tr><w:tc><w:tcPr><w:tcW w:w="{sum(widths)}" w:type="dxa"/><w:gridSpan w:val="3"/>'
+                f'<w:shd w:val="clear" w:color="auto" w:fill="F6F6F4"/></w:tcPr>{para(day, True)}</w:tc></w:tr>')
+
     border = '<w:{0} w:val="single" w:sz="6" w:space="0" w:color="999999"/>'
     borders = "".join(border.format(b) for b in ("top", "left", "bottom", "right", "insideH", "insideV"))
     table = ('<w:tbl><w:tblPr><w:tblW w:w="9000" w:type="dxa"/><w:tblBorders>' + borders + "</w:tblBorders>"
              '<w:tblCellMar><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr>'
              "<w:tblGrid>" + "".join(f'<w:gridCol w:w="{w}"/>' for w in widths) + "</w:tblGrid>"
              + table_row(("Quantity", "Item Name", "MRP"), bold=True, shade=True)
-             + "".join(table_row((r.get("quantity") or "-", r.get("medicine_name") or "", r.get("mrp") or "-")) for r in items)
+             + "".join(day_row(day) + "".join(table_row((r.get("quantity") or "-", r.get("medicine_name") or "", r.get("mrp") or "-"))
+                                              for r in group)
+                       for day, group in return_days(items))
              + "</w:tbl>")
     body = para(title, bold=True, size=32) + (para(subtitle, size=22) if subtitle else "") + para("") + table
     document = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
