@@ -8,6 +8,7 @@ export const CATEGORIES = [
   { id: "veterinary", label: "Veterinary", short: "Vet", color: "var(--cat-veterinary)", bg: "var(--cat-veterinary-bg)" },
   { id: "homeopathy", label: "Homeopathic", short: "Homeo", color: "var(--cat-homeopathy)", bg: "var(--cat-homeopathy-bg)" },
   { id: "surgical", label: "Surgical", short: "Surgical", color: "var(--cat-surgical)", bg: "var(--cat-surgical-bg)" },
+  { id: "milk", label: "Milk & Cereals", short: "Milk/Cereal", color: "var(--cat-milk)", bg: "var(--cat-milk-bg)" },
 ];
 
 export const categoryById = (id) => CATEGORIES.find((c) => c.id === id);

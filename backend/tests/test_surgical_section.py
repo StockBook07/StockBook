@@ -27,3 +27,15 @@ def test_surgical_suppliers_seeded_once(tmp_path, monkeypatch):
         a, _, _ = logins(c)
         deals = {s["id"]: s["deals_in"] for s in c.get("/api/suppliers", headers=a).json()}
         assert deals[s1] == ["surgical"] and deals[s2] == ["generic", "surgical"] and deals[s3] == ["ethical"]
+
+
+def test_milk_and_cereals_section(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    assert [server._category(x) for x in ("Powder Milk & Cereals", "Milk & Cereals", "cereals", "Powder milk", "milk")] == ["milk"] * 5
+    assert server.section_label("milk") == "Milk & Cereals"
+    with TestClient(server.app) as c:
+        a, e, _ = logins(c)
+        r = c.post("/api/logs", json={"medicine_name": "LACTOGEN 1", "quantity": "2", "category": "Milk & Cereals"}, headers=e)
+        assert r.status_code == 200 and r.json()["category"] == "milk"
+        sid = c.post("/api/suppliers", json={"name": "NESTLE DISTRIBUTOR", "deals_in": ["milk"]}, headers=a).json()["id"]
+        assert next(s for s in c.get("/api/suppliers", headers=a).json() if s["id"] == sid)["deals_in"] == ["milk"]
