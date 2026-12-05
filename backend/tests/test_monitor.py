@@ -197,3 +197,31 @@ def test_gmail_backup(tmp_path, monkeypatch):
         assert not server._gbackup_due({**st, "gbackup_on": "0", "gbackup_last_ok": ""}, now)
     name, found = monitor.check_gmail_backup(True, "", "Gmail did not accept the login")
     assert found and found[0]["key"] == "gmail-backup"
+
+
+def test_gmail_account_card(tmp_path, monkeypatch):
+    import gmail_backup
+    server = make_app(tmp_path, monkeypatch)
+    checked = []
+    monkeypatch.setattr(gmail_backup, "check_login", lambda u, p: checked.append((u, p)))
+    with TestClient(server.app) as c:
+        a, e, _ = logins(c)
+        assert c.get("/api/gmail-account", headers=e).status_code == 403
+        assert c.put("/api/gmail-account", json={"user": "shop@gmail.com", "password": "short"}, headers=a).status_code == 400
+        r = c.put("/api/gmail-account", json={"user": "shop@gmail.com", "password": "abcd efgh ijkl mnop"}, headers=a).json()
+        assert r == {"user": "shop@gmail.com", "password_saved": True}
+        # The eye shows the saved app password (admin only)
+        assert c.get("/api/gmail-account/password", headers=a).json() == {"password": "abcdefghijklmnop"}
+        assert c.get("/api/gmail-account/password", headers=e).status_code == 403
+        assert c.get("/api/gmail-account/password", params={"which": "alerts"}, headers=a).json() == {"password": "abcdefghijklmnop"}
+        # Used by the Gmail backup and by the alert emails
+        assert c.get("/api/gbackup", headers=a).json()["user"] == "shop@gmail.com"
+        m = c.get("/api/monitor", headers=a).json()
+        assert m["smtp_user"] == "shop@gmail.com" and m["smtp_host"] == "smtp.gmail.com" and m["password_saved"]
+        # Test button signs in to Gmail with it
+        assert c.post("/api/gmail-account/test", headers=a).json()["ok"] and checked[-1] == ("shop@gmail.com", "abcdefghijklmnop")
+        # Changing only the address keeps the password; resetting replaces it
+        c.put("/api/gmail-account", json={"user": "other@gmail.com"}, headers=a)
+        assert c.get("/api/gmail-account/password", headers=a).json()["password"] == "abcdefghijklmnop"
+        c.put("/api/gmail-account", json={"user": "other@gmail.com", "password": "qrstuvwxyzabcdef"}, headers=a)
+        assert c.get("/api/gmail-account/password", headers=a).json()["password"] == "qrstuvwxyzabcdef"

@@ -3,6 +3,8 @@ import AppShell from "../components/AppShell";
 import SupplierPicker from "../components/SupplierPicker";
 import HealthAlertsCard from "../components/HealthAlertsCard";
 import GmailBackupCard from "../components/GmailBackupCard";
+import GmailAccountCard from "../components/GmailAccountCard";
+import PasswordInput from "../components/PasswordInput";
 import { useAuth } from "../context/AuthContext";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
@@ -540,11 +542,12 @@ export default function Settings() {
                 <option value="admin">Admin</option>
               </select>
               <input data-testid="new-user-email" type="text" autoCapitalize="none" required value={newUser.username} onChange={(e) => setNewUser({ ...newUser, username: e.target.value })} placeholder="Username (used to log in)" className="px-4 py-2.5 rounded-xl border border-[#E5E1DB] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30" />
-              <input data-testid="new-user-password" type="text" required value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} placeholder="Password" className="px-4 py-2.5 rounded-xl border border-[#E5E1DB] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30" />
+              <PasswordInput testid="new-user-password" required value={newUser.password} onChange={(v) => setNewUser({ ...newUser, password: v })} placeholder="Password" className="w-full px-4 py-2.5 rounded-xl border border-[#E5E1DB] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30" />
             </div>
             <button data-testid="create-user-btn" type="submit" className="pill-btn mt-3 w-full sm:w-auto lg:w-full px-6 py-2.5 bg-[#4A5D4E] text-white text-sm">Create account</button>
           </form>
           </div>
+          <GmailAccountCard />
         </div>
 
         {/* Suppliers */}

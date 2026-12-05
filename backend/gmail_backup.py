@@ -46,9 +46,9 @@ def upload(user: str, password: str, data: bytes, filename: str, body: str, keep
     try:
         try:
             imap.login(user, password)
-        except imaplib.IMAP4.error as e:
-            raise RuntimeError("Gmail did not accept the login. Use the Gmail address and a 16-letter app password "
-                               f"(not the normal password). ({e})")
+        except imaplib.IMAP4.error:
+            raise RuntimeError("Gmail did not accept the login. Use a 16-letter app password made while signed in to "
+                               f"{user} — not the normal password (Settings → Team accounts → Gmail app password).")
         imap.create(_quote(LABEL))  # "already exists" is fine
         msg = EmailMessage()
         msg["Subject"] = f"{SUBJECT} {time.strftime('%d %b %Y %H:%M')}"
@@ -72,6 +72,22 @@ def upload(user: str, password: str, data: bytes, filename: str, body: str, keep
             imap.expunge()
         imap.close()
         return {"removed": len(old)}
+    finally:
+        try:
+            imap.logout()
+        except Exception:
+            pass
+
+
+def check_login(user: str, password: str):
+    """Only signs in to Gmail (for the Test button). Raises with a clear message when it fails."""
+    imap = imaplib.IMAP4_SSL("imap.gmail.com", 993, timeout=30)
+    try:
+        try:
+            imap.login(user, password)
+        except imaplib.IMAP4.error:
+            raise RuntimeError("Gmail did not accept this address and app password. Make the app password while signed in "
+                               f"to {user} (myaccount.google.com → Security → App passwords), copy all 16 letters, and try again.")
     finally:
         try:
             imap.logout()

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
 import { ShieldCheck, ShieldAlert, Mail, RefreshCw, Check, AlertTriangle } from "lucide-react";
+import PasswordInput from "./PasswordInput";
 
 const when = (iso) => (iso ? new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
 
@@ -16,7 +17,12 @@ export default function HealthAlertsCard() {
     setForm({ alert_email: data.alert_email || "", smtp_host: data.smtp_host || "smtp.gmail.com", smtp_port: data.smtp_port || 587,
       smtp_user: data.smtp_user || "", smtp_password: "" });
   };
-  useEffect(() => { api.get("/monitor").then((r) => fill(r.data)).catch(() => {}); }, []);
+  useEffect(() => {
+    const load = () => api.get("/monitor").then((r) => fill(r.data)).catch(() => {});
+    load();
+    window.addEventListener("stockbook-gmail-account", load); // saved in Team accounts
+    return () => window.removeEventListener("stockbook-gmail-account", load);
+  }, []);
   if (!st || !form) return null;
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
@@ -118,8 +124,9 @@ export default function HealthAlertsCard() {
         </label>
         <label className="text-sm">
           <span className="text-xs uppercase tracking-wider text-[#6B726C]">Its app password (16 letters)</span>
-          <input type="password" value={form.smtp_password} onChange={set("smtp_password")} autoComplete="new-password" data-testid="smtp-password"
-            placeholder={st.password_saved ? "Saved — leave empty to keep it" : "abcd efgh ijkl mnop"} className={`${input} mt-1`} />
+          <PasswordInput value={form.smtp_password} onChange={(v) => setForm((f) => ({ ...f, smtp_password: v }))} testid="smtp-password" className={input} wrapClassName="mt-1"
+            reveal={st.password_saved ? () => api.get("/gmail-account/password", { params: { which: "alerts" } }).then((r) => r.data.password) : undefined}
+            placeholder={st.password_saved ? "Saved — leave empty to keep it" : "abcd efgh ijkl mnop"} />
         </label>
         <details className="sm:col-span-2 text-xs text-[#6B726C]">
           <summary className="cursor-pointer">Not Gmail? Mail server settings</summary>
@@ -143,7 +150,7 @@ export default function HealthAlertsCard() {
       </form>
       <p className="text-xs text-[#6B726C] mt-3">
         App password for Gmail: open <b>myaccount.google.com</b> → Security → turn on <b>2-Step Verification</b> → search <b>App passwords</b> → make one named
-        "Stockbook" → copy the 16 letters here. Your normal Gmail password will not work, and the app password is never shown again here.
+        "Stockbook" → copy the 16 letters here (or set it once in Team accounts → Gmail app password). Your normal Gmail password will not work. Tap the eye to see the saved one.
       </p>
     </div>
   );

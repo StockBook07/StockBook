@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
 import { CloudUpload, Mail } from "lucide-react";
+import PasswordInput from "./PasswordInput";
 
 const when = (iso) => (iso ? new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
 const mb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
@@ -14,7 +15,12 @@ export default function GmailBackupCard() {
   const [busy, setBusy] = useState("");
 
   const fill = (data) => { setSt(data); setUser(data.own_account ? data.user : ""); setPassword(""); };
-  useEffect(() => { api.get("/gbackup").then((r) => fill(r.data)).catch(() => {}); }, []);
+  useEffect(() => {
+    const load = () => api.get("/gbackup").then((r) => fill(r.data)).catch(() => {});
+    load();
+    window.addEventListener("stockbook-gmail-account", load); // saved in Team accounts
+    return () => window.removeEventListener("stockbook-gmail-account", load);
+  }, []);
   if (!st) return null;
 
   const save = async (on) => {
@@ -77,8 +83,9 @@ export default function GmailBackupCard() {
         </label>
         <label className="text-sm">
           <span className="text-xs uppercase tracking-wider text-[#6B726C]">Its app password (16 letters)</span>
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" data-testid="gbackup-password"
-            placeholder={st.password_saved ? "Saved — leave empty to keep it" : "abcd efgh ijkl mnop"} className={`${input} mt-1`} />
+          <PasswordInput value={password} onChange={setPassword} testid="gbackup-password" className={input} wrapClassName="mt-1"
+            reveal={st.password_saved ? () => api.get("/gmail-account/password").then((r) => r.data.password) : undefined}
+            placeholder={st.password_saved ? "Saved — leave empty to keep it" : "abcd efgh ijkl mnop"} />
         </label>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
@@ -93,7 +100,7 @@ export default function GmailBackupCard() {
       <div className="text-xs text-[#6B726C] mt-4 space-y-1.5">
         <p>
           <b>App password:</b> open <b>myaccount.google.com</b> → Security → turn on <b>2-Step Verification</b> → search <b>App passwords</b> →
-          make one named "Stockbook" → copy the 16 letters here. The same app password also works for the alert emails (Health &amp; alerts).
+          make one named "Stockbook" → copy the 16 letters here. You can also set it once in <b>Team accounts → Gmail app password</b>; it is then used here and for the alert emails.
         </p>
         <p>
           <b>If Stockbook ever breaks:</b> open Gmail → <b>{st.label}</b> → download the .zip → in Stockbook (new or repaired) open
