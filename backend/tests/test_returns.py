@@ -219,3 +219,23 @@ def test_old_return_lists_are_saved_once(tmp_path, monkeypatch):
         assert (m["default_supplier_name"], m["pack"], m["mrp"]) == ("KESHO RAM & SONS", "10", "236.00")
         act = next(x for x in c.get("/api/activity", headers=a).json() if x["action"] == "Saved return-list items in the Medicine Database")
         assert act["can_undo"] and "1 new" in act["details"]
+
+
+
+def test_qty_memory_is_its_own(tmp_path, monkeypatch):
+    """QTY boxes have their own memory: quantities typed before, not tied to any item."""
+    server = make_app(tmp_path, monkeypatch)
+    assert [server.qty_of(q) for q in ("2×10", "1*15", "2pc", " 1  strip ", "")] == ["2", "1", "2pc", "1 strip", ""]
+    with TestClient(server.app) as c:
+        a, e, _ = logins(c)
+        assert c.get("/api/quantities", headers=e).json() == []
+        med = c.post("/api/medicines", json={"name": "LUMIVOID ULTRA 30GM"}, headers=a).json()
+        c.post("/api/returns", json={"medicine_id": med["id"], "medicine_name": "LUMIVOID ULTRA 30GM", "quantity": "2×10", "mrp": "999"}, headers=e)
+        c.post("/api/returns", json={"medicine_name": "X", "quantity": "1pc"}, headers=e)
+        c.post("/api/returns/pool", json={"medicine_name": "Y", "quantity": "1PC", "mrp": "5"}, headers=e)
+        c.post("/api/returns/pool", json={"medicine_name": "Z", "quantity": "1 strip", "mrp": "5"}, headers=e)
+        # Most used first ("1pc" twice, any case), then the newest; the packing part is left out
+        assert c.get("/api/quantities", headers=e).json() == ["1pc", "1 strip", "2"]
+        # Item suggestions no longer carry a QTY
+        s = c.get("/api/medicines/suggest", params={"q": "lumivoid", "returns": True}, headers=e).json()[0]
+        assert "last_qty" not in s and s["pack"] == "10"

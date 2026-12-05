@@ -109,6 +109,11 @@ CREATE TABLE IF NOT EXISTS suppliers (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL UNIQUE
 );
+-- Old names of renamed (or merged) suppliers, so Tally bills and typed party names still find them.
+CREATE TABLE IF NOT EXISTS supplier_aliases (
+    name_key TEXT PRIMARY KEY,
+    supplier_id TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS medicines (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -1131,6 +1136,21 @@ def _link_supplier(conn: sqlite3.Connection, medicine_id: Optional[str], supplie
         )
 
 
+def _alias_key(name: str) -> str:
+    return " ".join((name or "").split()).lower()
+
+
+def _aliased_supplier(conn: sqlite3.Connection, name: str) -> Optional[str]:
+    """The supplier that used to be called this (renamed or merged), if it still exists."""
+    row = conn.execute("SELECT a.supplier_id FROM supplier_aliases a JOIN suppliers s ON s.id = a.supplier_id "
+                       "WHERE a.name_key = ?", (_alias_key(name),)).fetchone()
+    return row["supplier_id"] if row else None
+
+
+def _remember_old_name(conn: sqlite3.Connection, old_name: str, supplier_id: str):
+    conn.execute("INSERT OR REPLACE INTO supplier_aliases (name_key, supplier_id) VALUES (?, ?)", (_alias_key(old_name), supplier_id))
+
+
 def _get_or_create_supplier(conn: sqlite3.Connection, name: str) -> Optional[str]:
     name = (name or "").strip()
     if not name:
@@ -1139,6 +1159,9 @@ def _get_or_create_supplier(conn: sqlite3.Connection, name: str) -> Optional[str
     existing = conn.execute("SELECT id FROM suppliers WHERE name = ? COLLATE NOCASE", (name,)).fetchone()
     if existing:
         return existing["id"]
+    renamed = _aliased_supplier(conn, name)  # e.g. a Tally bill still using the old name
+    if renamed:
+        return renamed
     sid = new_id()
     conn.execute("INSERT INTO suppliers (id, name) VALUES (?, ?)", (sid, name))
     return sid
@@ -1182,6 +1205,14 @@ def update_supplier(supplier_id: str, payload: SupplierUpdate, admin: dict = Dep
     phone = _clean_phone(payload.phone) if payload.phone is not None else cur["phone"]
     deals = _deals_text(payload.deals_in) if payload.deals_in is not None else cur["deals_in"]
     conn.execute("UPDATE suppliers SET name = ?, phone = ?, deals_in = ? WHERE id = ?", (name, phone, deals, supplier_id))
+    if name != cur["name"]:
+        # Renamed: the old name still finds this supplier (Tally bills keep using it), and the
+        # return lists / unsorted items show the new name.
+        if _alias_key(name) != _alias_key(cur["name"]):
+            _remember_old_name(conn, cur["name"], supplier_id)
+        conn.execute("DELETE FROM supplier_aliases WHERE name_key = ?", (_alias_key(name),))
+        conn.execute("UPDATE returns SET supplier_name = ? WHERE supplier_id = ?", (name, supplier_id))
+        conn.execute("UPDATE return_pool SET supplier_name = ? WHERE supplier_id = ?", (name, supplier_id))
     if deals != cur["deals_in"]:
         _fit_supplier_items(conn, supplier_id)
     log_activity(conn, admin, "Changed supplier", f"{cur['name']}" + (f" → {name}" if name != cur["name"] else "")
@@ -1203,6 +1234,7 @@ def delete_supplier(supplier_id: str, admin: dict = Depends(require_admin), conn
     for log_id in affected:
         _set_log_suppliers(conn, log_id, [s for s in _log_supplier_ids(conn, log_id) if s != supplier_id])
     conn.execute("UPDATE logs SET supplier_id = NULL, status = 'unassigned' WHERE supplier_id = ?", (supplier_id,))
+    conn.execute("DELETE FROM supplier_aliases WHERE supplier_id = ?", (supplier_id,))
     log_activity(conn, admin, "Deleted supplier", who["name"] if who else "")
     return {"ok": True}
 
@@ -1241,6 +1273,9 @@ def merge_supplier(supplier_id: str, payload: SupplierMerge, admin: dict = Depen
     conn.execute("UPDATE suppliers SET deals_in = ? WHERE id = ?", (_deals_text(",".join(deals).split(",")), keep))
     _fit_supplier_items(conn, keep)
     conn.execute("DELETE FROM suppliers WHERE id = ?", (supplier_id,))
+    # Its name (and its old names) now find the kept supplier, so Tally doesn't add it again
+    conn.execute("UPDATE supplier_aliases SET supplier_id = ? WHERE supplier_id = ?", (keep, supplier_id))
+    _remember_old_name(conn, names[supplier_id], keep)
     log_activity(conn, admin, "Merged suppliers", f"{names[supplier_id]} → {names[keep]}")
     return {"kept": names[keep], "removed": names[supplier_id], "medicines_moved": moved_medicines, "items_moved": len(log_ids)}
 
@@ -1650,6 +1685,40 @@ def bulk_set_supplier(sel: MedicineSelection, admin: dict = Depends(require_admi
     return {"updated": len(ids), "board_moved": moved, "undo": _save_undo(conn, snap, f"Set supplier of {len(ids)} medicines")}
 
 
+_QTY_PACK_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*[x×*]\s*\d+\s*$", re.I)
+
+
+def qty_of(quantity: str) -> str:
+    """The QTY box part of a saved quantity: "2×10" -> "2"; "2pc" -> "2pc"."""
+    m = _QTY_PACK_RE.match(quantity or "")
+    return m.group(1) if m else re.sub(r"\s+", " ", (quantity or "").strip())
+
+
+@api_router.get("/quantities")
+def quantity_memory(user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """The QTY boxes' own memory: quantities typed before (return lists, unsorted items, quantity left,
+    quantity to order), not tied to any item. Most used first, then most recent."""
+    seen = {}  # lower-case -> [text, uses, newest]
+    for r in conn.execute(
+        "SELECT quantity AS q, created_at AS at FROM (SELECT quantity, created_at FROM returns WHERE status != 'deleted' ORDER BY created_at DESC LIMIT 3000) "
+        "UNION ALL SELECT quantity, created_at FROM (SELECT quantity, created_at FROM return_pool ORDER BY created_at DESC LIMIT 3000) "
+        "UNION ALL SELECT quantity, created_at FROM (SELECT quantity, created_at FROM logs ORDER BY created_at DESC LIMIT 3000) "
+        "UNION ALL SELECT order_qty, created_at FROM (SELECT order_qty, created_at FROM logs WHERE order_qty != '' ORDER BY created_at DESC LIMIT 3000)"):
+        q = qty_of(r["q"])
+        if not q or len(q) > 40:
+            continue
+        k = q.lower()
+        hit = seen.get(k)
+        if hit:
+            hit[1] += 1
+            hit[2] = max(hit[2], r["at"] or "")
+        else:
+            seen[k] = [q, 1, r["at"] or ""]
+    best = sorted(seen.values(), key=lambda x: x[2], reverse=True)
+    best.sort(key=lambda x: x[1], reverse=True)
+    return [x[0] for x in best[:300]]
+
+
 @api_router.get("/medicines/suggest")
 def suggest_medicines(q: str = "", returns: bool = False, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
     if not q.strip():
@@ -1692,11 +1761,14 @@ def pack_of(quantity: str) -> str:
 
 
 def _return_memory(conn: sqlite3.Connection, ids: List[str]) -> dict:
-    """{medicine id: {"last_mrp": .., "pack": ..}} from the newest return items of each medicine."""
+    """{medicine id: {"last_mrp": .., "pack": ..}} from the newest return items
+    of each medicine (return lists and unsorted items)."""
     out = {}
     marks = ",".join("?" * len(ids))
-    for r in conn.execute(f"SELECT medicine_id, mrp, quantity FROM returns WHERE medicine_id IN ({marks}) "
-                          "AND status != 'deleted' ORDER BY created_at DESC", ids):
+    for r in conn.execute(
+        f"SELECT medicine_id, mrp, quantity, created_at FROM returns WHERE medicine_id IN ({marks}) AND status != 'deleted' "
+        f"UNION ALL SELECT medicine_id, mrp, quantity, created_at FROM return_pool WHERE medicine_id IN ({marks}) "
+        "ORDER BY created_at DESC", ids + ids):
         m = out.setdefault(r["medicine_id"], {})
         if r["mrp"] and "last_mrp" not in m:
             m["last_mrp"] = r["mrp"]
@@ -3093,6 +3165,9 @@ def _find_supplier(conn: sqlite3.Connection, name: str) -> Optional[str]:
     found = conn.execute("SELECT id FROM suppliers WHERE name = ? COLLATE NOCASE", (name,)).fetchone()
     if found:
         return found["id"]
+    renamed = _aliased_supplier(conn, name)
+    if renamed:
+        return renamed
     close = [x["id"] for x in conn.execute("SELECT id, name FROM suppliers")
              if _supplier_name_matches(x["name"], name) and _supplier_name_matches(name, x["name"])]
     return close[0] if len(close) == 1 else None

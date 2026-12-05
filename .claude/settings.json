@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(gh api -X PUT repos/StockBook07/stockbook/pulls/*/merge -f merge_method=merge)"
+    ]
+  }
+}

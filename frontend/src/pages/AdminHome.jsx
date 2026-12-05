@@ -5,6 +5,7 @@ import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import { toast } from "sonner";
 import { Download, Copy, CopyPlus, Trash2, PackageOpen, Pencil, LayoutGrid, List, Plus, Check, Camera, MessageCircle, AlertTriangle, Pin, PinOff, Search, X, ImagePlus } from "lucide-react";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
+import QtyInput from "../components/QtyInput";
 import DateField from "../components/DateField";
 import { useLiveRefresh } from "../lib/live";
 import { useFeatures } from "../lib/features";
@@ -32,12 +33,12 @@ function OrderQty({ log, onSave, testid }) {
   return (
     <div className="flex items-center gap-2 mt-1.5" onMouseDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()}>
       <label className="text-[11px] uppercase tracking-wider text-[#4A5D4E] font-semibold" htmlFor={testid}>Order</label>
-      <input
+      <QtyInput
         id={testid}
         name="order_qty"
-        data-testid={testid}
+        testid={testid}
         value={v}
-        onChange={(e) => setV(e.target.value)}
+        onChange={setV}
         onBlur={() => onSave(v.trim())}
         onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
         placeholder="qty to order"
@@ -890,13 +891,13 @@ export default function AdminHome() {
             <div className="mt-5 grid grid-cols-2 gap-2">
               <div>
                 <label htmlFor="admin-qty-left" className="block text-xs uppercase tracking-wider text-[#6B726C]">Quantity left</label>
-                <input
+                <QtyInput
                   id="admin-qty-left"
                   name="quantity_left"
-                  data-testid="admin-quantity-input"
+                  testid="admin-quantity-input"
                   autoFocus
                   value={quantity}
-                  onChange={(e) => setQuantity(e.target.value)}
+                  onChange={setQuantity}
                   onKeyDown={(e) => { if (e.key === "Enter") submitAdd(); }}
                   placeholder="e.g. 3 strips"
                   className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
@@ -957,27 +958,28 @@ export default function AdminHome() {
       {viewing && <PhotoViewer log={viewing} onClose={() => setViewing(null)} />}
       {editing && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-4">
-          <div className="bg-white rounded-3xl border border-[#E5E1DB] max-w-md w-full p-8" data-testid="edit-log-dialog">
+          <div className="bg-white rounded-3xl border border-[#E5E1DB] max-w-md w-full p-8" data-testid="edit-log-dialog"
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.defaultPrevented && e.target.tagName === "INPUT") { e.preventDefault(); saveEdit(); } }}>
             <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Edit entry</div>
-            <label className="block mt-6 text-xs text-[#6B726C]">Medicine name</label>
+            <label className="block mt-6 text-xs text-[#6B726C]">Quantity left</label>
+            <QtyInput
+              testid="edit-log-quantity"
+              value={editing.quantity}
+              onChange={(v) => setEditing({ ...editing, quantity: v })}
+              className="mt-1 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
+            />
+            <label className="block mt-4 text-xs text-[#6B726C]">Medicine name</label>
             <input
               data-testid="edit-log-name"
               value={editing.medicine_name}
               onChange={(e) => setEditing({ ...editing, medicine_name: e.target.value })}
               className="mt-1 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
             />
-            <label className="block mt-4 text-xs text-[#6B726C]">Quantity left</label>
-            <input
-              data-testid="edit-log-quantity"
-              value={editing.quantity}
-              onChange={(e) => setEditing({ ...editing, quantity: e.target.value })}
-              className="mt-1 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
-            />
             <label className="block mt-4 text-xs text-[#6B726C]">Quantity to order (goes in the WhatsApp list)</label>
-            <input
-              data-testid="edit-log-order"
+            <QtyInput
+              testid="edit-log-order"
               value={editing.order_qty}
-              onChange={(e) => setEditing({ ...editing, order_qty: e.target.value })}
+              onChange={(v) => setEditing({ ...editing, order_qty: v })}
               placeholder="e.g. 10 strips"
               className="mt-1 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
             />

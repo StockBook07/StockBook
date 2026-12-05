@@ -288,6 +288,18 @@ export default function Settings() {
       toast.success(phone ? `WhatsApp number saved for ${s.name}` : "Number removed");
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
+  const [nameEdit, setNameEdit] = useState(null); // { id, text }: supplier being renamed
+  const saveName = async (s) => {
+    const name = (nameEdit?.text || "").replace(/\s+/g, " ").trim();
+    if (!name) { toast.error("Type the supplier name"); return; }
+    if (name === s.name) { setNameEdit(null); return; }
+    try {
+      const { data } = await api.put(`/suppliers/${s.id}`, { name });
+      setSuppliers((p) => p.map((x) => (x.id === s.id ? { ...x, ...data } : x)).sort((a, b) => a.name.localeCompare(b.name)));
+      setNameEdit(null);
+      toast.success(`Renamed to ${data.name}`);
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
   const saveDeals = async (s, deals_in) => {
     setSuppliers((p) => p.map((x) => (x.id === s.id ? { ...x, deals_in } : x)));
     try {
@@ -659,7 +671,30 @@ export default function Settings() {
                 if (!s) return <div className="text-xs text-[#6B726C] mt-2">Pick one to set what it deals in, add its WhatsApp number or delete it.</div>;
                 return (
                   <div className="mt-3 rounded-xl bg-[#F9F8F6] border border-[#E5E1DB] p-3" data-testid={`supplier-${s.id}`}>
-                    <div className="text-[#2C312E] font-medium break-words">{s.name}</div>
+                    {nameEdit?.id === s.id ? (
+                      <div data-testid={`supplier-rename-${s.id}`}>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input autoFocus value={nameEdit.text} data-testid={`supplier-name-input-${s.id}`}
+                            onChange={(e) => setNameEdit({ id: s.id, text: e.target.value })}
+                            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); saveName(s); } else if (e.key === "Escape") setNameEdit(null); }}
+                            className="flex-1 min-w-[10rem] px-3 py-1.5 rounded-lg border border-[#E5E1DB] bg-white text-sm font-medium text-[#2C312E] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30" />
+                          <button type="button" onClick={() => saveName(s)} data-testid={`supplier-name-save-${s.id}`}
+                            className="pill-btn px-4 py-1.5 text-xs bg-[#4A5D4E] text-white">Save</button>
+                          <button type="button" onClick={() => setNameEdit(null)}
+                            className="pill-btn px-4 py-1.5 text-xs border border-[#E5E1DB] bg-white">Cancel</button>
+                        </div>
+                        <div className="text-[11px] text-[#6B726C] mt-1">The new name shows everywhere. Tally bills with the old name still go to this supplier.</div>
+                      </div>
+                    ) : (
+                      <div className="flex items-start gap-2">
+                        <div className="text-[#2C312E] font-medium break-words min-w-0">{s.name}</div>
+                        <button type="button" onClick={() => setNameEdit({ id: s.id, text: s.name })} data-testid={`supplier-name-edit-${s.id}`}
+                          title="Edit name" aria-label="Edit name"
+                          className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs text-[#4A5D4E] hover:bg-[#F2EFEB]">
+                          <Pencil size={13} /> Edit
+                        </button>
+                      </div>
+                    )}
                     <div className="mt-2 flex flex-wrap items-center gap-2">
                       <Phone size={14} strokeWidth={1.75} className={s.phone ? "text-[#3D4D40]" : "text-[#B9B4AC]"} />
                       <input value={phoneEdit[s.id] ?? s.phone ?? ""} inputMode="tel" placeholder="WhatsApp number"
