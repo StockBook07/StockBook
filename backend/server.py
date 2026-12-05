@@ -3537,6 +3537,19 @@ def returns_docx(title: str, subtitle: str, items: list) -> bytes:
     return buf.getvalue()
 
 
+def return_days(items: list) -> list:
+    """Return items by the day they were noted (shop's local time): [("4 December 2026", [items]), …], oldest first."""
+    out = {}
+    for r in sorted(items, key=lambda r: r.get("created_at") or ""):
+        try:
+            d = datetime.fromisoformat(r["created_at"]).astimezone()
+            key = (d.date().isoformat(), f"{d.day} {d.strftime('%B %Y')}")
+        except (KeyError, TypeError, ValueError):
+            key = ("", "Date not known")
+        out.setdefault(key, []).append(r)
+    return [(label, group) for (_, label), group in out.items()]
+
+
 def returns_pdf(title: str, subtitle: str, items: list) -> bytes:
     """A tiny PDF (a few KB): heading, then a table Quantity | Item Name | MRP with bold headings, no total.
     Uses the PDF's built-in Helvetica (nothing embedded) and compressed pages to keep the file small."""
@@ -3546,10 +3559,13 @@ def returns_pdf(title: str, subtitle: str, items: list) -> bytes:
     cell = ParagraphStyle("cell", fontName="Helvetica", fontSize=10.5, leading=13)
     right = ParagraphStyle("right", parent=cell, alignment=2)
     esc = lambda t: (t or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    data = [["Quantity", "Item Name", "MRP"]] + [
-        [Paragraph(esc(r.get("quantity") or "-"), cell), Paragraph(esc(r.get("medicine_name") or ""), cell),
-         Paragraph(esc(r.get("mrp") or "-"), right)]
-        for r in items]
+    day_style = ParagraphStyle("day", fontName="Helvetica-Bold", fontSize=10.5, leading=13)
+    data, day_rows = [["Quantity", "Item Name", "MRP"]], []
+    for day, group in return_days(items):  # a heading row for each day the items were noted
+        day_rows.append(len(data))
+        data.append([Paragraph(esc(day), day_style), "", ""])
+        data += [[Paragraph(esc(r.get("quantity") or "-"), cell), Paragraph(esc(r.get("medicine_name") or ""), cell),
+                  Paragraph(esc(r.get("mrp") or "-"), right)] for r in group]
     width = A4[0] - 3 * cm
     table = Table(data, colWidths=[width * 0.2, width * 0.6, width * 0.2], repeatRows=1)
     table.setStyle(TableStyle([
@@ -3560,7 +3576,7 @@ def returns_pdf(title: str, subtitle: str, items: list) -> bytes:
         ("ALIGN", (2, 0), (2, -1), "RIGHT"),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-    ]))
+    ] + [x for n in day_rows for x in (("SPAN", (0, n), (-1, n)), ("BACKGROUND", (0, n), (-1, n), colors.HexColor("#F6F6F4")))]))
     head = ParagraphStyle("head", fontName="Helvetica-Bold", fontSize=16, leading=20)
     sub = ParagraphStyle("sub", fontName="Helvetica", fontSize=10.5, leading=14, textColor=colors.HexColor("#555555"))
     doc.build([Paragraph(esc(title), head), Paragraph(esc(subtitle), sub), Spacer(1, 10), table])

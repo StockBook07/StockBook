@@ -50,9 +50,12 @@ function dayLabel(k) {
 }
 
 function returnText(supplier, items) {
-  // WhatsApp layout: heading, party in bold, blank line, then "qty  item  mrp" per line
-  const lines = ["Return List", `*${supplier}*`, ""];
-  items.forEach((r) => lines.push([r.quantity, r.medicine_name, r.mrp].filter((x) => String(x || "").trim()).join("  ")));
+  // WhatsApp layout: heading, party in bold, then for each day: blank line, *date*, "qty  item  mrp" per line
+  const lines = ["Return List", `*${supplier}*`];
+  byDay(items).forEach(([day, rows]) => {
+    lines.push("", `*${dayLabel(day)}*`);
+    rows.forEach((r) => lines.push([r.quantity, r.medicine_name, r.mrp].filter((x) => String(x || "").trim()).join("  ")));
+  });
   return lines.join("\n");
 }
 

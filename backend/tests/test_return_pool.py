@@ -67,3 +67,14 @@ def test_unsorted_items_edit_and_delete(tmp_path, monkeypatch):
         assert c.post("/api/returns/pool/delete", json={"ids": [p["id"]]}, headers=e).json() == {"deleted": 1}
         assert [i["medicine_name"] for i in c.get("/api/returns/pool", headers=a).json()] == ["ITEM THREE"]
         assert c.post("/api/returns/pool/save", headers=a).status_code == 400  # nothing sorted
+
+
+def test_return_days_for_pdf(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    from datetime import datetime
+    d4 = datetime(2026, 12, 4, 12, 0).astimezone().isoformat()
+    d5 = datetime(2026, 12, 5, 9, 0).astimezone().isoformat()
+    items = [{"medicine_name": "E", "created_at": d5}, {"medicine_name": "A", "created_at": d4}, {"medicine_name": "B", "created_at": d4}]
+    days = server.return_days(items)
+    assert [(day, [i["medicine_name"] for i in g]) for day, g in days] == [("4 December 2026", ["A", "B"]), ("5 December 2026", ["E"])]
+    assert server.returns_pdf("Return List — X", "today", items)[:4] == b"%PDF"
