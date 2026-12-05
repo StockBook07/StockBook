@@ -240,7 +240,7 @@ export default function ActivityPage() {
       <div className="px-3 sm:px-4 md:px-10 py-6 md:py-8 max-w-6xl">
         <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Records</div>
         <h1 className="font-serif text-4xl md:text-5xl mt-1 text-[#2C312E]">Activity & trash</h1>
-        <p className="mt-2 text-[#6B726C] text-sm">Who changed what — tap Undo on any change made by mistake (last 30 days) — and deleted items you can bring back.</p>
+        <p className="mt-2 text-[#6B726C] text-sm">Who changed what — tap Undo on any change made by mistake (last 30 days). Changes are kept for 90 days. Deleted items you can bring back.</p>
         <div className="flex gap-2 mt-6 mb-5">
           {[["activity", "Activity", ListChecks], ["trash", "Trash", Trash2]].map(([k, label, Icon]) => (
             <button key={k} data-testid={`tab-${k}`} onClick={() => setTab(k)}

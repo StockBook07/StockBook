@@ -50,12 +50,13 @@ function OrderQty({ log, onSave, testid }) {
   );
 }
 
-export default function AdminHome() {
-  const [suppliers, setSuppliers] = useState([]);
-  const [logs, setLogs] = useState([]);
-  const [date, setDate] = useState(todayLocal);
-  const [loading, setLoading] = useState(true);
 
+/**
+ * Quick note for the admin (item box + Quantity / Company dialog). Kept in its own component so typing
+ * here only redraws this part, not the whole board (much smoother on phones).
+ */
+function AdminQuickAdd({ onSaved }) {
+  const { urgent: urgentOn } = useFeatures();
   // Admin quick add
   const [name, setName] = useState("");
   const [selected, setSelected] = useState(null);
@@ -63,7 +64,6 @@ export default function AdminHome() {
   const [showQty, setShowQty] = useState(false);
   const [urgent, setUrgent] = useState(false);
   const [company, setCompany] = useState(""); // company name typed with the item
-  const { urgent: urgentOn } = useFeatures();
   const [photo, setPhoto] = useState(null); // File
   const [photoPreview, setPhotoPreview] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -75,6 +75,172 @@ export default function AdminHome() {
     if (!file && fileRef.current) fileRef.current.value = "";
   };
   const closeQty = () => { setShowQty(false); setUrgent(false); setCompany(""); setPhotoFile(null); };
+  const [quickCategory, setQuickCategory] = useState("");
+  const onAdminScan = async (code) => {
+    try {
+      const { data } = await api.get(`/barcodes/${encodeURIComponent(code)}`);
+      handleSelect({ id: data.medicine_id, name: data.medicine_name });
+    } catch { toast("New barcode — type the medicine name"); }
+  };
+
+  const handleSelect = (m) => { setSelected(m); setName(m.name); setQuantity(""); setCompany(m.company || ""); setShowQty(true); };
+  // Typed a medicine that isn't in the database yet: note it as typed
+  // Esc / Backspace from the Quantity box: back to the item box (its name is still there) to change it
+  const backToItem = () => { closeQty(); setTimeout(() => focusField(document.querySelector('[data-testid="admin-medicine-input"]')), 60); };
+  const addTyped = () => { if (!name.trim()) return; setSelected(null); setQuantity(""); setCompany(""); setShowQty(true); };
+  const submitAdd = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const { data } = await api.post("/logs", {
+        medicine_id: selected?.id || null, medicine_name: selected?.name || name.trim(),
+        quantity: quantity.trim(), category: quickCategory || null, urgent: urgentOn && urgent, company: company.trim() || null,
+      });
+      if (photo) {
+        try { await uploadLogPhoto(data.id, await shrinkPhoto(photo)); }
+        catch { toast.error("Saved, but the photo didn't upload"); }
+      }
+      toast.success(urgentOn && urgent ? "Added as urgent" : "Added");
+      setName(""); setSelected(null); setQuantity("");
+      closeQty();
+      onSaved();
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setSaving(false); }
+  };
+
+  return (
+    <>
+        {/* Quick add for admin */}
+        <div className="mb-8 max-w-2xl">
+          <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C] mb-2">Quick note</div>
+          <div className="flex gap-2">
+            <div className="flex-1">
+              <MedicineAutocomplete value={name} onChange={(v) => { setName(v); setSelected(null); }} onSelect={handleSelect} onEnter={() => addTyped()} testid="admin-medicine-input" />
+            </div>
+            <div className="flex items-center gap-1.5">
+              <ScanVoice onText={setName} onCode={onAdminScan} testid="-admin" />
+            </div>
+            <select
+              data-testid="admin-category-select"
+              value={quickCategory}
+              onChange={(e) => setQuickCategory(e.target.value)}
+              className="px-3 rounded-2xl border border-[#E5E1DB] bg-white text-sm text-[#2C312E]"
+              title="Section"
+            >
+              <option value="">No section</option>
+              {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+            </select>
+          </div>
+          {name.trim() && !showQty && (
+            <button
+              data-testid="admin-add-new-medicine"
+              onClick={addTyped}
+              className="mt-2 w-full pill-btn px-4 py-2 bg-[#4A5D4E] text-white text-sm hover:bg-[#3D4D40]"
+            >
+              Not in the list? Add "{name.trim()}"
+            </button>
+          )}
+        </div>
+
+      {showQty && (
+        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="admin-quantity-dialog">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#E5E1DB] max-w-md w-full p-6 sm:p-8 max-h-[95vh] overflow-y-auto">
+            <div className="flex flex-wrap gap-1.5" data-testid="admin-quick-section">
+              {CATEGORIES.map((c) => (
+                <button key={c.id} type="button" onClick={() => setQuickCategory(quickCategory === c.id ? "" : c.id)}
+                  data-testid={`admin-quick-section-${c.id}`}
+                  className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider border"
+                  style={quickCategory === c.id ? { color: "white", backgroundColor: c.color, borderColor: c.color }
+                    : { color: c.color, backgroundColor: c.bg, borderColor: "transparent" }}>
+                  {c.label}
+                </button>
+              ))}
+            </div>
+            <h3 className="font-serif text-3xl mt-2 text-[#2C312E] [overflow-wrap:anywhere]">{selected?.name || name}</h3>
+            {selected?.company && <div className="text-sm text-[#6B726C] mt-1">{selected.company}</div>}
+            {!selected && <div className="text-xs text-[#B04A3A] mt-1">New medicine — not in the medicine database yet.</div>}
+
+            {/* Quantity left | Company name (side by side); Tally keys: Enter on, Esc/Backspace back */}
+            <div className="mt-5 grid grid-cols-2 gap-2" onKeyDown={tallyKeys({ onSubmit: submitAdd, onBackFromFirst: backToItem })}>
+              <div>
+                <label htmlFor="admin-qty-left" className="block text-xs uppercase tracking-wider text-[#6B726C]">Quantity left</label>
+                <QtyInput
+                  id="admin-qty-left"
+                  name="quantity_left"
+                  testid="admin-quantity-input"
+                  autoFocus
+                  enterKeyHint="next"
+                  data-step="1"
+                  value={quantity}
+                  onChange={setQuantity}
+                  placeholder="e.g. 3 strips"
+                  className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
+                />
+              </div>
+              <div>
+                <label htmlFor="admin-item-company" className="block text-xs uppercase tracking-wider text-[#6B726C]">Company name</label>
+                <input
+                  id="admin-item-company"
+                  name="company_name"
+                  data-testid="admin-company-input"
+                  enterKeyHint="go"
+                  data-step="2"
+                  value={company}
+                  onChange={(e) => setCompany(e.target.value)}
+                  placeholder="e.g. Cipla"
+                  className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
+                />
+              </div>
+            </div>
+
+            {urgentOn && (
+            <button
+              type="button"
+              data-testid="admin-urgent-toggle"
+              onClick={() => setUrgent((v) => !v)}
+              className={`mt-4 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium ${urgent ? "bg-[#B04A3A] border-[#B04A3A] text-white" : "border-[#E5E1DB] text-[#B04A3A] hover:bg-[#F7E9E4]"}`}
+            >
+              <AlertTriangle size={16} /> {urgent ? "URGENT — shown at the top of the list" : "Mark as urgent"}
+            </button>
+            )}
+
+            <label className="block mt-5 text-xs uppercase tracking-wider text-[#6B726C]">Photo (optional)</label>
+            <input ref={fileRef} data-testid="admin-photo-input" type="file" accept="image/*" capture="environment"
+              className="hidden" onChange={(e) => setPhotoFile(e.target.files?.[0])} />
+            {photoPreview ? (
+              <div className="mt-2 relative">
+                <img src={photoPreview} alt="" className="w-full max-h-56 object-contain rounded-xl border border-[#E5E1DB] bg-[#F9F8F6]" data-testid="admin-photo-preview" />
+                <button onClick={() => setPhotoFile(null)} title="Remove photo"
+                  className="absolute top-2 right-2 p-1.5 rounded-full bg-white/90 border border-[#E5E1DB]"><X size={14} /></button>
+              </div>
+            ) : (
+              <button data-testid="admin-add-photo-btn" onClick={() => fileRef.current?.click()}
+                className="mt-2 w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-dashed border-[#C9C3BA] text-[#4A5D4E] hover:bg-[#F9F8F6]">
+                <ImagePlus size={18} /> Take or attach a photo
+              </button>
+            )}
+
+            <div className="mt-6 flex justify-end gap-3">
+              <button onClick={closeQty} className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
+              <button data-testid="admin-submit-quantity" onClick={submitAdd} disabled={saving}
+                className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#4A5D4E] text-white disabled:opacity-60">
+                <Check size={16} /> {saving ? "Saving…" : "Save"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+export default function AdminHome() {
+  const [suppliers, setSuppliers] = useState([]);
+  const [logs, setLogs] = useState([]);
+  const [date, setDate] = useState(todayLocal);
+  const [loading, setLoading] = useState(true);
+  const { urgent: urgentOn } = useFeatures();
+
 
   // Views: Supplier list (board) / Short item list
   const [view, setView] = useState("board");
@@ -95,7 +261,6 @@ export default function AdminHome() {
   const [addingFor, setAddingFor] = useState(null);
   const [viewing, setViewing] = useState(null); // log whose photo is open
   const [catFilter, setCatFilter] = useState(""); // "" = all categories
-  const [quickCategory, setQuickCategory] = useState("");
 
   // quiet: refresh the lists in place (no "Loading…" over the board)
   const load = useCallback(async (quiet) => {
@@ -404,38 +569,6 @@ export default function AdminHome() {
     } catch { toast.error("Couldn't make the list"); }
   };
 
-  const onAdminScan = async (code) => {
-    try {
-      const { data } = await api.get(`/barcodes/${encodeURIComponent(code)}`);
-      handleSelect({ id: data.medicine_id, name: data.medicine_name });
-    } catch { toast("New barcode — type the medicine name"); }
-  };
-
-  const handleSelect = (m) => { setSelected(m); setName(m.name); setQuantity(""); setCompany(m.company || ""); setShowQty(true); };
-  // Typed a medicine that isn't in the database yet: note it as typed
-  // Esc / Backspace from the Quantity box: back to the item box (its name is still there) to change it
-  const backToItem = () => { closeQty(); setTimeout(() => focusField(document.querySelector('[data-testid="admin-medicine-input"]')), 60); };
-  const addTyped = () => { if (!name.trim()) return; setSelected(null); setQuantity(""); setCompany(""); setShowQty(true); };
-  const submitAdd = async () => {
-    if (saving) return;
-    setSaving(true);
-    try {
-      const { data } = await api.post("/logs", {
-        medicine_id: selected?.id || null, medicine_name: selected?.name || name.trim(),
-        quantity: quantity.trim(), category: quickCategory || null, urgent: urgentOn && urgent, company: company.trim() || null,
-      });
-      if (photo) {
-        try { await uploadLogPhoto(data.id, await shrinkPhoto(photo)); }
-        catch { toast.error("Saved, but the photo didn't upload"); }
-      }
-      toast.success(urgentOn && urgent ? "Added as urgent" : "Added");
-      setName(""); setSelected(null); setQuantity("");
-      closeQty();
-      load(true);
-    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
-    finally { setSaving(false); }
-  };
-
   const renderCard = (log, sid, index) => {
     const key = `${log.id}${SEP}${sid || UNASSIGNED}`;
     const orderedHere = !!sid && log.ordered_supplier_id === sid;
@@ -604,37 +737,7 @@ export default function AdminHome() {
           </div>
         </div>
 
-        {/* Quick add for admin */}
-        <div className="mb-8 max-w-2xl">
-          <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C] mb-2">Quick note</div>
-          <div className="flex gap-2">
-            <div className="flex-1">
-              <MedicineAutocomplete value={name} onChange={(v) => { setName(v); setSelected(null); }} onSelect={handleSelect} onEnter={() => addTyped()} testid="admin-medicine-input" />
-            </div>
-            <div className="flex items-center gap-1.5">
-              <ScanVoice onText={setName} onCode={onAdminScan} testid="-admin" />
-            </div>
-            <select
-              data-testid="admin-category-select"
-              value={quickCategory}
-              onChange={(e) => setQuickCategory(e.target.value)}
-              className="px-3 rounded-2xl border border-[#E5E1DB] bg-white text-sm text-[#2C312E]"
-              title="Section"
-            >
-              <option value="">No section</option>
-              {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-            </select>
-          </div>
-          {name.trim() && !showQty && (
-            <button
-              data-testid="admin-add-new-medicine"
-              onClick={addTyped}
-              className="mt-2 w-full pill-btn px-4 py-2 bg-[#4A5D4E] text-white text-sm hover:bg-[#3D4D40]"
-            >
-              Not in the list? Add "{name.trim()}"
-            </button>
-          )}
-        </div>
+        <AdminQuickAdd onSaved={() => load(true)} />
 
         {/* Section filter */}
         <div className="flex flex-wrap items-center gap-2 mb-4" data-testid="category-filter">
@@ -873,94 +976,6 @@ export default function AdminHome() {
         )}
       </div>
 
-      {showQty && (
-        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="admin-quantity-dialog">
-          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#E5E1DB] max-w-md w-full p-6 sm:p-8 max-h-[95vh] overflow-y-auto">
-            <div className="flex flex-wrap gap-1.5" data-testid="admin-quick-section">
-              {CATEGORIES.map((c) => (
-                <button key={c.id} type="button" onClick={() => setQuickCategory(quickCategory === c.id ? "" : c.id)}
-                  data-testid={`admin-quick-section-${c.id}`}
-                  className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider border"
-                  style={quickCategory === c.id ? { color: "white", backgroundColor: c.color, borderColor: c.color }
-                    : { color: c.color, backgroundColor: c.bg, borderColor: "transparent" }}>
-                  {c.label}
-                </button>
-              ))}
-            </div>
-            <h3 className="font-serif text-3xl mt-2 text-[#2C312E] [overflow-wrap:anywhere]">{selected?.name || name}</h3>
-            {selected?.company && <div className="text-sm text-[#6B726C] mt-1">{selected.company}</div>}
-            {!selected && <div className="text-xs text-[#B04A3A] mt-1">New medicine — not in the medicine database yet.</div>}
-
-            {/* Quantity left | Company name (side by side); Tally keys: Enter on, Esc/Backspace back */}
-            <div className="mt-5 grid grid-cols-2 gap-2" onKeyDown={tallyKeys({ onSubmit: submitAdd, onBackFromFirst: backToItem })}>
-              <div>
-                <label htmlFor="admin-qty-left" className="block text-xs uppercase tracking-wider text-[#6B726C]">Quantity left</label>
-                <QtyInput
-                  id="admin-qty-left"
-                  name="quantity_left"
-                  testid="admin-quantity-input"
-                  autoFocus
-                  enterKeyHint="next"
-                  data-step="1"
-                  value={quantity}
-                  onChange={setQuantity}
-                  placeholder="e.g. 3 strips"
-                  className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
-                />
-              </div>
-              <div>
-                <label htmlFor="admin-item-company" className="block text-xs uppercase tracking-wider text-[#6B726C]">Company name</label>
-                <input
-                  id="admin-item-company"
-                  name="company_name"
-                  data-testid="admin-company-input"
-                  enterKeyHint="go"
-                  data-step="2"
-                  value={company}
-                  onChange={(e) => setCompany(e.target.value)}
-                  placeholder="e.g. Cipla"
-                  className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
-                />
-              </div>
-            </div>
-
-            {urgentOn && (
-            <button
-              type="button"
-              data-testid="admin-urgent-toggle"
-              onClick={() => setUrgent((v) => !v)}
-              className={`mt-4 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium ${urgent ? "bg-[#B04A3A] border-[#B04A3A] text-white" : "border-[#E5E1DB] text-[#B04A3A] hover:bg-[#F7E9E4]"}`}
-            >
-              <AlertTriangle size={16} /> {urgent ? "URGENT — shown at the top of the list" : "Mark as urgent"}
-            </button>
-            )}
-
-            <label className="block mt-5 text-xs uppercase tracking-wider text-[#6B726C]">Photo (optional)</label>
-            <input ref={fileRef} data-testid="admin-photo-input" type="file" accept="image/*" capture="environment"
-              className="hidden" onChange={(e) => setPhotoFile(e.target.files?.[0])} />
-            {photoPreview ? (
-              <div className="mt-2 relative">
-                <img src={photoPreview} alt="" className="w-full max-h-56 object-contain rounded-xl border border-[#E5E1DB] bg-[#F9F8F6]" data-testid="admin-photo-preview" />
-                <button onClick={() => setPhotoFile(null)} title="Remove photo"
-                  className="absolute top-2 right-2 p-1.5 rounded-full bg-white/90 border border-[#E5E1DB]"><X size={14} /></button>
-              </div>
-            ) : (
-              <button data-testid="admin-add-photo-btn" onClick={() => fileRef.current?.click()}
-                className="mt-2 w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-dashed border-[#C9C3BA] text-[#4A5D4E] hover:bg-[#F9F8F6]">
-                <ImagePlus size={18} /> Take or attach a photo
-              </button>
-            )}
-
-            <div className="mt-6 flex justify-end gap-3">
-              <button onClick={closeQty} className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
-              <button data-testid="admin-submit-quantity" onClick={submitAdd} disabled={saving}
-                className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#4A5D4E] text-white disabled:opacity-60">
-                <Check size={16} /> {saving ? "Saving…" : "Save"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
       {viewing && <PhotoViewer log={viewing} onClose={() => setViewing(null)} />}
       {editing && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-4">

@@ -110,6 +110,95 @@ function GroupAddRow({ supplier, listNo, onAdded, onClose }) {
   );
 }
 
+
+const inputCls = "w-full px-4 py-2.5 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40";
+/** The "add an item" form. Its own component: typing here doesn't redraw all the lists (smooth on phones). */
+function ReturnAddForm({ isAdmin, suppliers, onAdded }) {
+  const [form, setForm] = useState(emptyForm);
+  const [formKey, setFormKey] = useState(0); // remount the item box after adding
+  const formRef = useRef(null);
+  const [saving, setSaving] = useState(false);
+  const [newList, setNewList] = useState(false); // employee: the next item starts a new list
+  const pickMedicine = (m) => {
+    setForm((f) => {
+      // Remembered from earlier returns: MRP and packing (only where nothing is typed yet)
+      const next = { ...f, medicine_id: m.id, medicine_name: m.name, mrp: f.mrp || m.last_mrp || "", pack: f.pack || m.pack || "" };
+      // Admin: fill in the medicine's usual supplier if none typed yet
+      if (!f.supplier_name.trim() && m.default_supplier_id) {
+        const s = suppliers.find((x) => x.id === m.default_supplier_id);
+        if (s) next.supplier_name = s.name;
+      }
+      return next;
+    });
+  };
+  const add = async (e) => {
+    e?.preventDefault();
+    if (!form.medicine_name.trim()) { toast.error("Type the item name"); return; }
+    if (saving || !(await confirmQtyMrp(form.quantity, form.mrp))) return;
+    setSaving(true);
+    try {
+      const { data } = await api.post("/returns", { ...withPack(form), ...(!isAdmin && newList ? { new_list: true } : {}) });
+      forgetReturnSuggestions();
+      setNewList(false);
+      onAdded(data, newList);
+      toast.success(isAdmin ? `Added to ${data.supplier_name || "the list"}` : `${data.medicine_name} added to List ${data.list_no}`);
+      // Keep the supplier: usually several items go back to the same party
+      setForm({ ...emptyForm, supplier_name: data.supplier_name || form.supplier_name });
+      setFormKey((k) => k + 1);
+      focusStep(formRef, 2); // next item: back to QTY (the supplier stays)
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setSaving(false); }
+  };
+  return (
+    <form ref={formRef} onSubmit={add} onKeyDown={tallyKeys({ onSubmit: (f) => f.requestSubmit() })} className="mt-4 bg-white rounded-2xl border border-[#E5E1DB] p-3 sm:p-4" data-testid="return-form">
+      {!isAdmin && (
+        <label className="mb-3 inline-flex items-center gap-2 text-sm text-[#2C312E] cursor-pointer select-none" data-testid="return-new-list">
+          <input type="checkbox" checked={newList} onChange={(e) => setNewList(e.target.checked)} className="w-[18px] h-[18px] accent-[#4A5D4E]" />
+          Start a new list with this item
+        </label>
+      )}
+      <div className="grid gap-3 md:grid-cols-12">
+        {isAdmin && (
+          <div className="md:col-span-4">
+            <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Supplier</label>
+            <SupplierNameInput value={form.supplier_name} onChange={(v) => setForm((f) => ({ ...f, supplier_name: v }))}
+              suppliers={suppliers} placeholder="Party name (empty = usual supplier)" testid="return-supplier" step="1" />
+          </div>
+        )}
+        <div className={`grid grid-cols-3 gap-3 ${isAdmin ? "md:col-span-8" : "md:col-span-12"}`}>
+          <div>
+            <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">QTY</label>
+            <QtyInput kind="return" testid="return-qty" data-step="2" enterKeyHint="next" value={form.quantity} onChange={(v) => setForm((f) => ({ ...f, quantity: v }))}
+              placeholder="e.g. 2" className={inputCls} />
+          </div>
+          <div className="col-span-2">
+            <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Item name</label>
+            <MedicineAutocomplete key={formKey} step="3" enterKeyHint="next" returns value={form.medicine_name}
+              onChange={(v) => setForm((f) => ({ ...f, medicine_name: v, medicine_id: null }))}
+              onSelect={pickMedicine} testid="return-item" placeholder="Type the medicine…" compact />
+          </div>
+        </div>
+        <div className="md:col-span-4">
+          <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Packing</label>
+          <input data-testid="return-pack" data-step="4" enterKeyHint="next" value={form.pack} inputMode="numeric" onChange={(e) => setForm((f) => ({ ...f, pack: e.target.value }))}
+            placeholder="e.g. 15" className={inputCls} />
+        </div>
+        <div className="md:col-span-4">
+          <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">MRP</label>
+          <input data-testid="return-mrp" data-step="5" enterKeyHint="go" value={form.mrp} inputMode="decimal" onChange={(e) => setForm((f) => ({ ...f, mrp: e.target.value }))}
+            placeholder="e.g. 120.00" className={inputCls} />
+        </div>
+        <div className="md:col-span-4 flex items-end">
+          <button type="submit" disabled={saving} data-testid="return-add"
+            className="w-full pill-btn inline-flex items-center justify-center gap-2 px-5 py-3 bg-[#4A5D4E] text-white text-sm disabled:opacity-60">
+            <Plus size={16} /> {saving ? "Adding…" : "Add to return list"}
+          </button>
+        </div>
+      </div>
+    </form>
+  );
+}
+
 export default function ReturnsPage() {
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
@@ -117,14 +206,9 @@ export default function ReturnsPage() {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [suppliers, setSuppliers] = useState([]); // admin: with phone numbers
-  const [form, setForm] = useState(emptyForm);
-  const [formKey, setFormKey] = useState(0); // remount the item box after adding
-  const formRef = useRef(null);
-  const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(null);
   const [addingTo, setAddingTo] = useState(null); // supplier whose card shows the add row
   const [moving, setMoving] = useState(null); // admin: { from, ids, name } — change a whole list's supplier
-  const [newList, setNewList] = useState(false); // employee: the next item starts a new list
   const [view, setView] = useState(() => localStorage.getItem("stockbook-returns-view") || "lists");
   const [poolCount, setPoolCount] = useState(0); // items in "Unsorted items"
   const changeView = (v) => { setView(v); localStorage.setItem("stockbook-returns-view", v); };
@@ -160,37 +244,7 @@ export default function ReturnsPage() {
       .sort((a, b) => (a[2] || 9999) - (b[2] || 9999) || (a[0] === NO_SUPPLIER) - (b[0] === NO_SUPPLIER) || a[0].localeCompare(b[0]));
   }, [items, isAdmin, tab]);
 
-  const pickMedicine = (m) => {
-    setForm((f) => {
-      // Remembered from earlier returns: MRP and packing (only where nothing is typed yet)
-      const next = { ...f, medicine_id: m.id, medicine_name: m.name, mrp: f.mrp || m.last_mrp || "", pack: f.pack || m.pack || "" };
-      // Admin: fill in the medicine's usual supplier if none typed yet
-      if (!f.supplier_name.trim() && m.default_supplier_id) {
-        const s = suppliers.find((x) => x.id === m.default_supplier_id);
-        if (s) next.supplier_name = s.name;
-      }
-      return next;
-    });
-  };
 
-  const add = async (e) => {
-    e?.preventDefault();
-    if (!form.medicine_name.trim()) { toast.error("Type the item name"); return; }
-    if (saving || !(await confirmQtyMrp(form.quantity, form.mrp))) return;
-    setSaving(true);
-    try {
-      const { data } = await api.post("/returns", { ...withPack(form), ...(!isAdmin && newList ? { new_list: true } : {}) });
-      forgetReturnSuggestions();
-      setNewList(false);
-      if (tab === "pending") { if (!isAdmin && newList) load(true); else setItems((p) => [...p, data]); }
-      toast.success(isAdmin ? `Added to ${data.supplier_name || "the list"}` : `${data.medicine_name} added to List ${data.list_no}`);
-      // Keep the supplier: usually several items go back to the same party
-      setForm({ ...emptyForm, supplier_name: data.supplier_name || form.supplier_name });
-      setFormKey((k) => k + 1);
-      focusStep(formRef, 2); // next item: back to QTY (the supplier stays)
-    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
-    finally { setSaving(false); }
-  };
 
   const setStatus = async (ids, status, message, undoStatus) => {
     try {
@@ -290,7 +344,6 @@ export default function ReturnsPage() {
   };
 
   const canChange = () => true; // shared team list: anyone can edit / remove (Undo + Activity)
-  const inputCls = "w-full px-4 py-2.5 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40";
 
   return (
     <AppShell>
@@ -317,53 +370,10 @@ export default function ReturnsPage() {
             <UnsortedReturns isAdmin={isAdmin} suppliers={suppliers} onCount={setPoolCount} onSaved={() => load(true)} />
           </div>
         ) : (<>
-        {/* Add an item */}
-        <form ref={formRef} onSubmit={add} onKeyDown={tallyKeys({ onSubmit: (f) => f.requestSubmit() })} className="mt-4 bg-white rounded-2xl border border-[#E5E1DB] p-3 sm:p-4" data-testid="return-form">
-          {!isAdmin && (
-            <label className="mb-3 inline-flex items-center gap-2 text-sm text-[#2C312E] cursor-pointer select-none" data-testid="return-new-list">
-              <input type="checkbox" checked={newList} onChange={(e) => setNewList(e.target.checked)} className="w-[18px] h-[18px] accent-[#4A5D4E]" />
-              Start a new list with this item
-            </label>
-          )}
-          <div className="grid gap-3 md:grid-cols-12">
-            {isAdmin && (
-              <div className="md:col-span-4">
-                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Supplier</label>
-                <SupplierNameInput value={form.supplier_name} onChange={(v) => setForm((f) => ({ ...f, supplier_name: v }))}
-                  suppliers={suppliers} placeholder="Party name (empty = usual supplier)" testid="return-supplier" step="1" />
-              </div>
-            )}
-            <div className={`grid grid-cols-3 gap-3 ${isAdmin ? "md:col-span-8" : "md:col-span-12"}`}>
-              <div>
-                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">QTY</label>
-                <QtyInput kind="return" testid="return-qty" data-step="2" enterKeyHint="next" value={form.quantity} onChange={(v) => setForm((f) => ({ ...f, quantity: v }))}
-                  placeholder="e.g. 2" className={inputCls} />
-              </div>
-              <div className="col-span-2">
-                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Item name</label>
-                <MedicineAutocomplete key={formKey} step="3" enterKeyHint="next" returns value={form.medicine_name}
-                  onChange={(v) => setForm((f) => ({ ...f, medicine_name: v, medicine_id: null }))}
-                  onSelect={pickMedicine} testid="return-item" placeholder="Type the medicine…" compact />
-              </div>
-            </div>
-            <div className="md:col-span-4">
-              <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Packing</label>
-              <input data-testid="return-pack" data-step="4" enterKeyHint="next" value={form.pack} inputMode="numeric" onChange={(e) => setForm((f) => ({ ...f, pack: e.target.value }))}
-                placeholder="e.g. 15" className={inputCls} />
-            </div>
-            <div className="md:col-span-4">
-              <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">MRP</label>
-              <input data-testid="return-mrp" data-step="5" enterKeyHint="go" value={form.mrp} inputMode="decimal" onChange={(e) => setForm((f) => ({ ...f, mrp: e.target.value }))}
-                placeholder="e.g. 120.00" className={inputCls} />
-            </div>
-            <div className="md:col-span-4 flex items-end">
-              <button type="submit" disabled={saving} data-testid="return-add"
-                className="w-full pill-btn inline-flex items-center justify-center gap-2 px-5 py-3 bg-[#4A5D4E] text-white text-sm disabled:opacity-60">
-                <Plus size={16} /> {saving ? "Adding…" : "Add to return list"}
-              </button>
-            </div>
-          </div>
-        </form>
+
+        <ReturnAddForm isAdmin={isAdmin} suppliers={suppliers} onAdded={(data, startedNewList) => {
+          if (tab === "pending") { if (!isAdmin && startedNewList) load(true); else setItems((p) => [...p, data]); }
+        }} />
 
         {/* Tabs */}
         <div className="flex gap-2 mt-5 mb-3" role="tablist">
