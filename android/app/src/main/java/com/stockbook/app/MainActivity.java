@@ -11,6 +11,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -95,6 +96,30 @@ public class MainActivity extends Activity {
         } else {
             showWeb(url);
         }
+    }
+
+    /** Is the phone in dark mode right now? */
+    private boolean phoneNight() {
+        return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /** Status bar and bottom bar follow Stockbook's light / dark look. */
+    private void setBars(boolean dark) {
+        getWindow().setStatusBarColor(Color.parseColor(dark ? "#121513" : "#4A5D4E"));
+        getWindow().setNavigationBarColor(Color.parseColor(dark ? "#121513" : "#F9F8F6"));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            View d = getWindow().getDecorView();
+            int f = d.getSystemUiVisibility();
+            f = dark ? (f & ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR) : (f | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            d.setSystemUiVisibility(f);
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        // The phone switched light / dark while Stockbook was open: tell the page ("Auto" mode follows it)
+        if (web != null) web.evaluateJavascript("window.dispatchEvent(new Event('stockbook-system-theme'))", null);
     }
 
     @Override
@@ -564,6 +589,16 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void checkForUpdate() {
             runOnUiThread(() -> updater.check(true));
+        }
+
+        @JavascriptInterface
+        public boolean isNightMode() {
+            return phoneNight();
+        }
+
+        @JavascriptInterface
+        public void setDarkBars(final boolean dark) {
+            runOnUiThread(() -> setBars(dark));
         }
 
         @JavascriptInterface

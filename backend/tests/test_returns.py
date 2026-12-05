@@ -18,10 +18,10 @@ def test_return_list(tmp_path, monkeypatch):
         assert [s["name"] for s in c.get("/api/returns/suppliers", headers=a).json()] == ["HIND PHARMACEUTICAL TRADERS"]
         assert c.get("/api/returns/suppliers", headers=e).json() == []  # employees never see supplier names
 
-        # Empty supplier = the medicine's usual supplier; MRP is tidied
+        # An employee's items go on a list without a supplier (the admin picks it); MRP is tidied
         r1 = c.post("/api/returns", json={"medicine_id": med["id"], "medicine_name": "ARIP MT 2", "quantity": "2*15", "mrp": "120"}, headers=e).json()
         assert "supplier_name" not in r1 and "supplier_id" not in r1 and r1["mrp"] == "120.00" and r1["quantity"] == "2*15"
-        assert [x["supplier_name"] for x in c.get("/api/returns", headers=a).json()] == ["HIND PHARMACEUTICAL TRADERS"]
+        assert [x["supplier_name"] for x in c.get("/api/returns", headers=a).json()] == [""]
         # Typed supplier: matched case-insensitively, or kept as typed
         r2 = c.post("/api/returns", json={"supplier_name": "hind pharmaceutical traders", "medicine_name": "Lumigan 0.01 (E/D)", "quantity": "2pc", "mrp": "₹745.08"}, headers=a).json()
         assert r2["supplier_id"] == hpt and r2["mrp"] == "745.08"
@@ -60,17 +60,23 @@ def test_return_list_numbers(tmp_path, monkeypatch):
         m1 = c.post("/api/medicines", json={"name": "STROMAXX-P", "default_supplier_id": ahuja}, headers=a).json()
         m2 = c.post("/api/medicines", json={"name": "ATARAX 10MG", "default_supplier_id": hind}, headers=a).json()
         x = c.post("/api/returns", json={"medicine_id": m1["id"], "medicine_name": "STROMAXX-P", "quantity": "2x10"}, headers=e).json()
-        y = c.post("/api/returns", json={"medicine_id": m2["id"], "medicine_name": "ATARAX 10MG", "quantity": "5*15"}, headers=e).json()
-        assert (x["list_no"], y["list_no"]) == (1, 2) and "supplier_name" not in y
-        # Employee "Add items" on List 2 goes to that list's party, whatever the medicine
+        # The supplier is not picked from the first item: the employee's items stay on their own list
+        x2 = c.post("/api/returns", json={"medicine_id": m2["id"], "medicine_name": "ATARAX 10MG", "quantity": "1"}, headers=e).json()
+        y = c.post("/api/returns", json={"medicine_name": "CALPOL", "quantity": "5*15", "new_list": True}, headers=e).json()
+        assert (x["list_no"], x2["list_no"], y["list_no"]) == (1, 1, 2) and "supplier_name" not in y
+        # Employee "Add items" on List 2 goes to that list
         z = c.post("/api/returns", json={"medicine_name": "DOLO 650", "list_no": 2}, headers=e).json()
         assert z["list_no"] == 2
         admin_view = {r["medicine_name"]: (r["list_no"], r["supplier_name"]) for r in c.get("/api/returns", headers=a).json()}
-        assert admin_view["DOLO 650"] == (2, "HIND PHARMACEUTICAL TRADERS") and admin_view["STROMAXX-P"] == (1, "AHUJA ASSOCIATES")
-        assert [r["list_no"] for r in c.get("/api/returns", headers=e).json()] == [1, 2, 2]
+        assert admin_view["DOLO 650"] == (2, "") and admin_view["STROMAXX-P"] == (1, "") and admin_view["ATARAX 10MG"] == (1, "")
+        # The admin picks the supplier of List 2; the employee's list keeps its number
+        c.post("/api/returns/move", json={"ids": [y["id"], z["id"]], "supplier_name": "HIND PHARMACEUTICAL TRADERS"}, headers=a)
+        admin_view = {r["medicine_name"]: (r["list_no"], r["supplier_name"]) for r in c.get("/api/returns", headers=a).json()}
+        assert admin_view["DOLO 650"] == (2, "HIND PHARMACEUTICAL TRADERS") and admin_view["CALPOL"] == (2, "HIND PHARMACEUTICAL TRADERS")
+        assert [r["list_no"] for r in c.get("/api/returns", headers=e).json()] == [1, 1, 2, 2]
         assert c.post("/api/returns", json={"medicine_name": "X", "list_no": 9}, headers=e).status_code == 400
         # List 1 given back: the next list becomes List 1
-        c.post("/api/returns/status", json={"ids": [x["id"]], "status": "returned"}, headers=a)
+        c.post("/api/returns/status", json={"ids": [x["id"], x2["id"]], "status": "returned"}, headers=a)
         assert {r["list_no"] for r in c.get("/api/returns", headers=e).json()} == {1}
 
 
@@ -125,10 +131,45 @@ def test_change_supplier_of_whole_list(tmp_path, monkeypatch):
                for n in ("ONE TAB", "TWO TAB")]
         assert c.post("/api/returns/move", json={"ids": ids, "supplier_name": "gupta medical agencies"}, headers=e).status_code == 403
         r = c.post("/api/returns/move", json={"ids": ids, "supplier_name": "gupta medical agencies"}, headers=a).json()
-        assert r == {"moved": 2, "supplier_name": "Gupta Medical Agencies", "previous": "KESHO RAM & SONS"}
+        assert {k: r[k] for k in ("moved", "supplier_name", "previous", "learned")} == {
+            "moved": 2, "supplier_name": "Gupta Medical Agencies", "previous": "KESHO RAM & SONS", "learned": 2}
         got = c.get("/api/returns", headers=a).json()
         assert {x["supplier_name"] for x in got} == {"Gupta Medical Agencies"} and all(x["supplier_id"] for x in got)
         # A new party name typed in, then no supplier
         assert c.post("/api/returns/move", json={"ids": ids, "supplier_name": "new party"}, headers=a).json()["supplier_name"] == "NEW PARTY"
         c.post("/api/returns/move", json={"ids": ids, "supplier_name": ""}, headers=a)
         assert {x["supplier_name"] for x in c.get("/api/returns", headers=a).json()} == {""}
+
+
+def test_admin_supplier_is_remembered_with_mrp_and_packing(tmp_path, monkeypatch):
+    """Employee list -> admin picks the supplier -> it becomes the medicines' default supplier; the MRP and
+    packing are remembered on the medicine (old MRPs kept) and can be edited in the Medicine Database."""
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, e, _ = logins(c)
+        hind = c.post("/api/suppliers", json={"name": "HIND PHARMACEUTICAL TRADERS"}, headers=a).json()["id"]
+        old = c.post("/api/suppliers", json={"name": "OLD AGENCY"}, headers=a).json()["id"]
+        med = c.post("/api/medicines", json={"name": "ARIP MT 2", "default_supplier_id": old}, headers=a).json()
+        r1 = c.post("/api/returns", json={"medicine_id": med["id"], "medicine_name": "ARIP MT 2", "quantity": "2×15", "mrp": "268.12"}, headers=e).json()
+        r2 = c.post("/api/returns", json={"medicine_name": "BRAND NEW SYRUP", "quantity": "1", "mrp": "99"}, headers=e).json()
+        # Packing and MRP typed on the return list are in the Medicine Database straight away
+        m = c.get("/api/medicines", params={"q": "ARIP"}, headers=a).json()[0]
+        assert (m["pack"], m["mrp"], m["mrp_count"]) == ("15", "268.12", 1)
+        # Admin picks the supplier for the employee's list
+        res = c.post("/api/returns/move", json={"ids": [r1["id"], r2["id"]], "supplier_name": "HIND PHARMACEUTICAL TRADERS"}, headers=a).json()
+        assert res["learned"] == 2
+        meds = {x["name"]: x for x in c.get("/api/medicines", headers=a).json()}
+        assert meds["ARIP MT 2"]["default_supplier_id"] == hind
+        assert meds["BRAND NEW SYRUP"]["default_supplier_id"] == hind and meds["BRAND NEW SYRUP"]["mrp"] == "99.00"
+        # Next time: the medicine's supplier, MRP and packing are suggested
+        s = c.get("/api/medicines/suggest", params={"q": "arip", "returns": True}, headers=a).json()[0]
+        assert (s["default_supplier_id"], s["last_mrp"], s["pack"]) == (hind, "268.12", "15")
+        # A year later the MRP goes up: the new one is current, the old one is kept
+        up = c.put(f"/api/medicines/{med['id']}", json={"name": "ARIP MT 2", "default_supplier_id": hind, "mrp": "289.50", "pack": "10"}, headers=a).json()
+        assert (up["mrp"], up["pack"], up["mrp_count"]) == ("289.50", "10", 2)
+        hist = c.get(f"/api/medicines/{med['id']}/mrps", headers=a).json()
+        assert [h["mrp"] for h in hist] == ["289.50", "268.12"] and hist[1]["source"] == "Return list"
+        # A wrong MRP can be removed: the one before becomes current again
+        after = c.delete(f"/api/medicines/{med['id']}/mrps/{hist[0]['id']}", headers=a).json()
+        assert after["mrp"] == "268.12" and after["mrp_count"] == 1
+        assert c.get(f"/api/medicines/{med['id']}/mrps", headers=e).status_code == 403

@@ -18,7 +18,8 @@
           (function () {
             try {
               var c = localStorage.getItem("stockbook-theme") || "system";
-              if (c === "dark" || (c === "system" && window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches)) {
+              var a = window.StockbookAndroid, sys = a && a.isNightMode ? a.isNightMode() : (window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches);
+              if (c === "dark" || (c === "system" && sys)) {
                 document.documentElement.classList.add("dark");
                 document.documentElement.style.background = "#121513";
               }

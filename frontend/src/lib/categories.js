@@ -1,11 +1,12 @@
 import React from "react";
-// The four sections on the employee screen
+// The sections on the employee screen (short: the name on small phone tabs)
 // Colours are CSS variables (index.css), so they also suit dark mode
 export const CATEGORIES = [
-  { id: "ethical", label: "Ethical", color: "var(--cat-ethical)", bg: "var(--cat-ethical-bg)" },
-  { id: "generic", label: "Generic", color: "var(--cat-generic)", bg: "var(--cat-generic-bg)" },
-  { id: "ayurvedic", label: "Ayurvedic", color: "var(--cat-ayurvedic)", bg: "var(--cat-ayurvedic-bg)" },
-  { id: "veterinary", label: "Veterinary", color: "var(--cat-veterinary)", bg: "var(--cat-veterinary-bg)" },
+  { id: "ethical", label: "Ethical", short: "Ethical", color: "var(--cat-ethical)", bg: "var(--cat-ethical-bg)" },
+  { id: "generic", label: "Generic", short: "Generic", color: "var(--cat-generic)", bg: "var(--cat-generic-bg)" },
+  { id: "ayurvedic", label: "Ayurvedic", short: "Ayurved", color: "var(--cat-ayurvedic)", bg: "var(--cat-ayurvedic-bg)" },
+  { id: "veterinary", label: "Veterinary", short: "Vet", color: "var(--cat-veterinary)", bg: "var(--cat-veterinary-bg)" },
+  { id: "homeopathy", label: "Homeopathy", short: "Homeo", color: "var(--cat-homeopathy)", bg: "var(--cat-homeopathy-bg)" },
 ];
 
 export const categoryById = (id) => CATEGORIES.find((c) => c.id === id);

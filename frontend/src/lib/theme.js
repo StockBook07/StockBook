@@ -8,10 +8,20 @@ const KEY = "stockbook-theme";
 const EVENT = "stockbook-theme";
 const media = () => (window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null);
 
+let memoryChoice = null; // when the browser blocks storage, the choice still holds until the page closes
 export const getThemeChoice = () => {
-  try { return localStorage.getItem(KEY) || "system"; } catch { return "system"; }
+  try { return localStorage.getItem(KEY) || memoryChoice || "system"; } catch { return memoryChoice || "system"; }
 };
-const resolve = (choice) => (choice === "dark" || (choice === "system" && media()?.matches) ? "dark" : "light");
+// Is the phone / computer itself in dark mode? The Android app asks the phone directly
+// (its web view does not always pass the phone's setting on).
+const systemDark = () => {
+  try {
+    const a = window.StockbookAndroid;
+    if (a && typeof a.isNightMode === "function") return !!a.isNightMode();
+  } catch { /* old app */ }
+  return !!media()?.matches;
+};
+const resolve = (choice) => (choice === "dark" || (choice === "system" && systemDark()) ? "dark" : "light");
 
 // Fixed colours for the main neutrals; everything else is worked out below
 const FIXED = {
@@ -133,34 +143,57 @@ function darkRules(rules) {
   return css;
 }
 
-let built = false;
+// Each style sheet gets its dark twin once it has loaded; sheets that load later (slow phone
+// network, screens opened later, toasts) are picked up as they arrive.
+const done = new WeakMap(); // sheet node -> number of rules turned dark
 function buildDarkCss() {
-  if (built) return;
+  let el = document.getElementById("stockbook-dark");
   let css = "";
   for (const sheet of Array.from(document.styleSheets)) {
-    if (sheet.ownerNode?.id === "stockbook-dark") continue;
-    try { css += darkRules(sheet.cssRules); } catch { /* another site's sheet */ }
+    const node = sheet.ownerNode;
+    if (!node || node.id === "stockbook-dark") continue;
+    let rules;
+    try { rules = sheet.cssRules; } catch { continue; } // not loaded yet, or another site's sheet
+    if (!rules || !rules.length || done.get(node) === rules.length) continue;
+    done.set(node, rules.length);
+    css += darkRules(rules);
   }
-  if (!css) return; // styles not loaded yet: try again on the next change
-  built = true;
-  const el = document.createElement("style");
-  el.id = "stockbook-dark";
-  el.textContent = css;
-  document.head.appendChild(el);
+  if (!css) return;
+  if (!el) {
+    el = document.createElement("style");
+    el.id = "stockbook-dark";
+    document.head.appendChild(el);
+  } else if (el !== document.head.lastElementChild) {
+    document.head.appendChild(el); // stay last so the dark colours win
+  }
+  el.appendChild(document.createTextNode(css));
+}
+
+let watching = false;
+function watchStyles() {
+  if (watching || typeof MutationObserver === "undefined") return;
+  watching = true;
+  const again = () => { if (document.documentElement.classList.contains("dark")) buildDarkCss(); };
+  window.addEventListener("load", again);
+  document.addEventListener("load", (e) => { if (e.target?.tagName === "LINK") again(); }, true);
+  new MutationObserver(again).observe(document.head, { childList: true });
 }
 
 export function applyTheme(choice = getThemeChoice()) {
   const mode = resolve(choice);
   const root = document.documentElement;
+  watchStyles();
   if (mode === "dark") buildDarkCss();
   root.classList.toggle("dark", mode === "dark");
   root.style.colorScheme = mode;
   root.style.background = "";
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", mode === "dark" ? "#121513" : "#4A5D4E");
+  try { window.StockbookAndroid?.setDarkBars?.(mode === "dark"); } catch { /* old app */ }
   return mode;
 }
 
 export function setThemeChoice(choice) {
+  memoryChoice = choice;
   try { localStorage.setItem(KEY, choice); } catch { /* private mode */ }
   applyTheme(choice);
   window.dispatchEvent(new Event(EVENT));
@@ -173,11 +206,17 @@ export function useTheme() {
     const update = () => setState([getThemeChoice(), applyTheme()]);
     const mq = media();
     window.addEventListener(EVENT, update);
-    mq?.addEventListener?.("change", update);
+    if (mq?.addEventListener) mq.addEventListener("change", update);
+    else mq?.addListener?.(update); // older iPhones / browsers
     window.addEventListener("storage", update);
+    window.addEventListener("stockbook-system-theme", update); // the Android app: phone switched light / dark
+    document.addEventListener("visibilitychange", update);     // back to the app after changing the phone's setting
     return () => {
       window.removeEventListener(EVENT, update);
-      mq?.removeEventListener?.("change", update);
+      if (mq?.removeEventListener) mq.removeEventListener("change", update);
+      else mq?.removeListener?.(update);
+      window.removeEventListener("stockbook-system-theme", update);
+      document.removeEventListener("visibilitychange", update);
       window.removeEventListener("storage", update);
     };
   }, []);

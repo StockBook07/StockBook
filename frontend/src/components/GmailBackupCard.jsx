@@ -3,6 +3,7 @@ import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
 import { CloudUpload, Mail } from "lucide-react";
 import PasswordInput from "./PasswordInput";
+import SettingsSection from "./SettingsSection";
 
 const when = (iso) => (iso ? new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
 const mb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
@@ -49,16 +50,16 @@ export default function GmailBackupCard() {
   const ready = st.user && st.password_saved;
 
   return (
-    <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="gmail-backup-card">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <h2 className="font-serif font-bold text-2xl text-[#2C312E] flex items-center gap-2"><CloudUpload size={20} /> Gmail backup</h2>
-        <label className="inline-flex items-center gap-2 text-sm cursor-pointer select-none" data-testid="gbackup-toggle">
+    <SettingsSection id="gmail-backup-card" title="Gmail backup" icon={CloudUpload}
+      desc={st.error ? <span className="text-[#B04A3A]">Last try failed — open to fix it</span>
+        : st.last_ok ? `Every 12 hours into your Gmail · last backup ${when(st.last_ok)}` : st.on ? "Every 12 hours into your Gmail · no backup yet" : "Off — every 12 hours into your Gmail"}
+      right={
+        <label className="inline-flex items-center gap-2 text-xs sm:text-sm cursor-pointer select-none" data-testid="gbackup-toggle" title="Every 12 hours (12 AM & 12 PM)">
           <input type="checkbox" checked={st.on} disabled={!!busy} onChange={(e) => save(e.target.checked)}
             className="w-[18px] h-[18px] accent-[#4A5D4E]" />
-          Every 12 hours (12 AM &amp; 12 PM)
-        </label>
-      </div>
-      <p className="text-sm text-[#6B726C] mt-1">
+          <span className="hidden sm:inline">12 AM &amp; 12 PM</span><span className="sm:hidden">On</span>
+        </label>}>
+      <p className="text-sm text-[#6B726C]">
         All data and medicine photos go into your Gmail, in the label <b>{st.label}</b>, as one <b>.zip</b> file.
         Every 12 hours — at 12:00 AM and 12:00 PM — the new backup replaces the old one; the old one goes to Gmail's Trash for 30 days, just in case.
       </p>
@@ -107,6 +108,6 @@ export default function GmailBackupCard() {
           Settings → Backups → <b>Restore from a backup file</b> and choose it. Everything comes back.
         </p>
       </div>
-    </div>
+    </SettingsSection>
   );
 }
