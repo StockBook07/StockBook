@@ -31,6 +31,7 @@ export default function MedicineAutocomplete({
   value, onChange, onSelect, testid = "medicine-input",
   placeholder = "Start typing a medicine or company…", compact = false, autoFocus = false,
   returns = false, // Item Return List: also show the MRP and packing used last time for each item
+  onEnter = null, // keyboard Next/Enter with nothing chosen from the list: called with the typed name
 }) {
   const [suggestions, setSuggestions] = useState([]);
   const [open, setOpen] = useState(false);
@@ -81,7 +82,26 @@ export default function MedicineAutocomplete({
     setOpen(false);
   };
 
+  // Next / Go / Enter on the keyboard: take the highlighted (or best) match from the list, so the
+  // next box opens by itself. Nothing matches: it's a new name (onEnter).
+  const enterNow = async () => {
+    const typed = value.trim();
+    const key = (returns ? "r:" : "") + typed.toLowerCase();
+    let data = cached(key);
+    if (!data) {
+      try { data = (await api.get(`/medicines/suggest`, { params: { q: typed, ...(returns ? { returns: true } : {}) } })).data; remember(key, data); }
+      catch { data = []; }
+    }
+    if (data.length) pick(data[0]); else onEnter(typed);
+  };
+
   const handleKey = (e) => {
+    if (onEnter && e.key === "Enter" && !(open && suggestions[highlight])) {
+      if (!value.trim() || (picked.current !== null && value === picked.current)) return;
+      e.preventDefault();
+      enterNow();
+      return;
+    }
     if (!open || suggestions.length === 0) return;
     if (e.key === "ArrowDown") { e.preventDefault(); setHighlight((h) => Math.min(h + 1, suggestions.length - 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setHighlight((h) => Math.max(h - 1, 0)); }
@@ -97,6 +117,7 @@ export default function MedicineAutocomplete({
         data-testid={testid}
         autoFocus={autoFocus}
         type="text"
+        enterKeyHint={onEnter ? "next" : undefined}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onFocus={() => value && setOpen(suggestions.length > 0)}

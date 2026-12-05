@@ -9,7 +9,7 @@ import SettingsSection from "../components/SettingsSection";
 import { useAuth } from "../context/AuthContext";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square, Eye, EyeOff, Contact, MessageCircle, Pencil } from "lucide-react";
+import { AlertTriangle, Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square, Eye, EyeOff, Contact, MessageCircle, Pencil } from "lucide-react";
 import { askNotificationPermission, notificationsSupported, notify, canPickContact, pickContact, whatsappUrl, openExternal, saveDownload } from "../lib/device";
 import { reloadToNewest } from "../lib/reload";
 import { CATEGORIES } from "../lib/categories";
@@ -809,6 +809,21 @@ export default function Settings() {
           </SettingsSection>
         )}
 
+        {/* Mark as urgent: on/off for everyone (switch visible without opening the card) */}
+        <SettingsSection id="urgent-settings" title="Mark as urgent" icon={AlertTriangle}
+          desc={urgentOn ? "On — the team can mark items URGENT." : "Off — hidden everywhere."}
+          right={
+            <button type="button" role="switch" aria-checked={urgentOn} aria-label="Mark as urgent" onClick={toggleUrgent} data-testid="urgent-feature"
+              className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors ${urgentOn ? "bg-[#4A5D4E]" : "bg-[#C9C3BA]"}`}>
+              <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${urgentOn ? "translate-x-6" : "translate-x-1"}`} />
+            </button>
+          }>
+          <p className="mt-2 text-sm text-[#6B726C]">
+            When it's off, the "Mark as urgent" button, the red URGENT badges, the urgent ring and the Urgent filter in History are hidden for everyone.
+            Turn it on again and they all come back in their places.
+          </p>
+        </SettingsSection>
+
         {/* Daily board + alerts */}
         <SettingsSection id="board-settings" title="Daily list & alerts" icon={CalendarClock}
           desc={urgentOn ? "Move unordered items to the next day, and urgent-item notifications." : "Move unordered items to the next day."}>
@@ -821,13 +836,6 @@ export default function Settings() {
               </span>
             </label>
           )}
-          <label className="mt-4 flex items-start gap-3 cursor-pointer">
-            <input type="checkbox" checked={urgentOn} onChange={toggleUrgent} data-testid="urgent-feature" className="mt-1 h-4 w-4 accent-[#4A5D4E]" />
-            <span className="text-sm text-[#2C312E]">
-              Mark as urgent
-              <span className="block text-xs text-[#6B726C]">When off, the urgent switch, urgent badges and urgent rings are hidden for everyone.</span>
-            </span>
-          </label>
           {urgentOn && notificationsSupported() && (
             <div className="mt-5">
               <button onClick={allowNotifications} data-testid="allow-notifications"

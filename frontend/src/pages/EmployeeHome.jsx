@@ -1,6 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import AppShell from "../components/AppShell";
-import { Link } from "react-router-dom";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
 import QtyInput from "../components/QtyInput";
 import { useLiveRefresh } from "../lib/live";
@@ -12,7 +11,7 @@ import { api, formatApiError } from "../lib/api";
 import { CATEGORIES, categoryById } from "../lib/categories";
 import { shrinkPhoto, uploadLogPhoto } from "../lib/photo";
 import { toast } from "sonner";
-import { Check, Trash2, PackageOpen, Camera, ImagePlus, X, AlertTriangle, CloudOff, Pencil, Undo2 } from "lucide-react";
+import { Check, Trash2, PackageOpen, Camera, ImagePlus, X, AlertTriangle, CloudOff, Pencil } from "lucide-react";
 
 // One section of the employee screen: Ethical / Generic / Ayurvedic / Veterinary / Homeopathic / Surgical / Milk & Cereals
 function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onScan, onToggleUrgent, onEdit }) {
@@ -31,6 +30,7 @@ function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onS
               value={name}
               onChange={setName}
               onSelect={(m) => { onPick(cat.id, m, m.name); setName(""); }}
+              onEnter={(typed) => { onPick(cat.id, null, typed); setName(""); }}
               testid={`employee-medicine-input-${cat.id}`}
               placeholder={`Add ${cat.label.toLowerCase()} medicine…`}
               compact
@@ -133,6 +133,7 @@ export default function EmployeeHome() {
   const { urgent: urgentOn } = useFeatures();
   const [waiting, setWaiting] = useState(pending);
   const fileRef = useRef(null);
+  const companyRef = useRef(null); // Next on the Quantity box jumps here
   const [editing, setEditing] = useState(null); // { id, medicine_name, quantity, category }
   const [savingEdit, setSavingEdit] = useState(false);
   const saveEdit = async () => {
@@ -276,10 +277,6 @@ export default function EmployeeHome() {
           <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Today · {new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</div>
           <h1 className="font-serif text-4xl md:text-5xl mt-2 text-[#2C312E] leading-none">Note a medicine that's running low</h1>
           <p className="mt-3 text-[#6B726C]">Type it in the right section, pick it from the list, then enter what's left on the shelf.</p>
-          <Link to="/returns" data-testid="open-returns"
-            className="pill-btn mt-4 inline-flex items-center gap-2 px-4 py-2 border border-[#E5E1DB] bg-white text-sm text-[#2C312E] hover:bg-[#F2EFEB]">
-            <Undo2 size={15} /> Item Return List
-          </Link>
         </div>
 
         {/* Phones: one section at a time */}
@@ -380,8 +377,10 @@ export default function EmployeeHome() {
                   name="quantity_left"
                   testid="quantity-input"
                   autoFocus
+                  enterKeyHint="next"
                   value={quantity}
                   onChange={setQuantity}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); companyRef.current?.focus(); } }}
                   placeholder="e.g. 3 strips"
                   className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40 focus:border-[#4A5D4E]"
                 />
@@ -392,8 +391,11 @@ export default function EmployeeHome() {
                   id="item-company"
                   name="company_name"
                   data-testid="company-input"
+                  ref={companyRef}
+                  enterKeyHint="go"
                   value={company}
                   onChange={(e) => setCompany(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (!submitting) submit(); } }}
                   placeholder="e.g. Cipla"
                   className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40 focus:border-[#4A5D4E]"
                 />

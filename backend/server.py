@@ -1719,6 +1719,110 @@ def quantity_memory(user: dict = Depends(get_current_user), conn: sqlite3.Connec
     return [x[0] for x in best[:300]]
 
 
+# ---------- Spelling-mistake friendly search ----------
+# Fast typing swaps or misses letters ("rajineer" for "rajinder", "paracetmol"). When the
+# normal search finds little, names spelt *nearly* like what was typed are suggested too,
+# like a phone's contact search. Every typed word must be close to a word of the name.
+_FUZZY: dict = {}  # database file -> {"sig", "built", "n", "first": {letter: [word]}, "mid": {two letters: [word]}, "ids": {word: [medicine id]}}
+
+
+def _osa(a: str, b: str) -> int:
+    """Typing mistakes between a and b: a wrong, missing or extra letter, or two letters swapped, each count 1."""
+    la, lb = len(a), len(b)
+    prev2, prev = None, list(range(lb + 1))
+    for i in range(1, la + 1):
+        cur = [i] + [0] * lb
+        for j in range(1, lb + 1):
+            cost = 0 if a[i - 1] == b[j - 1] else 1
+            v = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                v = min(v, prev2[j - 2] + 1)
+            cur[j] = v
+        prev2, prev = prev, cur
+    return prev[lb]
+
+
+def _typo_limit(word: str) -> int:
+    return 0 if len(word) <= 3 else 1 if len(word) <= 5 else 2
+
+
+def _close(typed: str, word: str, limit: int) -> Optional[int]:
+    """How far `typed` is from the start of `word` (word may go on: "rajin" ~ "rajinder"), or None if too far."""
+    n = len(typed)
+    best = None
+    for size in (n - 1, n, n + 1):
+        if size < 1 or size > len(word):
+            continue
+        d = _osa(typed, word[:size])
+        if best is None or d < best:
+            best = d
+    if len(word) < n - 1:
+        best = _osa(typed, word)
+    return best if best is not None and best <= limit else None
+
+
+def _fuzzy_index(conn: sqlite3.Connection) -> dict:
+    sig = tuple(conn.execute("SELECT count(*), max(rowid), total(length(name)) FROM medicines").fetchone())
+    key = str(DB_PATH)
+    idx = _FUZZY.get(key)
+    stale = idx is not None and idx["n"] != _CHANGE["n"] and time.time() - idx["built"] > 60
+    if idx is None or idx["sig"] != sig or stale:
+        ids: dict = {}
+        for r in conn.execute("SELECT id, name FROM medicines"):
+            words = set(search_words(r["name"]))
+            words.add(search_key(r["name"]))  # the whole name too: "dolo65o" ~ "DOLO 650"
+            for w in words:
+                if w:
+                    ids.setdefault(w, []).append(r["id"])
+        first: dict = {}
+        mid: dict = {}
+        for w in ids:
+            first.setdefault(w[0], []).append(w)
+            if len(w) >= 3:
+                mid.setdefault(w[1:3], []).append(w)
+        idx = {"sig": sig, "built": time.time(), "n": _CHANGE["n"], "first": first, "mid": mid, "ids": ids}
+        _FUZZY[key] = idx
+    return idx
+
+
+def fuzzy_medicine_ids(conn: sqlite3.Connection, q: str, limit: int = 15) -> dict:
+    """{medicine id: mistakes} for names spelt nearly like q (the closest ones)."""
+    typed = [w for w in search_words(q) if w]
+    if not typed or len(search_key(q)) < 4:
+        return {}
+    idx = _fuzzy_index(conn)
+    found = _fuzzy_words(idx, typed)
+    if not found and len(typed) > 1:  # "dolo 65o": try it as one word ("dolo65o" ~ "DOLO 650")
+        found = _fuzzy_words(idx, [search_key(q)])
+    return dict(sorted(found.items(), key=lambda x: x[1])[: limit * 4])
+
+
+def _fuzzy_words(idx: dict, typed: List[str]) -> dict:
+    total: Optional[dict] = None
+    for t in typed:
+        allowed = _typo_limit(t)
+        cands = set(idx["first"].get(t[0], ()))
+        if len(t) >= 2:  # first two letters swapped, or the first letter wrong
+            cands.update(w for w in idx["first"].get(t[1], ()) if len(w) > 1 and w[1] == t[0])
+        if len(t) >= 3 and allowed:
+            cands.update(idx["mid"].get(t[1:3], ()))
+        best: dict = {}
+        for w in cands:
+            d = _close(t, w, allowed)
+            if d is None:
+                continue
+            for mid in idx["ids"][w]:
+                if mid not in best or d < best[mid]:
+                    best[mid] = d
+        if total is None:
+            total = best
+        else:
+            total = {m: total[m] + d for m, d in best.items() if m in total}
+        if not total:
+            return {}
+    return total or {}
+
+
 @api_router.get("/medicines/suggest")
 def suggest_medicines(q: str = "", returns: bool = False, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
     if not q.strip():
@@ -1734,6 +1838,13 @@ def suggest_medicines(q: str = "", returns: bool = False, user: dict = Depends(g
         "length(sbkey(name)), name COLLATE NOCASE LIMIT 15",
         p1 + p2 + [whole, whole],
     ))
+    if len(found) < 8:  # few or none: add names spelt nearly the same (typing mistakes)
+        have = {f["id"] for f in found}
+        near = {m: d for m, d in fuzzy_medicine_ids(conn, q).items() if m not in have}
+        if near:
+            ranked = _rows_in(conn, "SELECT id, name, company, default_supplier_id FROM medicines WHERE id IN ({marks})", list(near))
+            ranked.sort(key=lambda r: (near[r["id"]], len(r["name"]), r["name"]))
+            found += ranked[: 15 - len(found)]
     # Employees never see supplier info
     if user.get("role") != "admin":
         for f in found:
