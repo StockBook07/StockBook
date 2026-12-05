@@ -70,12 +70,13 @@ PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
 MAX_PHOTO_BYTES = 8 * 1024 * 1024
 PHOTO_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
 # Sections on the employee screen
-CATEGORIES = ("ethical", "generic", "ayurvedic", "veterinary", "homeopathy")
+CATEGORIES = ("ethical", "generic", "ayurvedic", "veterinary", "homeopathy", "surgical")
 # Other ways of writing a section, all kept as one section
 CATEGORY_ALIASES = {"vet": "veterinary", "veterinery": "veterinary", "ayurveda": "ayurvedic", "ayurvedic": "ayurvedic",
                     "homeo": "homeopathy", "homoeo": "homeopathy", "homeopathic": "homeopathy", "homoeopathic": "homeopathy",
-                    "homoeopathy": "homeopathy", "homeopathy": "homeopathy"}
-CATEGORY_HELP = "Ethical, Generic, Ayurvedic, Veterinary or Homeopathic"
+                    "homoeopathy": "homeopathy", "homeopathy": "homeopathy",
+                    "surgical": "surgical", "surgicals": "surgical", "surgery": "surgical", "surg": "surgical"}
+CATEGORY_HELP = "Ethical, Generic, Ayurvedic, Veterinary, Homeopathic or Surgical"
 
 
 def section_label(section: Optional[str]) -> str:
@@ -413,6 +414,7 @@ def init_db():
         _remove_hash_from_names(conn)
         _seed_supplier_sections_once(conn)
         _seed_homeopathy_once(conn)
+        _seed_surgical_once(conn)
         _learn_old_returns_once(conn)
 
 
@@ -489,6 +491,30 @@ def _seed_homeopathy_once(conn: sqlite3.Connection):
         found.append(x["name"])
     if found:
         log_activity(conn, None, "Added suppliers to Homeopathic", ", ".join(found))
+
+
+SURGICAL_WORDS = re.compile(r"surgic|\bsurgi\b|surgery", re.I)
+
+
+def _seed_surgical_once(conn: sqlite3.Connection):
+    """New Surgical section: suppliers whose name says Surgical get it added to the sections they already
+    deal in (nothing is taken away); one marked only "Ethical" by the first setup becomes Surgical only."""
+    if conn.execute("SELECT 1 FROM settings WHERE key = 'deals_seed_surgical_v1'").fetchone():
+        return
+    conn.execute("INSERT INTO settings (key, value) VALUES ('deals_seed_surgical_v1', ?)", (today_str(),))
+    found = []
+    for x in rows(conn.execute("SELECT id, name, deals_in FROM suppliers")):
+        if not SURGICAL_WORDS.search(x["name"] or ""):
+            continue
+        have = [d for d in (x["deals_in"] or "").split(",") if d]
+        if "surgical" in have:
+            continue
+        deals = _deals_text(["surgical"] if have in ([], ["ethical"]) else have + ["surgical"])
+        conn.execute("UPDATE suppliers SET deals_in = ? WHERE id = ?", (deals, x["id"]))
+        _fit_supplier_items(conn, x["id"])
+        found.append(x["name"])
+    if found:
+        log_activity(conn, None, "Added suppliers to Surgical", ", ".join(found))
 
 
 def _merge_medicine(conn: sqlite3.Connection, old_id: str, keep_id: str):
