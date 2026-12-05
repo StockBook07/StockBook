@@ -78,3 +78,6 @@ def test_return_days_for_pdf(tmp_path, monkeypatch):
     days = server.return_days(items)
     assert [(day, [i["medicine_name"] for i in g]) for day, g in days] == [("4 December 2026", ["A", "B"]), ("5 December 2026", ["E"])]
     assert server.returns_pdf("Return List — X", "today", items)[:4] == b"%PDF"
+    import io, zipfile
+    doc = zipfile.ZipFile(io.BytesIO(server.returns_docx("Return List — X", "today", items))).read("word/document.xml").decode()
+    assert doc.index("4 December 2026") < doc.index(">A<") < doc.index(">B<") < doc.index("5 December 2026") < doc.index(">E<")
