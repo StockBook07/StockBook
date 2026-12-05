@@ -26,7 +26,8 @@ def test_return_list(tmp_path, monkeypatch):
         r2 = c.post("/api/returns", json={"supplier_name": "hind pharmaceutical traders", "medicine_name": "Lumigan 0.01 (E/D)", "quantity": "2pc", "mrp": "₹745.08"}, headers=a).json()
         assert r2["supplier_id"] == hpt and r2["mrp"] == "745.08"
         r3 = c.post("/api/returns", json={"supplier_name": "new party", "medicine_name": "X", "quantity": "1"}, headers=a).json()
-        assert r3["supplier_id"] is None and r3["supplier_name"] == "NEW PARTY"
+        # A new party name is added as a supplier (so the medicine can remember it)
+        assert r3["supplier_id"] and r3["supplier_name"] == "NEW PARTY"
         # Employee typing a party is ignored (no supplier for X)
         r4 = c.post("/api/returns", json={"supplier_name": "HIND PHARMACEUTICAL TRADERS", "medicine_name": "Y"}, headers=e).json()
         assert c.delete(f"/api/returns/{r4['id']}", headers=a).json()["ok"]
@@ -159,11 +160,13 @@ def test_admin_supplier_is_remembered_with_mrp_and_packing(tmp_path, monkeypatch
         res = c.post("/api/returns/move", json={"ids": [r1["id"], r2["id"]], "supplier_name": "HIND PHARMACEUTICAL TRADERS"}, headers=a).json()
         assert res["learned"] == 2
         meds = {x["name"]: x for x in c.get("/api/medicines", headers=a).json()}
-        assert meds["ARIP MT 2"]["default_supplier_id"] == hind
+        # It already had a default supplier: that stays, the return supplier is "also available from"
+        assert meds["ARIP MT 2"]["default_supplier_id"] == old and meds["ARIP MT 2"]["other_supplier_ids"] == [hind]
+        # A new item: added with the return supplier as its default
         assert meds["BRAND NEW SYRUP"]["default_supplier_id"] == hind and meds["BRAND NEW SYRUP"]["mrp"] == "99.00"
-        # Next time: the medicine's supplier, MRP and packing are suggested
+        # Next time: MRP and packing are suggested
         s = c.get("/api/medicines/suggest", params={"q": "arip", "returns": True}, headers=a).json()[0]
-        assert (s["default_supplier_id"], s["last_mrp"], s["pack"]) == (hind, "268.12", "15")
+        assert (s["last_mrp"], s["pack"]) == ("268.12", "15")
         # A year later the MRP goes up: the new one is current, the old one is kept
         up = c.put(f"/api/medicines/{med['id']}", json={"name": "ARIP MT 2", "default_supplier_id": hind, "mrp": "289.50", "pack": "10"}, headers=a).json()
         assert (up["mrp"], up["pack"], up["mrp_count"]) == ("289.50", "10", 2)
@@ -173,3 +176,46 @@ def test_admin_supplier_is_remembered_with_mrp_and_packing(tmp_path, monkeypatch
         after = c.delete(f"/api/medicines/{med['id']}/mrps/{hist[0]['id']}", headers=a).json()
         assert after["mrp"] == "268.12" and after["mrp_count"] == 1
         assert c.get(f"/api/medicines/{med['id']}/mrps", headers=e).status_code == 403
+
+
+def test_admin_list_items_go_into_medicine_database(tmp_path, monkeypatch):
+    """Admin makes a list for KESHO RAM: a new item is added with KESHO RAM as default supplier; an item that
+    already has a default (JANKI DASS) keeps it and gets KESHO RAM under "Also available from"; MRP and packing saved.
+    Items typed under 'Kesho Ram and Sons' use the existing supplier KESHO RAM & SONS."""
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, e, _ = logins(c)
+        janki = c.post("/api/suppliers", json={"name": "JANKI DASS MEDICAL HOUSE"}, headers=a).json()["id"]
+        kesho = c.post("/api/suppliers", json={"name": "KESHO RAM & SONS"}, headers=a).json()["id"]
+        gtn = c.post("/api/medicines", json={"name": "GTN SORBITRATE CR 2.6MG", "default_supplier_id": janki}, headers=a).json()
+        first = c.post("/api/returns", json={"supplier_name": "Kesho Ram and Sons", "medicine_name": "REJOINT-T TAB",
+                                             "quantity": "2×15", "mrp": "588.18"}, headers=a).json()
+        assert first["supplier_id"] == kesho and first["supplier_name"] == "KESHO RAM & SONS"
+        # "Add items" on that list (also by an employee)
+        c.post("/api/returns", json={"list_no": first["list_no"], "medicine_name": "GTN SORBITRATE CR 2.6MG",
+                                     "quantity": "6 pc", "mrp": "345.15"}, headers=e)
+        meds = {x["name"]: x for x in c.get("/api/medicines", headers=a).json()}
+        new = meds["REJOINT-T TAB"]
+        assert (new["default_supplier_id"], new["pack"], new["mrp"]) == (kesho, "15", "588.18")
+        g = meds["GTN SORBITRATE CR 2.6MG"]
+        assert g["id"] == gtn["id"] and g["default_supplier_id"] == janki and g["other_suppliers"] == ["KESHO RAM & SONS"]
+        assert g["mrp"] == "345.15"
+
+
+def test_old_return_lists_are_saved_once(tmp_path, monkeypatch):
+    """Lists made before the memory existed are put into the Medicine Database at the next start."""
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, _, _ = logins(c)
+        c.post("/api/returns", json={"supplier_name": "KESHO RAM & SONS", "medicine_name": "OCABILE 5 TAB", "quantity": "1×10", "mrp": "236"}, headers=a)
+    with server.open_db() as conn:  # as it was before: nothing remembered, flag not set
+        conn.execute("DELETE FROM medicines")
+        conn.execute("UPDATE returns SET medicine_id = NULL, supplier_id = NULL")
+        conn.execute("DELETE FROM settings WHERE key = 'returns_learn_v2'")
+    server.init_db()
+    with TestClient(server.app) as c:
+        a, _, _ = logins(c)
+        m = c.get("/api/medicines", params={"q": "OCABILE"}, headers=a).json()[0]
+        assert (m["default_supplier_name"], m["pack"], m["mrp"]) == ("KESHO RAM & SONS", "10", "236.00")
+        act = next(x for x in c.get("/api/activity", headers=a).json() if x["action"] == "Saved return-list items in the Medicine Database")
+        assert act["can_undo"] and "1 new" in act["details"]
