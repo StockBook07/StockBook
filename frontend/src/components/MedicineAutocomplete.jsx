@@ -1,17 +1,31 @@
 import React, { useState, useEffect, useRef } from "react";
 import { api } from "../lib/api";
 
-// Answers already fetched this session: going back (backspace) or typing the same thing again is instant.
+// Answers already fetched: going back (backspace) or typing the same thing again is instant.
+// Kept only briefly, and forgotten after any save, so a medicine added a moment ago
+// (here, in the Medicine Database, on a return list or on another phone) shows up when typed again.
+const KEEP_MS = 30 * 1000;
 const suggestCache = new Map();
 const remember = (q, data) => {
-  suggestCache.set(q, data);
+  suggestCache.set(q, { data, at: Date.now() });
   if (suggestCache.size > 300) suggestCache.delete(suggestCache.keys().next().value);
 };
+const cached = (q) => {
+  const hit = suggestCache.get(q);
+  if (!hit) return null;
+  if (Date.now() - hit.at > KEEP_MS) { suggestCache.delete(q); return null; }
+  return hit.data;
+};
 
-/** After saving a return item: the remembered MRP / packing changed, ask the server again. */
-export function forgetReturnSuggestions() {
-  for (const k of Array.from(suggestCache.keys())) if (k.startsWith("r:")) suggestCache.delete(k);
-}
+/** Ask the server afresh next time (a medicine, its MRP or packing may have changed). */
+export function forgetSuggestions() { suggestCache.clear(); }
+export const forgetReturnSuggestions = forgetSuggestions;
+
+// Anything saved (add, edit, import, merge, delete, return item…) can change what the list should show.
+api.interceptors.response.use((res) => {
+  if ((res.config?.method || "get").toLowerCase() !== "get") forgetSuggestions();
+  return res;
+});
 
 export default function MedicineAutocomplete({
   value, onChange, onSelect, testid = "medicine-input",
@@ -34,7 +48,8 @@ export default function MedicineAutocomplete({
     picked.current = null;
     const key = (returns ? "r:" : "") + value.trim().toLowerCase();
     const show = (data) => { setSuggestions(data); setOpen(true); setHighlight(0); };
-    if (suggestCache.has(key)) { show(suggestCache.get(key)); return; }
+    const hit = cached(key);
+    if (hit) { show(hit); return; }
     let cancel = false;
     const t = setTimeout(async () => {
       try {
