@@ -1,66 +1,19 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import AppShell from "../components/AppShell";
 import MedicineAutocomplete, { forgetReturnSuggestions } from "../components/MedicineAutocomplete";
 import { api, formatApiError } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
-import { smartMatch } from "../lib/search";
+import SupplierNameInput from "../components/SupplierNameInput";
+import UnsortedReturns from "../components/UnsortedReturns";
+import { joinQty, splitQty } from "../lib/returnsQty";
 import { whatsappUrl, openExternal, saveDownload } from "../lib/device";
 import { toast } from "sonner";
 import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X, FileText } from "lucide-react";
 
 const NO_SUPPLIER = "No supplier";
 
-/** Type a supplier name; matching suppliers are suggested, a new name can be typed too. */
-function SupplierNameInput({ value, onChange, suppliers, placeholder, testid }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef(null);
-  const matches = useMemo(
-    () => (value.trim() ? suppliers.filter((s) => smartMatch(s.name, value)) : suppliers).slice(0, 8),
-    [suppliers, value]
-  );
-  useEffect(() => {
-    const close = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, []);
-  return (
-    <div ref={box} className="relative">
-      <input
-        data-testid={testid}
-        value={value}
-        onChange={(e) => { onChange(e.target.value); setOpen(true); }}
-        onFocus={() => setOpen(true)}
-        onKeyDown={(e) => { if (e.key === "Escape" || e.key === "Enter") setOpen(false); }}
-        placeholder={placeholder}
-        className="w-full px-4 py-2.5 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
-      />
-      {open && matches.length > 0 && !(matches.length === 1 && matches[0].name === value) && (
-        <ul className="absolute z-30 left-0 right-0 mt-1 max-h-60 overflow-y-auto rounded-xl border border-[#E5E1DB] bg-white shadow-lg py-1">
-          {matches.map((s) => (
-            <li key={s.id}>
-              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { onChange(s.name); setOpen(false); }}
-                className="w-full text-left px-4 py-2 text-sm hover:bg-[#F2EFEB]">{s.name}</button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
 const emptyForm = { supplier_name: "", medicine_id: null, medicine_name: "", quantity: "", mrp: "", pack: "" };
 
-/** QTY and Packing boxes -> one quantity: 2 and 10 -> "2×10"; no packing -> as typed ("2pc"). */
-function joinQty(qty, pack) {
-  const q = (qty || "").trim(), p = (pack || "").trim().replace(/^[x×*]\s*/i, "");
-  if (!p) return q;
-  return `${q || "1"}×${p}`;
-}
-/** "2×10" -> ["2", "10"]; "2pc" -> ["2pc", ""]. */
-function splitQty(quantity) {
-  const m = (quantity || "").match(/^\s*(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+)\s*$/i);
-  return m ? [m[1], m[2]] : [quantity || "", ""];
-}
 function withPack({ pack, ...f }) {
   return { ...f, quantity: joinQty(f.quantity, pack) };
 }
@@ -144,6 +97,10 @@ export default function ReturnsPage() {
   const [addingTo, setAddingTo] = useState(null); // supplier whose card shows the add row
   const [moving, setMoving] = useState(null); // admin: { from, ids, name } — change a whole list's supplier
   const [newList, setNewList] = useState(false); // employee: the next item starts a new list
+  const [view, setView] = useState(() => localStorage.getItem("stockbook-returns-view") || "lists");
+  const [poolCount, setPoolCount] = useState(0); // items in "Unsorted items"
+  const changeView = (v) => { setView(v); localStorage.setItem("stockbook-returns-view", v); };
+  useEffect(() => { api.get("/returns/pool").then((r) => setPoolCount(r.data.length)).catch(() => {}); }, []);
 
   const load = useCallback(async (quiet = false) => {
     if (quiet !== true) setLoading(true);
@@ -303,7 +260,7 @@ export default function ReturnsPage() {
 
   return (
     <AppShell>
-      <div className="px-3 sm:px-4 md:px-10 pt-5 md:pt-7 pb-72 max-w-4xl">
+      <div className={`px-3 sm:px-4 md:px-10 pt-5 md:pt-7 pb-72 ${view === "unsorted" && isAdmin ? "max-w-6xl" : "max-w-4xl"}`}>
         <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Returns</div>
         <h1 className="font-serif text-3xl md:text-4xl mt-1 text-[#2C312E]">Item Return List</h1>
         <p className="mt-2 text-[#6B726C] text-sm">
@@ -311,6 +268,21 @@ export default function ReturnsPage() {
             : "Note items that have to go back: item name, quantity, packing and MRP. Your items stay on your list; the admin picks the party."}
         </p>
 
+        {/* Supplier lists | Unsorted items (supplier not known yet) */}
+        <div className="flex flex-wrap gap-2 mt-4" role="tablist" data-testid="returns-view">
+          {[["lists", "Supplier lists"], ["unsorted", `Unsorted items${poolCount ? ` (${poolCount})` : ""}`]].map(([k, label]) => (
+            <button key={k} role="tab" aria-selected={view === k} data-testid={`returns-view-${k}`} onClick={() => changeView(k)}
+              className={`pill-btn px-4 py-2 text-sm border ${view === k ? "bg-[#4A5D4E] text-white border-[#4A5D4E]" : "bg-white border-[#E5E1DB] text-[#2C312E] hover:bg-[#F2EFEB]"}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {view === "unsorted" ? (
+          <div className="mt-4">
+            <UnsortedReturns isAdmin={isAdmin} suppliers={suppliers} onCount={setPoolCount} onSaved={() => load(true)} />
+          </div>
+        ) : (<>
         {/* Add an item */}
         <form onSubmit={add} className="mt-4 bg-white rounded-2xl border border-[#E5E1DB] p-3 sm:p-4" data-testid="return-form">
           {!isAdmin && (
@@ -487,6 +459,7 @@ export default function ReturnsPage() {
             ))}
           </div>
         )}
+        </>)}
       </div>
 
       {moving && (
