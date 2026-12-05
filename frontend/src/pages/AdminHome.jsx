@@ -929,20 +929,21 @@ export default function AdminHome() {
       {viewing && <PhotoViewer log={viewing} onClose={() => setViewing(null)} />}
       {editing && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-4">
-          <div className="bg-white rounded-3xl border border-[#E5E1DB] max-w-md w-full p-8" data-testid="edit-log-dialog">
+          <div className="bg-white rounded-3xl border border-[#E5E1DB] max-w-md w-full p-8" data-testid="edit-log-dialog"
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.defaultPrevented && e.target.tagName === "INPUT") { e.preventDefault(); saveEdit(); } }}>
             <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Edit entry</div>
-            <label className="block mt-6 text-xs text-[#6B726C]">Medicine name</label>
-            <input
-              data-testid="edit-log-name"
-              value={editing.medicine_name}
-              onChange={(e) => setEditing({ ...editing, medicine_name: e.target.value })}
-              className="mt-1 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
-            />
-            <label className="block mt-4 text-xs text-[#6B726C]">Quantity left</label>
+            <label className="block mt-6 text-xs text-[#6B726C]">Quantity left</label>
             <input
               data-testid="edit-log-quantity"
               value={editing.quantity}
               onChange={(e) => setEditing({ ...editing, quantity: e.target.value })}
+              className="mt-1 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
+            />
+            <label className="block mt-4 text-xs text-[#6B726C]">Medicine name</label>
+            <input
+              data-testid="edit-log-name"
+              value={editing.medicine_name}
+              onChange={(e) => setEditing({ ...editing, medicine_name: e.target.value })}
               className="mt-1 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
             />
             <label className="block mt-4 text-xs text-[#6B726C]">Quantity to order (goes in the WhatsApp list)</label>

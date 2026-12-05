@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Plus, Pencil, Trash2, X, Save, ClipboardPaste, Wand2, Search, ArrowRight, PackageOpen, GripVertical } from "lucide-react";
 import MedicineAutocomplete from "./MedicineAutocomplete";
 import SupplierNameInput from "./SupplierNameInput";
+import { confirmQtyMrp } from "./ConfirmDialog";
 import { api, formatApiError } from "../lib/api";
 import { smartMatch } from "../lib/search";
 import { joinQty, splitQty } from "../lib/returnsQty";
@@ -65,10 +66,11 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
   const suggestedCount = useMemo(() => unsorted.filter((i) => i.suggested_name).length, [unsorted]);
 
   // ---------- Noting items ----------
-  const pickMedicine = (m) => setForm((f) => ({ ...f, medicine_id: m.id, medicine_name: m.name, mrp: f.mrp || m.last_mrp || "", pack: f.pack || m.pack || "" }));
+  const pickMedicine = (m) => setForm((f) => ({ ...f, medicine_id: m.id, medicine_name: m.name, quantity: f.quantity || m.last_qty || "", mrp: f.mrp || m.last_mrp || "", pack: f.pack || m.pack || "" }));
   const add = async (e) => {
     e?.preventDefault();
     if (!form.medicine_name.trim()) { toast.error("Type the item name"); return; }
+    if (adding || !(await confirmQtyMrp(form.quantity, form.mrp))) return;
     setAdding(true);
     try {
       const { data } = await api.post("/returns/pool", {
@@ -93,6 +95,7 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
     finally { setBusy(false); }
   };
   const saveEdit = async () => {
+    if (!(await confirmQtyMrp(editing.quantity, editing.mrp))) return;
     try {
       const { data } = await api.put(`/returns/pool/${editing.id}`, {
         medicine_name: editing.medicine_name, quantity: joinQty(editing.quantity, editing.pack), mrp: editing.mrp,
@@ -182,12 +185,13 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
 
   const editRow = (
     editing && (
-      <div className="grid grid-cols-2 sm:grid-cols-12 gap-2 p-3 bg-[#F9F8F6]" data-testid="pool-edit">
-        <input value={editing.medicine_name} onChange={(e) => setEditing((x) => ({ ...x, medicine_name: e.target.value }))} className={`${inputCls} col-span-2 sm:col-span-5`} aria-label="Item name" />
-        <input value={editing.quantity} onChange={(e) => setEditing((x) => ({ ...x, quantity: e.target.value }))} placeholder="QTY" className={`${inputCls} sm:col-span-2`} aria-label="QTY" />
-        <input value={editing.pack} onChange={(e) => setEditing((x) => ({ ...x, pack: e.target.value }))} placeholder="Packing" className={`${inputCls} sm:col-span-2`} aria-label="Packing" />
-        <input value={editing.mrp} onChange={(e) => setEditing((x) => ({ ...x, mrp: e.target.value }))} placeholder="MRP" inputMode="decimal" className={`${inputCls} sm:col-span-3`} aria-label="MRP" />
-        <div className="col-span-2 sm:col-span-12 flex gap-2">
+      <div className="grid grid-cols-6 sm:grid-cols-12 gap-2 p-3 bg-[#F9F8F6]" data-testid="pool-edit"
+        onKeyDown={(e) => { if (e.key === "Enter" && !e.defaultPrevented && e.target.tagName === "INPUT") { e.preventDefault(); saveEdit(); } }}>
+        <input value={editing.quantity} onChange={(e) => setEditing((x) => ({ ...x, quantity: e.target.value }))} placeholder="QTY" className={`${inputCls} col-span-2 sm:col-span-2`} aria-label="QTY" />
+        <input value={editing.medicine_name} onChange={(e) => setEditing((x) => ({ ...x, medicine_name: e.target.value }))} className={`${inputCls} col-span-4 sm:col-span-5`} aria-label="Item name" />
+        <input value={editing.pack} onChange={(e) => setEditing((x) => ({ ...x, pack: e.target.value }))} placeholder="Packing" className={`${inputCls} col-span-3 sm:col-span-2`} aria-label="Packing" />
+        <input value={editing.mrp} onChange={(e) => setEditing((x) => ({ ...x, mrp: e.target.value }))} placeholder="MRP" inputMode="decimal" className={`${inputCls} col-span-3 sm:col-span-3`} aria-label="MRP" />
+        <div className="col-span-6 sm:col-span-12 flex gap-2">
           <button type="button" onClick={saveEdit} data-testid="pool-edit-save" className="pill-btn px-4 py-1.5 bg-[#4A5D4E] text-white text-sm">Save</button>
           <button type="button" onClick={() => setEditing(null)} className="pill-btn px-4 py-1.5 border border-[#E5E1DB] bg-white text-sm">Cancel</button>
         </div>
@@ -315,17 +319,17 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
 
       {/* Add items: one by one, or paste a whole list */}
       <form onSubmit={add} className="mt-3 bg-white rounded-2xl border border-[#E5E1DB] p-3 sm:p-4" data-testid="pool-form">
-        <div className="grid gap-2 grid-cols-3 sm:grid-cols-12">
-          <div className="col-span-3 sm:col-span-5">
+        <div className="grid gap-2 grid-cols-6 sm:grid-cols-12">
+          <input value={form.quantity} onChange={(e) => setForm((f) => ({ ...f, quantity: e.target.value }))} placeholder="QTY" aria-label="QTY"
+            data-testid="pool-qty" className={`${inputCls} col-span-2 sm:col-span-2`} />
+          <div className="col-span-4 sm:col-span-5">
             <MedicineAutocomplete key={formKey} returns value={form.medicine_name} compact placeholder="Item name…" testid="pool-item"
               onChange={(v) => setForm((f) => ({ ...f, medicine_name: v, medicine_id: null }))} onSelect={pickMedicine} />
           </div>
-          <input value={form.quantity} onChange={(e) => setForm((f) => ({ ...f, quantity: e.target.value }))} placeholder="QTY" aria-label="QTY"
-            data-testid="pool-qty" className={`${inputCls} sm:col-span-2`} />
           <input value={form.pack} inputMode="numeric" onChange={(e) => setForm((f) => ({ ...f, pack: e.target.value }))} placeholder="Packing" aria-label="Packing"
-            data-testid="pool-pack" className={`${inputCls} sm:col-span-2`} />
+            data-testid="pool-pack" className={`${inputCls} col-span-3 sm:col-span-2`} />
           <input value={form.mrp} inputMode="decimal" onChange={(e) => setForm((f) => ({ ...f, mrp: e.target.value }))} placeholder="MRP" aria-label="MRP"
-            data-testid="pool-mrp" className={`${inputCls} sm:col-span-3`} />
+            data-testid="pool-mrp" className={`${inputCls} col-span-3 sm:col-span-3`} />
         </div>
         <div className="mt-2 flex flex-wrap gap-2">
           <button type="submit" disabled={adding} data-testid="pool-add"

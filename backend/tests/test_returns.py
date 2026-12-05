@@ -219,3 +219,20 @@ def test_old_return_lists_are_saved_once(tmp_path, monkeypatch):
         assert (m["default_supplier_name"], m["pack"], m["mrp"]) == ("KESHO RAM & SONS", "10", "236.00")
         act = next(x for x in c.get("/api/activity", headers=a).json() if x["action"] == "Saved return-list items in the Medicine Database")
         assert act["can_undo"] and "1 new" in act["details"]
+
+
+def test_return_memory_qty(tmp_path, monkeypatch):
+    """Suggestions on the return list also remember the QTY used last time (list or unsorted items)."""
+    server = make_app(tmp_path, monkeypatch)
+    assert [server.qty_of(q) for q in ("2×10", "1*15", "2pc", " 1 strip ", "")] == ["2", "1", "2pc", "1 strip", ""]
+    with TestClient(server.app) as c:
+        a, e, _ = logins(c)
+        med = c.post("/api/medicines", json={"name": "LUMIVOID ULTRA 30GM"}, headers=a).json()
+        c.post("/api/returns", json={"medicine_id": med["id"], "medicine_name": "LUMIVOID ULTRA 30GM", "quantity": "2×10", "mrp": "999"}, headers=e)
+        s = c.get("/api/medicines/suggest", params={"q": "lumivoid", "returns": True}, headers=e).json()[0]
+        assert s["last_qty"] == "2" and s["pack"] == "10" and s["last_mrp"] == "999.00"
+        # Noted later in Unsorted items: that QTY is the newest
+        c.post("/api/returns/pool", json={"medicine_id": med["id"], "medicine_name": "LUMIVOID ULTRA 30GM", "quantity": "1pc", "mrp": "999"}, headers=e)
+        s = c.get("/api/medicines/suggest", params={"q": "lumivoid", "returns": True}, headers=e).json()[0]
+        assert s["last_qty"] == "1pc"
+        assert "last_qty" not in c.get("/api/medicines/suggest", params={"q": "lumivoid"}, headers=e).json()[0]
