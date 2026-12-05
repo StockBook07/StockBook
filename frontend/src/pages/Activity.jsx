@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Search, RotateCcw, Trash2, ListChecks, AlertTriangle, Undo2 } from "lucide-react";
 import { CategoryBadge } from "../lib/categories";
 import { smartMatch } from "../lib/search";
+import { useFeatures } from "../lib/features";
 
 const when = (s) => {
   try { return new Date(s).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }); }
@@ -100,6 +101,7 @@ function ActivityList() {
 
 function Trash() {
   const [items, setItems] = useState(null);
+  const { urgent: urgentOn } = useFeatures();
   const [q, setQ] = useState("");
   const load = useCallback(() => {
     api.get("/trash").then((r) => setItems(r.data)).catch((err) => toast.error(formatApiError(err.response?.data?.detail)));
@@ -136,7 +138,7 @@ function Trash() {
                 <tr key={it.id} className="border-t border-[#E5E1DB] align-top">
                   <td className="px-4 py-2.5">
                     <div className="font-medium text-[#2C312E]">
-                      {it.urgent ? <AlertTriangle size={13} className="inline text-[#B04A3A] mr-1 -mt-0.5" /> : null}{it.medicine_name}
+                      {it.urgent && urgentOn ? <AlertTriangle size={13} className="inline text-[#B04A3A] mr-1 -mt-0.5" /> : null}{it.medicine_name}
                     </div>
                     {it.category && <div className="mt-1"><CategoryBadge id={it.category} /></div>}
                   </td>

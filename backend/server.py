@@ -903,6 +903,7 @@ class LogCreate(BaseModel):
     # Made by the phone for an entry saved while offline; the same entry is never added twice
     client_id: Optional[str] = None
     barcode: Optional[str] = None  # scanned pack: remember which medicine it is
+    company: Optional[str] = None  # company name typed with the item (remembered for the medicine if it has none)
 
 
 class LogAssignSupplier(BaseModel):
@@ -2564,8 +2565,11 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
         med = conn.execute("SELECT * FROM medicines WHERE name = ? COLLATE NOCASE LIMIT 1", (name,)).fetchone()
     medicine_id, company, supplier_id = None, "", None
     supplier_ids = []
+    typed_company = " ".join((payload.company or "").split())[:80]
     if med is not None:
         medicine_id, name, company, supplier_id = med["id"], med["name"], med["company"] or "", med["default_supplier_id"]
+        if typed_company and not company:  # remember it for next time
+            conn.execute("UPDATE medicines SET company = ? WHERE id = ?", (typed_company, medicine_id))
         # The item goes only into its default supplier's list. The other suppliers it is known to
         # come from ("Also from") show on the card, to add it there with one tap if needed.
         if not supplier_id:
@@ -2577,7 +2581,7 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
         "id": new_id(),
         "medicine_id": medicine_id,
         "medicine_name": name,
-        "company": company,
+        "company": typed_company or company,
         "quantity": payload.quantity.strip(),
         "supplier_id": supplier_id,
         "date": today_str(),
@@ -2586,7 +2590,7 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
         "added_by_name": user["name"],
         "status": "assigned" if supplier_id else "unassigned",
         "category": category,
-        "urgent": 1 if payload.urgent else 0,
+        "urgent": 1 if payload.urgent and _urgent_on(conn) else 0,
         "client_id": client_id,
     }
     cols = ", ".join(doc.keys())
@@ -2640,6 +2644,8 @@ class UrgentIn(BaseModel):
 @api_router.put("/logs/{log_id}/urgent")
 def set_log_urgent(log_id: str, payload: UrgentIn, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
     log = _own_log_or_admin(conn, log_id, user)
+    if payload.urgent and not _urgent_on(conn):
+        raise HTTPException(status_code=400, detail="Urgent is turned off in Settings")
     conn.execute("UPDATE logs SET urgent = ? WHERE id = ?", (1 if payload.urgent else 0, log_id))
     log_activity(conn, user, "Marked urgent" if payload.urgent else "Not urgent any more", log["medicine_name"])
     found = _get_log(conn, log_id)
@@ -2657,6 +2663,9 @@ def logs_feed(since: Optional[str] = None, _: dict = Depends(require_admin), con
     found = rows(conn.execute(
         "SELECT id, medicine_name, quantity, urgent, added_by_id, added_by_name, created_at, category FROM logs "
         "WHERE created_at > ? ORDER BY created_at LIMIT 50", (since,)))
+    if not _urgent_on(conn):  # urgent turned off: no urgent alerts (phone app included)
+        for f in found:
+            f["urgent"] = 0
     return {"now": now, "items": found}
 
 
@@ -3960,6 +3969,29 @@ def put_pins(payload: PinsIn, _: dict = Depends(require_admin), conn: sqlite3.Co
     ids = list(dict.fromkeys(i for i in payload.ids if i in known))
     _put_settings(conn, {"pinned_suppliers": json.dumps(ids)})
     return {"ids": ids}
+
+
+# ---------- Features that can be turned on / off (Settings) ----------
+def _urgent_on(conn: sqlite3.Connection) -> bool:
+    """"Mark as urgent" is on unless the admin turned it off in Settings."""
+    r = conn.execute("SELECT value FROM settings WHERE key = 'urgent_enabled'").fetchone()
+    return not r or r["value"] != "0"
+
+
+class FeaturesIn(BaseModel):
+    urgent: bool
+
+
+@api_router.get("/features")
+def get_features(_: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    return {"urgent": _urgent_on(conn)}
+
+
+@api_router.put("/features")
+def put_features(payload: FeaturesIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    _put_settings(conn, {"urgent_enabled": "1" if payload.urgent else "0"})
+    log_activity(conn, admin, "Mark as urgent: " + ("on" if payload.urgent else "off"))
+    return {"urgent": payload.urgent}
 
 
 # ---------- Board settings ----------

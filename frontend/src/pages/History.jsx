@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Search, Check, AlertTriangle, History as HistoryIcon, BarChart3 } from "lucide-react";
 import { CategoryBadge, categoryById } from "../lib/categories";
 import DateField from "../components/DateField";
+import { useFeatures } from "../lib/features";
 
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return iso(d); };
@@ -53,17 +54,19 @@ function Bars({ rows, label, value, extra }) {
 
 function Reports({ from, to }) {
   const [data, setData] = useState(null);
+  const { urgent: urgentOn } = useFeatures();
   useEffect(() => {
     api.get("/reports", { params: { date_from: from || undefined, date_to: to || undefined } })
       .then((r) => setData(r.data)).catch((err) => toast.error(formatApiError(err.response?.data?.detail)));
   }, [from, to]);
   if (!data) return <div className="text-[#6B726C] py-10 text-center">Loading…</div>;
   const t = data.totals;
+  const cards = [["Items noted", t.items], ["Ordered", t.ordered], ...(urgentOn ? [["Urgent", t.urgent]] : []), ["Days", t.days]];
   const card = "bg-white rounded-2xl border border-[#E5E1DB] p-5";
   return (
     <div className="space-y-5" data-testid="reports">
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        {[["Items noted", t.items], ["Ordered", t.ordered], ["Urgent", t.urgent], ["Days", t.days]].map(([k, v]) => (
+      <div className={`grid grid-cols-2 ${urgentOn ? "md:grid-cols-4" : "md:grid-cols-3"} gap-3`}>
+        {cards.map(([k, v]) => (
           <div key={k} className={card}>
             <div className="text-xs uppercase tracking-wider text-[#6B726C]">{k}</div>
             <div className="font-serif text-4xl text-[#2C312E] mt-1">{(v || 0).toLocaleString()}</div>
@@ -115,10 +118,12 @@ function Reports({ from, to }) {
 
 export default function HistoryPage() {
   const [tab, setTab] = useState("history");
+  const { urgent: urgentOn } = useFeatures();
   const [from, setFrom] = useState(daysAgo(29));
   const [to, setTo] = useState(iso(new Date()));
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("");
+  useEffect(() => { if (!urgentOn && status === "urgent") setStatus(""); }, [urgentOn, status]);
   const [supplierId, setSupplierId] = useState("");
   const [suppliers, setSuppliers] = useState([]);
   const [items, setItems] = useState([]);
@@ -177,7 +182,7 @@ export default function HistoryPage() {
               <select value={status} onChange={(e) => setStatus(e.target.value)} data-testid="history-status"
                 className="px-4 py-2.5 rounded-full border border-[#E5E1DB] bg-white text-sm">
                 <option value="">All items</option><option value="ordered">Ordered</option>
-                <option value="pending">Not ordered</option><option value="urgent">Urgent</option>
+                <option value="pending">Not ordered</option>{urgentOn && <option value="urgent">Urgent</option>}
               </select>
               <select value={supplierId} onChange={(e) => setSupplierId(e.target.value)}
                 className="px-4 py-2.5 rounded-full border border-[#E5E1DB] bg-white text-sm max-w-[14rem]">
@@ -199,7 +204,7 @@ export default function HistoryPage() {
                         <td className="px-4 py-2.5 whitespace-nowrap text-[#6B726C]">{l.date}</td>
                         <td className="px-4 py-2.5">
                           <div className="font-medium text-[#2C312E]">
-                            {l.urgent ? <AlertTriangle size={13} className="inline text-[#B04A3A] mr-1 -mt-0.5" /> : null}{l.medicine_name}
+                            {l.urgent && urgentOn ? <AlertTriangle size={13} className="inline text-[#B04A3A] mr-1 -mt-0.5" /> : null}{l.medicine_name}
                           </div>
                           {l.category && <div className="mt-1"><CategoryBadge id={l.category} /></div>}
                         </td>

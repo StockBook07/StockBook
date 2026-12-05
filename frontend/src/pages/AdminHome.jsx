@@ -7,6 +7,7 @@ import { Download, Copy, CopyPlus, Trash2, PackageOpen, Pencil, LayoutGrid, List
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
 import DateField from "../components/DateField";
 import { useLiveRefresh } from "../lib/live";
+import { useFeatures } from "../lib/features";
 import PhotoViewer from "../components/PhotoViewer";
 import ScanVoice from "../components/ScanVoice";
 import SupplierMultiPicker from "../components/SupplierMultiPicker";
@@ -33,6 +34,7 @@ function OrderQty({ log, onSave, testid }) {
       <label className="text-[11px] uppercase tracking-wider text-[#4A5D4E] font-semibold" htmlFor={testid}>Order</label>
       <input
         id={testid}
+        name="order_qty"
         data-testid={testid}
         value={v}
         onChange={(e) => setV(e.target.value)}
@@ -57,6 +59,8 @@ export default function AdminHome() {
   const [quantity, setQuantity] = useState("");
   const [showQty, setShowQty] = useState(false);
   const [urgent, setUrgent] = useState(false);
+  const [company, setCompany] = useState(""); // company name typed with the item
+  const { urgent: urgentOn } = useFeatures();
   const [photo, setPhoto] = useState(null); // File
   const [photoPreview, setPhotoPreview] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -67,7 +71,7 @@ export default function AdminHome() {
     setPhotoPreview(file ? URL.createObjectURL(file) : null);
     if (!file && fileRef.current) fileRef.current.value = "";
   };
-  const closeQty = () => { setShowQty(false); setUrgent(false); setPhotoFile(null); };
+  const closeQty = () => { setShowQty(false); setUrgent(false); setCompany(""); setPhotoFile(null); };
 
   // Views: Supplier list (board) / Short item list
   const [view, setView] = useState("board");
@@ -150,10 +154,12 @@ export default function AdminHome() {
     });
     const all = Array.from(map.values());
     all.forEach((c) => {
-      // Items already ordered to another supplier sink to the bottom of the list
+      // Items still to order on top; ticked (ordered here) ones go down, struck through;
+      // items ordered to another supplier at the very bottom
       const crossed = (it) => (it.log.ordered_supplier_id && it.log.ordered_supplier_id !== it.sid ? 1 : 0);
-      // Urgent items first
-      c.items.sort((a, b) => crossed(a) - crossed(b) || (b.log.urgent || 0) - (a.log.urgent || 0));
+      const done = (it) => (!it.log.ordered_supplier_id ? 0 : crossed(it) ? 2 : 1);
+      // Urgent items first (when Urgent is on in Settings)
+      c.items.sort((a, b) => done(a) - done(b) || (urgentOn ? (b.log.urgent || 0) - (a.log.urgent || 0) : 0));
       c.active = c.items.filter((it) => !crossed(it)).length;
     });
     const pinRank = (c) => (c.id === UNASSIGNED ? -1 : pins.includes(c.id) ? pins.indexOf(c.id) : pins.length);
@@ -162,7 +168,7 @@ export default function AdminHome() {
     if (boardQ.trim()) return all.filter((c) => c.id === UNASSIGNED || smartMatch(c.name, boardQ));
     // Pinned suppliers stay at the front, but an empty list stays hidden like any other
     return showAllSuppliers ? all : all.filter((c) => c.id === UNASSIGNED || c.items.length > 0);
-  }, [shownLogs, suppliers, showAllSuppliers, pins, boardQ, catFilter]);
+  }, [shownLogs, suppliers, showAllSuppliers, pins, boardQ, catFilter, urgentOn]);
   const sectionSupplierCount = useMemo(
     () => (catFilter ? suppliers.filter((s) => !s.deals_in?.length || s.deals_in.includes(catFilter)).length : suppliers.length),
     [suppliers, catFilter]
@@ -402,22 +408,22 @@ export default function AdminHome() {
     } catch { toast("New barcode — type the medicine name"); }
   };
 
-  const handleSelect = (m) => { setSelected(m); setName(m.name); setQuantity(""); setShowQty(true); };
+  const handleSelect = (m) => { setSelected(m); setName(m.name); setQuantity(""); setCompany(m.company || ""); setShowQty(true); };
   // Typed a medicine that isn't in the database yet: note it as typed
-  const addTyped = () => { if (!name.trim()) return; setSelected(null); setQuantity(""); setShowQty(true); };
+  const addTyped = () => { if (!name.trim()) return; setSelected(null); setQuantity(""); setCompany(""); setShowQty(true); };
   const submitAdd = async () => {
     if (saving) return;
     setSaving(true);
     try {
       const { data } = await api.post("/logs", {
         medicine_id: selected?.id || null, medicine_name: selected?.name || name.trim(),
-        quantity: quantity.trim(), category: quickCategory || null, urgent,
+        quantity: quantity.trim(), category: quickCategory || null, urgent: urgentOn && urgent, company: company.trim() || null,
       });
       if (photo) {
         try { await uploadLogPhoto(data.id, await shrinkPhoto(photo)); }
         catch { toast.error("Saved, but the photo didn't upload"); }
       }
-      toast.success(urgent ? "Added as urgent" : "Added");
+      toast.success(urgentOn && urgent ? "Added as urgent" : "Added");
       setName(""); setSelected(null); setQuantity("");
       closeQty();
       load(true);
@@ -439,7 +445,7 @@ export default function AdminHome() {
             {...prov.draggableProps}
             {...prov.dragHandleProps}
             data-testid={`log-card-${key}`}
-            className={`kanban-card ${snap.isDragging ? "is-dragging" : ""} ${crossed ? "bg-[#F6F5F2]" : ""} ${orderedHere ? "ring-1 ring-[#4A5D4E]/40" : ""}`}
+            className={`kanban-card ${snap.isDragging ? "is-dragging" : ""} ${crossed || orderedHere ? "is-ordered" : ""}`}
           >
             <div className="flex items-start gap-2.5">
               {sid && (
@@ -456,9 +462,9 @@ export default function AdminHome() {
               <div className="min-w-0 flex-1">
                 <div
                   data-testid={`item-name-${key}`}
-                  className={`font-medium text-[15px] leading-snug ${crossed ? "line-through text-[#A3A8A4] decoration-[#8A908B]" : "text-[#2C312E]"}`}
+                  className={`font-medium text-[15px] leading-snug ${crossed || orderedHere ? "line-through text-[#8A908B] decoration-[#6B726C] decoration-2" : "text-[#2C312E]"}`}
                 >
-                  {log.urgent ? <span className="inline-flex items-center gap-0.5 mr-1.5 px-1.5 py-0.5 rounded bg-[#B04A3A] text-white text-[9px] font-bold uppercase tracking-wider align-middle no-underline" data-testid={`urgent-${key}`}><AlertTriangle size={9} /> Urgent</span> : null}
+                  {log.urgent && urgentOn ? <span className="inline-flex items-center gap-0.5 mr-1.5 px-1.5 py-0.5 rounded bg-[#B04A3A] text-white text-[9px] font-bold uppercase tracking-wider align-middle no-underline" data-testid={`urgent-${key}`}><AlertTriangle size={9} /> Urgent</span> : null}
                   {log.medicine_name}
                 </div>
                 {(
@@ -880,17 +886,38 @@ export default function AdminHome() {
             {selected?.company && <div className="text-sm text-[#6B726C] mt-1">{selected.company}</div>}
             {!selected && <div className="text-xs text-[#B04A3A] mt-1">New medicine — not in the medicine database yet.</div>}
 
-            <label className="block mt-5 text-xs uppercase tracking-wider text-[#6B726C]">Quantity left</label>
-            <input
-              data-testid="admin-quantity-input"
-              autoFocus
-              value={quantity}
-              onChange={(e) => setQuantity(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") submitAdd(); }}
-              placeholder="e.g. 3 strips, 1 bottle, none"
-              className="mt-2 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
-            />
+            {/* Quantity left | Company name (side by side) */}
+            <div className="mt-5 grid grid-cols-2 gap-2">
+              <div>
+                <label htmlFor="admin-qty-left" className="block text-xs uppercase tracking-wider text-[#6B726C]">Quantity left</label>
+                <input
+                  id="admin-qty-left"
+                  name="quantity_left"
+                  data-testid="admin-quantity-input"
+                  autoFocus
+                  value={quantity}
+                  onChange={(e) => setQuantity(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") submitAdd(); }}
+                  placeholder="e.g. 3 strips"
+                  className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
+                />
+              </div>
+              <div>
+                <label htmlFor="admin-item-company" className="block text-xs uppercase tracking-wider text-[#6B726C]">Company name</label>
+                <input
+                  id="admin-item-company"
+                  name="company_name"
+                  data-testid="admin-company-input"
+                  value={company}
+                  onChange={(e) => setCompany(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") submitAdd(); }}
+                  placeholder="e.g. Cipla"
+                  className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
+                />
+              </div>
+            </div>
 
+            {urgentOn && (
             <button
               type="button"
               data-testid="admin-urgent-toggle"
@@ -899,6 +926,7 @@ export default function AdminHome() {
             >
               <AlertTriangle size={16} /> {urgent ? "URGENT — shown at the top of the list" : "Mark as urgent"}
             </button>
+            )}
 
             <label className="block mt-5 text-xs uppercase tracking-wider text-[#6B726C]">Photo (optional)</label>
             <input ref={fileRef} data-testid="admin-photo-input" type="file" accept="image/*" capture="environment"

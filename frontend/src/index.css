@@ -168,6 +168,10 @@ h1, h2, h3, h4, .font-serif {
     transition: transform 200ms ease, box-shadow 200ms ease;
 }
 
+/* Ticked (ordered) items: faded grey card, sits at the bottom of the list */
+.kanban-card.is-ordered { background: #ECEAE6; opacity: 0.6; box-shadow: none; }
+html.dark .kanban-card.is-ordered { background: #161917; opacity: 0.55; }
+
 .kanban-card.is-dragging {
     transform: scale(1.03);
     box-shadow: 0 10px 30px rgba(74, 93, 78, 0.18);
