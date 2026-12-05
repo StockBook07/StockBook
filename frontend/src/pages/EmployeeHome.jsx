@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
 import QtyInput from "../components/QtyInput";
 import { useLiveRefresh } from "../lib/live";
+import { useFeatures } from "../lib/features";
 import PhotoViewer from "../components/PhotoViewer";
 import ScanVoice from "../components/ScanVoice";
 import { newClientId, enqueue, flush, pending, isNetworkError, blobToDataUrl } from "../lib/offlineQueue";
@@ -16,6 +17,7 @@ import { Check, Trash2, PackageOpen, Camera, ImagePlus, X, AlertTriangle, CloudO
 // One section of the employee screen: Ethical / Generic / Ayurvedic / Veterinary / Homeopathic / Surgical / Milk & Cereals
 function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onScan, onToggleUrgent, onEdit }) {
   const [name, setName] = useState("");
+  const { urgent: urgentOn } = useFeatures();
   return (
     <section className="bg-white rounded-2xl border border-[#E5E1DB] flex flex-col min-h-[360px]" data-testid={`category-column-${cat.id}`}>
       <header className="px-4 py-3 rounded-t-2xl flex items-center justify-between" style={{ backgroundColor: cat.bg }}>
@@ -68,20 +70,20 @@ function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onS
           <li key={l.id} data-testid={`log-${l.id}`} className="flex items-center justify-between gap-2 border border-[#E5E1DB] rounded-xl px-3 py-2.5">
             <div className="min-w-0">
               <div className="font-medium text-[#2C312E] text-sm leading-snug break-words">
-                {l.urgent ? <span className="inline-block mr-1.5 px-1.5 py-0.5 rounded bg-[#B04A3A] text-white text-[9px] font-bold uppercase tracking-wider align-middle">Urgent</span> : null}
+                {l.urgent && urgentOn ? <span className="inline-block mr-1.5 px-1.5 py-0.5 rounded bg-[#B04A3A] text-white text-[9px] font-bold uppercase tracking-wider align-middle">Urgent</span> : null}
                 {l.medicine_name}
               </div>
               <div className="text-xs text-[#6B726C] mt-0.5">Qty left: <span className="text-[#2C312E]">{l.quantity || "—"}</span></div>
             </div>
             <div className="flex items-center shrink-0">
-              <button
+              {urgentOn && <button
                 data-testid={`urgent-log-${l.id}`}
                 onClick={() => onToggleUrgent(l)}
                 className={`p-2 rounded-full hover:bg-[#F7E9E4] ${l.urgent ? "text-[#B04A3A]" : "text-[#C9C3BA]"}`}
                 title={l.urgent ? "Urgent — tap to make it normal" : "Mark as urgent"}
               >
                 <AlertTriangle size={15} />
-              </button>
+              </button>}
               {l.photo && (
                 <button
                   data-testid={`view-photo-${l.id}`}
@@ -127,6 +129,8 @@ export default function EmployeeHome() {
   const [submitting, setSubmitting] = useState(false);
   const [viewing, setViewing] = useState(null);
   const [urgent, setUrgent] = useState(false);
+  const [company, setCompany] = useState(""); // company name typed with the item
+  const { urgent: urgentOn } = useFeatures();
   const [waiting, setWaiting] = useState(pending);
   const fileRef = useRef(null);
   const [editing, setEditing] = useState(null); // { id, medicine_name, quantity, category }
@@ -183,6 +187,7 @@ export default function EmployeeHome() {
   const openEntry = (category, medicine, name, barcode = null) => {
     setEntry({ category, medicine, name, barcode });
     setQuantity("");
+    setCompany(medicine?.company || ""); // known company filled in (can be changed)
     setUrgent(false);
     setPhotoFile(null);
   };
@@ -216,7 +221,8 @@ export default function EmployeeHome() {
       medicine_name: entry.medicine?.name || entry.name,
       quantity: quantity.trim(),
       category: entry.category,
-      urgent,
+      urgent: urgentOn && urgent,
+      company: company.trim() || null,
       barcode: entry.barcode || null,
       client_id: newClientId(),
     };
@@ -259,7 +265,7 @@ export default function EmployeeHome() {
 
   const byCategory = (id) => logs
     .filter((l) => (l.category || "ethical") === id)
-    .sort((a, b) => (b.urgent || 0) - (a.urgent || 0));
+    .sort((a, b) => (urgentOn ? (b.urgent || 0) - (a.urgent || 0) : 0));
   const waitingIn = (id) => waiting.filter((w) => (w.body.category || "ethical") === id);
   const cat = entry && categoryById(entry.category);
 
@@ -365,24 +371,45 @@ export default function EmployeeHome() {
               <div className="text-xs text-[#B04A3A] mt-1">New medicine — a photo helps the admin identify it.</div>
             )}
 
-            <label className="block mt-5 text-xs uppercase tracking-wider text-[#6B726C]">Quantity left</label>
-            <QtyInput
-              testid="quantity-input"
-              autoFocus
-              value={quantity}
-              onChange={setQuantity}
-              placeholder="e.g. 3 strips, 1 bottle, none"
-              className="mt-2 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40 focus:border-[#4A5D4E]"
-            />
+            {/* Quantity left | Company name (side by side) */}
+            <div className="mt-5 grid grid-cols-2 gap-2">
+              <div>
+                <label htmlFor="qty-left" className="block text-xs uppercase tracking-wider text-[#6B726C]">Quantity left</label>
+                <QtyInput
+                  id="qty-left"
+                  name="quantity_left"
+                  testid="quantity-input"
+                  autoFocus
+                  value={quantity}
+                  onChange={setQuantity}
+                  placeholder="e.g. 3 strips"
+                  className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40 focus:border-[#4A5D4E]"
+                />
+              </div>
+              <div>
+                <label htmlFor="item-company" className="block text-xs uppercase tracking-wider text-[#6B726C]">Company name</label>
+                <input
+                  id="item-company"
+                  name="company_name"
+                  data-testid="company-input"
+                  value={company}
+                  onChange={(e) => setCompany(e.target.value)}
+                  placeholder="e.g. Cipla"
+                  className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40 focus:border-[#4A5D4E]"
+                />
+              </div>
+            </div>
 
-            <button
-              type="button"
-              data-testid="urgent-toggle"
-              onClick={() => setUrgent((v) => !v)}
-              className={`mt-4 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium ${urgent ? "bg-[#B04A3A] border-[#B04A3A] text-white" : "border-[#E5E1DB] text-[#B04A3A] hover:bg-[#F7E9E4]"}`}
-            >
-              <AlertTriangle size={16} /> {urgent ? "URGENT — the admin gets an alert" : "Mark as urgent"}
-            </button>
+            {urgentOn && (
+              <button
+                type="button"
+                data-testid="urgent-toggle"
+                onClick={() => setUrgent((v) => !v)}
+                className={`mt-4 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium ${urgent ? "bg-[#B04A3A] border-[#B04A3A] text-white" : "border-[#E5E1DB] text-[#B04A3A] hover:bg-[#F7E9E4]"}`}
+              >
+                <AlertTriangle size={16} /> {urgent ? "URGENT — the admin gets an alert" : "Mark as urgent"}
+              </button>
+            )}
 
             <label className="block mt-5 text-xs uppercase tracking-wider text-[#6B726C]">Photo (optional)</label>
             <input

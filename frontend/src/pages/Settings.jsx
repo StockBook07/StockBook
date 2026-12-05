@@ -13,6 +13,7 @@ import { Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, 
 import { askNotificationPermission, notificationsSupported, notify, canPickContact, pickContact, whatsappUrl, openExternal, saveDownload } from "../lib/device";
 import { reloadToNewest } from "../lib/reload";
 import { CATEGORIES } from "../lib/categories";
+import { useFeatures, setFeatures } from "../lib/features";
 
 // Every supplier with its sections, to check and change them in one place
 function SuppliersBySection({ suppliers, onChange }) {
@@ -321,6 +322,15 @@ export default function Settings() {
   const toggleCarry = async () => {
     try { const { data } = await api.put("/board-settings", { carry_forward: !carry }); setCarry(data.carry_forward); }
     catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+  // ---- Mark as urgent: on/off for everyone ----
+  const { urgent: urgentOn } = useFeatures();
+  const toggleUrgent = async () => {
+    try {
+      const { data } = await api.put("/features", { urgent: !urgentOn });
+      setFeatures(data);
+      toast.success(data.urgent ? "Mark as urgent is on" : "Mark as urgent is off");
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
   const allowNotifications = async () => {
     const ok = await askNotificationPermission();
@@ -801,7 +811,7 @@ export default function Settings() {
 
         {/* Daily board + alerts */}
         <SettingsSection id="board-settings" title="Daily list & alerts" icon={CalendarClock}
-          desc={"Move unordered items to the next day, and urgent-item notifications."}>
+          desc={urgentOn ? "Move unordered items to the next day, and urgent-item notifications." : "Move unordered items to the next day."}>
           {carry !== null && (
             <label className="mt-4 flex items-start gap-3 cursor-pointer">
               <input type="checkbox" checked={carry} onChange={toggleCarry} data-testid="carry-forward" className="mt-1 h-4 w-4 accent-[#4A5D4E]" />
@@ -811,7 +821,14 @@ export default function Settings() {
               </span>
             </label>
           )}
-          {notificationsSupported() && (
+          <label className="mt-4 flex items-start gap-3 cursor-pointer">
+            <input type="checkbox" checked={urgentOn} onChange={toggleUrgent} data-testid="urgent-feature" className="mt-1 h-4 w-4 accent-[#4A5D4E]" />
+            <span className="text-sm text-[#2C312E]">
+              Mark as urgent
+              <span className="block text-xs text-[#6B726C]">When off, the urgent switch, urgent badges and urgent rings are hidden for everyone.</span>
+            </span>
+          </label>
+          {urgentOn && notificationsSupported() && (
             <div className="mt-5">
               <button onClick={allowNotifications} data-testid="allow-notifications"
                 className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#E5E1DB] text-sm hover:bg-[#F2EFEB]">
