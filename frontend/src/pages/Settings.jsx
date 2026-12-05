@@ -88,6 +88,8 @@ function likelyDuplicates(suppliers) {
 
 // Always the newest Android app, built automatically on GitHub
 const APK_URL = "https://github.com/StockBook07/Stockbook/releases/latest/download/Stockbook.apk";
+// The server the Android app opens by itself (android MainActivity DEFAULT_URL)
+const APP_SERVER = "https://stockbook07.duckdns.org";
 
 function UserRow({ u, isMe, onDelete, onChanged }) {
   const [shown, setShown] = useState(null);     // the password, once the eye is pressed
@@ -739,11 +741,16 @@ export default function Settings() {
               <a className="text-[#4A5D4E] underline break-all" href={APK_URL} target="_blank" rel="noreferrer" data-testid="apk-link">{APK_URL}</a>
             </li>
             <li>Open the downloaded <b>Stockbook.apk</b>. If the phone asks, allow "Install unknown apps" for Chrome / Files.</li>
-            <li>
-              Open Stockbook and type this server address:{" "}
-              <b className="break-all" data-testid="server-address">{window.location.origin}</b>
-            </li>
+            <li>Open Stockbook. The login page opens by itself — no address to type.</li>
+            <li>Log in with the username and password from <b>Team accounts</b> above.</li>
           </ol>
+          {window.location.origin !== APP_SERVER && (
+            <p className="mt-2 text-xs text-[#6B726C]" data-testid="server-address-note">
+              The app opens <b className="break-all">{APP_SERVER}</b> by itself. To use this server instead, press the phone's
+              Back button in the app → <b>Change server address</b> and type{" "}
+              <b className="break-all" data-testid="server-address">{window.location.origin}</b>
+            </p>
+          )}
           {(() => {
             const msg = [
               "📱 Stockbook app – install kaise karein",
@@ -752,8 +759,8 @@ export default function Settings() {
               `   ${APK_URL}`,
               '   (Phone pooche to "Install unknown apps" ko Allow karein)',
               "",
-              "2. App kholein aur ye web link daalein:",
-              `   ${window.location.origin}`,
+              "2. App kholein – login page apne aap khul jayega",
+              "   (koi address daalne ki zaroorat nahi)",
               "",
               "3. Login karein:",
               "   Username - ",
