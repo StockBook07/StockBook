@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import { toast } from "sonner";
 import { Plus, Pencil, Trash2, X, Save, ClipboardPaste, Wand2, Search, ArrowRight, PackageOpen, GripVertical } from "lucide-react";
@@ -7,6 +7,7 @@ import SupplierNameInput from "./SupplierNameInput";
 import { api, formatApiError } from "../lib/api";
 import { smartMatch } from "../lib/search";
 import { joinQty, splitQty } from "../lib/returnsQty";
+import { useLiveRefresh } from "../lib/live";
 
 const UNSORTED = "unsorted";
 const emptyForm = { medicine_id: null, medicine_name: "", quantity: "", pack: "", mrp: "" };
@@ -43,6 +44,8 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
     finally { setLoading(false); }
   }, []);
   useEffect(() => { load(); }, [load]);
+  const dragging = useRef(false);
+  useLiveRefresh(load, { paused: () => dragging.current }); // items added on other phones show within seconds
   useEffect(() => { onCount?.(items.length); }, [items.length, onCount]);
 
   const unsorted = useMemo(() => items.filter((i) => !supplierOf(i)), [items]);
@@ -357,7 +360,7 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
           <div className="text-center text-[#6B726C] py-12"><PackageOpen size={22} className="mx-auto mb-2 opacity-70" />No unsorted items.</div>
         ) : unsortedCard}</div>
       ) : (
-        <DragDropContext onDragEnd={onDragEnd}>
+        <DragDropContext onDragStart={() => { dragging.current = true; }} onDragEnd={(r) => { dragging.current = false; onDragEnd(r); }}>
           <div className="mt-4 grid gap-4 lg:grid-cols-2 items-start">
             {unsortedCard}
             <div className="space-y-3" data-testid="pool-buckets">

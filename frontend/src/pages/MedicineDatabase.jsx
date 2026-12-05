@@ -266,7 +266,8 @@ export default function MedicineDatabase() {
         setMedicines((list) => list.map((x) => (x.id === editing.id ? { ...x, ...data } : x)));
         refreshCounts();
         const id = editing.id;
-        undoToast("Updated", data.undo, async () => {
+        const moved = data.board_moved || 0;
+        undoToast(moved ? `Updated — ${moved} item${moved === 1 ? "" : "s"} on today's board moved to ${data.default_supplier_name || "the new supplier"}` : "Updated", data.undo, async () => {
           try {
             const r = await api.get("/medicines", { params: { q: data.name, limit: 50 } });
             const back = r.data.find((x) => x.id === id);
