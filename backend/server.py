@@ -393,6 +393,7 @@ def init_db():
         _remove_hash_from_names(conn)
         _seed_supplier_sections_once(conn)
         _seed_homeopathy_once(conn)
+        _learn_old_returns_once(conn)
 
 
 # The owner's sections for the shop's suppliers (set once; changeable later in Settings)
@@ -2885,8 +2886,8 @@ def _return_supplier(conn: sqlite3.Connection, name: str, medicine_id: Optional[
     """(supplier_id, supplier_name). A typed name that matches a supplier uses it; empty = the medicine's supplier."""
     name = " ".join((name or "").split())
     if name:
-        found = conn.execute("SELECT id, name FROM suppliers WHERE name = ? COLLATE NOCASE", (name,)).fetchone()
-        return (found["id"], found["name"]) if found else (None, name.upper())
+        sid = _party_supplier(conn, name)
+        return sid, conn.execute("SELECT name FROM suppliers WHERE id = ?", (sid,)).fetchone()["name"]
     if medicine_id:
         d = conn.execute("SELECT s.id, s.name FROM medicines m JOIN suppliers s ON s.id = m.default_supplier_id WHERE m.id = ?",
                          (medicine_id,)).fetchone()
@@ -2965,29 +2966,81 @@ def _with_list_no(conn: sqlite3.Connection, r: Optional[dict], lists: Optional[d
     return r
 
 
-def _learn_return_supplier(conn: sqlite3.Connection, r: dict, sid: Optional[str], user: dict) -> Optional[str]:
-    """The admin chose the party for a return item: that supplier becomes the medicine's default
-    supplier (the medicine is added to the database if it isn't there), with its MRP and packing."""
-    if not sid or not conn.execute("SELECT 1 FROM suppliers WHERE id = ?", (sid,)).fetchone():
+def _party_supplier(conn: sqlite3.Connection, name: str) -> Optional[str]:
+    """The supplier for a party name typed on the return list: the same name, else the one supplier
+    whose name clearly matches ('Kesho Ram and Sons' = 'KESHO RAM & SONS'), else it is added as a supplier."""
+    name = " ".join((name or "").split())
+    if not name:
         return None
+    found = conn.execute("SELECT id FROM suppliers WHERE name = ? COLLATE NOCASE", (name,)).fetchone()
+    if found:
+        return found["id"]
+    close = [x["id"] for x in conn.execute("SELECT id, name FROM suppliers")
+             if _supplier_name_matches(x["name"], name) and _supplier_name_matches(name, x["name"])]
+    if len(close) == 1:
+        return close[0]
+    return _get_or_create_supplier(conn, name.upper())
+
+
+def _learn_return_item(conn: sqlite3.Connection, r: dict, user: Optional[dict]) -> Optional[dict]:
+    """A return item under a supplier goes into the Medicine Database:
+    - a new item is added, with that supplier as its default supplier;
+    - an item that already has another default supplier gets this one under "Also available from"
+      (one with no default supplier gets it as default);
+    - its MRP (old MRPs kept) and packing are remembered.
+    {"new": bool, "default": bool} when it was remembered under a supplier."""
+    sid = r.get("supplier_id")
+    if sid and not conn.execute("SELECT 1 FROM suppliers WHERE id = ?", (sid,)).fetchone():
+        sid = None
+    if not sid and (r.get("supplier_name") or "").strip():
+        sid = _party_supplier(conn, r["supplier_name"])
+        real = conn.execute("SELECT name FROM suppliers WHERE id = ?", (sid,)).fetchone()["name"]
+        conn.execute("UPDATE returns SET supplier_id = ?, supplier_name = ? WHERE supplier_id IS NULL AND supplier_name = ? COLLATE NOCASE",
+                     (sid, real, r["supplier_name"]))
     name = clean_med_name(r["medicine_name"])
-    med = conn.execute("SELECT id FROM medicines WHERE id = ?", (r["medicine_id"],)).fetchone() if r.get("medicine_id") else None
+    med = conn.execute("SELECT id, default_supplier_id FROM medicines WHERE id = ?", (r["medicine_id"],)).fetchone() if r.get("medicine_id") else None
     if not med and name:
-        med = conn.execute("SELECT id FROM medicines WHERE name = ? COLLATE NOCASE LIMIT 1", (name,)).fetchone() or same_key_medicine(conn, name)
+        med = (conn.execute("SELECT id, default_supplier_id FROM medicines WHERE name = ? COLLATE NOCASE LIMIT 1", (name,)).fetchone()
+               or same_key_medicine(conn, name))
+    pack, out = pack_of(r.get("quantity") or ""), None
+    if not sid:  # no party yet: only the MRP and packing of a known medicine
+        _remember_price(conn, med["id"] if med else None, r.get("mrp"), pack, user, "Return list")
+        if med and med["id"] != r.get("medicine_id"):
+            conn.execute("UPDATE returns SET medicine_id = ? WHERE id = ?", (med["id"], r["id"]))
+        return None
     if med:
         mid = med["id"]
-        conn.execute("UPDATE medicines SET default_supplier_id = ?, default_manual = 1 WHERE id = ?", (sid, mid))
-    elif name:
+        out = {"new": False, "default": not med["default_supplier_id"]}
+        if not med["default_supplier_id"]:
+            conn.execute("UPDATE medicines SET default_supplier_id = ?, default_manual = 1 WHERE id = ?", (sid, mid))
+    elif name and not _is_deleted_name(conn, name):
         mid = new_id()
         conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id, default_manual) VALUES (?, ?, '', ?, 1)",
                      (mid, name, sid))
+        out = {"new": True, "default": True}
     else:
         return None
-    _link_supplier(conn, mid, sid)
+    _link_supplier(conn, mid, sid)  # shows as "Also available from" when it isn't the default
     if mid != r.get("medicine_id"):
         conn.execute("UPDATE returns SET medicine_id = ? WHERE id = ?", (mid, r["id"]))
-    _remember_price(conn, mid, r.get("mrp"), pack_of(r.get("quantity") or ""), user, "Return list")
-    return mid
+    _remember_price(conn, mid, r.get("mrp"), pack, user, "Return list")
+    return out
+
+
+def _learn_old_returns_once(conn: sqlite3.Connection):
+    """Return lists made before this memory existed: their items go into the Medicine Database once."""
+    if conn.execute("SELECT 1 FROM settings WHERE key = 'returns_learn_v2'").fetchone():
+        return
+    conn.execute("INSERT INTO settings (key, value) VALUES ('returns_learn_v2', ?)", (today_str(),))
+    new = also = 0
+    for r in rows(conn.execute("SELECT * FROM returns WHERE status != 'deleted' ORDER BY created_at")):
+        got = _learn_return_item(conn, r, None)
+        if got:
+            new += got["new"]
+            also += not got["new"]
+    if new or also:
+        log_activity(conn, None, "Saved return-list items in the Medicine Database",
+                     f"{new} new medicines added, {also} medicines got the return supplier, MRP and packing")
 
 
 def _return_for(user: dict, r: Optional[dict]) -> Optional[dict]:
@@ -3058,11 +3111,7 @@ def add_return(payload: ReturnIn, user: dict = Depends(get_current_user), conn: 
                  "created_at, added_by_id, added_by_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
                  (rid, list_id, sid, sname, mid, name, quantity, mrp,
                   datetime.now(timezone.utc).isoformat(), user["id"], user.get("name", "")))
-    r = row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone())
-    if chosen and sid:
-        _learn_return_supplier(conn, r, sid, user)
-    else:
-        _remember_price(conn, mid, mrp, pack_of(quantity), user, "Return list")
+    _learn_return_item(conn, row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone()), user)
     log_activity(conn, user, "Added to return list", f"{name} — {payload.quantity or ''} → {sname or 'no supplier'}")
     return _return_for(user, _with_list_no(conn, row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone())))
 
@@ -3083,20 +3132,17 @@ def update_return(rid: str, payload: ReturnUpdate, user: dict = Depends(get_curr
         upd["quantity"] = payload.quantity.strip()[:40]
     if payload.mrp is not None:
         upd["mrp"] = _clean_mrp(payload.mrp)
-    learn = False
     if payload.supplier_name is not None and user.get("role") == "admin":
         sid, sname = _return_supplier(conn, payload.supplier_name, upd.get("medicine_id", r["medicine_id"]))
         if (sid, sname) != (r["supplier_id"], r["supplier_name"]):
             upd["supplier_id"], upd["supplier_name"] = sid, sname
             upd["list_id"] = _supplier_list_id(conn, sid, sname, exclude=[rid])  # joins that party's list
-        learn = bool(sid and payload.supplier_name.strip())
     if upd:
         conn.execute(f"UPDATE returns SET {', '.join(k + ' = ?' for k in upd)} WHERE id = ?", list(upd.values()) + [rid])
         now = row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone())
-        if learn:
-            _learn_return_supplier(conn, now, now["supplier_id"], user)
-        else:
-            _remember_price(conn, now["medicine_id"], now["mrp"] if "mrp" in upd else "", pack_of(now["quantity"]), user, "Return list")
+        if "mrp" not in upd:
+            now["mrp"] = ""  # the MRP wasn't changed: don't count it as a new MRP again
+        _learn_return_item(conn, now, user)
         log_activity(conn, user, "Changed return item", upd.get("medicine_name", r["medicine_name"]))
     return _return_for(user, _with_list_no(conn, row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone())))
 
@@ -3174,17 +3220,19 @@ def move_returns(payload: ReturnMove, admin: dict = Depends(require_admin), conn
     list_id = _supplier_list_id(conn, sid, sname, exclude=moved) if (sid or sname) else new_id()
     conn.execute(f"UPDATE returns SET supplier_id = ?, supplier_name = ?, list_id = ? WHERE id IN ({','.join('?' * len(moved))})",
                  [sid, sname, list_id] + moved)
-    # Remembered: this supplier becomes the default supplier of these medicines (with MRP and packing)
-    learned = 0
+    # Remembered in the Medicine Database (new items get this supplier as default, others "also from")
+    learned = new = 0
     if sid:
         for r in found:
             r.update(supplier_id=sid, supplier_name=sname)
-            if _learn_return_supplier(conn, r, sid, admin):
+            got = _learn_return_item(conn, r, admin)
+            if got:
                 learned += 1
+                new += got["new"]
     aid = log_activity(conn, admin, "Changed a return list's supplier",
                        f"{before or 'No supplier'} → {sname or 'No supplier'} ({len(found)} items"
-                       + (f", default supplier of {learned} medicines" if learned else "") + ")")
-    return {"moved": len(found), "supplier_name": sname, "previous": before, "learned": learned, "activity_id": aid}
+                       + (f", {learned} remembered in the Medicine Database" if learned else "") + ")")
+    return {"moved": len(found), "supplier_name": sname, "previous": before, "learned": learned, "new": new, "activity_id": aid}
 
 
 def _xml_text(t: str) -> str:

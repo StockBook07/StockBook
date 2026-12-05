@@ -273,7 +273,7 @@ export default function ReturnsPage() {
       setMoving(null);
       await load(true);
       toast.success(`List given to ${data.supplier_name || NO_SUPPLIER}`
-        + (data.learned ? ` — remembered as the default supplier of ${data.learned} medicine${data.learned === 1 ? "" : "s"}` : ""), {
+        + (data.learned ? ` — ${data.learned} medicine${data.learned === 1 ? "" : "s"} saved in the Medicine Database` : ""), {
         duration: 10000,
         action: { label: "Undo", onClick: async () => {
           try { await api.post(`/activity/${data.activity_id}/undo`, null, { params: { force: true } }); } catch { /* shown below */ }
@@ -307,7 +307,7 @@ export default function ReturnsPage() {
         <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Returns</div>
         <h1 className="font-serif text-3xl md:text-4xl mt-1 text-[#2C312E]">Item Return List</h1>
         <p className="mt-2 text-[#6B726C] text-sm">
-          {isAdmin ? "Items to give back to a party: quantity, item and MRP, listed under each supplier."
+          {isAdmin ? "Items to give back to a party, listed under each supplier. Each item is saved in the Medicine Database with its MRP and packing."
             : "Note items that have to go back: item name, quantity, packing and MRP. Your items stay on your list; the admin picks the party."}
         </p>
 
@@ -505,8 +505,8 @@ export default function ReturnsPage() {
                 suppliers={suppliers} placeholder="Type or pick a supplier" testid="return-move-supplier" />
             </div>
             <p className="text-xs text-[#6B726C] mt-2">
-              Pick from the list, or type a new party name. A supplier you pick is remembered as the <b>default supplier</b> of
-              these medicines, with their MRP and packing (see Medicine Database).
+              Pick from the list, or type a new party name. Saved in the Medicine Database with MRP and packing: new items get
+              this supplier as <b>default supplier</b>; items that already have one get it under <b>Also available from</b>.
             </p>
             <div className="mt-6 flex justify-end gap-3">
               <button onClick={() => setMoving(null)} className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
