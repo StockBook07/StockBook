@@ -66,6 +66,7 @@ export default function AdminHome() {
   const [photoPreview, setPhotoPreview] = useState(null);
   const [saving, setSaving] = useState(false);
   const fileRef = useRef(null);
+  const companyRef = useRef(null); // Next on the Quantity box jumps here
   const setPhotoFile = (file) => {
     if (photoPreview) URL.revokeObjectURL(photoPreview);
     setPhoto(file || null);
@@ -605,7 +606,7 @@ export default function AdminHome() {
           <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C] mb-2">Quick note</div>
           <div className="flex gap-2">
             <div className="flex-1">
-              <MedicineAutocomplete value={name} onChange={(v) => { setName(v); setSelected(null); }} onSelect={handleSelect} testid="admin-medicine-input" />
+              <MedicineAutocomplete value={name} onChange={(v) => { setName(v); setSelected(null); }} onSelect={handleSelect} onEnter={() => addTyped()} testid="admin-medicine-input" />
             </div>
             <div className="flex items-center gap-1.5">
               <ScanVoice onText={setName} onCode={onAdminScan} testid="-admin" />
@@ -896,9 +897,10 @@ export default function AdminHome() {
                   name="quantity_left"
                   testid="admin-quantity-input"
                   autoFocus
+                  enterKeyHint="next"
                   value={quantity}
                   onChange={setQuantity}
-                  onKeyDown={(e) => { if (e.key === "Enter") submitAdd(); }}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); companyRef.current?.focus(); } }}
                   placeholder="e.g. 3 strips"
                   className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
                 />
@@ -909,9 +911,11 @@ export default function AdminHome() {
                   id="admin-item-company"
                   name="company_name"
                   data-testid="admin-company-input"
+                  ref={companyRef}
+                  enterKeyHint="go"
                   value={company}
                   onChange={(e) => setCompany(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter") submitAdd(); }}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); submitAdd(); } }}
                   placeholder="e.g. Cipla"
                   className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
                 />
