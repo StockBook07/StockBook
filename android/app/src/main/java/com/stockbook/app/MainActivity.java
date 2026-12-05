@@ -69,6 +69,9 @@ public class MainActivity extends Activity {
 
     private static final String PREFS = "stockbook";
     private static final String KEY_URL = "server_url";
+    /** The shop's Stockbook server: a new install opens it straight away (login page), nothing to type.
+     *  It can still be changed: Back button → "Change server address" (e.g. the shop Wi-Fi address). */
+    static final String DEFAULT_URL = "https://stockbook07.duckdns.org";
     private static final int REQ_FILE = 41;
     private static final int REQ_VOICE = 42;
     private static final int REQ_NOTIFY = 43;
@@ -92,10 +95,10 @@ public class MainActivity extends Activity {
         updater = new AppUpdater(this);
         String url = prefs().getString(KEY_URL, null);
         if (url == null || url.isEmpty()) {
-            showSetup(null);
-        } else {
-            showWeb(url);
+            url = DEFAULT_URL;
+            prefs().edit().putString(KEY_URL, url).apply(); // the background order alerts use it too
         }
+        showWeb(url);
     }
 
     /** Is the phone in dark mode right now? */
@@ -174,7 +177,8 @@ public class MainActivity extends Activity {
         TextView info = new TextView(this);
         info.setText("Enter your Stockbook server address.\n\n"
                 + "On the shop Wi-Fi: the 'Shop Wi-Fi' address from the black Stockbook window, e.g. http://192.168.1.5:8000\n"
-                + "Your own server: e.g. https://myshop.duckdns.org");
+                + "Your own server: e.g. https://myshop.duckdns.org\n"
+                + "The shop's server: " + DEFAULT_URL);
         info.setTextSize(15);
         info.setTextColor(Color.parseColor("#6B726C"));
         info.setPadding(0, dp(12), 0, dp(20));
@@ -185,7 +189,7 @@ public class MainActivity extends Activity {
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         input.setSingleLine(true);
         String current = prefs().getString(KEY_URL, "");
-        input.setText(current);
+        input.setText(current.isEmpty() ? DEFAULT_URL : current);
         box.addView(input, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         if (error != null) {
