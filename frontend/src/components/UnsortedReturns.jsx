@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Plus, Pencil, Trash2, X, Save, ClipboardPaste, Wand2, Search, ArrowRight, PackageOpen, GripVertical } from "lucide-react";
 import MedicineAutocomplete from "./MedicineAutocomplete";
 import QtyInput from "./QtyInput";
+import { tallyKeys, focusStep } from "../lib/tally";
 import SupplierNameInput from "./SupplierNameInput";
 import { confirmQtyMrp } from "./ConfirmDialog";
 import { api, formatApiError } from "../lib/api";
@@ -27,6 +28,7 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
   const [loading, setLoading] = useState(true);
   const [form, setForm] = useState(emptyForm);
   const [formKey, setFormKey] = useState(0);
+  const poolFormRef = useRef(null);
   const [adding, setAdding] = useState(false);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState("");
@@ -80,6 +82,7 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
       setItems((p) => [...p, data]);
       setForm(emptyForm);
       setFormKey((k) => k + 1);
+      focusStep(poolFormRef, 1); // next item: back to QTY
       toast.success(`${data.medicine_name} added`);
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
     finally { setAdding(false); }
@@ -319,17 +322,17 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
       </div>
 
       {/* Add items: one by one, or paste a whole list */}
-      <form onSubmit={add} className="mt-3 bg-white rounded-2xl border border-[#E5E1DB] p-3 sm:p-4" data-testid="pool-form">
+      <form ref={poolFormRef} onSubmit={add} onKeyDown={tallyKeys({ onSubmit: (f) => f.requestSubmit() })} className="mt-3 bg-white rounded-2xl border border-[#E5E1DB] p-3 sm:p-4" data-testid="pool-form">
         <div className="grid gap-2 grid-cols-6 sm:grid-cols-12">
-          <QtyInput kind="return" value={form.quantity} onChange={(v) => setForm((f) => ({ ...f, quantity: v }))} placeholder="QTY" aria-label="QTY"
+          <QtyInput kind="return" data-step="1" enterKeyHint="next" value={form.quantity} onChange={(v) => setForm((f) => ({ ...f, quantity: v }))} placeholder="QTY" aria-label="QTY"
             testid="pool-qty" wrapClassName="col-span-2 sm:col-span-2" className={inputCls} />
           <div className="col-span-4 sm:col-span-5">
-            <MedicineAutocomplete key={formKey} returns value={form.medicine_name} compact placeholder="Item name…" testid="pool-item"
+            <MedicineAutocomplete key={formKey} step="2" enterKeyHint="next" returns value={form.medicine_name} compact placeholder="Item name…" testid="pool-item"
               onChange={(v) => setForm((f) => ({ ...f, medicine_name: v, medicine_id: null }))} onSelect={pickMedicine} />
           </div>
-          <input value={form.pack} inputMode="numeric" onChange={(e) => setForm((f) => ({ ...f, pack: e.target.value }))} placeholder="Packing" aria-label="Packing"
+          <input value={form.pack} inputMode="numeric" data-step="3" enterKeyHint="next" onChange={(e) => setForm((f) => ({ ...f, pack: e.target.value }))} placeholder="Packing" aria-label="Packing"
             data-testid="pool-pack" className={`${inputCls} col-span-3 sm:col-span-2`} />
-          <input value={form.mrp} inputMode="decimal" onChange={(e) => setForm((f) => ({ ...f, mrp: e.target.value }))} placeholder="MRP" aria-label="MRP"
+          <input value={form.mrp} inputMode="decimal" data-step="4" enterKeyHint="go" onChange={(e) => setForm((f) => ({ ...f, mrp: e.target.value }))} placeholder="MRP" aria-label="MRP"
             data-testid="pool-mrp" className={`${inputCls} col-span-3 sm:col-span-3`} />
         </div>
         <div className="mt-2 flex flex-wrap gap-2">
