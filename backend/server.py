@@ -70,24 +70,30 @@ PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
 MAX_PHOTO_BYTES = 8 * 1024 * 1024
 PHOTO_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
 # Sections on the employee screen
-CATEGORIES = ("ethical", "generic", "ayurvedic", "veterinary", "homeopathy", "surgical")
+CATEGORIES = ("ethical", "generic", "ayurvedic", "veterinary", "homeopathy", "surgical", "milk")
 # Other ways of writing a section, all kept as one section
 CATEGORY_ALIASES = {"vet": "veterinary", "veterinery": "veterinary", "ayurveda": "ayurvedic", "ayurvedic": "ayurvedic",
                     "homeo": "homeopathy", "homoeo": "homeopathy", "homeopathic": "homeopathy", "homoeopathic": "homeopathy",
                     "homoeopathy": "homeopathy", "homeopathy": "homeopathy",
-                    "surgical": "surgical", "surgicals": "surgical", "surgery": "surgical", "surg": "surgical"}
-CATEGORY_HELP = "Ethical, Generic, Ayurvedic, Veterinary, Homeopathic or Surgical"
+                    "surgical": "surgical", "surgicals": "surgical", "surgery": "surgical", "surg": "surgical",
+                    # one section: Powder milk & cereals (baby food)
+                    "milk": "milk", "milks": "milk", "milkcereal": "milk", "milkcereals": "milk", "milkandcereal": "milk",
+                    "milkandcereals": "milk", "powdermilk": "milk", "milkpowder": "milk", "powdermilkcereals": "milk",
+                    "powdermilkandcereals": "milk", "cereal": "milk", "cereals": "milk", "babyfood": "milk", "babymilk": "milk"}
+CATEGORY_HELP = "Ethical, Generic, Ayurvedic, Veterinary, Homeopathic, Surgical or Milk & Cereals"
+SECTION_LABELS = {"homeopathy": "Homeopathic", "milk": "Milk & Cereals"}
 
 
 def section_label(section: Optional[str]) -> str:
     """How a section is written for people: 'homeopathy' -> 'Homeopathic', None -> 'None'."""
-    return "Homeopathic" if section == "homeopathy" else (section or "none").title()
+    return SECTION_LABELS.get(section) or (section or "none").title()
 
 
 def _category(value: Optional[str]) -> Optional[str]:
     """'Homeo' / 'Homoeopathic' -> 'homeopathy'; '' -> None; unknown stays as typed (then refused)."""
     v = (value or "").strip().lower()
-    return CATEGORY_ALIASES.get(v, v) or None
+    squeezed = re.sub(r"[^a-z]", "", v)  # "Powder Milk & Cereals" -> "powdermilkcereals"
+    return CATEGORY_ALIASES.get(v) or CATEGORY_ALIASES.get(squeezed) or v or None
 FRONTEND_DIR = Path(os.environ.get("STOCKBOOK_FRONTEND_DIR") or (ROOT_DIR / "static"))
 
 SCHEMA = """

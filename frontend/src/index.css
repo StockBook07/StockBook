@@ -28,6 +28,7 @@
     --cat-veterinary: #6A4A7A; --cat-veterinary-bg: #EFE7F4;
     --cat-homeopathy: #8A3D52; --cat-homeopathy-bg: #F6E6EA;
     --cat-surgical: #2D6E7E; --cat-surgical-bg: #E1F0F3;
+    --cat-milk: #8A5A3C; --cat-milk-bg: #F5E9E0;
     --chip-all: #2C312E;
 }
 
@@ -58,6 +59,7 @@ html.dark {
     --cat-veterinary: #9E7AB2; --cat-veterinary-bg: #2A2130;
     --cat-homeopathy: #C27489; --cat-homeopathy-bg: #301C22;
     --cat-surgical: #5FAFC0; --cat-surgical-bg: #16282C;
+    --cat-milk: #C9967A; --cat-milk-bg: #2E221B;
     --chip-all: #5A6B5E;
     background: #121513;
 }

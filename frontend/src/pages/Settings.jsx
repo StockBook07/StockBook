@@ -35,7 +35,7 @@ function SuppliersBySection({ suppliers, onChange }) {
       </summary>
       <div className="mt-3 flex flex-wrap gap-1.5">
         {chip("", "All")}
-        {CATEGORIES.map((c) => chip(c.id, c.id === "veterinary" ? "Vet" : c.id === "homeopathy" ? "Homeo" : c.label))}
+        {CATEGORIES.map((c) => chip(c.id, (["veterinary", "homeopathy", "milk"].includes(c.id) ? c.short : c.label)))}
         {chip("none", "Not set")}
       </div>
       <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a supplier…" data-testid="deals-search"
@@ -65,7 +65,7 @@ function DealsInChips({ value = [], onChange, testid }) {
             onClick={() => onChange(on ? value.filter((x) => x !== c.id) : [...value, c.id])}
             className="px-3 py-1 rounded-full border text-xs font-medium transition-colors"
             style={on ? { color: "white", backgroundColor: c.color, borderColor: c.color } : { color: c.color, backgroundColor: c.bg, borderColor: c.bg }}>
-            {on ? "✓ " : ""}{c.id === "veterinary" ? "Vet" : c.id === "homeopathy" ? "Homeo" : c.label}
+            {on ? "✓ " : ""}{(["veterinary", "homeopathy", "milk"].includes(c.id) ? c.short : c.label)}
           </button>
         );
       })}
