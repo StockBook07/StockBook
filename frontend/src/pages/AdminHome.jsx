@@ -3,8 +3,9 @@ import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import { toast } from "sonner";
-import { Download, Copy, CopyPlus, Calendar, Trash2, PackageOpen, Pencil, LayoutGrid, List, Plus, Check, Camera, MessageCircle, AlertTriangle, Pin, PinOff, Search, X, ImagePlus } from "lucide-react";
+import { Download, Copy, CopyPlus, Trash2, PackageOpen, Pencil, LayoutGrid, List, Plus, Check, Camera, MessageCircle, AlertTriangle, Pin, PinOff, Search, X, ImagePlus } from "lucide-react";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
+import DateField from "../components/DateField";
 import PhotoViewer from "../components/PhotoViewer";
 import ScanVoice from "../components/ScanVoice";
 import SupplierMultiPicker from "../components/SupplierMultiPicker";
@@ -561,16 +562,7 @@ export default function AdminHome() {
             <p className="mt-2 text-[#6B726C] text-sm">Tick an item when you order it. It gets crossed out in the other suppliers' lists.</p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <div className="relative">
-              <Calendar size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#6B726C] pointer-events-none" />
-              <input
-                data-testid="date-picker"
-                type="date"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="pl-9 pr-4 py-2.5 rounded-full bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
-              />
-            </div>
+            <DateField value={date} onChange={(v) => v && setDate(v)} testid="date-picker" />
             <button
               data-testid="copy-all-btn"
               onClick={() => copyText()}
