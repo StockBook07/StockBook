@@ -3637,6 +3637,24 @@ def put_board_settings(payload: BoardSettingsIn, admin: dict = Depends(require_a
     return {"carry_forward": payload.carry_forward}
 
 
+# ---------- Message for a new employee (Settings → Android app) ----------
+class InstallMessageIn(BaseModel):
+    text: str = ""  # empty: back to the standard message
+
+
+@api_router.get("/install-message")
+def get_install_message(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    return {"text": _get_settings(conn, ["install_message"])["install_message"]}
+
+
+@api_router.put("/install-message")
+def put_install_message(payload: InstallMessageIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    text = (payload.text or "").replace("\r\n", "\n").strip()[:4000]
+    _put_settings(conn, {"install_message": text})
+    log_activity(conn, admin, "Edited the app install message" if text else "Install message reset to the standard one")
+    return {"text": text}
+
+
 # ---------- Export ----------
 def _grouped_logs(conn: sqlite3.Connection, date: Optional[str], supplier_id: Optional[str]):
     """[(supplier name, [logs])] for the order lists. An item listed under several suppliers
