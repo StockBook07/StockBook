@@ -6,3 +6,4 @@
   e.g. "Fix ho gaya, ab Settings → Update now dabaiye."
 - The app itself (buttons, labels, messages) stays in English.
 - The owner doesn't code: explain things simply, without technical jargon.
+- In chat, use the 😊 emoji instead of 🙂.
