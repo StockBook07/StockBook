@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import AppShell from "../components/AppShell";
 import MedicineAutocomplete, { forgetReturnSuggestions } from "../components/MedicineAutocomplete";
+import QtyInput from "../components/QtyInput";
 import { api, formatApiError } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import SupplierNameInput from "../components/SupplierNameInput";
@@ -85,14 +86,14 @@ function GroupAddRow({ supplier, listNo, onAdded, onClose }) {
   };
   return (
     <form onSubmit={submit} className="grid gap-2 grid-cols-6 md:grid-cols-12 items-center px-4 py-2.5 bg-[#F9F8F6] border-t border-[#E5E1DB]" data-testid={`return-group-form-${supplier}`}>
-      <input value={f.quantity} onChange={(e) => setF((x) => ({ ...x, quantity: e.target.value }))} placeholder="QTY" aria-label="QTY"
-        className={`${cls} col-span-2 md:col-span-1 order-1`} data-testid={`return-group-qty-${supplier}`} />
+      <QtyInput value={f.quantity} onChange={(v) => setF((x) => ({ ...x, quantity: v }))} placeholder="QTY" aria-label="QTY"
+        wrapClassName="col-span-2 md:col-span-1 order-1" className={cls} testid={`return-group-qty-${supplier}`} />
       <input value={f.pack} inputMode="numeric" onChange={(e) => setF((x) => ({ ...x, pack: e.target.value }))} placeholder="Packing" aria-label="Packing"
         className={`${packCls} col-span-3 md:col-span-2 order-3`} data-testid={`return-group-pack-${supplier}`} />
       <div className="col-span-4 md:col-span-4 order-2">
         <MedicineAutocomplete key={k} autoFocus returns value={f.medicine_name} compact placeholder="Item name…" testid={`return-group-item-${supplier}`}
           onChange={(v) => setF((x) => ({ ...x, medicine_name: v, medicine_id: null }))}
-          onSelect={(m) => setF((x) => ({ ...x, medicine_id: m.id, medicine_name: m.name, quantity: x.quantity || m.last_qty || "", mrp: x.mrp || m.last_mrp || "", pack: x.pack || m.pack || "" }))} />
+          onSelect={(m) => setF((x) => ({ ...x, medicine_id: m.id, medicine_name: m.name, mrp: x.mrp || m.last_mrp || "", pack: x.pack || m.pack || "" }))} />
       </div>
       <input value={f.mrp} inputMode="decimal" onChange={(e) => setF((x) => ({ ...x, mrp: e.target.value }))} placeholder="MRP" aria-label="MRP"
         className={`${cls} col-span-3 md:col-span-2 order-4`} data-testid={`return-group-mrp-${supplier}`} />
@@ -157,8 +158,8 @@ export default function ReturnsPage() {
 
   const pickMedicine = (m) => {
     setForm((f) => {
-      // Remembered from earlier returns: QTY, MRP and packing (only where nothing is typed yet)
-      const next = { ...f, medicine_id: m.id, medicine_name: m.name, quantity: f.quantity || m.last_qty || "", mrp: f.mrp || m.last_mrp || "", pack: f.pack || m.pack || "" };
+      // Remembered from earlier returns: MRP and packing (only where nothing is typed yet)
+      const next = { ...f, medicine_id: m.id, medicine_name: m.name, mrp: f.mrp || m.last_mrp || "", pack: f.pack || m.pack || "" };
       // Admin: fill in the medicine's usual supplier if none typed yet
       if (!f.supplier_name.trim() && m.default_supplier_id) {
         const s = suppliers.find((x) => x.id === m.default_supplier_id);
@@ -330,7 +331,7 @@ export default function ReturnsPage() {
             <div className={`grid grid-cols-3 gap-3 ${isAdmin ? "md:col-span-8" : "md:col-span-12"}`}>
               <div>
                 <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">QTY</label>
-                <input data-testid="return-qty" value={form.quantity} onChange={(e) => setForm((f) => ({ ...f, quantity: e.target.value }))}
+                <QtyInput testid="return-qty" value={form.quantity} onChange={(v) => setForm((f) => ({ ...f, quantity: v }))}
                   placeholder="e.g. 2" className={inputCls} />
               </div>
               <div className="col-span-2">
@@ -538,7 +539,7 @@ export default function ReturnsPage() {
             <div className="grid grid-cols-3 gap-3 mt-4">
               <div>
                 <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">QTY</label>
-                <input value={editing.quantity} onChange={(e) => setEditing((x) => ({ ...x, quantity: e.target.value }))} className={inputCls} data-testid="return-edit-qty" />
+                <QtyInput value={editing.quantity} onChange={(v) => setEditing((x) => ({ ...x, quantity: v }))} className={inputCls} testid="return-edit-qty" />
               </div>
               <div className="col-span-2">
                 <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Item name</label>

@@ -1,7 +1,7 @@
 {
   "files": {
-    "main.css": "/static/css/main.a02d90cc.css",
-    "main.js": "/static/js/main.6f45dc3d.js",
+    "main.css": "/static/css/main.0d58e161.css",
+    "main.js": "/static/js/main.c3ab0069.js",
     "static/media/cormorant-garamond-latin-500-normal.woff": "/static/media/cormorant-garamond-latin-500-normal.386b16016e3443b93cb5.woff",
     "static/media/cormorant-garamond-latin-600-normal.woff": "/static/media/cormorant-garamond-latin-600-normal.53d922b52431a18a848c.woff",
     "static/media/cormorant-garamond-latin-400-normal.woff": "/static/media/cormorant-garamond-latin-400-normal.411da0b03f7b5266c0aa.woff",
@@ -105,7 +105,7 @@
     "index.html": "/index.html"
   },
   "entrypoints": [
-    "static/css/main.a02d90cc.css",
-    "static/js/main.6f45dc3d.js"
+    "static/css/main.0d58e161.css",
+    "static/js/main.c3ab0069.js"
   ]
 }

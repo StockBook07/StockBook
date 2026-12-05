@@ -221,18 +221,21 @@ def test_old_return_lists_are_saved_once(tmp_path, monkeypatch):
         assert act["can_undo"] and "1 new" in act["details"]
 
 
-def test_return_memory_qty(tmp_path, monkeypatch):
-    """Suggestions on the return list also remember the QTY used last time (list or unsorted items)."""
+
+def test_qty_memory_is_its_own(tmp_path, monkeypatch):
+    """QTY boxes have their own memory: quantities typed before, not tied to any item."""
     server = make_app(tmp_path, monkeypatch)
-    assert [server.qty_of(q) for q in ("2×10", "1*15", "2pc", " 1 strip ", "")] == ["2", "1", "2pc", "1 strip", ""]
+    assert [server.qty_of(q) for q in ("2×10", "1*15", "2pc", " 1  strip ", "")] == ["2", "1", "2pc", "1 strip", ""]
     with TestClient(server.app) as c:
         a, e, _ = logins(c)
+        assert c.get("/api/quantities", headers=e).json() == []
         med = c.post("/api/medicines", json={"name": "LUMIVOID ULTRA 30GM"}, headers=a).json()
         c.post("/api/returns", json={"medicine_id": med["id"], "medicine_name": "LUMIVOID ULTRA 30GM", "quantity": "2×10", "mrp": "999"}, headers=e)
+        c.post("/api/returns", json={"medicine_name": "X", "quantity": "1pc"}, headers=e)
+        c.post("/api/returns/pool", json={"medicine_name": "Y", "quantity": "1PC", "mrp": "5"}, headers=e)
+        c.post("/api/returns/pool", json={"medicine_name": "Z", "quantity": "1 strip", "mrp": "5"}, headers=e)
+        # Most used first ("1pc" twice, any case), then the newest; the packing part is left out
+        assert c.get("/api/quantities", headers=e).json() == ["1pc", "1 strip", "2"]
+        # Item suggestions no longer carry a QTY
         s = c.get("/api/medicines/suggest", params={"q": "lumivoid", "returns": True}, headers=e).json()[0]
-        assert s["last_qty"] == "2" and s["pack"] == "10" and s["last_mrp"] == "999.00"
-        # Noted later in Unsorted items: that QTY is the newest
-        c.post("/api/returns/pool", json={"medicine_id": med["id"], "medicine_name": "LUMIVOID ULTRA 30GM", "quantity": "1pc", "mrp": "999"}, headers=e)
-        s = c.get("/api/medicines/suggest", params={"q": "lumivoid", "returns": True}, headers=e).json()[0]
-        assert s["last_qty"] == "1pc"
-        assert "last_qty" not in c.get("/api/medicines/suggest", params={"q": "lumivoid"}, headers=e).json()[0]
+        assert "last_qty" not in s and s["pack"] == "10"

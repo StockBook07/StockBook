@@ -1649,6 +1649,40 @@ def bulk_set_supplier(sel: MedicineSelection, admin: dict = Depends(require_admi
     return {"updated": len(ids), "board_moved": moved, "undo": _save_undo(conn, snap, f"Set supplier of {len(ids)} medicines")}
 
 
+_QTY_PACK_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*[x×*]\s*\d+\s*$", re.I)
+
+
+def qty_of(quantity: str) -> str:
+    """The QTY box part of a saved quantity: "2×10" -> "2"; "2pc" -> "2pc"."""
+    m = _QTY_PACK_RE.match(quantity or "")
+    return m.group(1) if m else re.sub(r"\s+", " ", (quantity or "").strip())
+
+
+@api_router.get("/quantities")
+def quantity_memory(user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """The QTY boxes' own memory: quantities typed before (return lists, unsorted items, quantity left,
+    quantity to order), not tied to any item. Most used first, then most recent."""
+    seen = {}  # lower-case -> [text, uses, newest]
+    for r in conn.execute(
+        "SELECT quantity AS q, created_at AS at FROM (SELECT quantity, created_at FROM returns WHERE status != 'deleted' ORDER BY created_at DESC LIMIT 3000) "
+        "UNION ALL SELECT quantity, created_at FROM (SELECT quantity, created_at FROM return_pool ORDER BY created_at DESC LIMIT 3000) "
+        "UNION ALL SELECT quantity, created_at FROM (SELECT quantity, created_at FROM logs ORDER BY created_at DESC LIMIT 3000) "
+        "UNION ALL SELECT order_qty, created_at FROM (SELECT order_qty, created_at FROM logs WHERE order_qty != '' ORDER BY created_at DESC LIMIT 3000)"):
+        q = qty_of(r["q"])
+        if not q or len(q) > 40:
+            continue
+        k = q.lower()
+        hit = seen.get(k)
+        if hit:
+            hit[1] += 1
+            hit[2] = max(hit[2], r["at"] or "")
+        else:
+            seen[k] = [q, 1, r["at"] or ""]
+    best = sorted(seen.values(), key=lambda x: x[2], reverse=True)
+    best.sort(key=lambda x: x[1], reverse=True)
+    return [x[0] for x in best[:300]]
+
+
 @api_router.get("/medicines/suggest")
 def suggest_medicines(q: str = "", returns: bool = False, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
     if not q.strip():
@@ -1668,7 +1702,7 @@ def suggest_medicines(q: str = "", returns: bool = False, user: dict = Depends(g
     if user.get("role") != "admin":
         for f in found:
             f.pop("default_supplier_id", None)
-    if returns and found:  # Item Return List: the medicine's MRP and packing (else the ones used last time), QTY used last time
+    if returns and found:  # Item Return List: the medicine's MRP and packing (else the ones used last time)
         memory = _return_memory(conn, [f["id"] for f in found])
         saved = {r["id"]: r for r in _rows_in(conn, "SELECT id, mrp, pack FROM medicines WHERE id IN ({marks})", [f["id"] for f in found])}
         for f in found:
@@ -1690,17 +1724,8 @@ def pack_of(quantity: str) -> str:
     return m.group(1) if m else ""
 
 
-_QTY_PACK_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*[x×*]\s*\d+\s*$", re.I)
-
-
-def qty_of(quantity: str) -> str:
-    """The QTY box part of a saved quantity: "2×10" -> "2"; "2pc" -> "2pc"."""
-    m = _QTY_PACK_RE.match(quantity or "")
-    return m.group(1) if m else (quantity or "").strip()
-
-
 def _return_memory(conn: sqlite3.Connection, ids: List[str]) -> dict:
-    """{medicine id: {"last_mrp": .., "pack": .., "last_qty": ..}} from the newest return items
+    """{medicine id: {"last_mrp": .., "pack": ..}} from the newest return items
     of each medicine (return lists and unsorted items)."""
     out = {}
     marks = ",".join("?" * len(ids))
@@ -1714,9 +1739,6 @@ def _return_memory(conn: sqlite3.Connection, ids: List[str]) -> dict:
         pack = pack_of(r["quantity"])
         if pack and "pack" not in m:
             m["pack"] = pack
-        qty = qty_of(r["quantity"])
-        if qty and "last_qty" not in m:
-            m["last_qty"] = qty
     return out
 
 
