@@ -6,7 +6,7 @@ export const CATEGORIES = [
   { id: "generic", label: "Generic", short: "Generic", color: "var(--cat-generic)", bg: "var(--cat-generic-bg)" },
   { id: "ayurvedic", label: "Ayurvedic", short: "Ayurved", color: "var(--cat-ayurvedic)", bg: "var(--cat-ayurvedic-bg)" },
   { id: "veterinary", label: "Veterinary", short: "Vet", color: "var(--cat-veterinary)", bg: "var(--cat-veterinary-bg)" },
-  { id: "homeopathy", label: "Homeopathy", short: "Homeo", color: "var(--cat-homeopathy)", bg: "var(--cat-homeopathy-bg)" },
+  { id: "homeopathy", label: "Homeopathic", short: "Homeo", color: "var(--cat-homeopathy)", bg: "var(--cat-homeopathy-bg)" },
 ];
 
 export const categoryById = (id) => CATEGORIES.find((c) => c.id === id);

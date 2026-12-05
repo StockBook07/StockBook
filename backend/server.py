@@ -75,7 +75,12 @@ CATEGORIES = ("ethical", "generic", "ayurvedic", "veterinary", "homeopathy")
 CATEGORY_ALIASES = {"vet": "veterinary", "veterinery": "veterinary", "ayurveda": "ayurvedic", "ayurvedic": "ayurvedic",
                     "homeo": "homeopathy", "homoeo": "homeopathy", "homeopathic": "homeopathy", "homoeopathic": "homeopathy",
                     "homoeopathy": "homeopathy", "homeopathy": "homeopathy"}
-CATEGORY_HELP = "Ethical, Generic, Ayurvedic, Veterinary or Homeopathy"
+CATEGORY_HELP = "Ethical, Generic, Ayurvedic, Veterinary or Homeopathic"
+
+
+def section_label(section: Optional[str]) -> str:
+    """How a section is written for people: 'homeopathy' -> 'Homeopathic', None -> 'None'."""
+    return "Homeopathic" if section == "homeopathy" else (section or "none").title()
 
 
 def _category(value: Optional[str]) -> Optional[str]:
@@ -433,7 +438,7 @@ def _seed_supplier_sections_once(conn: sqlite3.Connection):
             found = [x for x in sups if _supplier_name_matches(x["name"], wanted)]
             for x in found:
                 chosen[x["id"]] = section
-            notes.append(f"{wanted} → {section.title()}: " + (", ".join(x["name"] for x in found) or "no supplier with this name"))
+            notes.append(f"{wanted} → {section_label(section)}: " + (", ".join(x["name"] for x in found) or "no supplier with this name"))
     rest = 0
     for x in sups:
         deals = chosen.get(x["id"]) or (x["deals_in"] or "ethical")
@@ -450,7 +455,7 @@ HOMEO_WORDS = re.compile(r"homo?eo|hom(o)?eopath|\bsbl\b|schwabe|reckeweg|bakson
 
 
 def _seed_homeopathy_once(conn: sqlite3.Connection):
-    """New Homeopathy section: suppliers that are clearly homeopathic (name says Homeo / SBL / Schwabe /
+    """New Homeopathic section: suppliers that are clearly homeopathic (name says Homeo / SBL / Schwabe /
     Reckeweg ...) get it added to the sections they already deal in (nothing is taken away)."""
     if conn.execute("SELECT 1 FROM settings WHERE key = 'deals_seed_homeo_v1'").fetchone():
         return
@@ -462,13 +467,13 @@ def _seed_homeopathy_once(conn: sqlite3.Connection):
         have = [d for d in (x["deals_in"] or "").split(",") if d]
         if "homeopathy" in have:
             continue
-        # A homeopathic shop marked only "Ethical" by the first setup becomes Homeopathy only
+        # A homeopathic shop marked only "Ethical" by the first setup becomes Homeopathic only
         deals = _deals_text(["homeopathy"] if have in ([], ["ethical"]) else have + ["homeopathy"])
         conn.execute("UPDATE suppliers SET deals_in = ? WHERE id = ?", (deals, x["id"]))
         _fit_supplier_items(conn, x["id"])
         found.append(x["name"])
     if found:
-        log_activity(conn, None, "Added suppliers to Homeopathy", ", ".join(found))
+        log_activity(conn, None, "Added suppliers to Homeopathic", ", ".join(found))
 
 
 def _merge_medicine(conn: sqlite3.Connection, old_id: str, keep_id: str):
@@ -2778,11 +2783,11 @@ def update_log(log_id: str, payload: LogUpdate, user: dict = Depends(get_current
         log_activity(conn, user, "Order quantity", f"{before['medicine_name']}: {upd['order_qty'] or '—'}")
     elif changed == {"category"} and upd["category"] != before.get("category"):
         log_activity(conn, user, "Moved item to another section",
-                     f"{before['medicine_name']}: {(before.get('category') or 'none').title()} → {(upd['category'] or 'none').title()}")
+                     f"{before['medicine_name']}: {section_label(before.get('category'))} → {section_label(upd['category'])}")
     else:
         log_activity(conn, user, "Edited item", f"{before['medicine_name']} (qty {before['quantity']}) → "
                      f"{upd.get('medicine_name', before['medicine_name'])} (qty {upd.get('quantity', before['quantity'])})"
-                     + (f", section {(upd['category'] or 'none').title()}" if "category" in upd and upd["category"] != before.get("category") else ""))
+                     + (f", section {section_label(upd['category'])}" if "category" in upd and upd["category"] != before.get("category") else ""))
     if not is_admin:  # employees never see supplier info
         return {k: v for k, v in _get_log(conn, log_id).items() if k not in EMPLOYEE_HIDDEN_LOG_FIELDS}
     out = _get_log_decorated(conn, log_id)
