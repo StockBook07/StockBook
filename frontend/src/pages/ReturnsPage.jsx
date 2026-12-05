@@ -82,19 +82,19 @@ function GroupAddRow({ supplier, listNo, onAdded, onClose }) {
     finally { setSaving(false); }
   };
   return (
-    <form onSubmit={submit} className="grid gap-2 grid-cols-2 md:grid-cols-12 items-center px-4 py-2.5 bg-[#F9F8F6] border-t border-[#E5E1DB]" data-testid={`return-group-form-${supplier}`}>
+    <form onSubmit={submit} className="grid gap-2 grid-cols-6 md:grid-cols-12 items-center px-4 py-2.5 bg-[#F9F8F6] border-t border-[#E5E1DB]" data-testid={`return-group-form-${supplier}`}>
       <input value={f.quantity} onChange={(e) => setF((x) => ({ ...x, quantity: e.target.value }))} placeholder="QTY" aria-label="QTY"
-        className={`${cls} md:col-span-1 order-2 md:order-1`} data-testid={`return-group-qty-${supplier}`} />
+        className={`${cls} col-span-2 md:col-span-1 order-1`} data-testid={`return-group-qty-${supplier}`} />
       <input value={f.pack} inputMode="numeric" onChange={(e) => setF((x) => ({ ...x, pack: e.target.value }))} placeholder="Packing" aria-label="Packing"
-        className={`${packCls} md:col-span-2 order-3 md:order-2`} data-testid={`return-group-pack-${supplier}`} />
-      <div className="col-span-2 md:col-span-4 order-1 md:order-3">
+        className={`${packCls} col-span-3 md:col-span-2 order-3`} data-testid={`return-group-pack-${supplier}`} />
+      <div className="col-span-4 md:col-span-4 order-2">
         <MedicineAutocomplete key={k} autoFocus returns value={f.medicine_name} compact placeholder="Item name…" testid={`return-group-item-${supplier}`}
           onChange={(v) => setF((x) => ({ ...x, medicine_name: v, medicine_id: null }))}
           onSelect={(m) => setF((x) => ({ ...x, medicine_id: m.id, medicine_name: m.name, mrp: x.mrp || m.last_mrp || "", pack: x.pack || m.pack || "" }))} />
       </div>
       <input value={f.mrp} inputMode="decimal" onChange={(e) => setF((x) => ({ ...x, mrp: e.target.value }))} placeholder="MRP" aria-label="MRP"
-        className={`${cls} md:col-span-2 order-4`} data-testid={`return-group-mrp-${supplier}`} />
-      <div className="md:col-span-3 order-5 flex gap-2">
+        className={`${cls} col-span-3 md:col-span-2 order-4`} data-testid={`return-group-mrp-${supplier}`} />
+      <div className="col-span-6 md:col-span-3 order-5 flex gap-2">
         <button type="submit" disabled={saving} data-testid={`return-group-add-${supplier}`}
           className="flex-1 pill-btn inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-[#4A5D4E] text-white text-xs disabled:opacity-60">
           <Plus size={14} /> {saving ? "Adding…" : "Add"}</button>
@@ -323,23 +323,23 @@ export default function ReturnsPage() {
                   suppliers={suppliers} placeholder="Party name (empty = usual supplier)" testid="return-supplier" />
               </div>
             )}
-            <div className={isAdmin ? "md:col-span-8" : "md:col-span-12"}>
-              <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Item name</label>
-              <MedicineAutocomplete key={formKey} returns value={form.medicine_name}
-                onChange={(v) => setForm((f) => ({ ...f, medicine_name: v, medicine_id: null }))}
-                onSelect={pickMedicine} testid="return-item" placeholder="Type the medicine…" compact />
-            </div>
-            <div className="md:col-span-4 grid grid-cols-2 gap-3">
+            <div className={`grid grid-cols-3 gap-3 ${isAdmin ? "md:col-span-8" : "md:col-span-12"}`}>
               <div>
                 <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">QTY</label>
                 <input data-testid="return-qty" value={form.quantity} onChange={(e) => setForm((f) => ({ ...f, quantity: e.target.value }))}
                   placeholder="e.g. 2" className={inputCls} />
               </div>
-              <div>
-                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Packing</label>
-                <input data-testid="return-pack" value={form.pack} inputMode="numeric" onChange={(e) => setForm((f) => ({ ...f, pack: e.target.value }))}
-                  placeholder="e.g. 15" className={inputCls} />
+              <div className="col-span-2">
+                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Item name</label>
+                <MedicineAutocomplete key={formKey} returns value={form.medicine_name}
+                  onChange={(v) => setForm((f) => ({ ...f, medicine_name: v, medicine_id: null }))}
+                  onSelect={pickMedicine} testid="return-item" placeholder="Type the medicine…" compact />
               </div>
+            </div>
+            <div className="md:col-span-4">
+              <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Packing</label>
+              <input data-testid="return-pack" value={form.pack} inputMode="numeric" onChange={(e) => setForm((f) => ({ ...f, pack: e.target.value }))}
+                placeholder="e.g. 15" className={inputCls} />
             </div>
             <div className="md:col-span-4">
               <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">MRP</label>
@@ -529,14 +529,18 @@ export default function ReturnsPage() {
               <SupplierNameInput value={editing.supplier_name} onChange={(v) => setEditing((x) => ({ ...x, supplier_name: v }))}
                 suppliers={suppliers} placeholder="Party name" testid="return-edit-supplier" />
             </>)}
-            <label className="block mt-4 text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Item name</label>
-            <MedicineAutocomplete value={editing.medicine_name} onChange={(v) => setEditing((x) => ({ ...x, medicine_name: v }))}
-              onSelect={(m) => setEditing((x) => ({ ...x, medicine_name: m.name }))} testid="return-edit-item" compact />
             <div className="grid grid-cols-3 gap-3 mt-4">
               <div>
                 <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">QTY</label>
                 <input value={editing.quantity} onChange={(e) => setEditing((x) => ({ ...x, quantity: e.target.value }))} className={inputCls} data-testid="return-edit-qty" />
               </div>
+              <div className="col-span-2">
+                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Item name</label>
+                <MedicineAutocomplete value={editing.medicine_name} onChange={(v) => setEditing((x) => ({ ...x, medicine_name: v }))}
+                  onSelect={(m) => setEditing((x) => ({ ...x, medicine_name: m.name }))} testid="return-edit-item" compact />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3 mt-4">
               <div>
                 <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Packing</label>
                 <input value={editing.pack || ""} inputMode="numeric" onChange={(e) => setEditing((x) => ({ ...x, pack: e.target.value }))} className={inputCls} data-testid="return-edit-pack" />

@@ -309,6 +309,14 @@ export default function EmployeeHome() {
         <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="employee-edit-dialog">
           <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#E5E1DB] max-w-md w-full p-6 sm:p-8 max-h-[95vh] overflow-y-auto">
             <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Edit</div>
+            <label className="block mt-4 text-xs uppercase tracking-wider text-[#6B726C]">Quantity left</label>
+            <input
+              data-testid="employee-edit-quantity"
+              value={editing.quantity}
+              onChange={(e) => setEditing((x) => ({ ...x, quantity: e.target.value }))}
+              placeholder="e.g. 3 strips, 1 bottle, none"
+              className="mt-2 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
+            />
             <label className="block mt-4 text-xs uppercase tracking-wider text-[#6B726C]">Medicine name</label>
             <div className="mt-2">
               <MedicineAutocomplete
@@ -319,14 +327,6 @@ export default function EmployeeHome() {
                 compact
               />
             </div>
-            <label className="block mt-4 text-xs uppercase tracking-wider text-[#6B726C]">Quantity left</label>
-            <input
-              data-testid="employee-edit-quantity"
-              value={editing.quantity}
-              onChange={(e) => setEditing((x) => ({ ...x, quantity: e.target.value }))}
-              placeholder="e.g. 3 strips, 1 bottle, none"
-              className="mt-2 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
-            />
             <label className="block mt-4 text-xs uppercase tracking-wider text-[#6B726C]">Section</label>
             <div className="mt-2 grid grid-cols-2 gap-2">
               {CATEGORIES.map((c) => (
