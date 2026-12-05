@@ -36,6 +36,7 @@ function OrderQty({ log, onSave, testid }) {
       <QtyInput
         id={testid}
         name="order_qty"
+        kind="order"
         testid={testid}
         value={v}
         onChange={setV}
@@ -982,6 +983,7 @@ export default function AdminHome() {
             <label className="block mt-4 text-xs text-[#6B726C]">Quantity to order (goes in the WhatsApp list)</label>
             <QtyInput
               testid="edit-log-order"
+              kind="order"
               value={editing.order_qty}
               onChange={(v) => setEditing({ ...editing, order_qty: v })}
               placeholder="e.g. 10 strips"
