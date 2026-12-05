@@ -1,0 +1,393 @@
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
+import { toast } from "sonner";
+import { Plus, Pencil, Trash2, X, Save, ClipboardPaste, Wand2, Search, ArrowRight, PackageOpen, GripVertical } from "lucide-react";
+import MedicineAutocomplete from "./MedicineAutocomplete";
+import SupplierNameInput from "./SupplierNameInput";
+import { api, formatApiError } from "../lib/api";
+import { smartMatch } from "../lib/search";
+import { joinQty, splitQty } from "../lib/returnsQty";
+
+const UNSORTED = "unsorted";
+const emptyForm = { medicine_id: null, medicine_name: "", quantity: "", pack: "", mrp: "" };
+const inputCls = "w-full px-3 py-2.5 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40";
+const supplierOf = (i) => i.supplier_name || "";
+const bucketId = (name) => `b:${name}`;
+
+/**
+ * Item Return List → "Unsorted items": anyone notes items without knowing the supplier (no limit).
+ * The admin sorts them under suppliers (drag & drop, or tick + "Move to supplier"); nothing is saved
+ * in the return lists or the Medicine Database until the admin presses Save.
+ */
+export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }) {
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [form, setForm] = useState(emptyForm);
+  const [formKey, setFormKey] = useState(0);
+  const [adding, setAdding] = useState(false);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState("");
+  const [selected, setSelected] = useState(() => new Set());
+  const [moveTo, setMoveTo] = useState("");
+  const [boxes, setBoxes] = useState([]); // admin: empty supplier boxes added to drop items into
+  const [newBox, setNewBox] = useState("");
+  const [find, setFind] = useState("");
+  const [editing, setEditing] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const { data } = await api.get("/returns/pool");
+      setItems(data);
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setLoading(false); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => { onCount?.(items.length); }, [items.length, onCount]);
+
+  const unsorted = useMemo(() => items.filter((i) => !supplierOf(i)), [items]);
+  const shown = useMemo(() => (find.trim() ? unsorted.filter((i) => smartMatch(i.medicine_name, find)) : unsorted), [unsorted, find]);
+  const sorted = items.length - unsorted.length;
+  const buckets = useMemo(() => {
+    const map = new Map();
+    items.forEach((i) => {
+      const k = supplierOf(i);
+      if (!k) return;
+      if (!map.has(k)) map.set(k, { name: k, isNew: !i.supplier_id, items: [] });
+      map.get(k).items.push(i);
+    });
+    boxes.forEach((b) => { if (!map.has(b)) map.set(b, { name: b, isNew: !suppliers.some((s) => s.name === b), items: [] }); });
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [items, boxes, suppliers]);
+  const suggestedCount = useMemo(() => unsorted.filter((i) => i.suggested_name).length, [unsorted]);
+
+  // ---------- Noting items ----------
+  const pickMedicine = (m) => setForm((f) => ({ ...f, medicine_id: m.id, medicine_name: m.name, mrp: f.mrp || m.last_mrp || "", pack: f.pack || m.pack || "" }));
+  const add = async (e) => {
+    e?.preventDefault();
+    if (!form.medicine_name.trim()) { toast.error("Type the item name"); return; }
+    setAdding(true);
+    try {
+      const { data } = await api.post("/returns/pool", {
+        medicine_id: form.medicine_id, medicine_name: form.medicine_name, quantity: joinQty(form.quantity, form.pack), mrp: form.mrp,
+      });
+      setItems((p) => [...p, data]);
+      setForm(emptyForm);
+      setFormKey((k) => k + 1);
+      toast.success(`${data.medicine_name} added`);
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setAdding(false); }
+  };
+  const paste = async () => {
+    if (!pasteText.trim()) return;
+    setBusy(true);
+    try {
+      const { data } = await api.post("/returns/pool/paste", { text: pasteText });
+      toast.success(`${data.added} item${data.added === 1 ? "" : "s"} added`);
+      setPasteText(""); setPasteOpen(false);
+      load();
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setBusy(false); }
+  };
+  const saveEdit = async () => {
+    try {
+      const { data } = await api.put(`/returns/pool/${editing.id}`, {
+        medicine_name: editing.medicine_name, quantity: joinQty(editing.quantity, editing.pack), mrp: editing.mrp,
+      });
+      setItems((p) => p.map((i) => (i.id === data.id ? data : i)));
+      setEditing(null);
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+  const remove = async (ids) => {
+    if (ids.length > 1 && !window.confirm(`Delete ${ids.length} items?`)) return;
+    try {
+      await api.post("/returns/pool/delete", { ids });
+      setItems((p) => p.filter((i) => !ids.includes(i.id)));
+      setSelected((s) => { const n = new Set(s); ids.forEach((id) => n.delete(id)); return n; });
+      toast.success(ids.length === 1 ? "Removed" : `${ids.length} items removed`);
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+
+  // ---------- Sorting (admin) ----------
+  const assign = async (ids, name) => {
+    if (!ids.length) return;
+    const before = items;
+    setItems((p) => p.map((i) => (ids.includes(i.id) ? { ...i, supplier_name: name, supplier_id: suppliers.find((s) => s.name === name)?.id || null } : i)));
+    setSelected(new Set());
+    try {
+      const { data } = await api.post("/returns/pool/assign", { ids, supplier_name: name });
+      if (name && data.supplier_name !== name) {
+        setItems((p) => p.map((i) => (ids.includes(i.id) ? { ...i, supplier_name: data.supplier_name, supplier_id: data.supplier_id } : i)));
+      }
+    } catch (err) { setItems(before); toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+  const moveTicked = () => {
+    const name = moveTo.trim();
+    if (!name) { toast.error("Choose or type a supplier"); return; }
+    assign(Array.from(selected), name);
+    setMoveTo("");
+  };
+  const useSuggestions = async () => {
+    try {
+      const { data } = await api.post("/returns/pool/suggested");
+      toast.success(`${data.moved} item${data.moved === 1 ? "" : "s"} put under their usual supplier. Check them, then Save.`);
+      load();
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+  const onDragEnd = ({ draggableId, destination, source }) => {
+    if (!destination || destination.droppableId === source.droppableId) return;
+    const name = destination.droppableId === UNSORTED ? "" : destination.droppableId.slice(2);
+    // Dragging a ticked item moves all the ticked items together
+    const ids = selected.has(draggableId) ? Array.from(selected) : [draggableId];
+    assign(ids, name);
+  };
+  const addBox = () => {
+    const name = newBox.trim().replace(/\s+/g, " ");
+    if (!name) return;
+    const known = suppliers.find((s) => s.name.toLowerCase() === name.toLowerCase());
+    const label = known ? known.name : name.toUpperCase();
+    setBoxes((b) => (b.includes(label) ? b : [...b, label]));
+    setNewBox("");
+  };
+
+  const save = async () => {
+    if (!sorted) return;
+    const n = buckets.filter((b) => b.items.length).length;
+    if (!window.confirm(`Save ${sorted} sorted item${sorted === 1 ? "" : "s"}?\n\nThey go on ${n} supplier${n === 1 ? "'s" : "s'"} return list${n === 1 ? "" : "s"} and are saved in the Medicine Database (supplier, MRP, packing). Unsorted items stay here.`)) return;
+    setBusy(true);
+    try {
+      const { data } = await api.post("/returns/pool/save");
+      setBoxes([]);
+      await load();
+      onSaved?.();
+      toast.success(`Saved ${data.saved} items to ${data.suppliers} supplier list${data.suppliers === 1 ? "" : "s"}. Medicine Database: ${data.new} new, ${data.updated} updated.`, {
+        duration: 12000,
+        action: { label: "Undo", onClick: async () => {
+          try { await api.post(`/activity/${data.activity_id}/undo`, null, { params: { force: true } }); toast.success("Save undone"); }
+          catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+          load(); onSaved?.();
+        } },
+      });
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setBusy(false); }
+  };
+
+  // ---------- Pieces ----------
+  const toggle = (id) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const allShownTicked = shown.length > 0 && shown.every((i) => selected.has(i.id));
+  const details = (i) => [i.quantity && `Qty ${i.quantity}`, i.mrp && `MRP ₹${i.mrp}`].filter(Boolean).join(" · ");
+
+  const editRow = (
+    editing && (
+      <div className="grid grid-cols-2 sm:grid-cols-12 gap-2 p-3 bg-[#F9F8F6]" data-testid="pool-edit">
+        <input value={editing.medicine_name} onChange={(e) => setEditing((x) => ({ ...x, medicine_name: e.target.value }))} className={`${inputCls} col-span-2 sm:col-span-5`} aria-label="Item name" />
+        <input value={editing.quantity} onChange={(e) => setEditing((x) => ({ ...x, quantity: e.target.value }))} placeholder="QTY" className={`${inputCls} sm:col-span-2`} aria-label="QTY" />
+        <input value={editing.pack} onChange={(e) => setEditing((x) => ({ ...x, pack: e.target.value }))} placeholder="Packing" className={`${inputCls} sm:col-span-2`} aria-label="Packing" />
+        <input value={editing.mrp} onChange={(e) => setEditing((x) => ({ ...x, mrp: e.target.value }))} placeholder="MRP" inputMode="decimal" className={`${inputCls} sm:col-span-3`} aria-label="MRP" />
+        <div className="col-span-2 sm:col-span-12 flex gap-2">
+          <button type="button" onClick={saveEdit} data-testid="pool-edit-save" className="pill-btn px-4 py-1.5 bg-[#4A5D4E] text-white text-sm">Save</button>
+          <button type="button" onClick={() => setEditing(null)} className="pill-btn px-4 py-1.5 border border-[#E5E1DB] bg-white text-sm">Cancel</button>
+        </div>
+      </div>
+    )
+  );
+
+  const itemRow = (i, index, inBucket) => {
+    const body = (prov, snap) => (
+      <li ref={prov?.innerRef} {...(prov?.draggableProps || {})}
+        className={`bg-white ${snap?.isDragging ? "shadow-lg rounded-xl ring-2 ring-[#4A5D4E]/40" : ""}`} data-testid={`pool-item-${i.id}`}>
+        {editing?.id === i.id ? editRow : (
+          <div className="flex items-start gap-2 px-3 py-2.5">
+            {isAdmin && (
+              <span {...(prov?.dragHandleProps || {})} className="mt-0.5 text-[#B5B9B4] cursor-grab shrink-0" title="Drag to a supplier"><GripVertical size={16} /></span>
+            )}
+            {isAdmin && !inBucket && (
+              <input type="checkbox" checked={selected.has(i.id)} onChange={() => toggle(i.id)} aria-label={`Tick ${i.medicine_name}`}
+                className="mt-0.5 w-[18px] h-[18px] shrink-0 accent-[#4A5D4E]" data-testid={`pool-tick-${i.id}`} />
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium text-[#2C312E] break-words">{i.medicine_name}</div>
+              <div className="text-xs text-[#6B726C]">{details(i) || "No quantity / MRP"}{i.added_by_name ? ` · by ${i.added_by_name}` : ""}</div>
+              {isAdmin && !inBucket && i.suggested_name && (
+                <button type="button" onClick={() => assign([i.id], i.suggested_name)} data-testid={`pool-suggest-${i.id}`}
+                  title="Put it under this supplier" className="mt-1 inline-flex items-center gap-1 text-xs text-[#4A5D4E] hover:underline">
+                  Usual: <b>{i.suggested_name}</b> <ArrowRight size={12} />
+                </button>
+              )}
+            </div>
+            <div className="flex shrink-0">
+              {inBucket ? (
+                <button type="button" onClick={() => assign([i.id], "")} title="Back to unsorted" data-testid={`pool-unsort-${i.id}`}
+                  className="p-1.5 rounded-full text-[#6B726C] hover:bg-[#F2EFEB]"><X size={14} /></button>
+              ) : (<>
+                <button type="button" onClick={() => { const [qty, pack] = splitQty(i.quantity); setEditing({ ...i, quantity: qty, pack }); }} title="Edit"
+                  data-testid={`pool-edit-${i.id}`} className="p-1.5 rounded-full text-[#6B726C] hover:bg-[#F2EFEB]"><Pencil size={14} /></button>
+                <button type="button" onClick={() => remove([i.id])} title="Delete" data-testid={`pool-delete-${i.id}`}
+                  className="p-1.5 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><Trash2 size={14} /></button>
+              </>)}
+            </div>
+          </div>
+        )}
+      </li>
+    );
+    if (!isAdmin) return <React.Fragment key={i.id}>{body(null, null)}</React.Fragment>;
+    return (
+      <Draggable key={i.id} draggableId={i.id} index={index}>{(prov, snap) => body(prov, snap)}</Draggable>
+    );
+  };
+
+  const list = (droppableId, rows, inBucket, empty) => {
+    const inner = (prov, snap) => (
+      <ul ref={prov?.innerRef} {...(prov?.droppableProps || {})}
+        className={`divide-y divide-[#EFECE7] min-h-[52px] rounded-b-2xl ${snap?.isDraggingOver ? "bg-[#EEF2EC]" : ""}`}>
+        {rows.length === 0 && <li className="px-3 py-3 text-xs text-[#6B726C]">{empty}</li>}
+        {rows.map((i, n) => itemRow(i, n, inBucket))}
+        {prov?.placeholder}
+      </ul>
+    );
+    if (!isAdmin) return inner(null, null);
+    return <Droppable droppableId={droppableId}>{(prov, snap) => inner(prov, snap)}</Droppable>;
+  };
+
+  const unsortedCard = (
+    <section className="bg-white rounded-2xl border border-[#E5E1DB]" data-testid="pool-unsorted">
+      <header className="px-3 sm:px-4 py-2.5 rounded-t-2xl bg-[#F2EFEB] border-b border-[#E5E1DB]">
+        <div className="flex flex-wrap items-center gap-2">
+          {isAdmin && shown.length > 0 && (
+            <input type="checkbox" checked={allShownTicked} aria-label="Tick all" data-testid="pool-tick-all"
+              onChange={() => setSelected(allShownTicked ? new Set() : new Set(shown.map((i) => i.id)))} className="w-[18px] h-[18px] accent-[#4A5D4E]" />
+          )}
+          <h2 className="font-serif text-lg text-[#2C312E]">{isAdmin ? "Not sorted yet" : "Unsorted items"}</h2>
+          <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-white text-[11px] font-medium text-[#4A5D4E] border border-[#E5E1DB]" data-testid="pool-unsorted-count">
+            {isAdmin ? unsorted.length : items.length}
+          </span>
+          {isAdmin && suggestedCount > 0 && (
+            <button type="button" onClick={useSuggestions} data-testid="pool-use-suggestions"
+              className="ml-auto pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs bg-white border border-[#E5E1DB] text-[#2C312E] hover:bg-[#F9F8F6]">
+              <Wand2 size={13} /> Put {suggestedCount} under their usual supplier
+            </button>
+          )}
+        </div>
+        {(isAdmin ? unsorted.length : items.length) > 8 && (
+          <div className="relative mt-2">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#6B726C]" />
+            <input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find an item…" data-testid="pool-find"
+              className="w-full pl-8 pr-3 py-2 rounded-full bg-white border border-[#E5E1DB] text-sm focus:outline-none" />
+          </div>
+        )}
+        {isAdmin && selected.size > 0 && (
+          <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="pool-move-bar">
+            <span className="text-xs text-[#2C312E]"><b>{selected.size}</b> ticked →</span>
+            <div className="flex-1 min-w-[180px]">
+              <SupplierNameInput value={moveTo} onChange={setMoveTo} suppliers={suppliers} placeholder="Supplier name" testid="pool-move-supplier" />
+            </div>
+            <button type="button" onClick={moveTicked} data-testid="pool-move"
+              className="pill-btn px-4 py-2 bg-[#4A5D4E] text-white text-sm">Move to supplier</button>
+            <button type="button" onClick={() => remove(Array.from(selected))} data-testid="pool-delete-ticked"
+              className="pill-btn px-3 py-2 border border-[#E5E1DB] bg-white text-sm text-[#B04A3A]">Delete</button>
+          </div>
+        )}
+      </header>
+      {list(UNSORTED, isAdmin ? shown : (find.trim() ? items.filter((i) => smartMatch(i.medicine_name, find)) : items), false,
+        isAdmin && sorted ? "All items are sorted. Press Save." : "No items yet. Add them above.")}
+    </section>
+  );
+
+  return (
+    <div data-testid="pool">
+      {/* Title row: Save on the right (admin) */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <p className="text-sm text-[#6B726C] max-w-xl flex-1 min-w-[220px]">
+          {isAdmin
+            ? "Items whose supplier isn't known yet. Drag each item to a supplier (or tick items → Move to supplier). Nothing is saved in the return lists or the Medicine Database until you press Save."
+            : "Note every item to return, even if you don't know the supplier. The admin sorts them later."}
+        </p>
+        {isAdmin && (
+          <button type="button" onClick={save} disabled={!sorted || busy} data-testid="pool-save"
+            className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#4A5D4E] text-white text-sm font-medium disabled:opacity-40 shadow-sm">
+            <Save size={16} /> Save{sorted ? ` (${sorted})` : ""}
+          </button>
+        )}
+      </div>
+
+      {/* Add items: one by one, or paste a whole list */}
+      <form onSubmit={add} className="mt-3 bg-white rounded-2xl border border-[#E5E1DB] p-3 sm:p-4" data-testid="pool-form">
+        <div className="grid gap-2 grid-cols-3 sm:grid-cols-12">
+          <div className="col-span-3 sm:col-span-5">
+            <MedicineAutocomplete key={formKey} returns value={form.medicine_name} compact placeholder="Item name…" testid="pool-item"
+              onChange={(v) => setForm((f) => ({ ...f, medicine_name: v, medicine_id: null }))} onSelect={pickMedicine} />
+          </div>
+          <input value={form.quantity} onChange={(e) => setForm((f) => ({ ...f, quantity: e.target.value }))} placeholder="QTY" aria-label="QTY"
+            data-testid="pool-qty" className={`${inputCls} sm:col-span-2`} />
+          <input value={form.pack} inputMode="numeric" onChange={(e) => setForm((f) => ({ ...f, pack: e.target.value }))} placeholder="Packing" aria-label="Packing"
+            data-testid="pool-pack" className={`${inputCls} sm:col-span-2`} />
+          <input value={form.mrp} inputMode="decimal" onChange={(e) => setForm((f) => ({ ...f, mrp: e.target.value }))} placeholder="MRP" aria-label="MRP"
+            data-testid="pool-mrp" className={`${inputCls} sm:col-span-3`} />
+        </div>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <button type="submit" disabled={adding} data-testid="pool-add"
+            className="pill-btn inline-flex items-center gap-2 px-5 py-2 bg-[#4A5D4E] text-white text-sm disabled:opacity-60">
+            <Plus size={15} /> {adding ? "Adding…" : "Add item"}
+          </button>
+          <button type="button" onClick={() => setPasteOpen((o) => !o)} data-testid="pool-paste-open"
+            className="pill-btn inline-flex items-center gap-2 px-4 py-2 border border-[#E5E1DB] bg-white text-sm text-[#2C312E]">
+            <ClipboardPaste size={15} /> Paste a list
+          </button>
+        </div>
+        {pasteOpen && (
+          <div className="mt-3" data-testid="pool-paste">
+            <div className="text-xs text-[#6B726C] mb-1.5">
+              One item per line: <b>Name, QTY, Packing, MRP</b> (only the name is needed). Copying rows from Excel works too. No limit.
+            </div>
+            <textarea value={pasteText} onChange={(e) => setPasteText(e.target.value)} rows={8} data-testid="pool-paste-text"
+              placeholder={"DOLO 650, 2, 15, 33.50\nBERBERIS VULGARIS Q, 1, , 95\nPAN 40"}
+              className="w-full text-sm bg-white rounded-xl border border-[#E5E1DB] p-3 focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
+            <button type="button" onClick={paste} disabled={busy || !pasteText.trim()} data-testid="pool-paste-add"
+              className="mt-2 pill-btn px-5 py-2 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">
+              Add {pasteText.split("\n").filter((l) => l.trim()).length || ""} items
+            </button>
+          </div>
+        )}
+      </form>
+
+      {loading ? (
+        <div className="text-[#6B726C] font-serif text-2xl py-16 text-center">Loading…</div>
+      ) : !isAdmin ? (
+        <div className="mt-4">{items.length === 0 ? (
+          <div className="text-center text-[#6B726C] py-12"><PackageOpen size={22} className="mx-auto mb-2 opacity-70" />No unsorted items.</div>
+        ) : unsortedCard}</div>
+      ) : (
+        <DragDropContext onDragEnd={onDragEnd}>
+          <div className="mt-4 grid gap-4 lg:grid-cols-2 items-start">
+            {unsortedCard}
+            <div className="space-y-3" data-testid="pool-buckets">
+              <div className="bg-white rounded-2xl border border-dashed border-[#C9C4BC] p-3">
+                <div className="text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Sorted under suppliers (not saved yet)</div>
+                <div className="flex gap-2">
+                  <div className="flex-1">
+                    <SupplierNameInput value={newBox} onChange={setNewBox} suppliers={suppliers} placeholder="Add a supplier box to drag items into" testid="pool-new-box" />
+                  </div>
+                  <button type="button" onClick={addBox} data-testid="pool-add-box" className="pill-btn px-4 py-2 border border-[#E5E1DB] bg-white text-sm">Add</button>
+                </div>
+              </div>
+              {buckets.map((b) => (
+                <section key={b.name} className="bg-white rounded-2xl border border-[#E5E1DB]" data-testid={`pool-bucket-${b.name}`}>
+                  <header className="flex items-center gap-2 px-3 sm:px-4 py-2 rounded-t-2xl bg-[#F2EFEB] border-b border-[#E5E1DB]">
+                    <h3 className="font-serif text-base sm:text-lg text-[#2C312E] break-words flex-1 min-w-0">{b.name}</h3>
+                    {b.isNew && <span className="text-[10px] uppercase tracking-wider text-[#8A5A1E] bg-[#F6EBDD] rounded-full px-2 py-0.5">New supplier</span>}
+                    <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-white text-[11px] font-medium text-[#4A5D4E] border border-[#E5E1DB]">{b.items.length}</span>
+                    {b.items.length === 0 && (
+                      <button type="button" onClick={() => setBoxes((x) => x.filter((n) => n !== b.name))} title="Remove this box"
+                        className="p-1 rounded-full text-[#6B726C] hover:bg-white"><X size={14} /></button>
+                    )}
+                  </header>
+                  {list(bucketId(b.name), b.items, true, "Drag items here")}
+                </section>
+              ))}
+            </div>
+          </div>
+        </DragDropContext>
+      )}
+    </div>
+  );
+}

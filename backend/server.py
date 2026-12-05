@@ -226,6 +226,21 @@ CREATE TABLE IF NOT EXISTS returns (
     returned_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_returns_status ON returns(status);
+-- Item Return List → "Unsorted items": noted without knowing the supplier. The admin sorts them
+-- (supplier_id / supplier_name = the supplier chosen so far, nothing saved yet); only "Save" puts the
+-- sorted items on the suppliers' return lists and into the Medicine Database.
+CREATE TABLE IF NOT EXISTS return_pool (
+    id TEXT PRIMARY KEY,
+    medicine_id TEXT,
+    medicine_name TEXT NOT NULL,
+    quantity TEXT NOT NULL DEFAULT '',
+    mrp TEXT NOT NULL DEFAULT '',
+    supplier_id TEXT,
+    supplier_name TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    added_by_id TEXT NOT NULL,
+    added_by_name TEXT NOT NULL DEFAULT ''
+);
 -- Tally bills already imported, so importing the same file twice doesn't double-count.
 CREATE TABLE IF NOT EXISTS tally_bills (
     key TEXT PRIMARY KEY,
@@ -556,7 +571,7 @@ def log_activity(conn: sqlite3.Connection, user: Optional[dict], action: str, de
 # ---------- Undo any activity ----------
 # Tables whose changes can be undone (settings / activity are not: they change by themselves all the time)
 UNDO_TABLES = ("users", "suppliers", "medicines", "logs", "medicine_suppliers", "log_suppliers", "barcodes",
-               "deleted_logs", "deleted_medicines", "returns", "tally_bills", "medicine_mrps")
+               "deleted_logs", "deleted_medicines", "returns", "tally_bills", "medicine_mrps", "return_pool")
 UNDO_KEEP_DAYS = 30
 
 
@@ -2977,14 +2992,20 @@ def _party_supplier(conn: sqlite3.Connection, name: str) -> Optional[str]:
     name = " ".join((name or "").split())
     if not name:
         return None
+    return _find_supplier(conn, name) or _get_or_create_supplier(conn, name.upper())
+
+
+def _find_supplier(conn: sqlite3.Connection, name: str) -> Optional[str]:
+    """The supplier with this name, or the one supplier whose name clearly matches; None (nothing added) if none."""
+    name = " ".join((name or "").split())
+    if not name:
+        return None
     found = conn.execute("SELECT id FROM suppliers WHERE name = ? COLLATE NOCASE", (name,)).fetchone()
     if found:
         return found["id"]
     close = [x["id"] for x in conn.execute("SELECT id, name FROM suppliers")
              if _supplier_name_matches(x["name"], name) and _supplier_name_matches(name, x["name"])]
-    if len(close) == 1:
-        return close[0]
-    return _get_or_create_supplier(conn, name.upper())
+    return close[0] if len(close) == 1 else None
 
 
 def _learn_return_item(conn: sqlite3.Connection, r: dict, user: Optional[dict]) -> Optional[dict]:
@@ -3238,6 +3259,227 @@ def move_returns(payload: ReturnMove, admin: dict = Depends(require_admin), conn
                        f"{before or 'No supplier'} → {sname or 'No supplier'} ({len(found)} items"
                        + (f", {learned} remembered in the Medicine Database" if learned else "") + ")")
     return {"moved": len(found), "supplier_name": sname, "previous": before, "learned": learned, "new": new, "activity_id": aid}
+
+
+# ---------- Item Return List → Unsorted items ----------
+class PoolIn(BaseModel):
+    medicine_id: Optional[str] = None
+    medicine_name: str
+    quantity: Optional[str] = ""
+    mrp: Optional[str] = ""
+
+
+class PoolUpdate(BaseModel):
+    medicine_name: Optional[str] = None
+    quantity: Optional[str] = None
+    mrp: Optional[str] = None
+
+
+class PoolPaste(BaseModel):
+    text: str
+
+
+class PoolAssign(BaseModel):
+    ids: List[str]
+    supplier_name: str = ""  # "" = back to unsorted
+
+
+def _pool_medicine(conn: sqlite3.Connection, name: str, mid: Optional[str]) -> Optional[str]:
+    """The Medicine Database item with this name (only looked up: nothing is added)."""
+    if mid and conn.execute("SELECT 1 FROM medicines WHERE id = ?", (mid,)).fetchone():
+        return mid
+    m = conn.execute("SELECT id FROM medicines WHERE name = ? COLLATE NOCASE LIMIT 1", (name,)).fetchone() or same_key_medicine(conn, name)
+    return m["id"] if m else None
+
+
+def _pool_insert(conn: sqlite3.Connection, user: dict, name: str, mid: Optional[str], quantity: str, mrp: str, at: str) -> str:
+    pid = new_id()
+    conn.execute("INSERT INTO return_pool (id, medicine_id, medicine_name, quantity, mrp, created_at, added_by_id, added_by_name) "
+                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                 (pid, _pool_medicine(conn, name, mid), name, (quantity or "").strip()[:40], _clean_mrp(mrp), at, user["id"], user.get("name", "")))
+    return pid
+
+
+def _pool_suggestions(conn: sqlite3.Connection, items: List[dict]) -> dict:
+    """{medicine id: (supplier id, name)}: the medicine's usual supplier, else the party it was returned to last time."""
+    ids = list({i["medicine_id"] for i in items if i.get("medicine_id")})
+    if not ids:
+        return {}
+    out = {}
+    for r in _rows_in(conn, "SELECT r.medicine_id, r.supplier_id, s.name FROM returns r JOIN suppliers s ON s.id = r.supplier_id "
+                            "WHERE r.medicine_id IN ({marks}) AND r.status != 'deleted' ORDER BY r.created_at", ids):
+        out[r["medicine_id"]] = (r["supplier_id"], r["name"])
+    for r in _rows_in(conn, "SELECT m.id, s.id AS sid, s.name FROM medicines m JOIN suppliers s ON s.id = m.default_supplier_id "
+                            "WHERE m.id IN ({marks})", ids):
+        out[r["id"]] = (r["sid"], r["name"])
+    return out
+
+
+def _pool_out(conn: sqlite3.Connection, user: dict, items: List[dict]) -> List[dict]:
+    if user.get("role") != "admin":  # employees never see suppliers
+        return [{k: v for k, v in i.items() if k not in RETURN_SUPPLIER_FIELDS} for i in items]
+    hints = _pool_suggestions(conn, items)
+    for i in items:
+        h = hints.get(i.get("medicine_id"))
+        i["suggested_id"], i["suggested_name"] = (h if h else (None, ""))
+    return items
+
+
+def _pool_rows(conn: sqlite3.Connection, ids: Optional[List[str]] = None) -> List[dict]:
+    if ids is None:
+        return rows(conn.execute("SELECT * FROM return_pool ORDER BY created_at, rowid"))
+    return _rows_in(conn, "SELECT * FROM return_pool WHERE id IN ({marks}) ORDER BY created_at, rowid", ids)
+
+
+def _pool_delete(conn: sqlite3.Connection, ids: List[str]):
+    for k in range(0, len(ids), 500):
+        part = ids[k:k + 500]
+        conn.execute(f"DELETE FROM return_pool WHERE id IN ({','.join('?' * len(part))})", part)
+
+
+@api_router.get("/returns/pool")
+def list_pool(user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    return _pool_out(conn, user, _pool_rows(conn))
+
+
+@api_router.post("/returns/pool")
+def add_pool(payload: PoolIn, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Anyone notes an item without a supplier. Nothing goes into the Medicine Database yet."""
+    name = clean_med_name(payload.medicine_name)
+    if not name:
+        raise HTTPException(status_code=400, detail="Type the item name")
+    pid = _pool_insert(conn, user, name, payload.medicine_id, payload.quantity, payload.mrp, datetime.now(timezone.utc).isoformat())
+    log_activity(conn, user, "Added to unsorted return items", f"{name} — {payload.quantity or ''}")
+    return _pool_out(conn, user, _pool_rows(conn, [pid]))[0]
+
+
+def _paste_lines(text: str) -> List[tuple]:
+    """Pasted lines -> [(name, quantity, mrp)]. Each line: name, qty, packing, MRP (tabs from Excel,
+    commas or "|" between them); only the name is needed. "2x10" in QTY also works."""
+    out = []
+    for line in (text or "").splitlines():
+        line = line.strip().lstrip("•-*").strip()
+        if not line:
+            continue
+        sep = "\t" if "\t" in line else ("|" if "|" in line else ",")
+        parts = [p.strip() for p in line.split(sep)] + ["", "", ""]
+        name, qty, pack, mrp = parts[0], parts[1], parts[2], parts[3]
+        if name.lower() in ("name", "item", "item name", "medicine"):  # a heading row
+            continue
+        pack = re.sub(r"^[x×*]\s*", "", pack, flags=re.I)
+        quantity = f"{qty or '1'}×{pack}" if pack else qty
+        out.append((name, quantity, mrp))
+    return out
+
+
+@api_router.post("/returns/pool/paste")
+def paste_pool(payload: PoolPaste, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Many items at once (no limit): one per line."""
+    at, added = datetime.now(timezone.utc), 0
+    for n, (name, quantity, mrp) in enumerate(_paste_lines(payload.text)):
+        name = clean_med_name(name)
+        if name:
+            # created_at a little apart, so they stay in the order pasted
+            _pool_insert(conn, user, name, None, quantity, mrp, (at + timedelta(microseconds=n)).isoformat())
+            added += 1
+    if not added:
+        raise HTTPException(status_code=400, detail="No items found. Put one item per line.")
+    log_activity(conn, user, "Pasted unsorted return items", f"{added} items")
+    return {"added": added}
+
+
+@api_router.put("/returns/pool/{pid}")
+def update_pool(pid: str, payload: PoolUpdate, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    r = row(conn.execute("SELECT * FROM return_pool WHERE id = ?", (pid,)).fetchone())
+    if not r:
+        raise HTTPException(status_code=404, detail="Not found")
+    upd = {}
+    if payload.medicine_name is not None:
+        name = clean_med_name(payload.medicine_name)
+        if not name:
+            raise HTTPException(status_code=400, detail="Type the item name")
+        if name != r["medicine_name"]:
+            upd["medicine_name"], upd["medicine_id"] = name, _pool_medicine(conn, name, None)
+    if payload.quantity is not None:
+        upd["quantity"] = payload.quantity.strip()[:40]
+    if payload.mrp is not None:
+        upd["mrp"] = _clean_mrp(payload.mrp)
+    if upd:
+        conn.execute(f"UPDATE return_pool SET {', '.join(k + ' = ?' for k in upd)} WHERE id = ?", list(upd.values()) + [pid])
+        log_activity(conn, user, "Changed an unsorted return item", upd.get("medicine_name", r["medicine_name"]))
+    return _pool_out(conn, user, _pool_rows(conn, [pid]))[0]
+
+
+@api_router.post("/returns/pool/delete")
+def delete_pool(payload: ReturnIds, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    ids = list(dict.fromkeys(i for i in payload.ids if i))
+    found = _pool_rows(conn, ids) if ids else []
+    if found:
+        _pool_delete(conn, [r["id"] for r in found])
+        log_activity(conn, user, "Removed unsorted return items",
+                     found[0]["medicine_name"] if len(found) == 1 else f"{len(found)} items")
+    return {"deleted": len(found)}
+
+
+@api_router.post("/returns/pool/assign")
+def assign_pool(payload: PoolAssign, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Sorting: put items under a supplier ("" = back to unsorted). Only a plan: nothing is saved
+    in the return lists or the Medicine Database until Save."""
+    ids = list(dict.fromkeys(i for i in payload.ids if i))
+    name = " ".join(payload.supplier_name.split())
+    sid = _find_supplier(conn, name) if name else None
+    sname = conn.execute("SELECT name FROM suppliers WHERE id = ?", (sid,)).fetchone()["name"] if sid else name.upper()
+    n = 0
+    for k in range(0, len(ids), 500):  # any number of items
+        part = ids[k:k + 500]
+        n += conn.execute(f"UPDATE return_pool SET supplier_id = ?, supplier_name = ? WHERE id IN ({','.join('?' * len(part))})",
+                          [sid, sname] + part).rowcount
+    return {"moved": n, "supplier_id": sid, "supplier_name": sname}
+
+
+@api_router.post("/returns/pool/suggested")
+def assign_pool_suggested(admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Every unsorted item whose supplier Stockbook knows goes under that supplier (still only a plan until Save)."""
+    items = [i for i in _pool_rows(conn) if not (i["supplier_id"] or i["supplier_name"])]
+    hints, n = _pool_suggestions(conn, items), 0
+    for i in items:
+        h = hints.get(i["medicine_id"])
+        if h:
+            conn.execute("UPDATE return_pool SET supplier_id = ?, supplier_name = ? WHERE id = ?", (h[0], h[1], i["id"]))
+            n += 1
+    return {"moved": n}
+
+
+@api_router.post("/returns/pool/save")
+def save_pool(admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Save: the sorted items go on their suppliers' return lists and into the Medicine Database
+    (new items with that supplier as default, known ones "Also available from", MRP and packing).
+    Items still unsorted stay."""
+    done = [i for i in _pool_rows(conn) if i["supplier_id"] or i["supplier_name"]]
+    if not done:
+        raise HTTPException(status_code=400, detail="Nothing sorted yet. Put items under a supplier first.")
+    new = also = 0
+    lists = {}
+    for i in done:
+        sid = i["supplier_id"] if i["supplier_id"] and conn.execute("SELECT 1 FROM suppliers WHERE id = ?", (i["supplier_id"],)).fetchone() \
+            else _party_supplier(conn, i["supplier_name"])
+        sname = conn.execute("SELECT name FROM suppliers WHERE id = ?", (sid,)).fetchone()["name"]
+        if sid not in lists:
+            lists[sid] = _supplier_list_id(conn, sid, sname)
+        rid = new_id()
+        conn.execute("INSERT INTO returns (id, list_id, supplier_id, supplier_name, medicine_id, medicine_name, quantity, mrp, status, "
+                     "created_at, added_by_id, added_by_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
+                     (rid, lists[sid], sid, sname, _pool_medicine(conn, i["medicine_name"], i["medicine_id"]), i["medicine_name"],
+                      i["quantity"], i["mrp"], i["created_at"], i["added_by_id"], i["added_by_name"]))
+        got = _learn_return_item(conn, row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone()), admin)
+        if got:
+            new += got["new"]
+            also += not got["new"]
+    _pool_delete(conn, [i["id"] for i in done])
+    left = conn.execute("SELECT COUNT(*) FROM return_pool").fetchone()[0]
+    aid = log_activity(conn, admin, "Saved sorted return items",
+                       f"{len(done)} items to {len(lists)} suppliers' return lists; Medicine Database: {new} new, {also} updated")
+    return {"saved": len(done), "suppliers": len(lists), "new": new, "updated": also, "left": left, "activity_id": aid}
 
 
 def _xml_text(t: str) -> str:
