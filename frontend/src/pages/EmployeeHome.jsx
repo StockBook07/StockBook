@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback, useRef } from "react";
 import AppShell from "../components/AppShell";
 import { Link } from "react-router-dom";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
+import QtyInput from "../components/QtyInput";
 import { useLiveRefresh } from "../lib/live";
 import PhotoViewer from "../components/PhotoViewer";
 import ScanVoice from "../components/ScanVoice";
@@ -311,10 +312,10 @@ export default function EmployeeHome() {
             onKeyDown={(e) => { if (e.key === "Enter" && !e.defaultPrevented && e.target.tagName === "INPUT") { e.preventDefault(); saveEdit(); } }}>
             <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Edit</div>
             <label className="block mt-4 text-xs uppercase tracking-wider text-[#6B726C]">Quantity left</label>
-            <input
-              data-testid="employee-edit-quantity"
+            <QtyInput
+              testid="employee-edit-quantity"
               value={editing.quantity}
-              onChange={(e) => setEditing((x) => ({ ...x, quantity: e.target.value }))}
+              onChange={(v) => setEditing((x) => ({ ...x, quantity: v }))}
               placeholder="e.g. 3 strips, 1 bottle, none"
               className="mt-2 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
             />
@@ -365,11 +366,11 @@ export default function EmployeeHome() {
             )}
 
             <label className="block mt-5 text-xs uppercase tracking-wider text-[#6B726C]">Quantity left</label>
-            <input
-              data-testid="quantity-input"
+            <QtyInput
+              testid="quantity-input"
               autoFocus
               value={quantity}
-              onChange={(e) => setQuantity(e.target.value)}
+              onChange={setQuantity}
               placeholder="e.g. 3 strips, 1 bottle, none"
               className="mt-2 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40 focus:border-[#4A5D4E]"
             />

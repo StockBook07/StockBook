@@ -3,6 +3,7 @@ import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import { toast } from "sonner";
 import { Plus, Pencil, Trash2, X, Save, ClipboardPaste, Wand2, Search, ArrowRight, PackageOpen, GripVertical } from "lucide-react";
 import MedicineAutocomplete from "./MedicineAutocomplete";
+import QtyInput from "./QtyInput";
 import SupplierNameInput from "./SupplierNameInput";
 import { confirmQtyMrp } from "./ConfirmDialog";
 import { api, formatApiError } from "../lib/api";
@@ -66,7 +67,7 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
   const suggestedCount = useMemo(() => unsorted.filter((i) => i.suggested_name).length, [unsorted]);
 
   // ---------- Noting items ----------
-  const pickMedicine = (m) => setForm((f) => ({ ...f, medicine_id: m.id, medicine_name: m.name, quantity: f.quantity || m.last_qty || "", mrp: f.mrp || m.last_mrp || "", pack: f.pack || m.pack || "" }));
+  const pickMedicine = (m) => setForm((f) => ({ ...f, medicine_id: m.id, medicine_name: m.name, mrp: f.mrp || m.last_mrp || "", pack: f.pack || m.pack || "" }));
   const add = async (e) => {
     e?.preventDefault();
     if (!form.medicine_name.trim()) { toast.error("Type the item name"); return; }
@@ -187,7 +188,7 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
     editing && (
       <div className="grid grid-cols-6 sm:grid-cols-12 gap-2 p-3 bg-[#F9F8F6]" data-testid="pool-edit"
         onKeyDown={(e) => { if (e.key === "Enter" && !e.defaultPrevented && e.target.tagName === "INPUT") { e.preventDefault(); saveEdit(); } }}>
-        <input value={editing.quantity} onChange={(e) => setEditing((x) => ({ ...x, quantity: e.target.value }))} placeholder="QTY" className={`${inputCls} col-span-2 sm:col-span-2`} aria-label="QTY" />
+        <QtyInput value={editing.quantity} onChange={(v) => setEditing((x) => ({ ...x, quantity: v }))} placeholder="QTY" wrapClassName="col-span-2 sm:col-span-2" className={inputCls} aria-label="QTY" testid="pool-edit-qty" />
         <input value={editing.medicine_name} onChange={(e) => setEditing((x) => ({ ...x, medicine_name: e.target.value }))} className={`${inputCls} col-span-4 sm:col-span-5`} aria-label="Item name" />
         <input value={editing.pack} onChange={(e) => setEditing((x) => ({ ...x, pack: e.target.value }))} placeholder="Packing" className={`${inputCls} col-span-3 sm:col-span-2`} aria-label="Packing" />
         <input value={editing.mrp} onChange={(e) => setEditing((x) => ({ ...x, mrp: e.target.value }))} placeholder="MRP" inputMode="decimal" className={`${inputCls} col-span-3 sm:col-span-3`} aria-label="MRP" />
@@ -320,8 +321,8 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
       {/* Add items: one by one, or paste a whole list */}
       <form onSubmit={add} className="mt-3 bg-white rounded-2xl border border-[#E5E1DB] p-3 sm:p-4" data-testid="pool-form">
         <div className="grid gap-2 grid-cols-6 sm:grid-cols-12">
-          <input value={form.quantity} onChange={(e) => setForm((f) => ({ ...f, quantity: e.target.value }))} placeholder="QTY" aria-label="QTY"
-            data-testid="pool-qty" className={`${inputCls} col-span-2 sm:col-span-2`} />
+          <QtyInput value={form.quantity} onChange={(v) => setForm((f) => ({ ...f, quantity: v }))} placeholder="QTY" aria-label="QTY"
+            testid="pool-qty" wrapClassName="col-span-2 sm:col-span-2" className={inputCls} />
           <div className="col-span-4 sm:col-span-5">
             <MedicineAutocomplete key={formKey} returns value={form.medicine_name} compact placeholder="Item name…" testid="pool-item"
               onChange={(v) => setForm((f) => ({ ...f, medicine_name: v, medicine_id: null }))} onSelect={pickMedicine} />
