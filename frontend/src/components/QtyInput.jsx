@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { X } from "lucide-react";
+import { markPicked } from "../lib/tally";
 
 // Each QTY box has its own memory (quantities typed before in that kind of box, not tied to any item):
 // "left" = Quantity left (noting short items), "return" = Quantity on return lists, "order" = how much to order.
@@ -74,8 +75,8 @@ export default function QtyInput({ value, onChange, className = "", wrapClassNam
     if (!shown.length) return;
     if (e.key === "ArrowDown") { e.preventDefault(); setHighlight((h) => Math.min(h + 1, shown.length - 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setHighlight((h) => Math.max(h - 1, -1)); }
-    else if (e.key === "Enter" && highlight >= 0 && shown[highlight]) { e.preventDefault(); pick(shown[highlight]); }
-    else if (e.key === "Escape") { setOpen(false); }
+    else if (e.key === "Enter" && highlight >= 0 && shown[highlight]) { e.preventDefault(); markPicked(e); pick(shown[highlight]); }
+    else if (e.key === "Escape") { e.preventDefault(); setOpen(false); } // first Esc only closes the list
     else if (e.key === "Tab") { setOpen(false); }
   };
 

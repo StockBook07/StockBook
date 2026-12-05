@@ -17,6 +17,7 @@ import { smartMatch } from "../lib/search";
 import { shrinkPhoto, uploadLogPhoto } from "../lib/photo";
 import { whatsappUrl, openExternal, saveDownload } from "../lib/device";
 import { CATEGORIES, SectionSwitch } from "../lib/categories";
+import { tallyKeys, focusField } from "../lib/tally";
 
 const UNASSIGNED = "unassigned";
 const SEP = "__"; // draggable id = <logId>__<supplierId | unassigned>
@@ -67,7 +68,6 @@ export default function AdminHome() {
   const [photoPreview, setPhotoPreview] = useState(null);
   const [saving, setSaving] = useState(false);
   const fileRef = useRef(null);
-  const companyRef = useRef(null); // Next on the Quantity box jumps here
   const setPhotoFile = (file) => {
     if (photoPreview) URL.revokeObjectURL(photoPreview);
     setPhoto(file || null);
@@ -413,6 +413,8 @@ export default function AdminHome() {
 
   const handleSelect = (m) => { setSelected(m); setName(m.name); setQuantity(""); setCompany(m.company || ""); setShowQty(true); };
   // Typed a medicine that isn't in the database yet: note it as typed
+  // Esc / Backspace from the Quantity box: back to the item box (its name is still there) to change it
+  const backToItem = () => { closeQty(); setTimeout(() => focusField(document.querySelector('[data-testid="admin-medicine-input"]')), 60); };
   const addTyped = () => { if (!name.trim()) return; setSelected(null); setQuantity(""); setCompany(""); setShowQty(true); };
   const submitAdd = async () => {
     if (saving) return;
@@ -889,8 +891,8 @@ export default function AdminHome() {
             {selected?.company && <div className="text-sm text-[#6B726C] mt-1">{selected.company}</div>}
             {!selected && <div className="text-xs text-[#B04A3A] mt-1">New medicine — not in the medicine database yet.</div>}
 
-            {/* Quantity left | Company name (side by side) */}
-            <div className="mt-5 grid grid-cols-2 gap-2">
+            {/* Quantity left | Company name (side by side); Tally keys: Enter on, Esc/Backspace back */}
+            <div className="mt-5 grid grid-cols-2 gap-2" onKeyDown={tallyKeys({ onSubmit: submitAdd, onBackFromFirst: backToItem })}>
               <div>
                 <label htmlFor="admin-qty-left" className="block text-xs uppercase tracking-wider text-[#6B726C]">Quantity left</label>
                 <QtyInput
@@ -899,9 +901,9 @@ export default function AdminHome() {
                   testid="admin-quantity-input"
                   autoFocus
                   enterKeyHint="next"
+                  data-step="1"
                   value={quantity}
                   onChange={setQuantity}
-                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); companyRef.current?.focus(); } }}
                   placeholder="e.g. 3 strips"
                   className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
                 />
@@ -912,11 +914,10 @@ export default function AdminHome() {
                   id="admin-item-company"
                   name="company_name"
                   data-testid="admin-company-input"
-                  ref={companyRef}
                   enterKeyHint="go"
+                  data-step="2"
                   value={company}
                   onChange={(e) => setCompany(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); submitAdd(); } }}
                   placeholder="e.g. Cipla"
                   className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
                 />

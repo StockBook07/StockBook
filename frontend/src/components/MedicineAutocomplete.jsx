@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { api } from "../lib/api";
+import { markPicked } from "../lib/tally";
 
 // Answers already fetched: going back (backspace) or typing the same thing again is instant.
 // Kept only briefly, and forgotten after any save, so a medicine added a moment ago
@@ -32,6 +33,8 @@ export default function MedicineAutocomplete({
   placeholder = "Start typing a medicine or company…", compact = false, autoFocus = false,
   returns = false, // Item Return List: also show the MRP and packing used last time for each item
   onEnter = null, // keyboard Next/Enter with nothing chosen from the list: called with the typed name
+  step, // Tally-style keys (lib/tally.js): this box's place in the row
+  enterKeyHint,
 }) {
   const [suggestions, setSuggestions] = useState([]);
   const [open, setOpen] = useState(false);
@@ -107,8 +110,9 @@ export default function MedicineAutocomplete({
     else if (e.key === "ArrowUp") { e.preventDefault(); setHighlight((h) => Math.max(h - 1, 0)); }
     else if (e.key === "Enter" && suggestions[highlight]) {
       e.preventDefault();
+      markPicked(e);
       pick(suggestions[highlight]);
-    } else if (e.key === "Escape") setOpen(false);
+    } else if (e.key === "Escape") { e.preventDefault(); setOpen(false); } // first Esc only closes the list
   };
 
   return (
@@ -117,10 +121,11 @@ export default function MedicineAutocomplete({
         data-testid={testid}
         autoFocus={autoFocus}
         type="text"
-        enterKeyHint={onEnter ? "next" : undefined}
+        enterKeyHint={enterKeyHint || (onEnter ? "next" : undefined)}
+        data-step={step}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        onFocus={() => value && setOpen(suggestions.length > 0)}
+        onFocus={() => { picked.current = null; if (value) setOpen(suggestions.length > 0); }} // back in the box (Esc/Backspace): Enter picks again
         onKeyDown={handleKey}
         placeholder={placeholder}
         className={`w-full bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40 focus:border-[#4A5D4E] ${

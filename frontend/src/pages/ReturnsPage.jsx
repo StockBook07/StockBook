@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AppShell from "../components/AppShell";
 import MedicineAutocomplete, { forgetReturnSuggestions } from "../components/MedicineAutocomplete";
 import QtyInput from "../components/QtyInput";
+import { tallyKeys, focusStep } from "../lib/tally";
 import { api, formatApiError } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import SupplierNameInput from "../components/SupplierNameInput";
@@ -67,6 +68,7 @@ function GroupAddRow({ supplier, listNo, onAdded, onClose }) {
   const [f, setF] = useState({ medicine_id: null, medicine_name: "", quantity: "", mrp: "", pack: "" });
   const [k, setK] = useState(0);
   const [saving, setSaving] = useState(false);
+  const rowRef = useRef(null);
   const cls = "w-full px-3 py-2 rounded-lg bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40";
   const submit = async (e) => {
     e.preventDefault();
@@ -81,21 +83,22 @@ function GroupAddRow({ supplier, listNo, onAdded, onClose }) {
       onAdded(data);
       setF({ medicine_id: null, medicine_name: "", quantity: "", mrp: "", pack: "" });
       setK((x) => x + 1);
+      focusStep(rowRef, 1); // next item: back to QTY
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
     finally { setSaving(false); }
   };
   return (
-    <form onSubmit={submit} className="grid gap-2 grid-cols-6 md:grid-cols-12 items-center px-4 py-2.5 bg-[#F9F8F6] border-t border-[#E5E1DB]" data-testid={`return-group-form-${supplier}`}>
-      <QtyInput kind="return" value={f.quantity} onChange={(v) => setF((x) => ({ ...x, quantity: v }))} placeholder="QTY" aria-label="QTY"
+    <form ref={rowRef} onSubmit={submit} onKeyDown={tallyKeys({ onSubmit: (f) => f.requestSubmit() })} className="grid gap-2 grid-cols-6 md:grid-cols-12 items-center px-4 py-2.5 bg-[#F9F8F6] border-t border-[#E5E1DB]" data-testid={`return-group-form-${supplier}`}>
+      <QtyInput kind="return" autoFocus data-step="1" enterKeyHint="next" value={f.quantity} onChange={(v) => setF((x) => ({ ...x, quantity: v }))} placeholder="QTY" aria-label="QTY"
         wrapClassName="col-span-2 md:col-span-1 order-1" className={cls} testid={`return-group-qty-${supplier}`} />
-      <input value={f.pack} inputMode="numeric" onChange={(e) => setF((x) => ({ ...x, pack: e.target.value }))} placeholder="Packing" aria-label="Packing"
+      <input value={f.pack} inputMode="numeric" data-step="3" enterKeyHint="next" onChange={(e) => setF((x) => ({ ...x, pack: e.target.value }))} placeholder="Packing" aria-label="Packing"
         className={`${packCls} col-span-3 md:col-span-2 order-3`} data-testid={`return-group-pack-${supplier}`} />
       <div className="col-span-4 md:col-span-4 order-2">
-        <MedicineAutocomplete key={k} autoFocus returns value={f.medicine_name} compact placeholder="Item name…" testid={`return-group-item-${supplier}`}
+        <MedicineAutocomplete key={k} step="2" enterKeyHint="next" returns value={f.medicine_name} compact placeholder="Item name…" testid={`return-group-item-${supplier}`}
           onChange={(v) => setF((x) => ({ ...x, medicine_name: v, medicine_id: null }))}
           onSelect={(m) => setF((x) => ({ ...x, medicine_id: m.id, medicine_name: m.name, mrp: x.mrp || m.last_mrp || "", pack: x.pack || m.pack || "" }))} />
       </div>
-      <input value={f.mrp} inputMode="decimal" onChange={(e) => setF((x) => ({ ...x, mrp: e.target.value }))} placeholder="MRP" aria-label="MRP"
+      <input value={f.mrp} inputMode="decimal" data-step="4" enterKeyHint="go" onChange={(e) => setF((x) => ({ ...x, mrp: e.target.value }))} placeholder="MRP" aria-label="MRP"
         className={`${cls} col-span-3 md:col-span-2 order-4`} data-testid={`return-group-mrp-${supplier}`} />
       <div className="col-span-6 md:col-span-3 order-5 flex gap-2">
         <button type="submit" disabled={saving} data-testid={`return-group-add-${supplier}`}
@@ -116,6 +119,7 @@ export default function ReturnsPage() {
   const [suppliers, setSuppliers] = useState([]); // admin: with phone numbers
   const [form, setForm] = useState(emptyForm);
   const [formKey, setFormKey] = useState(0); // remount the item box after adding
+  const formRef = useRef(null);
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(null);
   const [addingTo, setAddingTo] = useState(null); // supplier whose card shows the add row
@@ -183,6 +187,7 @@ export default function ReturnsPage() {
       // Keep the supplier: usually several items go back to the same party
       setForm({ ...emptyForm, supplier_name: data.supplier_name || form.supplier_name });
       setFormKey((k) => k + 1);
+      focusStep(formRef, 2); // next item: back to QTY (the supplier stays)
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
     finally { setSaving(false); }
   };
@@ -313,7 +318,7 @@ export default function ReturnsPage() {
           </div>
         ) : (<>
         {/* Add an item */}
-        <form onSubmit={add} className="mt-4 bg-white rounded-2xl border border-[#E5E1DB] p-3 sm:p-4" data-testid="return-form">
+        <form ref={formRef} onSubmit={add} onKeyDown={tallyKeys({ onSubmit: (f) => f.requestSubmit() })} className="mt-4 bg-white rounded-2xl border border-[#E5E1DB] p-3 sm:p-4" data-testid="return-form">
           {!isAdmin && (
             <label className="mb-3 inline-flex items-center gap-2 text-sm text-[#2C312E] cursor-pointer select-none" data-testid="return-new-list">
               <input type="checkbox" checked={newList} onChange={(e) => setNewList(e.target.checked)} className="w-[18px] h-[18px] accent-[#4A5D4E]" />
@@ -325,30 +330,30 @@ export default function ReturnsPage() {
               <div className="md:col-span-4">
                 <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Supplier</label>
                 <SupplierNameInput value={form.supplier_name} onChange={(v) => setForm((f) => ({ ...f, supplier_name: v }))}
-                  suppliers={suppliers} placeholder="Party name (empty = usual supplier)" testid="return-supplier" />
+                  suppliers={suppliers} placeholder="Party name (empty = usual supplier)" testid="return-supplier" step="1" />
               </div>
             )}
             <div className={`grid grid-cols-3 gap-3 ${isAdmin ? "md:col-span-8" : "md:col-span-12"}`}>
               <div>
                 <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">QTY</label>
-                <QtyInput kind="return" testid="return-qty" value={form.quantity} onChange={(v) => setForm((f) => ({ ...f, quantity: v }))}
+                <QtyInput kind="return" testid="return-qty" data-step="2" enterKeyHint="next" value={form.quantity} onChange={(v) => setForm((f) => ({ ...f, quantity: v }))}
                   placeholder="e.g. 2" className={inputCls} />
               </div>
               <div className="col-span-2">
                 <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Item name</label>
-                <MedicineAutocomplete key={formKey} returns value={form.medicine_name}
+                <MedicineAutocomplete key={formKey} step="3" enterKeyHint="next" returns value={form.medicine_name}
                   onChange={(v) => setForm((f) => ({ ...f, medicine_name: v, medicine_id: null }))}
                   onSelect={pickMedicine} testid="return-item" placeholder="Type the medicine…" compact />
               </div>
             </div>
             <div className="md:col-span-4">
               <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Packing</label>
-              <input data-testid="return-pack" value={form.pack} inputMode="numeric" onChange={(e) => setForm((f) => ({ ...f, pack: e.target.value }))}
+              <input data-testid="return-pack" data-step="4" enterKeyHint="next" value={form.pack} inputMode="numeric" onChange={(e) => setForm((f) => ({ ...f, pack: e.target.value }))}
                 placeholder="e.g. 15" className={inputCls} />
             </div>
             <div className="md:col-span-4">
               <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">MRP</label>
-              <input data-testid="return-mrp" value={form.mrp} inputMode="decimal" onChange={(e) => setForm((f) => ({ ...f, mrp: e.target.value }))}
+              <input data-testid="return-mrp" data-step="5" enterKeyHint="go" value={form.mrp} inputMode="decimal" onChange={(e) => setForm((f) => ({ ...f, mrp: e.target.value }))}
                 placeholder="e.g. 120.00" className={inputCls} />
             </div>
             <div className="md:col-span-4 flex items-end">

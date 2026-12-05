@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback, useRef } from "react";
 import AppShell from "../components/AppShell";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
 import QtyInput from "../components/QtyInput";
+import { tallyKeys, focusField } from "../lib/tally";
 import { useLiveRefresh } from "../lib/live";
 import { useFeatures } from "../lib/features";
 import PhotoViewer from "../components/PhotoViewer";
@@ -14,8 +15,14 @@ import { toast } from "sonner";
 import { Check, Trash2, PackageOpen, Camera, ImagePlus, X, AlertTriangle, CloudOff, Pencil } from "lucide-react";
 
 // One section of the employee screen: Ethical / Generic / Ayurvedic / Veterinary / Homeopathic / Surgical / Milk & Cereals
-function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onScan, onToggleUrgent, onEdit }) {
+function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onScan, onToggleUrgent, onEdit, backTo }) {
   const [name, setName] = useState("");
+  // Esc / Backspace from the Quantity box: back here with the item's name, to change it
+  useEffect(() => {
+    if (!backTo || backTo.category !== cat.id) return;
+    setName(backTo.name);
+    setTimeout(() => focusField(document.querySelector(`[data-testid="employee-medicine-input-${cat.id}"]`)), 60);
+  }, [backTo, cat.id]);
   const { urgent: urgentOn } = useFeatures();
   return (
     <section className="bg-white rounded-2xl border border-[#E5E1DB] flex flex-col min-h-[360px]" data-testid={`category-column-${cat.id}`}>
@@ -133,7 +140,6 @@ export default function EmployeeHome() {
   const { urgent: urgentOn } = useFeatures();
   const [waiting, setWaiting] = useState(pending);
   const fileRef = useRef(null);
-  const companyRef = useRef(null); // Next on the Quantity box jumps here
   const [editing, setEditing] = useState(null); // { id, medicine_name, quantity, category }
   const [savingEdit, setSavingEdit] = useState(false);
   const saveEdit = async () => {
@@ -214,6 +220,12 @@ export default function EmployeeHome() {
   };
 
   const closeEntry = () => { setEntry(null); setPhotoFile(null); };
+  const [backTo, setBackTo] = useState(null);
+  const backToItem = () => {
+    const was = entry;
+    closeEntry();
+    if (was) setBackTo({ category: was.category, name: was.medicine?.name || was.name, at: Date.now() });
+  };
 
   const submit = async () => {
     setSubmitting(true);
@@ -300,7 +312,7 @@ export default function EmployeeHome() {
         <div className="grid md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4">
           {CATEGORIES.map((c) => (
             <div key={c.id} className={tab === c.id ? "" : "hidden md:block"}>
-              <CategoryColumn cat={c} logs={byCategory(c.id)} waiting={waitingIn(c.id)} onPick={openEntry} onRemove={remove}
+              <CategoryColumn cat={c} logs={byCategory(c.id)} waiting={waitingIn(c.id)} onPick={openEntry} onRemove={remove} backTo={backTo}
                 onViewPhoto={setViewing} onScan={onScan} onToggleUrgent={toggleUrgent}
                 onEdit={(l) => setEditing({ id: l.id, medicine_name: l.medicine_name, quantity: l.quantity || "", category: l.category || c.id })} />
             </div>
@@ -369,7 +381,7 @@ export default function EmployeeHome() {
             )}
 
             {/* Quantity left | Company name (side by side) */}
-            <div className="mt-5 grid grid-cols-2 gap-2">
+            <div className="mt-5 grid grid-cols-2 gap-2" onKeyDown={tallyKeys({ onSubmit: () => { if (!submitting) submit(); }, onBackFromFirst: backToItem })}>
               <div>
                 <label htmlFor="qty-left" className="block text-xs uppercase tracking-wider text-[#6B726C]">Quantity left</label>
                 <QtyInput
@@ -378,9 +390,9 @@ export default function EmployeeHome() {
                   testid="quantity-input"
                   autoFocus
                   enterKeyHint="next"
+                  data-step="1"
                   value={quantity}
                   onChange={setQuantity}
-                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); companyRef.current?.focus(); } }}
                   placeholder="e.g. 3 strips"
                   className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40 focus:border-[#4A5D4E]"
                 />
@@ -391,11 +403,10 @@ export default function EmployeeHome() {
                   id="item-company"
                   name="company_name"
                   data-testid="company-input"
-                  ref={companyRef}
                   enterKeyHint="go"
+                  data-step="2"
                   value={company}
                   onChange={(e) => setCompany(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (!submitting) submit(); } }}
                   placeholder="e.g. Cipla"
                   className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40 focus:border-[#4A5D4E]"
                 />

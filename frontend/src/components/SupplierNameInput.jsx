@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { smartMatch } from "../lib/search";
 
 /** Type a supplier name; matching suppliers are suggested, a new name can be typed too. */
-export default function SupplierNameInput({ value, onChange, suppliers, placeholder, testid }) {
+export default function SupplierNameInput({ value, onChange, suppliers, placeholder, testid, step }) {
   const [open, setOpen] = useState(false);
   const box = useRef(null);
   const matches = useMemo(
@@ -18,10 +18,16 @@ export default function SupplierNameInput({ value, onChange, suppliers, placehol
     <div ref={box} className="relative">
       <input
         data-testid={testid}
+        data-step={step}
+        enterKeyHint={step ? "next" : undefined}
         value={value}
         onChange={(e) => { onChange(e.target.value); setOpen(true); }}
         onFocus={() => setOpen(true)}
-        onKeyDown={(e) => { if (e.key === "Escape" || e.key === "Enter") setOpen(false); }}
+        onBlur={() => setOpen(false)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") setOpen(false);
+          else if (e.key === "Escape" && open) { e.preventDefault(); setOpen(false); } // first Esc only closes the list
+        }}
         placeholder={placeholder}
         className="w-full px-4 py-2.5 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
       />
