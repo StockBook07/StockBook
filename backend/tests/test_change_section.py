@@ -17,7 +17,7 @@ def test_admin_moves_item_to_another_section(tmp_path, monkeypatch):
         assert log["category"] == "ethical"
         # Only the employee who noted it (or the admin) can change it
         assert c.put(f"/api/logs/{log['id']}", json={"category": "generic"}, headers=m).status_code == 404
-        assert c.put(f"/api/logs/{log['id']}", json={"category": "homeo"}, headers=a).status_code == 400
+        assert c.put(f"/api/logs/{log['id']}", json={"category": "dental"}, headers=a).status_code == 400
         r = c.put(f"/api/logs/{log['id']}", json={"category": "Generic"}, headers=a).json()
         assert r["category"] == "generic" and r["quantity"] == "2" and r["medicine_name"] == "PAN 40"
         # The employee sees it under Generic now

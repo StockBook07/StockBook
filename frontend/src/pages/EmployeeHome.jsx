@@ -11,7 +11,7 @@ import { shrinkPhoto, uploadLogPhoto } from "../lib/photo";
 import { toast } from "sonner";
 import { Check, Trash2, PackageOpen, Camera, ImagePlus, X, AlertTriangle, CloudOff, Pencil, Undo2 } from "lucide-react";
 
-// One section of the employee screen: Ethical / Generic / Ayurvedic / Veterinary
+// One section of the employee screen: Ethical / Generic / Ayurvedic / Veterinary / Homeopathy
 function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onScan, onToggleUrgent, onEdit }) {
   const [name, setName] = useState("");
   return (
@@ -274,7 +274,7 @@ export default function EmployeeHome() {
         </div>
 
         {/* Phones: one section at a time */}
-        <div className="md:hidden grid grid-cols-4 gap-1 mb-4 p-1 rounded-2xl bg-[#F2EFEB]" role="tablist">
+        <div className="md:hidden grid grid-cols-5 gap-1 mb-4 p-1 rounded-2xl bg-[#F2EFEB]" role="tablist">
           {CATEGORIES.map((c) => (
             <button
               key={c.id}
@@ -282,16 +282,16 @@ export default function EmployeeHome() {
               aria-selected={tab === c.id}
               data-testid={`category-tab-${c.id}`}
               onClick={() => setTab(c.id)}
-              className="py-2 rounded-xl text-[13px] font-medium"
+              className="py-2 rounded-xl text-[12px] font-medium min-w-0 truncate"
               style={tab === c.id ? { backgroundColor: c.color, color: "white" } : { color: c.color }}
             >
-              {c.label}
+              {c.short}
               <span className="block text-[10px] opacity-80">{byCategory(c.id).length + waitingIn(c.id).length}</span>
             </button>
           ))}
         </div>
 
-        <div className="grid md:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="grid md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 gap-4">
           {CATEGORIES.map((c) => (
             <div key={c.id} className={tab === c.id ? "" : "hidden md:block"}>
               <CategoryColumn cat={c} logs={byCategory(c.id)} waiting={waitingIn(c.id)} onPick={openEntry} onRemove={remove}

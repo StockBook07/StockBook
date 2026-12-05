@@ -3,6 +3,7 @@ import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
 import { ShieldCheck, ShieldAlert, Mail, RefreshCw, Check, AlertTriangle } from "lucide-react";
 import PasswordInput from "./PasswordInput";
+import SettingsSection from "./SettingsSection";
 
 const when = (iso) => (iso ? new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
 
@@ -47,6 +48,15 @@ export default function HealthAlertsCard() {
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
     finally { setBusy(""); }
   };
+  const setAuto = async (on) => {
+    setBusy("auto");
+    try {
+      const { data } = await api.put("/monitor/auto", { on });
+      setSt(data);
+      toast.success(on ? "Automatic health check is on" : "Automatic health check is off");
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setBusy(""); }
+  };
   const checkNow = async () => {
     setBusy("check");
     try {
@@ -63,13 +73,31 @@ export default function HealthAlertsCard() {
   const input = "w-full px-3 py-2 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30";
 
   return (
-    <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="health-card">
-      <h2 className="font-serif font-bold text-2xl text-[#2C312E] flex items-center gap-2">
-        {issues.length ? <ShieldAlert size={20} className="text-[#B04A3A]" /> : <ShieldCheck size={20} className="text-[#3D4D40]" />} Health &amp; alerts
-      </h2>
-      <p className="text-sm text-[#6B726C] mt-1">
-        Stockbook checks itself every 15 minutes — for the website and the app — and emails you before trouble, so you can download a backup in time.
+    <SettingsSection id="health-card" title="Health & alerts" icon={issues.length ? ShieldAlert : ShieldCheck}
+      desc={issues.length ? <span className="text-[#B04A3A] font-medium">{issues.length} problem{issues.length === 1 ? "" : "s"} found — open to see what to do</span>
+        : <>{st.auto ? "Automatic check every 6 hours" : "Automatic check is off"}{st.last?.checked_at ? ` · all fine, checked ${when(st.last.checked_at)}` : ""}</>}>
+      <p className="text-sm text-[#6B726C]">
+        Stockbook checks the website, the phone app, the server, the data and the backups, and emails you before trouble,
+        so you can download a backup in time.
       </p>
+
+      {/* Automatic check on / off */}
+      <div className="mt-4 rounded-2xl border border-[#E5E1DB] p-4 flex flex-wrap items-start justify-between gap-3" data-testid="health-auto">
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-semibold text-[#2C312E]">Automatic health check</div>
+          <div className="text-xs text-[#6B726C] mt-0.5">
+            {st.auto ? <>Full check every 6 hours — 12 AM, 6 AM, 12 PM and 6 PM{st.next_full ? <> · next <b>{when(st.next_full)}</b></> : null}.
+              Threats (password guessing, a new admin login, lost data, server errors) are checked every 15 minutes and emailed right away.</>
+              : "Off — nothing is checked or emailed by itself. Turn it on, or tap Check now."}
+          </div>
+        </div>
+        <button type="button" role="switch" aria-checked={st.auto} onClick={() => setAuto(!st.auto)} disabled={!!busy}
+          data-testid="health-auto-switch" title={st.auto ? "Turn off" : "Turn on"}
+          className={`relative shrink-0 w-12 h-7 rounded-full transition-colors disabled:opacity-60 ${st.auto ? "bg-[#4A5D4E]" : "bg-[#C9C4BC]"}`}>
+          <span className={`absolute top-0.5 left-0.5 w-6 h-6 rounded-full bg-white shadow transition-transform ${st.auto ? "translate-x-5" : ""}`} />
+          <span className="sr-only">{st.auto ? "On" : "Off"}</span>
+        </button>
+      </div>
 
       {/* What was found */}
       <div className="mt-4 rounded-2xl border border-[#E5E1DB] bg-[#F9F8F6] p-4">
@@ -106,9 +134,9 @@ export default function HealthAlertsCard() {
           </div>
         )}
         <div className="text-xs text-[#6B726C] mt-3">
-          Checks: free disk space, server memory, daily backups (and whether you downloaded one to your own computer this week),
-          database damage, the https certificate, password-guessing attacks, server errors, new admin logins or admin password changes,
-          and large amounts of data disappearing.
+          Checks: the website (page and app answering), phone app updates, free disk space, server memory, daily backups and the
+          Gmail backup (and whether you downloaded one to your own computer this week), database damage, the https certificate,
+          password-guessing attacks, server errors, new admin logins or admin password changes, and large amounts of data disappearing.
         </div>
       </div>
 
@@ -152,6 +180,6 @@ export default function HealthAlertsCard() {
         App password for Gmail: open <b>myaccount.google.com</b> → Security → turn on <b>2-Step Verification</b> → search <b>App passwords</b> → make one named
         "Stockbook" → copy the 16 letters here (or set it once in Team accounts → Gmail app password). Your normal Gmail password will not work. Tap the eye to see the saved one.
       </p>
-    </div>
+    </SettingsSection>
   );
 }

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { Search, RotateCcw, Trash2, ListChecks, AlertTriangle } from "lucide-react";
+import { Search, RotateCcw, Trash2, ListChecks, AlertTriangle, Undo2 } from "lucide-react";
 import { CategoryBadge } from "../lib/categories";
 import { smartMatch } from "../lib/search";
 
@@ -28,6 +28,25 @@ function ActivityList() {
   }, [q]);
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
 
+  const [busy, setBusy] = useState(null);
+  // Undo one activity: what it changed goes back as it was (later changes to the same items: asked first)
+  const undo = async (a) => {
+    if (!window.confirm(`Undo "${a.action}"${a.details ? `\n${a.details}` : ""}?`)) return;
+    setBusy(a.id);
+    try {
+      try {
+        await api.post(`/activity/${a.id}/undo`);
+      } catch (err) {
+        if (err.response?.status !== 409) throw err;
+        if (!window.confirm(`${err.response.data.detail}\n\nUndo all of them?`)) return;
+        await api.post(`/activity/${a.id}/undo`, null, { params: { force: true } });
+      }
+      toast.success(`Undone: ${a.action}`);
+      await load();
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setBusy(null); }
+  };
+
   const more = async () => {
     const r = await api.get("/activity", { params: { q: q || undefined, limit: PAGE, offset: items.length } });
     setItems((p) => [...p, ...r.data]);
@@ -43,11 +62,11 @@ function ActivityList() {
       <div className="bg-white rounded-2xl border border-[#E5E1DB] overflow-x-auto">
         <table className="w-full text-sm" data-testid="activity-table">
           <thead className="bg-[#F2EFEB] text-left text-xs uppercase tracking-wider text-[#6B726C]">
-            <tr><th className="px-4 py-3">When</th><th className="px-4 py-3">Who</th><th className="px-4 py-3">What</th></tr>
+            <tr><th className="px-4 py-3">When</th><th className="px-4 py-3">Who</th><th className="px-4 py-3">What</th><th className="px-4 py-3 w-0" /></tr>
           </thead>
           <tbody>
-            {loading ? <tr><td colSpan={3} className="px-4 py-10 text-center text-[#6B726C]">Loading…</td></tr>
-              : items.length === 0 ? <tr><td colSpan={3} className="px-4 py-10 text-center text-[#6B726C]">Nothing yet.</td></tr>
+            {loading ? <tr><td colSpan={4} className="px-4 py-10 text-center text-[#6B726C]">Loading…</td></tr>
+              : items.length === 0 ? <tr><td colSpan={4} className="px-4 py-10 text-center text-[#6B726C]">Nothing yet.</td></tr>
               : items.map((a) => (
                 <tr key={a.id} className="border-t border-[#E5E1DB] align-top">
                   <td className="px-4 py-2.5 whitespace-nowrap text-[#6B726C]">{when(a.at)}</td>
@@ -55,6 +74,14 @@ function ActivityList() {
                   <td className="px-4 py-2.5">
                     <div className="text-[#2C312E]">{a.action}</div>
                     {a.details && <div className="text-xs text-[#6B726C] mt-0.5 break-words">{a.details}</div>}
+                  </td>
+                  <td className="px-3 py-2 text-right whitespace-nowrap">
+                    {a.can_undo ? (
+                      <button onClick={() => undo(a)} disabled={busy === a.id} data-testid={`activity-undo-${a.id}`} title="Undo this"
+                        className="pill-btn inline-flex items-center gap-1 px-3 py-1.5 text-xs border border-[#E5E1DB] bg-white text-[#2C312E] hover:bg-[#F2EFEB] disabled:opacity-50">
+                        <Undo2 size={13} /> {busy === a.id ? "Undoing…" : "Undo"}
+                      </button>
+                    ) : a.undone_at ? <span className="text-[11px] text-[#9AA09B]">Undone</span> : null}
                   </td>
                 </tr>
               ))}
@@ -138,7 +165,7 @@ export default function ActivityPage() {
       <div className="px-3 sm:px-4 md:px-10 py-6 md:py-8 max-w-6xl">
         <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Records</div>
         <h1 className="font-serif text-4xl md:text-5xl mt-1 text-[#2C312E]">Activity & trash</h1>
-        <p className="mt-2 text-[#6B726C] text-sm">Who changed what, and deleted items you can bring back.</p>
+        <p className="mt-2 text-[#6B726C] text-sm">Who changed what — tap Undo on any change made by mistake (last 30 days) — and deleted items you can bring back.</p>
         <div className="flex gap-2 mt-6 mb-5">
           {[["activity", "Activity", ListChecks], ["trash", "Trash", Trash2]].map(([k, label, Icon]) => (
             <button key={k} data-testid={`tab-${k}`} onClick={() => setTab(k)}

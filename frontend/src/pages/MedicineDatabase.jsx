@@ -15,7 +15,8 @@ export default function MedicineDatabase() {
   const [showForm, setShowForm] = useState(false);
   const [showPaste, setShowPaste] = useState(false);
   const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState({ name: "", company: "", default_supplier_id: "", other_supplier_ids: [] });
+  const [form, setForm] = useState({ name: "", company: "", default_supplier_id: "", other_supplier_ids: [], pack: "", mrp: "" });
+  const [mrps, setMrps] = useState([]); // MRP history of the medicine being edited (newest first)
   const [pasteText, setPasteText] = useState("");
   const [showTally, setShowTally] = useState(false);
   const [tallyFile, setTallyFile] = useState(null);
@@ -228,11 +229,24 @@ export default function MedicineDatabase() {
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
 
-  const openNew = () => { setEditing(null); setForm({ name: "", company: "", default_supplier_id: "", other_supplier_ids: [] }); setShowForm(true); };
+  const openNew = () => { setEditing(null); setMrps([]); setForm({ name: "", company: "", default_supplier_id: "", other_supplier_ids: [], pack: "", mrp: "" }); setShowForm(true); };
   const openEdit = (m) => {
     setEditing(m);
-    setForm({ name: m.name, company: m.company || "", default_supplier_id: m.default_supplier_id || "", other_supplier_ids: m.other_supplier_ids || [] });
+    setForm({ name: m.name, company: m.company || "", default_supplier_id: m.default_supplier_id || "", other_supplier_ids: m.other_supplier_ids || [],
+      pack: m.pack || "", mrp: m.mrp || "" });
+    setMrps([]);
+    if (m.mrp_count) api.get(`/medicines/${m.id}/mrps`).then((r) => setMrps(r.data)).catch(() => {});
     setShowForm(true);
+  };
+  // Remove a wrong MRP from the history (the one before becomes current)
+  const removeMrp = async (h) => {
+    if (!window.confirm(`Remove MRP ₹${h.mrp} from the history?`)) return;
+    try {
+      const { data } = await api.delete(`/medicines/${editing.id}/mrps/${h.id}`);
+      setMrps((list) => list.filter((x) => x.id !== h.id));
+      setForm((f) => ({ ...f, mrp: data.mrp || "" }));
+      setMedicines((list) => list.map((x) => (x.id === editing.id ? { ...x, ...data } : x)));
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
   // New default: the old default stays as "also from" (remove it with × if not wanted)
   const setDefault = (id) => setForm((f) => {
@@ -423,6 +437,8 @@ export default function MedicineDatabase() {
                 </th>
                 <th className="px-2 md:px-6 py-3 text-xs uppercase tracking-wider text-[#6B726C] font-medium">Medicine</th>
                 <th className="hidden md:table-cell px-6 py-3 text-xs uppercase tracking-wider text-[#6B726C] font-medium">Company</th>
+                <th className="hidden lg:table-cell px-3 py-3 text-xs uppercase tracking-wider text-[#6B726C] font-medium">Packing</th>
+                <th className="hidden lg:table-cell px-3 py-3 text-xs uppercase tracking-wider text-[#6B726C] font-medium text-right">MRP</th>
                 <th className="px-2 md:px-6 py-3 text-xs uppercase tracking-wider text-[#6B726C] font-medium">
                   <span className="md:hidden">Supplier</span><span className="hidden md:inline">Default supplier</span></th>
                 <th className="w-12 md:w-auto px-1 md:px-6 py-3"></th>
@@ -430,9 +446,9 @@ export default function MedicineDatabase() {
             </thead>
             <tbody data-testid="medicines-table">
               {loading ? (
-                <tr><td colSpan={5} className="px-6 py-10 text-center text-[#6B726C]">Loading…</td></tr>
+                <tr><td colSpan={7} className="px-6 py-10 text-center text-[#6B726C]">Loading…</td></tr>
               ) : medicines.length === 0 ? (
-                <tr><td colSpan={5} className="px-6 py-14 text-center text-[#6B726C]">
+                <tr><td colSpan={7} className="px-6 py-14 text-center text-[#6B726C]">
                   {q || show !== "all" ? "Nothing matches." : "No medicines yet. Import from Tally or add one manually."}
                 </td></tr>
               ) : (
@@ -451,8 +467,18 @@ export default function MedicineDatabase() {
                     <td className="px-2 md:px-6 py-3 text-[#2C312E] font-medium break-words text-sm md:text-base">
                       {m.name}
                       {m.company && <div className="md:hidden text-xs font-normal text-[#6B726C] mt-0.5">{m.company}</div>}
+                      {(m.pack || m.mrp) && (
+                        <div className="lg:hidden text-xs font-normal text-[#6B726C] mt-0.5" data-testid={`pack-mrp-${m.id}`}>
+                          {[m.pack && `Packing ${m.pack}`, m.mrp && `MRP ₹${m.mrp}`].filter(Boolean).join(" · ")}
+                        </div>
+                      )}
                     </td>
                     <td className="hidden md:table-cell px-6 py-3 text-[#6B726C]">{m.company || "—"}</td>
+                    <td className="hidden lg:table-cell px-3 py-3 text-[#2C312E] whitespace-nowrap">{m.pack || "—"}</td>
+                    <td className="hidden lg:table-cell px-3 py-3 text-[#2C312E] whitespace-nowrap text-right tabular-nums">
+                      {m.mrp ? `₹${m.mrp}` : "—"}
+                      {m.mrp_count > 1 && <div className="text-[10px] text-[#6B726C]">{m.mrp_count - 1} old MRP{m.mrp_count > 2 ? "s" : ""}</div>}
+                    </td>
                     <td className="px-2 md:px-6 py-3 text-[#2C312E] break-words text-sm md:text-base">
                       {m.default_supplier_name || <span className="text-[#B04A3A]">Unassigned</span>}
                       {m.other_suppliers?.length > 0 && (
@@ -629,6 +655,39 @@ export default function MedicineDatabase() {
                 <input data-testid="medicine-company-input" value={form.company} onChange={(e) => setForm({ ...form, company: e.target.value })}
                   className="w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
               </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-2">Packing</label>
+                  <input data-testid="medicine-pack-input" value={form.pack} onChange={(e) => setForm({ ...form, pack: e.target.value })}
+                    placeholder="e.g. 15" className="w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
+                </div>
+                <div>
+                  <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-2">MRP (₹)</label>
+                  <input data-testid="medicine-mrp-input" value={form.mrp} inputMode="decimal" onChange={(e) => setForm({ ...form, mrp: e.target.value })}
+                    placeholder="e.g. 268.12" className="w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
+                </div>
+                <p className="col-span-2 -mt-1 text-xs text-[#6B726C]">A new MRP becomes the current one; the old MRP is kept below.</p>
+              </div>
+              {mrps.length > 0 && (
+                <div data-testid="medicine-mrp-history">
+                  <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-2">MRP history</label>
+                  <ul className="rounded-xl border border-[#E5E1DB] divide-y divide-[#E5E1DB] text-sm">
+                    {mrps.map((h, i) => (
+                      <li key={h.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                        <span className={i === 0 ? "font-semibold text-[#2C312E]" : "text-[#6B726C]"}>
+                          ₹{h.mrp}{i === 0 && <span className="ml-2 text-[10px] uppercase tracking-wider text-[#4A5D4E]">current</span>}
+                        </span>
+                        <span className="text-xs text-[#6B726C] ml-auto">
+                          {new Date(h.set_at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
+                          {h.source ? ` · ${h.source}` : ""}
+                        </span>
+                        <button type="button" onClick={() => removeMrp(h)} title="Remove this MRP" data-testid={`remove-mrp-${h.id}`}
+                          className="p-1 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><X size={13} /></button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <div>
                 <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-2">Default supplier</label>
                 <SupplierPicker suppliers={suppliers} value={form.default_supplier_id}

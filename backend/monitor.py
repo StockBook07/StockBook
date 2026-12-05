@@ -142,6 +142,61 @@ def check_certificate(host: str, now: Optional[float] = None) -> Tuple[str, list
     return "HTTPS certificate", []
 
 
+def _fetch(url: str, timeout: int = 12, method: str = "GET") -> Tuple[int, bytes]:
+    """(HTTP status, first bytes). Raises OSError when the address can't be reached at all."""
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(url, method=method, headers={"User-Agent": "Stockbook-health-check"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, (r.read(4096) if method == "GET" else b"")
+    except urllib.error.HTTPError as e:
+        return e.code, b""
+
+
+def check_website(host: str) -> Tuple[str, list]:
+    """The site as phones see it (through the internet address and Caddy): the page and the API answer."""
+    host = (host or "").strip().lower()
+    if not host or host in ("localhost",) or host.replace(".", "").isdigit() or ":" in host:
+        return "Website", []
+    try:
+        page, html = _fetch(f"https://{host}/")
+        api, _ = _fetch(f"https://{host}/api/health")
+    except Exception:
+        return "Website", []  # not reachable from the server itself (some home routers): not a sign of a problem by itself
+    if page >= 400 or api >= 400:
+        return "Website", [issue("website-down", "critical", "The website is not answering properly",
+                                 f"https://{host}/ answered {page}, the app's API answered {api}.",
+                                 "Restart Caddy and Stockbook on the server: sudo systemctl restart caddy stockbook", 3)]
+    if b"Stockbook" not in html and b"root" not in html:
+        return "Website", [issue("website-wrong", "warning", "The website shows a different page",
+                                 f"https://{host}/ did not show Stockbook.", "Check the server's Caddy settings.", 12)]
+    return "Website", []
+
+
+ANDROID_RELEASE = "https://github.com/StockBook07/StockBook/releases/download/apk-latest/"
+
+
+def check_android_app(release: str = ANDROID_RELEASE) -> Tuple[str, list]:
+    """The phone app's update files (phones download new versions from here)."""
+    try:
+        status, data = _fetch(release + "version.json")
+        apk, _ = _fetch(release + "Stockbook.apk", method="HEAD")
+    except Exception:
+        return "Phone app updates", []  # no internet from the server right now: the other checks show that
+    if status == 200 and apk < 400:
+        try:
+            import json
+            json.loads(data.decode("utf-8", "replace"))
+            return "Phone app updates", []
+        except ValueError:
+            pass
+    return "Phone app updates", [issue("android-update", "warning", "Phone app updates are not available",
+                                       f"The update file answered {status}, the app file {apk}. Phones keep working, "
+                                       "but they won't get new versions.",
+                                       "Ask for the Android app to be built again (GitHub → Actions → Android app).", 24)]
+
+
 def check_logins(failures: list, now: Optional[float] = None) -> Tuple[str, list]:
     """failures: [(time, address, username)] of wrong passwords."""
     now = now or time.time()

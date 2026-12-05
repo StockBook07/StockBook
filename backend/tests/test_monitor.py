@@ -225,3 +225,44 @@ def test_gmail_account_card(tmp_path, monkeypatch):
         assert c.get("/api/gmail-account/password", headers=a).json()["password"] == "abcdefghijklmnop"
         c.put("/api/gmail-account", json={"user": "other@gmail.com", "password": "qrstuvwxyzabcdef"}, headers=a)
         assert c.get("/api/gmail-account/password", headers=a).json()["password"] == "qrstuvwxyzabcdef"
+
+
+def test_auto_health_check_every_6_hours_and_switch(tmp_path, monkeypatch):
+    import time as _t
+    server = make_app(tmp_path, monkeypatch)
+    base = _t.mktime((2026, 12, 5, 0, 0, 0, 0, 0, -1))
+    assert [server._monitor_slot(base + h * 3600)[-2:] for h in (0, 5, 6, 11, 12, 17, 18, 23)] == \
+        ["00", "00", "06", "06", "12", "12", "18", "18"]
+    nxt = server.datetime.fromisoformat(server._monitor_next(base + 7 * 3600)).timestamp()
+    assert nxt == base + 12 * 3600
+    with TestClient(server.app) as c:
+        a, e, _ = logins(c)
+        st = c.get("/api/monitor", headers=a).json()
+        assert st["auto"] is True and st["every_hours"] == 6 and st["next_full"]
+        assert c.put("/api/monitor/auto", json={"on": False}, headers=e).status_code == 403
+        off = c.put("/api/monitor/auto", json={"on": False}, headers=a).json()
+        assert off["auto"] is False and off["next_full"] is None
+        assert c.put("/api/monitor/auto", json={"on": True}, headers=a).json()["auto"] is True
+        # A check now includes the website and the phone app update checks
+        monkeypatch.setattr(server.monitor, "check_website", lambda host: ("Website", []))
+        monkeypatch.setattr(server.monitor, "check_android_app", lambda: ("Phone app updates", []))
+        names = [x["name"] for x in c.post("/api/monitor/check", headers=a).json()["last"]["checks"]]
+        assert "Website" in names and "Phone app updates" in names
+
+
+def test_website_and_app_checks(monkeypatch):
+    import monitor
+    monkeypatch.setattr(monitor, "_fetch", lambda url, timeout=12, method="GET": (502, b"") if "api" in url else (200, b"<div id=root>"))
+    assert monitor.check_website("shop.example.org")[1][0]["key"] == "website-down"
+    monkeypatch.setattr(monitor, "_fetch", lambda url, timeout=12, method="GET": (200, b"<title>Stockbook</title>"))
+    assert monitor.check_website("shop.example.org") == ("Website", [])
+    assert monitor.check_website("") == ("Website", [])
+
+    def boom(*a, **k):
+        raise OSError("no route")
+    monkeypatch.setattr(monitor, "_fetch", boom)
+    assert monitor.check_website("shop.example.org") == ("Website", []) and monitor.check_android_app()[1] == []
+    monkeypatch.setattr(monitor, "_fetch", lambda url, timeout=12, method="GET": (404, b""))
+    assert monitor.check_android_app()[1][0]["key"] == "android-update"
+    monkeypatch.setattr(monitor, "_fetch", lambda url, timeout=12, method="GET": (200, b'{"version": "1.8"}'))
+    assert monitor.check_android_app() == ("Phone app updates", [])

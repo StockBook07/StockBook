@@ -5,6 +5,7 @@ import HealthAlertsCard from "../components/HealthAlertsCard";
 import GmailBackupCard from "../components/GmailBackupCard";
 import GmailAccountCard from "../components/GmailAccountCard";
 import PasswordInput from "../components/PasswordInput";
+import SettingsSection from "../components/SettingsSection";
 import { useAuth } from "../context/AuthContext";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
@@ -34,7 +35,7 @@ function SuppliersBySection({ suppliers, onChange }) {
       </summary>
       <div className="mt-3 flex flex-wrap gap-1.5">
         {chip("", "All")}
-        {CATEGORIES.map((c) => chip(c.id, c.id === "veterinary" ? "Vet" : c.label))}
+        {CATEGORIES.map((c) => chip(c.id, c.id === "veterinary" ? "Vet" : c.id === "homeopathy" ? "Homeo" : c.label))}
         {chip("none", "Not set")}
       </div>
       <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a supplier…" data-testid="deals-search"
@@ -64,7 +65,7 @@ function DealsInChips({ value = [], onChange, testid }) {
             onClick={() => onChange(on ? value.filter((x) => x !== c.id) : [...value, c.id])}
             className="px-3 py-1 rounded-full border text-xs font-medium transition-colors"
             style={on ? { color: "white", backgroundColor: c.color, borderColor: c.color } : { color: c.color, backgroundColor: c.bg, borderColor: c.bg }}>
-            {on ? "✓ " : ""}{c.id === "veterinary" ? "Vet" : c.label}
+            {on ? "✓ " : ""}{c.id === "veterinary" ? "Vet" : c.id === "homeopathy" ? "Homeo" : c.label}
           </button>
         );
       })}
@@ -524,9 +525,8 @@ export default function Settings() {
         </div>
 
         {/* Team accounts */}
-        <div className="bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="team-card">
-          <h2 className="font-serif font-bold text-2xl text-[#2C312E]">Team accounts</h2>
-          <p className="text-sm text-[#6B726C] mt-1">Logins for father, staff and yourself. Tap the eye to see a password, or change it.</p>
+        <SettingsSection id="team-card" title="Team accounts" className=""
+          desc={<>Logins for father, staff and yourself. Tap the eye to see a password, or change it.</>}>
           <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_17rem] items-start">
           <ul className="space-y-2" data-testid="users-list">
             {users.map((u) => (
@@ -548,12 +548,11 @@ export default function Settings() {
           </form>
           </div>
           <GmailAccountCard />
-        </div>
+        </SettingsSection>
 
         {/* Suppliers */}
-        <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="suppliers-card">
-          <h2 className="font-serif font-bold text-2xl text-[#2C312E]">Suppliers</h2>
-          <p className="text-sm text-[#6B726C] mt-1">Columns on the daily board · {suppliers.length.toLocaleString()} suppliers.</p>
+        <SettingsSection id="suppliers-card" title="Suppliers"
+          desc={<>Columns on the daily board · {suppliers.length.toLocaleString()} suppliers.</>}>
           <div className="mt-5 grid md:grid-cols-2 gap-4">
             <div>
               <div className="text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Find a supplier</div>
@@ -643,17 +642,15 @@ export default function Settings() {
               </details>
             )}
           </div>
-        </div>
+        </SettingsSection>
 
         {/* Update Stockbook */}
         {version && (
-          <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="update-card">
-            <h2 className="font-serif font-bold text-2xl text-[#2C312E] flex items-center gap-2"><Sparkles size={20} /> Update Stockbook</h2>
-            <p className="text-sm text-[#6B726C] mt-1">
-              Version: <b data-testid="version-commit">{version.commit || "unknown"}</b>
+          <SettingsSection id="update-card" title="Update Stockbook" icon={Sparkles}
+            desc={<>Version: <b data-testid="version-commit">{version.commit || "unknown"}</b>
               {version.date && <> · {version.date}</>}
               {version.subject && <span className="block text-xs mt-0.5">Last change: {version.subject}</span>}
-            </p>
+              {version.update_available && !updating && <span className="block text-[#B04A3A] font-medium mt-0.5">A new version is available — open to update.</span>}</>}>
             {version.can_update ? (
               <>
                 <div className="mt-3 text-sm" data-testid="update-status">
@@ -677,12 +674,12 @@ export default function Settings() {
             ) : (
               <p className="text-xs text-[#6B726C] mt-2">{version.reason}</p>
             )}
-          </div>
+          </SettingsSection>
         )}
 
         {/* Daily board + alerts */}
-        <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="board-settings">
-          <h2 className="font-serif font-bold text-2xl text-[#2C312E] flex items-center gap-2"><CalendarClock size={20} /> Daily list & alerts</h2>
+        <SettingsSection id="board-settings" title="Daily list & alerts" icon={CalendarClock}
+          desc={"Move unordered items to the next day, and urgent-item notifications."}>
           {carry !== null && (
             <label className="mt-4 flex items-start gap-3 cursor-pointer">
               <input type="checkbox" checked={carry} onChange={toggleCarry} data-testid="carry-forward" className="mt-1 h-4 w-4 accent-[#4A5D4E]" />
@@ -702,13 +699,12 @@ export default function Settings() {
             </div>
           )}
           <p className="text-xs text-[#6B726C] mt-4">Add WhatsApp numbers in Suppliers above to send order lists with one tap.</p>
-        </div>
+        </SettingsSection>
 
         {/* Keys for other computers */}
         {keys && (
-          <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="keys-settings">
-            <h2 className="font-serif font-bold text-2xl text-[#2C312E] flex items-center gap-2"><KeyRound size={20} /> Keys for other computers</h2>
-            <p className="text-sm text-[#6B726C] mt-1">Type these into the helper scripts on the Tally computer and the shop laptop. Keep them private, like passwords.</p>
+          <SettingsSection id="keys-settings" title="Keys for other computers" icon={KeyRound}
+            desc={<>Type these into the helper scripts on the Tally computer and the shop laptop. Keep them private, like passwords.</>}>
             <div className="mt-4 space-y-3 text-sm">
               <div className="rounded-xl bg-[#F9F8F6] border border-[#E5E1DB] p-3">
                 <div className="text-xs uppercase tracking-wider text-[#6B726C]">Server address</div>
@@ -731,12 +727,12 @@ export default function Settings() {
                 </div>
               ))}
             </div>
-          </div>
+          </SettingsSection>
         )}
 
         {/* Android app */}
-        <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="android-app">
-          <h2 className="font-serif font-bold text-2xl text-[#2C312E] flex items-center gap-2"><Smartphone size={20} /> Android app</h2>
+        <SettingsSection id="android-app" title="Android app" icon={Smartphone}
+          desc={"Install the Stockbook app on phones — it updates itself."}>
           <ol className="mt-3 list-decimal pl-5 space-y-1.5 text-sm text-[#4A4F4B]">
             <li>
               On the phone, download the app:{" "}
@@ -794,15 +790,12 @@ export default function Settings() {
             The app updates itself: when a new version is out, each phone shows "Stockbook update — Update now" when the app is opened
             (checked every few hours), then one tap on Install. New screens and features come from the server straight away, without any app update.
           </p>
-        </div>
+        </SettingsSection>
 
         {/* Backups */}
         {backupInfo && (
-          <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="backup-settings">
-            <h2 className="font-serif font-bold text-2xl text-[#2C312E] flex items-center gap-2"><HardDrive size={20} /> Backups</h2>
-            <p className="text-sm text-[#6B726C] mt-1">
-              A backup is made every time Stockbook starts and every day at 9 PM — on this computer, plus an extra copy on another drive.
-            </p>
+          <SettingsSection id="backup-settings" title="Backups" icon={HardDrive}
+            desc={<>A backup is made every time Stockbook starts and every day at 9 PM — on this computer, plus an extra copy on another drive.</>}>
             <div className="mt-4 grid gap-2 text-sm">
               <div>
                 <span className="text-[#6B726C]">Last backup: </span>
@@ -840,7 +833,7 @@ export default function Settings() {
             <p className="text-xs text-[#6B726C] mt-2">
               Moving to a new server or computer: "Download full backup" on the old one, then "Restore from a backup file" on the new one.
             </p>
-          </div>
+          </SettingsSection>
         )}
 
         {/* Nightly backup into Gmail */}
@@ -851,11 +844,8 @@ export default function Settings() {
 
         {/* Tally Prime connection */}
         {tally && (
-          <div className="mt-6 bg-white rounded-2xl border border-[#E5E1DB] p-4 sm:p-6" data-testid="tally-settings">
-            <h2 className="font-serif font-bold text-2xl text-[#2C312E] flex items-center gap-2"><PlugZap size={20} /> Tally connection</h2>
-            <p className="text-sm text-[#6B726C] mt-1">
-              Brings new items and purchase bills from Tally Prime, so new medicines and their suppliers appear here automatically.
-            </p>
+          <SettingsSection id="tally-settings" title="Tally connection" icon={PlugZap}
+            desc={<>Brings new items and purchase bills from Tally Prime, so new medicines and their suppliers appear here automatically.</>}>
 
             {agentMode ? (
               <>
@@ -1023,7 +1013,7 @@ export default function Settings() {
               )}
             </div>
             </details>
-          </div>
+          </SettingsSection>
         )}
       </div>
     </AppShell>

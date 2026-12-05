@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
-from typing import List, Optional
+from typing import List, Optional, Sequence
 
 import bcrypt
 import jwt
@@ -70,7 +70,18 @@ PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
 MAX_PHOTO_BYTES = 8 * 1024 * 1024
 PHOTO_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
 # Sections on the employee screen
-CATEGORIES = ("ethical", "generic", "ayurvedic", "veterinary")
+CATEGORIES = ("ethical", "generic", "ayurvedic", "veterinary", "homeopathy")
+# Other ways of writing a section, all kept as one section
+CATEGORY_ALIASES = {"vet": "veterinary", "veterinery": "veterinary", "ayurveda": "ayurvedic", "ayurvedic": "ayurvedic",
+                    "homeo": "homeopathy", "homoeo": "homeopathy", "homeopathic": "homeopathy", "homoeopathic": "homeopathy",
+                    "homoeopathy": "homeopathy", "homeopathy": "homeopathy"}
+CATEGORY_HELP = "Ethical, Generic, Ayurvedic, Veterinary or Homeopathy"
+
+
+def _category(value: Optional[str]) -> Optional[str]:
+    """'Homeo' / 'Homoeopathic' -> 'homeopathy'; '' -> None; unknown stays as typed (then refused)."""
+    v = (value or "").strip().lower()
+    return CATEGORY_ALIASES.get(v, v) or None
 FRONTEND_DIR = Path(os.environ.get("STOCKBOOK_FRONTEND_DIR") or (ROOT_DIR / "static"))
 
 SCHEMA = """
@@ -150,6 +161,28 @@ CREATE TABLE IF NOT EXISTS activity (
     details TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_activity_at ON activity(at);
+-- What each activity changed (the rows as they were before), so the admin can undo any activity.
+-- op: I = row added (undo deletes it), U / D = row changed / deleted (undo puts the old row back).
+CREATE TABLE IF NOT EXISTS undo_rows (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    activity_id INTEGER,
+    tbl TEXT NOT NULL,
+    op TEXT NOT NULL,
+    rid INTEGER NOT NULL,
+    data TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_undo_activity ON undo_rows(activity_id);
+CREATE INDEX IF NOT EXISTS idx_undo_row ON undo_rows(tbl, rid);
+-- Every MRP a medicine has had (newest = medicines.mrp), so old MRPs are kept when prices change.
+CREATE TABLE IF NOT EXISTS medicine_mrps (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    medicine_id TEXT NOT NULL,
+    mrp TEXT NOT NULL,
+    set_at TEXT NOT NULL,
+    by_name TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_mrps_medicine ON medicine_mrps(medicine_id);
 -- Deleted noted items, kept 30 days so an admin can bring them back.
 CREATE TABLE IF NOT EXISTS deleted_logs (
     id TEXT PRIMARY KEY,
@@ -254,8 +287,15 @@ def smart_match(column: str, q: str) -> tuple:
     return " AND ".join(f"instr(sbkey({column}), ?) > 0" for _ in words), words
 
 
+class StockConn(sqlite3.Connection):
+    """A database connection that remembers the last activity it logged (to attach what changed to it)."""
+    last_activity: Optional[int] = None
+
+
 def connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(DB_PATH), timeout=15, check_same_thread=False)
+    conn = sqlite3.connect(str(DB_PATH), timeout=15, check_same_thread=False, factory=StockConn)
+    # INSERT OR REPLACE also records the row it replaced (for Undo)
+    conn.execute("PRAGMA recursive_triggers=ON")
     conn.row_factory = sqlite3.Row
     conn.create_function("sbkey", 1, search_key, deterministic=True)
     # Faster, still safe with WAL: fewer disk syncs, more of the file kept in memory
@@ -270,6 +310,7 @@ def open_db():
     conn = connect()
     try:
         yield conn
+        _settle_undo(conn)
         conn.commit()
     except Exception:
         conn.rollback()
@@ -318,6 +359,19 @@ def init_db():
         if "deals_in" not in sup_cols:
             # Board sections the supplier deals in, e.g. "ethical,generic" ('' = not set)
             conn.execute("ALTER TABLE suppliers ADD COLUMN deals_in TEXT NOT NULL DEFAULT ''")
+        act_cols = {r["name"] for r in conn.execute("PRAGMA table_info(activity)")}
+        if "undone_at" not in act_cols:
+            conn.execute("ALTER TABLE activity ADD COLUMN undone_at TEXT")
+        if "undo_of" not in act_cols:
+            conn.execute("ALTER TABLE activity ADD COLUMN undo_of INTEGER")
+        med_cols = {r["name"] for r in conn.execute("PRAGMA table_info(medicines)")}
+        for col in ("pack", "mrp"):  # remembered packing and current MRP (edited in Medicine Database)
+            if col not in med_cols:
+                conn.execute(f"ALTER TABLE medicines ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+        ret_cols = {r["name"] for r in conn.execute("PRAGMA table_info(returns)")}
+        if "list_id" not in ret_cols:
+            # Which list an item is on (an employee's new list has no supplier until the admin picks one)
+            conn.execute("ALTER TABLE returns ADD COLUMN list_id TEXT")
         # Items not ordered by the end of a day move to the next day's board (only from this version on)
         conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('carry_forward', '1')")
         conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('carry_forward_since', ?)", (today_str(),))
@@ -332,8 +386,13 @@ def init_db():
             "INSERT OR IGNORE INTO medicine_suppliers (medicine_id, supplier_id) "
             "SELECT id, default_supplier_id FROM medicines WHERE default_supplier_id IS NOT NULL"
         )
+        _give_return_lists_ids(conn)
+        _install_undo_triggers(conn)
+        conn.execute("DELETE FROM undo_rows WHERE activity_id IS NULL")  # start-up fixes are not undoable activities
+        _prune_undo(conn)
         _remove_hash_from_names(conn)
         _seed_supplier_sections_once(conn)
+        _seed_homeopathy_once(conn)
 
 
 # The owner's sections for the shop's suppliers (set once; changeable later in Settings)
@@ -386,6 +445,31 @@ def _seed_supplier_sections_once(conn: sqlite3.Connection):
     log_activity(conn, None, "Set supplier sections", "; ".join(notes))
 
 
+HOMEO_WORDS = re.compile(r"homo?eo|hom(o)?eopath|\bsbl\b|schwabe|reckeweg|bakson|allen\s+lab|bjain|b\.?\s*jain|adel\b|wheezal", re.I)
+
+
+def _seed_homeopathy_once(conn: sqlite3.Connection):
+    """New Homeopathy section: suppliers that are clearly homeopathic (name says Homeo / SBL / Schwabe /
+    Reckeweg ...) get it added to the sections they already deal in (nothing is taken away)."""
+    if conn.execute("SELECT 1 FROM settings WHERE key = 'deals_seed_homeo_v1'").fetchone():
+        return
+    conn.execute("INSERT INTO settings (key, value) VALUES ('deals_seed_homeo_v1', ?)", (today_str(),))
+    found = []
+    for x in rows(conn.execute("SELECT id, name, deals_in FROM suppliers")):
+        if not HOMEO_WORDS.search(x["name"] or ""):
+            continue
+        have = [d for d in (x["deals_in"] or "").split(",") if d]
+        if "homeopathy" in have:
+            continue
+        # A homeopathic shop marked only "Ethical" by the first setup becomes Homeopathy only
+        deals = _deals_text(["homeopathy"] if have in ([], ["ethical"]) else have + ["homeopathy"])
+        conn.execute("UPDATE suppliers SET deals_in = ? WHERE id = ?", (deals, x["id"]))
+        _fit_supplier_items(conn, x["id"])
+        found.append(x["name"])
+    if found:
+        log_activity(conn, None, "Added suppliers to Homeopathy", ", ".join(found))
+
+
 def _merge_medicine(conn: sqlite3.Connection, old_id: str, keep_id: str):
     """Move everything of one medicine onto another (same medicine, two names) and remove it."""
     old = conn.execute("SELECT * FROM medicines WHERE id = ?", (old_id,)).fetchone()
@@ -405,6 +489,11 @@ def _merge_medicine(conn: sqlite3.Connection, old_id: str, keep_id: str):
                      (old["default_supplier_id"], old["default_manual"] or 0, keep_id))
     if not (keep["company"] or "").strip() and (old["company"] or "").strip():
         conn.execute("UPDATE medicines SET company = ? WHERE id = ?", (old["company"], keep_id))
+    for col in ("pack", "mrp"):  # packing and MRP memory
+        if not (keep[col] or "") and (old[col] or ""):
+            conn.execute(f"UPDATE medicines SET {col} = ? WHERE id = ?", (old[col], keep_id))
+    conn.execute("UPDATE medicine_mrps SET medicine_id = ? WHERE medicine_id = ?", (keep_id, old_id))
+    conn.execute("UPDATE returns SET medicine_id = ? WHERE medicine_id = ?", (keep_id, old_id))
     conn.execute("UPDATE logs SET medicine_id = ? WHERE medicine_id = ?", (keep_id, old_id))
     conn.execute("UPDATE barcodes SET medicine_id = ?, medicine_name = ? WHERE medicine_id = ?", (keep_id, keep["name"], old_id))
     conn.execute("DELETE FROM medicines WHERE id = ?", (old_id,))
@@ -446,10 +535,97 @@ def rows(rs) -> List[dict]:
     return [dict(r) for r in rs]
 
 
-def log_activity(conn: sqlite3.Connection, user: Optional[dict], action: str, details: str = ""):
-    """Record who did what (Settings > Activity). Kept for a year."""
-    conn.execute("INSERT INTO activity (at, user_name, action, details) VALUES (?, ?, ?, ?)",
-                 (datetime.now(timezone.utc).isoformat(), (user or {}).get("name", ""), action, (details or "")[:1000]))
+def log_activity(conn: sqlite3.Connection, user: Optional[dict], action: str, details: str = "", undo_of: Optional[int] = None):
+    """Record who did what (Settings > Activity). Kept for a year. The rows this change touched
+    (recorded by the undo triggers) are attached to it, so it can be undone from Activity."""
+    cur = conn.execute("INSERT INTO activity (at, user_name, action, details, undo_of) VALUES (?, ?, ?, ?, ?)",
+                       (datetime.now(timezone.utc).isoformat(), (user or {}).get("name", ""), action, (details or "")[:1000], undo_of))
+    aid = cur.lastrowid
+    conn.execute("UPDATE undo_rows SET activity_id = ? WHERE activity_id IS NULL", (aid,))
+    if isinstance(conn, StockConn):
+        conn.last_activity = aid
+    return aid
+
+
+# ---------- Undo any activity ----------
+# Tables whose changes can be undone (settings / activity are not: they change by themselves all the time)
+UNDO_TABLES = ("users", "suppliers", "medicines", "logs", "medicine_suppliers", "log_suppliers", "barcodes",
+               "deleted_logs", "deleted_medicines", "returns", "tally_bills", "medicine_mrps")
+UNDO_KEEP_DAYS = 30
+
+
+def _install_undo_triggers(conn: sqlite3.Connection):
+    """Each change to these tables writes the old row into undo_rows (rebuilt at start, so new columns are included)."""
+    for t in UNDO_TABLES:
+        cols = [r["name"] for r in conn.execute(f"PRAGMA table_info({t})")]
+        if not cols:
+            continue
+        old = "json_object(" + ", ".join(f"'{c}', OLD.\"{c}\"" for c in cols) + ")"
+        for op in ("insert", "update", "delete"):
+            conn.execute(f"DROP TRIGGER IF EXISTS undo_{t}_{op}")
+        conn.execute(f"CREATE TRIGGER undo_{t}_insert AFTER INSERT ON {t} BEGIN "
+                     f"INSERT INTO undo_rows (tbl, op, rid) VALUES ('{t}', 'I', NEW.rowid); END")
+        conn.execute(f"CREATE TRIGGER undo_{t}_update AFTER UPDATE ON {t} BEGIN "
+                     f"INSERT INTO undo_rows (tbl, op, rid, data) VALUES ('{t}', 'U', OLD.rowid, {old}); END")
+        conn.execute(f"CREATE TRIGGER undo_{t}_delete AFTER DELETE ON {t} BEGIN "
+                     f"INSERT INTO undo_rows (tbl, op, rid, data) VALUES ('{t}', 'D', OLD.rowid, {old}); END")
+
+
+def _settle_undo(conn: sqlite3.Connection):
+    """Before saving: changes made after the last activity of this request belong to it; changes
+    with no activity at all (background jobs) are not kept."""
+    if not conn.total_changes:
+        return
+    last = getattr(conn, "last_activity", None)
+    if last:
+        conn.execute("UPDATE undo_rows SET activity_id = ? WHERE activity_id IS NULL", (last,))
+    else:
+        conn.execute("DELETE FROM undo_rows WHERE activity_id IS NULL")
+
+
+def _prune_undo(conn: sqlite3.Connection):
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=UNDO_KEEP_DAYS)).isoformat()
+    conn.execute("DELETE FROM undo_rows WHERE activity_id IS NULL OR activity_id IN (SELECT id FROM activity WHERE at < ?) "
+                 "OR activity_id NOT IN (SELECT id FROM activity)", (cutoff,))
+
+
+def _undo_conflicts(conn: sqlite3.Connection, aid: int, limit: int = 50) -> List[dict]:
+    """Later activities (not undone) that changed the same rows — and the ones after them that changed
+    rows of those — which have to be undone first, newest first."""
+    found, todo = {}, [aid]
+    while todo and len(found) <= limit:
+        x = todo.pop()
+        for r in rows(conn.execute(
+                "SELECT DISTINCT a.id, a.action, a.details, a.user_name, a.at FROM undo_rows u JOIN activity a ON a.id = u.activity_id "
+                "WHERE u.activity_id > ? AND a.undone_at IS NULL "
+                "AND EXISTS (SELECT 1 FROM undo_rows m WHERE m.activity_id = ? AND m.tbl = u.tbl AND m.rid = u.rid)", (x, x))):
+            if r["id"] not in found:
+                found[r["id"]] = r
+                todo.append(r["id"])
+    return sorted(found.values(), key=lambda r: r["id"])
+
+
+def _apply_undo(conn: sqlite3.Connection, aid: int) -> int:
+    """Puts every row the activity changed back as it was (newest change first)."""
+    have = {}
+    n = 0
+    for it in rows(conn.execute("SELECT * FROM undo_rows WHERE activity_id = ? ORDER BY seq DESC", (aid,))):
+        t = it["tbl"]
+        if t not in UNDO_TABLES:
+            continue
+        if t not in have:
+            have[t] = {r["name"] for r in conn.execute(f"PRAGMA table_info({t})")}
+        if it["op"] == "I":
+            n += conn.execute(f"DELETE FROM {t} WHERE rowid = ?", (it["rid"],)).rowcount
+        else:
+            d = {k: v for k, v in json.loads(it["data"] or "{}").items() if k in have[t]}
+            if not d:
+                continue
+            cols = list(d)
+            conn.execute(f"INSERT OR REPLACE INTO {t} (rowid, {', '.join(chr(34) + c + chr(34) for c in cols)}) "
+                         f"VALUES (?, {', '.join('?' * len(cols))})", [it["rid"]] + [d[c] for c in cols])
+            n += 1
+    return n
 
 
 def like_pattern(q: str) -> str:
@@ -628,9 +804,7 @@ class SupplierOut(BaseModel):
 
 def _deals_text(sections: Optional[List[str]]) -> str:
     """Board sections a supplier deals in, kept in the fixed section order."""
-    want = {(x or "").strip().lower() for x in (sections or [])}
-    if "vet" in want:
-        want.add("veterinary")
+    want = {_category(x) for x in (sections or [])}
     return ",".join(c for c in CATEGORIES if c in want)
 
 
@@ -646,6 +820,8 @@ class MedicineIn(BaseModel):
     default_supplier_id: Optional[str] = None
     # The "also from" suppliers. Omitted = leave them as they are; a list = exactly these.
     other_supplier_ids: Optional[List[str]] = None
+    pack: Optional[str] = None  # packing, e.g. "15" (None = leave as it is)
+    mrp: Optional[str] = None   # new MRP; the old one stays in the MRP history (None = leave as it is)
 
 
 class MedicineOut(BaseModel):
@@ -657,6 +833,9 @@ class MedicineOut(BaseModel):
     # Other suppliers this medicine is also bought from (names), e.g. from Tally bills
     other_suppliers: List[str] = []
     other_supplier_ids: List[str] = []
+    pack: Optional[str] = ""
+    mrp: Optional[str] = ""
+    mrp_count: int = 0  # MRPs remembered (current + old)
     undo: Optional[str] = None  # token to take back the change just made
 
 
@@ -1013,7 +1192,8 @@ def merge_supplier(supplier_id: str, payload: SupplierMerge, admin: dict = Depen
 
 # ---------- Medicines ----------
 MEDICINE_SELECT = """
-SELECT m.id, m.name, m.company, m.default_supplier_id, s.name AS default_supplier_name
+SELECT m.id, m.name, m.company, m.default_supplier_id, s.name AS default_supplier_name, m.pack, m.mrp,
+       (SELECT COUNT(*) FROM medicine_mrps h WHERE h.medicine_id = m.id) AS mrp_count
 FROM medicines m LEFT JOIN suppliers s ON s.id = m.default_supplier_id
 """
 
@@ -1389,10 +1569,16 @@ def suggest_medicines(q: str = "", returns: bool = False, user: dict = Depends(g
     if user.get("role") != "admin":
         for f in found:
             f.pop("default_supplier_id", None)
-    if returns and found:  # Item Return List remembers the MRP and packing used last time
+    if returns and found:  # Item Return List: the medicine's MRP and packing (else the ones used last time)
         memory = _return_memory(conn, [f["id"] for f in found])
+        saved = {r["id"]: r for r in _rows_in(conn, "SELECT id, mrp, pack FROM medicines WHERE id IN ({marks})", [f["id"] for f in found])}
         for f in found:
             f.update(memory.get(f["id"], {}))
+            m = saved.get(f["id"]) or {}
+            if m.get("mrp"):
+                f["last_mrp"] = m["mrp"]
+            if m.get("pack"):
+                f["pack"] = m["pack"]
     return found
 
 
@@ -1438,8 +1624,68 @@ def create_medicine(payload: MedicineIn, admin: dict = Depends(require_admin), c
     _link_supplier(conn, mid, payload.default_supplier_id)
     if payload.other_supplier_ids is not None:
         _set_other_suppliers(conn, mid, payload.default_supplier_id, payload.other_supplier_ids)
+    if payload.pack:
+        conn.execute("UPDATE medicines SET pack = ? WHERE id = ?", (_clean_pack(payload.pack), mid))
+    if payload.mrp:
+        _remember_price(conn, mid, payload.mrp, "", admin, "Medicine Database")
     log_activity(conn, admin, "Added medicine", name)
     return _get_medicine(conn, mid)
+
+
+def _clean_pack(v: Optional[str]) -> str:
+    """Packing: "15", "1x15", "10 TAB" -> kept short; "x15" -> "15"."""
+    v = " ".join((v or "").split())
+    v = re.sub(r"^[x×*]\s*", "", v, flags=re.I)
+    m = _PACK_RE.fullmatch(v)
+    return (m.group(1) if m else v)[:20]
+
+
+def _remember_price(conn: sqlite3.Connection, medicine_id: Optional[str], mrp: Optional[str], pack: Optional[str],
+                    user: Optional[dict], source: str, clear: bool = False) -> bool:
+    """Medicine memory: the new MRP becomes the current one and is added to its MRP history (old MRPs
+    stay there); a packing is remembered too. clear=True: an empty MRP clears the current one."""
+    if not medicine_id:
+        return False
+    m = conn.execute("SELECT mrp, pack FROM medicines WHERE id = ?", (medicine_id,)).fetchone()
+    if not m:
+        return False
+    changed = False
+    new_mrp = _clean_mrp(mrp)
+    if new_mrp and new_mrp != (m["mrp"] or ""):
+        conn.execute("UPDATE medicines SET mrp = ? WHERE id = ?", (new_mrp, medicine_id))
+        conn.execute("INSERT INTO medicine_mrps (medicine_id, mrp, set_at, by_name, source) VALUES (?, ?, ?, ?, ?)",
+                     (medicine_id, new_mrp, datetime.now(timezone.utc).isoformat(), (user or {}).get("name", ""), source))
+        changed = True
+    elif clear and not new_mrp and m["mrp"]:
+        conn.execute("UPDATE medicines SET mrp = '' WHERE id = ?", (medicine_id,))
+        changed = True
+    pack = _clean_pack(pack)
+    if pack and pack != (m["pack"] or ""):
+        conn.execute("UPDATE medicines SET pack = ? WHERE id = ?", (pack, medicine_id))
+        changed = True
+    return changed
+
+
+@api_router.get("/medicines/{medicine_id}/mrps")
+def medicine_mrps(medicine_id: str, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Every MRP this medicine has had, newest first."""
+    return rows(conn.execute("SELECT id, mrp, set_at, by_name, source FROM medicine_mrps WHERE medicine_id = ? "
+                             "ORDER BY set_at DESC, id DESC", (medicine_id,)))
+
+
+@api_router.delete("/medicines/{medicine_id}/mrps/{mrp_id}")
+def delete_medicine_mrp(medicine_id: str, mrp_id: int, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Remove a wrong MRP from the history (if it was the current one, the one before becomes current)."""
+    r = conn.execute("SELECT mrp FROM medicine_mrps WHERE id = ? AND medicine_id = ?", (mrp_id, medicine_id)).fetchone()
+    if not r:
+        raise HTTPException(status_code=404, detail="Not found")
+    conn.execute("DELETE FROM medicine_mrps WHERE id = ?", (mrp_id,))
+    latest = conn.execute("SELECT mrp FROM medicine_mrps WHERE medicine_id = ? ORDER BY set_at DESC, id DESC LIMIT 1",
+                          (medicine_id,)).fetchone()
+    conn.execute("UPDATE medicines SET mrp = ? WHERE id = ?", (latest["mrp"] if latest else "", medicine_id))
+    name = (conn.execute("SELECT name FROM medicines WHERE id = ?", (medicine_id,)).fetchone() or {"name": ""})["name"]
+    log_activity(conn, admin, "Removed an old MRP", f"{name} — ₹{r['mrp']}")
+    return _get_medicine(conn, medicine_id)
 
 
 @api_router.put("/medicines/{medicine_id}", response_model=MedicineOut)
@@ -1460,6 +1706,10 @@ def update_medicine(medicine_id: str, payload: MedicineIn, admin: dict = Depends
     _link_supplier(conn, medicine_id, payload.default_supplier_id)
     if payload.other_supplier_ids is not None:
         _set_other_suppliers(conn, medicine_id, payload.default_supplier_id, payload.other_supplier_ids)
+    if payload.pack is not None:
+        conn.execute("UPDATE medicines SET pack = ? WHERE id = ?", (_clean_pack(payload.pack), medicine_id))
+    if payload.mrp is not None:
+        _remember_price(conn, medicine_id, payload.mrp, "", admin, "Medicine Database", clear=True)
     log_activity(conn, admin, "Changed medicine", name)
     out = _get_medicine(conn, medicine_id)
     out["undo"] = _save_undo(conn, snap, f"Changed medicine {name}")
@@ -2199,11 +2449,11 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
             return _get_log_decorated(conn, existing["id"])
         if existing:
             client_id = None
-    category = (payload.category or "").strip().lower() or None
+    category = _category(payload.category)
     if category and category not in CATEGORIES:
-        raise HTTPException(status_code=400, detail="Category must be Ethical, Generic, Ayurvedic or Veterinary")
+        raise HTTPException(status_code=400, detail=f"Category must be {CATEGORY_HELP}")
     if not category and user.get("role") != "admin":
-        raise HTTPException(status_code=400, detail="Please choose Ethical, Generic, Ayurvedic or Veterinary")
+        raise HTTPException(status_code=400, detail=f"Please choose {CATEGORY_HELP}")
     med = None
     if payload.medicine_id:
         med = conn.execute("SELECT * FROM medicines WHERE id = ?", (payload.medicine_id,)).fetchone()
@@ -2491,9 +2741,9 @@ def update_log(log_id: str, payload: LogUpdate, user: dict = Depends(get_current
     if payload.quantity is not None:
         upd["quantity"] = payload.quantity.strip()
     if payload.category is not None:
-        cat = payload.category.strip().lower() or None
+        cat = _category(payload.category)
         if cat and cat not in CATEGORIES:
-            raise HTTPException(status_code=400, detail="Category must be Ethical, Generic, Ayurvedic or Veterinary")
+            raise HTTPException(status_code=400, detail=f"Category must be {CATEGORY_HELP}")
         if not cat and not is_admin:
             raise HTTPException(status_code=400, detail="Choose a section")
         upd["category"] = cat
@@ -2608,6 +2858,7 @@ class ReturnIn(BaseModel):
     quantity: Optional[str] = ""
     mrp: Optional[str] = ""
     list_no: Optional[int] = None   # add to this list (List 1, List 2 …) — employees don't see supplier names
+    new_list: bool = False          # start a new list (else an employee keeps adding to their open list)
 
 
 class ReturnUpdate(BaseModel):
@@ -2656,19 +2907,55 @@ def _own_return(conn: sqlite3.Connection, rid: str, user: dict) -> dict:
 RETURN_SUPPLIER_FIELDS = ("supplier_id", "supplier_name")
 
 
+def _supplier_key(sid: Optional[str], sname: Optional[str]) -> str:
+    return sid or ("name:" + (sname or "").upper())
+
+
 def _list_key(r: dict) -> str:
-    return r["supplier_id"] or ("name:" + (r["supplier_name"] or "").upper())
+    return r.get("list_id") or _supplier_key(r["supplier_id"], r["supplier_name"])
 
 
 def _pending_lists(conn: sqlite3.Connection) -> dict:
-    """Each supplier's pending items form one list, numbered by which list was started first:
+    """Pending items form lists (an item's list_id), numbered by which list was started first:
     {list key: (number, supplier_id, supplier_name)}."""
     out = {}
-    for r in rows(conn.execute("SELECT supplier_id, supplier_name FROM returns WHERE status = 'pending' ORDER BY created_at, id")):
+    for r in rows(conn.execute("SELECT list_id, supplier_id, supplier_name FROM returns WHERE status = 'pending' ORDER BY created_at, id")):
         k = _list_key(r)
         if k not in out:
             out[k] = (len(out) + 1, r["supplier_id"], r["supplier_name"])
     return out
+
+
+def _list_no_key(conn: sqlite3.Connection, list_no: int) -> Optional[tuple]:
+    """(list key, supplier_id, supplier_name) of "List n"."""
+    for k, (no, sid, sname) in _pending_lists(conn).items():
+        if no == list_no:
+            return k, sid, sname
+    return None
+
+
+def _supplier_list_id(conn: sqlite3.Connection, sid: Optional[str], sname: str, exclude: Sequence[str] = ()) -> str:
+    """The pending list of this supplier (its items stay together), or a new list."""
+    if not (sid or sname):
+        return new_id()
+    marks = ",".join("?" * len(exclude))
+    r = conn.execute("SELECT list_id FROM returns WHERE status = 'pending' AND list_id IS NOT NULL AND "
+                     + ("supplier_id = ?" if sid else "supplier_id IS NULL AND supplier_name = ? COLLATE NOCASE")
+                     + (f" AND id NOT IN ({marks})" if exclude else "") + " ORDER BY created_at LIMIT 1",
+                     [sid or sname] + list(exclude)).fetchone()
+    return r["list_id"] if r else new_id()
+
+
+def _give_return_lists_ids(conn: sqlite3.Connection):
+    """Items on the return list from before lists had ids: each supplier's items become one list."""
+    ids = {}
+    for r in rows(conn.execute("SELECT id, list_id, supplier_id, supplier_name FROM returns WHERE status = 'pending' ORDER BY created_at")):
+        k = _supplier_key(r["supplier_id"], r["supplier_name"])
+        if r["list_id"]:
+            ids.setdefault(k, r["list_id"])
+    for r in rows(conn.execute("SELECT id, supplier_id, supplier_name FROM returns WHERE list_id IS NULL")):
+        k = _supplier_key(r["supplier_id"], r["supplier_name"])
+        conn.execute("UPDATE returns SET list_id = ? WHERE id = ?", (ids.setdefault(k, new_id()), r["id"]))
 
 
 def _with_list_no(conn: sqlite3.Connection, r: Optional[dict], lists: Optional[dict] = None) -> Optional[dict]:
@@ -2676,6 +2963,31 @@ def _with_list_no(conn: sqlite3.Connection, r: Optional[dict], lists: Optional[d
         lists = lists if lists is not None else _pending_lists(conn)
         r["list_no"] = lists.get(_list_key(r), (None,))[0] if r["status"] == "pending" else None
     return r
+
+
+def _learn_return_supplier(conn: sqlite3.Connection, r: dict, sid: Optional[str], user: dict) -> Optional[str]:
+    """The admin chose the party for a return item: that supplier becomes the medicine's default
+    supplier (the medicine is added to the database if it isn't there), with its MRP and packing."""
+    if not sid or not conn.execute("SELECT 1 FROM suppliers WHERE id = ?", (sid,)).fetchone():
+        return None
+    name = clean_med_name(r["medicine_name"])
+    med = conn.execute("SELECT id FROM medicines WHERE id = ?", (r["medicine_id"],)).fetchone() if r.get("medicine_id") else None
+    if not med and name:
+        med = conn.execute("SELECT id FROM medicines WHERE name = ? COLLATE NOCASE LIMIT 1", (name,)).fetchone() or same_key_medicine(conn, name)
+    if med:
+        mid = med["id"]
+        conn.execute("UPDATE medicines SET default_supplier_id = ?, default_manual = 1 WHERE id = ?", (sid, mid))
+    elif name:
+        mid = new_id()
+        conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id, default_manual) VALUES (?, ?, '', ?, 1)",
+                     (mid, name, sid))
+    else:
+        return None
+    _link_supplier(conn, mid, sid)
+    if mid != r.get("medicine_id"):
+        conn.execute("UPDATE returns SET medicine_id = ? WHERE id = ?", (mid, r["id"]))
+    _remember_price(conn, mid, r.get("mrp"), pack_of(r.get("quantity") or ""), user, "Return list")
+    return mid
 
 
 def _return_for(user: dict, r: Optional[dict]) -> Optional[dict]:
@@ -2696,8 +3008,11 @@ def list_returns(status: str = "pending", days: int = 60, user: dict = Depends(g
         since = (datetime.now(timezone.utc) - timedelta(days=max(1, min(days, 3650)))).isoformat()
         return rows(conn.execute("SELECT * FROM returns WHERE status = 'returned' AND returned_at >= ? "
                                  "ORDER BY returned_at DESC, supplier_name COLLATE NOCASE", (since,)))
-    return [_with_list_no(conn, r, lists) for r in rows(conn.execute(
+    out = [_with_list_no(conn, r, lists) for r in rows(conn.execute(
         "SELECT * FROM returns WHERE status = 'pending' ORDER BY supplier_name COLLATE NOCASE, created_at"))]
+    for r in out:
+        r["list_key"] = _list_key(r)
+    return out
 
 
 @api_router.get("/returns/suppliers")
@@ -2717,20 +3032,37 @@ def add_return(payload: ReturnIn, user: dict = Depends(get_current_user), conn: 
     if not (mid and conn.execute("SELECT 1 FROM medicines WHERE id = ?", (mid,)).fetchone()):
         m = conn.execute("SELECT id FROM medicines WHERE name = ? COLLATE NOCASE LIMIT 1", (name,)).fetchone() or same_key_medicine(conn, name)
         mid = m["id"] if m else None
-    # Employees can't choose the party: the item goes to the medicine's usual supplier (admin can change it)
-    sid, sname = _return_supplier(conn, payload.supplier_name if user.get("role") == "admin" else "", mid)
-    if payload.list_no:  # "Add items" on a list: same party as that list
-        for no, l_sid, l_sname in _pending_lists(conn).values():
-            if no == payload.list_no:
-                sid, sname = l_sid, l_sname
-                break
-        else:
+    is_admin = user.get("role") == "admin"
+    chosen = is_admin and bool((payload.supplier_name or "").strip())
+    if payload.list_no:  # "Add items" on a list: same list, same party
+        found = _list_no_key(conn, payload.list_no)
+        if not found:
             raise HTTPException(status_code=400, detail="That list is no longer there. Refresh the page.")
+        list_id, sid, sname = found
+        chosen = False
+    elif is_admin:
+        # The admin picks the party (empty = the medicine's usual supplier); items of one party stay together
+        sid, sname = _return_supplier(conn, payload.supplier_name, mid)
+        list_id = _supplier_list_id(conn, sid, sname)
+    else:
+        # Employees don't choose the party: their items go on their own list without a supplier, and the
+        # admin picks the supplier for the whole list later (it is then remembered for these medicines)
+        sid, sname = None, ""
+        open_list = None if payload.new_list else conn.execute(
+            "SELECT list_id FROM returns WHERE status = 'pending' AND added_by_id = ? AND supplier_id IS NULL "
+            "AND supplier_name = '' AND list_id IS NOT NULL ORDER BY created_at DESC LIMIT 1", (user["id"],)).fetchone()
+        list_id = open_list["list_id"] if open_list else new_id()
     rid = new_id()
-    conn.execute("INSERT INTO returns (id, supplier_id, supplier_name, medicine_id, medicine_name, quantity, mrp, status, "
-                 "created_at, added_by_id, added_by_name) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
-                 (rid, sid, sname, mid, name, (payload.quantity or "").strip()[:40], _clean_mrp(payload.mrp),
+    quantity, mrp = (payload.quantity or "").strip()[:40], _clean_mrp(payload.mrp)
+    conn.execute("INSERT INTO returns (id, list_id, supplier_id, supplier_name, medicine_id, medicine_name, quantity, mrp, status, "
+                 "created_at, added_by_id, added_by_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
+                 (rid, list_id, sid, sname, mid, name, quantity, mrp,
                   datetime.now(timezone.utc).isoformat(), user["id"], user.get("name", "")))
+    r = row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone())
+    if chosen and sid:
+        _learn_return_supplier(conn, r, sid, user)
+    else:
+        _remember_price(conn, mid, mrp, pack_of(quantity), user, "Return list")
     log_activity(conn, user, "Added to return list", f"{name} — {payload.quantity or ''} → {sname or 'no supplier'}")
     return _return_for(user, _with_list_no(conn, row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone())))
 
@@ -2751,13 +3083,20 @@ def update_return(rid: str, payload: ReturnUpdate, user: dict = Depends(get_curr
         upd["quantity"] = payload.quantity.strip()[:40]
     if payload.mrp is not None:
         upd["mrp"] = _clean_mrp(payload.mrp)
+    learn = False
     if payload.supplier_name is not None and user.get("role") == "admin":
-        upd["supplier_id"], upd["supplier_name"] = _return_supplier(conn, payload.supplier_name, upd.get("medicine_id", r["medicine_id"]))
-    elif "medicine_id" in upd and user.get("role") != "admin" and not r["supplier_name"]:
-        # employee fixed the name of an item that had no supplier yet: use the new medicine's supplier
-        upd["supplier_id"], upd["supplier_name"] = _return_supplier(conn, "", upd["medicine_id"])
+        sid, sname = _return_supplier(conn, payload.supplier_name, upd.get("medicine_id", r["medicine_id"]))
+        if (sid, sname) != (r["supplier_id"], r["supplier_name"]):
+            upd["supplier_id"], upd["supplier_name"] = sid, sname
+            upd["list_id"] = _supplier_list_id(conn, sid, sname, exclude=[rid])  # joins that party's list
+        learn = bool(sid and payload.supplier_name.strip())
     if upd:
         conn.execute(f"UPDATE returns SET {', '.join(k + ' = ?' for k in upd)} WHERE id = ?", list(upd.values()) + [rid])
+        now = row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone())
+        if learn:
+            _learn_return_supplier(conn, now, now["supplier_id"], user)
+        else:
+            _remember_price(conn, now["medicine_id"], now["mrp"] if "mrp" in upd else "", pack_of(now["quantity"]), user, "Return list")
         log_activity(conn, user, "Changed return item", upd.get("medicine_name", r["medicine_name"]))
     return _return_for(user, _with_list_no(conn, row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone())))
 
@@ -2787,6 +3126,9 @@ def set_return_status(payload: ReturnStatusIn, user: dict = Depends(get_current_
             raise HTTPException(status_code=403, detail="Only the admin marks items as returned")
         sql += " AND status = 'deleted'"
     n = conn.execute(sql, params).rowcount
+    if payload.status == "pending":  # items put back join their party's list again
+        for r in rows(conn.execute(f"SELECT id, list_id, supplier_id, supplier_name FROM returns WHERE id IN ({marks}) AND list_id IS NULL", ids)):
+            conn.execute("UPDATE returns SET list_id = ? WHERE id = ?", (_supplier_list_id(conn, r["supplier_id"], r["supplier_name"]), r["id"]))
     log_activity(conn, user, "Returned to party" if payload.status == "returned" else "Back on the return list", f"{n} items")
     return {"updated": n}
 
@@ -2821,16 +3163,28 @@ def move_returns(payload: ReturnMove, admin: dict = Depends(require_admin), conn
     if not ids:
         raise HTTPException(status_code=400, detail="Nothing to change")
     marks = ",".join("?" * len(ids))
-    found = rows(conn.execute(f"SELECT id, supplier_name FROM returns WHERE id IN ({marks})", ids))
+    found = rows(conn.execute(f"SELECT * FROM returns WHERE id IN ({marks})", ids))
     if not found:
         raise HTTPException(status_code=404, detail="Not found")
     name = " ".join(payload.supplier_name.split())
     sid, sname = _return_supplier(conn, name, None) if name else (None, "")
-    conn.execute(f"UPDATE returns SET supplier_id = ?, supplier_name = ? WHERE id IN ({','.join('?' * len(found))})",
-                 [sid, sname] + [r["id"] for r in found])
+    moved = [r["id"] for r in found]
     before = found[0]["supplier_name"] or ""
-    log_activity(conn, admin, "Changed a return list's supplier", f"{before or 'No supplier'} → {sname or 'No supplier'} ({len(found)} items)")
-    return {"moved": len(found), "supplier_name": sname, "previous": before}
+    # Joins that party's pending list (or becomes a list of its own)
+    list_id = _supplier_list_id(conn, sid, sname, exclude=moved) if (sid or sname) else new_id()
+    conn.execute(f"UPDATE returns SET supplier_id = ?, supplier_name = ?, list_id = ? WHERE id IN ({','.join('?' * len(moved))})",
+                 [sid, sname, list_id] + moved)
+    # Remembered: this supplier becomes the default supplier of these medicines (with MRP and packing)
+    learned = 0
+    if sid:
+        for r in found:
+            r.update(supplier_id=sid, supplier_name=sname)
+            if _learn_return_supplier(conn, r, sid, admin):
+                learned += 1
+    aid = log_activity(conn, admin, "Changed a return list's supplier",
+                       f"{before or 'No supplier'} → {sname or 'No supplier'} ({len(found)} items"
+                       + (f", default supplier of {learned} medicines" if learned else "") + ")")
+    return {"moved": len(found), "supplier_name": sname, "previous": before, "learned": learned, "activity_id": aid}
 
 
 def _xml_text(t: str) -> str:
@@ -3028,8 +3382,40 @@ def activity(response: Response, q: Optional[str] = None, limit: int = 100, offs
         pat = like_pattern(q)
         where, params = " WHERE action LIKE ? ESCAPE '\\' OR details LIKE ? ESCAPE '\\' OR user_name LIKE ? ESCAPE '\\'", [pat, pat, pat]
     response.headers["X-Total-Count"] = str(conn.execute("SELECT COUNT(*) FROM activity" + where, params).fetchone()[0])
-    return rows(conn.execute("SELECT * FROM activity" + where + " ORDER BY id DESC LIMIT ? OFFSET ?",
-                             params + [max(1, min(limit, 500)), max(0, offset)]))
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=UNDO_KEEP_DAYS)).isoformat()
+    return rows(conn.execute(
+        "SELECT a.*, (a.undone_at IS NULL AND a.at >= ? AND EXISTS (SELECT 1 FROM undo_rows u WHERE u.activity_id = a.id)) AS can_undo "
+        "FROM activity a" + where.replace(" WHERE ", " WHERE (", 1) + (")" if where else "") + " ORDER BY a.id DESC LIMIT ? OFFSET ?",
+        [cutoff] + params + [max(1, min(limit, 500)), max(0, offset)]))
+
+
+@api_router.post("/activity/{activity_id}/undo")
+def undo_activity(activity_id: int, force: bool = False, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Undo one activity: every row it changed goes back to how it was. If later activities changed
+    the same items, the admin is asked first (force=true), because those changes go back too."""
+    a = row(conn.execute("SELECT * FROM activity WHERE id = ?", (activity_id,)).fetchone())
+    if not a:
+        raise HTTPException(status_code=404, detail="Not found")
+    if a["undone_at"]:
+        raise HTTPException(status_code=400, detail="This was already undone")
+    if not conn.execute("SELECT 1 FROM undo_rows WHERE activity_id = ? LIMIT 1", (activity_id,)).fetchone():
+        raise HTTPException(status_code=400, detail=f"This can't be undone (nothing was changed, or it is older than {UNDO_KEEP_DAYS} days)")
+    later = _undo_conflicts(conn, activity_id)
+    if len(later) > 50:
+        raise HTTPException(status_code=400, detail="Too many later changes to the same items to undo this one")
+    if later and not force:
+        names = "; ".join(f"{x['action']}" + (f" ({x['details'][:60]})" if x["details"] else "") for x in later[:5])
+        raise HTTPException(status_code=409, detail=f"Later changes to the same items will also be undone: {names}"
+                            + (f" and {len(later) - 5} more" if len(later) > 5 else ""))
+    now = datetime.now(timezone.utc).isoformat()
+    n = 0
+    for x in sorted([r["id"] for r in later], reverse=True) + [activity_id]:  # newest first
+        n += _apply_undo(conn, x)
+        conn.execute("UPDATE activity SET undone_at = ? WHERE id = ?", (now, x))
+    if a.get("undo_of"):  # undoing an Undo: the original change is back, so it can be undone again
+        conn.execute("UPDATE activity SET undone_at = NULL WHERE id = ?", (a["undo_of"],))
+    new_id_ = log_activity(conn, admin, "Undid", f"{a['action']}" + (f" — {a['details']}" if a["details"] else ""), undo_of=activity_id)
+    return {"ok": True, "changed": n, "activity_id": new_id_}
 
 
 @api_router.get("/trash")
@@ -3889,7 +4275,22 @@ def seed_admin():
 # ---------- Health & threat monitor (email alerts) ----------
 MONITOR_KEYS = ("gbackup_on", "gbackup_last_ok", "gbackup_error", "alert_email", "smtp_host", "smtp_port", "smtp_user", "smtp_password", "site_host",
                 "monitor_last", "monitor_sent", "monitor_admins", "monitor_counts", "monitor_heavy_at",
-                "monitor_email_error", "monitor_email_at", "backup_last_download")
+                "monitor_email_error", "monitor_email_at", "backup_last_download", "monitor_auto", "monitor_slot")
+MONITOR_EVERY_HOURS = 6  # full health check at 12 AM, 6 AM, 12 PM and 6 PM
+
+
+def _monitor_slot(t: Optional[float] = None) -> str:
+    """The 6-hour block (local time) a moment falls in, e.g. "2026-12-05 06"."""
+    lt = time.localtime(t if t is not None else time.time())
+    return time.strftime("%Y-%m-%d ", lt) + f"{lt.tm_hour // MONITOR_EVERY_HOURS * MONITOR_EVERY_HOURS:02d}"
+
+
+def _monitor_next(t: Optional[float] = None) -> str:
+    """When the next full check runs (local time, ISO)."""
+    t = t if t is not None else time.time()
+    lt = time.localtime(t)
+    start = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, lt.tm_hour // MONITOR_EVERY_HOURS * MONITOR_EVERY_HOURS, 0, 0, 0, 0, -1))
+    return datetime.fromtimestamp(start + MONITOR_EVERY_HOURS * 3600, timezone.utc).isoformat()
 _monitor_wake = threading.Event()
 _monitor_lock = threading.Lock()
 
@@ -3923,13 +4324,16 @@ def run_monitor(heavy: Optional[bool] = None, send: bool = True) -> dict:
             monitor.check_errors(list(_server_errors), now),
         ]
         last = json.loads(st["monitor_last"] or "{}")
+        slow = ("Database health", "HTTPS certificate", "Website", "Phone app updates")
         if heavy:
             checks.append(monitor.check_database(conn))
             checks.append(monitor.check_certificate(st["site_host"], now))
+            checks.append(monitor.check_website(st["site_host"]))
+            checks.append(monitor.check_android_app())
             _put_settings(conn, {"monitor_heavy_at": str(now)})
         else:  # keep showing the last result of the slow checks
             for c in last.get("checks", []):
-                if c["name"] in ("Database health", "HTTPS certificate"):
+                if c["name"] in slow:
                     checks.append((c["name"], [i for i in last.get("issues", []) if i.get("check") == c["name"]]))
         # Admin logins and big data losses since the last check
         admins = {r["id"]: {"name": r["name"], "username": r["username"], "v": r["token_version"]}
@@ -3960,7 +4364,8 @@ def run_monitor(heavy: Optional[bool] = None, send: bool = True) -> dict:
             except Exception as e:
                 email_error = f"{time.strftime('%d %b %H:%M')}: {e}"[:300]
                 logger.warning("Alert email failed: %s", e)
-        result = {"checked_at": datetime.now(timezone.utc).isoformat(),
+        result = {"checked_at": datetime.now(timezone.utc).isoformat(), "full": bool(heavy),
+                  "full_at": datetime.now(timezone.utc).isoformat() if heavy else last.get("full_at", last.get("checked_at")),
                   "checks": [{"name": n, "ok": not f} for n, f in checks], "issues": issues}
         _put_settings(conn, {"monitor_last": json.dumps(result), "monitor_sent": json.dumps(sent),
                              "monitor_email_error": email_error})
@@ -3968,11 +4373,22 @@ def run_monitor(heavy: Optional[bool] = None, send: bool = True) -> dict:
 
 
 def _monitor_loop(stop: threading.Event):
+    """Automatic health check (can be turned off in Settings): everything at 12 AM, 6 AM, 12 PM and 6 PM;
+    in between a quick look every 15 minutes (and straight away after a security event), so threats
+    such as password guessing, a new admin login or lost data are emailed right away."""
     if stop.wait(90):  # let the app start first
         return
     while not stop.is_set():
         try:
-            run_monitor()
+            with open_db() as conn:
+                st = _get_settings(conn, ("monitor_auto", "monitor_slot"))
+            if st["monitor_auto"] != "0":
+                slot = _monitor_slot()
+                full = st["monitor_slot"] != slot  # this 6-hour check not done yet (also after a restart)
+                run_monitor(heavy=full)
+                if full:
+                    with open_db() as conn:
+                        _put_settings(conn, {"monitor_slot": slot})
         except Exception:
             logger.exception("Health check failed")
         _monitor_wake.wait(15 * 60)
@@ -4006,7 +4422,23 @@ def _monitor_status(conn: sqlite3.Connection) -> dict:
         "email_ready": bool(st["alert_email"] and st["smtp_host"]),
         "email_error": st["monitor_email_error"], "email_at": st["monitor_email_at"],
         "last": json.loads(st["monitor_last"] or "{}"), "backup_last_download": st["backup_last_download"],
+        "auto": st["monitor_auto"] != "0", "every_hours": MONITOR_EVERY_HOURS,
+        "next_full": _monitor_next() if st["monitor_auto"] != "0" else None,
     }
+
+
+class MonitorAutoIn(BaseModel):
+    on: bool
+
+
+@api_router.put("/monitor/auto")
+def monitor_auto(payload: MonitorAutoIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Turn the automatic health check (every 6 hours + instant threat alerts) on or off."""
+    _put_settings(conn, {"monitor_auto": "1" if payload.on else "0"})
+    log_activity(conn, admin, "Turned automatic health check " + ("on" if payload.on else "off"))
+    if payload.on:
+        monitor_poke()
+    return _monitor_status(conn)
 
 
 @api_router.get("/monitor")

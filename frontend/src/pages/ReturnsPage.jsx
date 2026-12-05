@@ -99,7 +99,7 @@ function GroupAddRow({ supplier, listNo, onAdded, onClose }) {
     try {
       const body = withPack(f);
       const { data } = await api.post("/returns", listNo ? { ...body, list_no: listNo }
-        : { ...body, supplier_name: supplier === NO_SUPPLIER ? "" : supplier });
+        : { ...body, supplier_name: supplier === NO_SUPPLIER ? "" : supplier }); // same list as the card
       forgetReturnSuggestions();
       onAdded(data);
       setF({ medicine_id: null, medicine_name: "", quantity: "", mrp: "", pack: "" });
@@ -143,6 +143,7 @@ export default function ReturnsPage() {
   const [editing, setEditing] = useState(null);
   const [addingTo, setAddingTo] = useState(null); // supplier whose card shows the add row
   const [moving, setMoving] = useState(null); // admin: { from, ids, name } — change a whole list's supplier
+  const [newList, setNewList] = useState(false); // employee: the next item starts a new list
 
   const load = useCallback(async (quiet = false) => {
     if (quiet !== true) setLoading(true);
@@ -158,17 +159,18 @@ export default function ReturnsPage() {
   }, [isAdmin]);
 
   const groups = useMemo(() => {
-    // [title, items, list number]. Employees: "List 1", "List 2" … (no supplier names)
+    // [title, items, list number, key]. Admin: one card per list (an employee's list has no supplier until
+    // the admin picks one). Employees: "List 1", "List 2" … (no supplier names)
     const map = new Map();
     items.forEach((r) => {
-      const k = isAdmin ? r.supplier_name || NO_SUPPLIER : `List ${r.list_no || "?"}`;
+      const k = isAdmin ? (tab === "pending" ? r.list_id || r.supplier_name || NO_SUPPLIER : r.supplier_name || NO_SUPPLIER) : `List ${r.list_no || "?"}`;
       if (!map.has(k)) map.set(k, []);
       map.get(k).push(r);
     });
     return Array.from(map.entries())
-      .map(([k, list]) => [k, list, list[0].list_no || null])
+      .map(([k, list]) => [isAdmin ? list[0].supplier_name || NO_SUPPLIER : k, list, list[0].list_no || null, k])
       .sort((a, b) => (a[2] || 9999) - (b[2] || 9999) || (a[0] === NO_SUPPLIER) - (b[0] === NO_SUPPLIER) || a[0].localeCompare(b[0]));
-  }, [items, isAdmin]);
+  }, [items, isAdmin, tab]);
 
   const pickMedicine = (m) => {
     setForm((f) => {
@@ -188,9 +190,10 @@ export default function ReturnsPage() {
     if (!form.medicine_name.trim()) { toast.error("Type the item name"); return; }
     setSaving(true);
     try {
-      const { data } = await api.post("/returns", withPack(form));
+      const { data } = await api.post("/returns", { ...withPack(form), ...(!isAdmin && newList ? { new_list: true } : {}) });
       forgetReturnSuggestions();
-      if (tab === "pending") setItems((p) => [...p, data]);
+      setNewList(false);
+      if (tab === "pending") { if (!isAdmin && newList) load(true); else setItems((p) => [...p, data]); }
       toast.success(isAdmin ? `Added to ${data.supplier_name || "the list"}` : `${data.medicine_name} added to List ${data.list_no}`);
       // Keep the supplier: usually several items go back to the same party
       setForm({ ...emptyForm, supplier_name: data.supplier_name || form.supplier_name });
@@ -269,8 +272,13 @@ export default function ReturnsPage() {
       const { data } = await api.post("/returns/move", { ids, supplier_name: name });
       setMoving(null);
       await load(true);
-      toast.success(`List moved to ${data.supplier_name || NO_SUPPLIER}`, {
-        action: { label: "Undo", onClick: async () => { await api.post("/returns/move", { ids, supplier_name: data.previous }); load(true); } },
+      toast.success(`List given to ${data.supplier_name || NO_SUPPLIER}`
+        + (data.learned ? ` — remembered as the default supplier of ${data.learned} medicine${data.learned === 1 ? "" : "s"}` : ""), {
+        duration: 10000,
+        action: { label: "Undo", onClick: async () => {
+          try { await api.post(`/activity/${data.activity_id}/undo`, null, { params: { force: true } }); } catch { /* shown below */ }
+          load(true);
+        } },
       });
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); if (from) load(true); }
   };
@@ -300,11 +308,17 @@ export default function ReturnsPage() {
         <h1 className="font-serif text-3xl md:text-4xl mt-1 text-[#2C312E]">Item Return List</h1>
         <p className="mt-2 text-[#6B726C] text-sm">
           {isAdmin ? "Items to give back to a party: quantity, item and MRP, listed under each supplier."
-            : "Note items that have to go back: item name, quantity and MRP. Each party's items are kept together as List 1, List 2 …"}
+            : "Note items that have to go back: item name, quantity, packing and MRP. Your items stay on your list; the admin picks the party."}
         </p>
 
         {/* Add an item */}
         <form onSubmit={add} className="mt-4 bg-white rounded-2xl border border-[#E5E1DB] p-3 sm:p-4" data-testid="return-form">
+          {!isAdmin && (
+            <label className="mb-3 inline-flex items-center gap-2 text-sm text-[#2C312E] cursor-pointer select-none" data-testid="return-new-list">
+              <input type="checkbox" checked={newList} onChange={(e) => setNewList(e.target.checked)} className="w-[18px] h-[18px] accent-[#4A5D4E]" />
+              Start a new list with this item
+            </label>
+          )}
           <div className="grid gap-3 md:grid-cols-12">
             {isAdmin && (
               <div className="md:col-span-4">
@@ -364,8 +378,8 @@ export default function ReturnsPage() {
           </div>
         ) : (
           <div className="space-y-3">
-            {groups.map(([supplier, list, listNo]) => (
-              <section key={supplier} className="bg-white rounded-2xl border border-[#E5E1DB]" data-testid={`return-group-${supplier}`}>
+            {groups.map(([supplier, list, listNo, gkey]) => (
+              <section key={gkey} className="bg-white rounded-2xl border border-[#E5E1DB]" data-testid={`return-group-${supplier}`}>
                 <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-t-2xl bg-[#F2EFEB] border-b border-[#E5E1DB]">
                   <div className="min-w-0">
                     {isAdmin && (
@@ -375,10 +389,16 @@ export default function ReturnsPage() {
                     )}
                     <h2 className={`${isAdmin ? "font-serif text-lg sm:text-xl" : "text-base sm:text-lg font-semibold tabular-nums [font-family:Manrope,sans-serif]"} text-[#2C312E] break-words`}>
                       {supplier}
-                      {isAdmin && (
-                        <button onClick={() => setMoving({ from: supplier, ids: list.map((r) => r.id), name: supplier === NO_SUPPLIER ? "" : supplier })}
+                      {isAdmin && tab === "pending" && supplier !== NO_SUPPLIER && (
+                        <button onClick={() => setMoving({ from: supplier, ids: list.map((r) => r.id), name: supplier })}
                           title="Change the supplier of this list" data-testid={`return-move-${supplier}`}
                           className="ml-1.5 p-1.5 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-white align-middle"><Pencil size={14} /></button>
+                      )}
+                      {isAdmin && tab === "pending" && supplier === NO_SUPPLIER && (
+                        <button onClick={() => setMoving({ from: supplier, ids: list.map((r) => r.id), name: "", assign: true })}
+                          data-testid={`return-assign-${listNo}`}
+                          className="ml-2 pill-btn inline-flex items-center gap-1 px-3 py-1 text-xs bg-[#4A5D4E] text-white align-middle [font-family:Manrope,sans-serif]">
+                          Choose supplier</button>
                       )}
                     </h2>
                   </div>
@@ -445,16 +465,16 @@ export default function ReturnsPage() {
                     ))}
                   </tbody>
                 </table>
-                {tab === "pending" && addingTo === supplier && (
-                  <GroupAddRow supplier={supplier} listNo={isAdmin ? null : listNo} onClose={() => setAddingTo(null)}
+                {tab === "pending" && addingTo === gkey && (
+                  <GroupAddRow supplier={supplier} listNo={listNo} onClose={() => setAddingTo(null)}
                     onAdded={(data) => {
                       setItems((p) => [...p, data]);
                       toast.success(`${data.medicine_name} added to ${isAdmin ? data.supplier_name || "the list" : `List ${data.list_no}`}`);
                     }} />
                 )}
                 <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-b-2xl border-t border-[#E5E1DB] bg-[#F2EFEB]/50">
-                  {tab === "pending" && addingTo !== supplier ? (
-                    <button onClick={() => setAddingTo(supplier)} data-testid={`return-group-open-${supplier}`}
+                  {tab === "pending" && addingTo !== gkey ? (
+                    <button onClick={() => setAddingTo(gkey)} data-testid={`return-group-open-${supplier}`}
                       className="pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#E5E1DB] bg-white text-[#2C312E] hover:bg-[#F2EFEB]">
                       <Plus size={13} /> Add items</button>
                   ) : <span />}
@@ -473,17 +493,21 @@ export default function ReturnsPage() {
         <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="return-move-dialog">
           <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#E5E1DB] max-w-md w-full p-6 sm:p-8 min-h-[22rem] sm:min-h-0">
             <div className="flex items-center justify-between">
-              <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Change supplier</div>
+              <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">{moving.assign ? "Choose supplier" : "Change supplier"}</div>
               <button onClick={() => setMoving(null)} className="p-2 rounded-full hover:bg-[#F2EFEB]"><X size={18} /></button>
             </div>
             <p className="text-sm text-[#4D544F] mt-2">
-              Move all {moving.ids.length} item{moving.ids.length === 1 ? "" : "s"} of <b>{moving.from}</b> to:
+              {moving.assign ? <>Which party do these {moving.ids.length} item{moving.ids.length === 1 ? "" : "s"} go back to?</>
+                : <>Move all {moving.ids.length} item{moving.ids.length === 1 ? "" : "s"} of <b>{moving.from}</b> to:</>}
             </p>
             <div className="mt-3">
               <SupplierNameInput value={moving.name} onChange={(v) => setMoving((m) => ({ ...m, name: v }))}
                 suppliers={suppliers} placeholder="Type or pick a supplier" testid="return-move-supplier" />
             </div>
-            <p className="text-xs text-[#6B726C] mt-2">Pick from the list, or type a new party name. Leave it empty for "No supplier".</p>
+            <p className="text-xs text-[#6B726C] mt-2">
+              Pick from the list, or type a new party name. A supplier you pick is remembered as the <b>default supplier</b> of
+              these medicines, with their MRP and packing (see Medicine Database).
+            </p>
             <div className="mt-6 flex justify-end gap-3">
               <button onClick={() => setMoving(null)} className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
               <button onClick={moveList} data-testid="return-move-save" className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#4A5D4E] text-white"><Check size={16} /> Save</button>

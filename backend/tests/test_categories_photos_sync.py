@@ -41,7 +41,7 @@ def test_categories_and_photos(tmp_path, monkeypatch):
         a, e, m = logins(c)
         # Employees must pick one of the four sections
         assert c.post("/api/logs", json={"medicine_name": "X", "quantity": "1"}, headers=e).status_code == 400
-        assert c.post("/api/logs", json={"medicine_name": "X", "quantity": "1", "category": "homeo"}, headers=e).status_code == 400
+        assert c.post("/api/logs", json={"medicine_name": "X", "quantity": "1", "category": "dental"}, headers=e).status_code == 400
         log = c.post("/api/logs", json={"medicine_name": "New Herbal Syrup", "quantity": "1", "category": "Ayurvedic"}, headers=e).json()
         assert log["category"] == "ayurvedic" and log["photo"] is None
         # Admin quick add may skip the category
