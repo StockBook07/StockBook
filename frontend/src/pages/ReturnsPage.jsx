@@ -32,6 +32,23 @@ const lineAmount = (r) => qtyCount(r.quantity) * mrpValue(r.mrp);
 const listTotal = (items) => items.reduce((sum, r) => sum + lineAmount(r), 0);
 const money = (n) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+/** Items of one list by the day they were noted: [["2026-12-04", [items]], …], oldest day first. */
+function byDay(list) {
+  const map = new Map();
+  [...list].sort((a, b) => (a.created_at || "").localeCompare(b.created_at || "")).forEach((r) => {
+    const d = r.created_at ? new Date(r.created_at) : null;
+    const k = d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` : "";
+    if (!map.has(k)) map.set(k, []);
+    map.get(k).push(r);
+  });
+  return Array.from(map.entries());
+}
+/** "2026-12-04" -> "4 December 2026" */
+function dayLabel(k) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(k);
+  return m ? new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }) : "Date not known";
+}
+
 function returnText(supplier, items) {
   // WhatsApp layout: heading, party in bold, blank line, then "qty  item  mrp" per line
   const lines = ["Return List", `*${supplier}*`, ""];
@@ -408,7 +425,11 @@ export default function ReturnsPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {list.map((r) => (
+                    {byDay(list).flatMap(([day, rows]) => [
+                      <tr key={`day-${day}`} className="border-b border-[#E5E1DB]/60" data-testid={`return-day-${day}`}>
+                        <td colSpan={4} className="px-4 pt-3 pb-1.5 text-xs font-semibold tracking-wide text-[#4A5D4E]">{dayLabel(day)}</td>
+                      </tr>,
+                      ...rows.map((r) => (
                       <tr key={r.id} className="border-b border-[#E5E1DB]/60 last:border-0 align-top" data-testid={`return-row-${r.id}`}>
                         <td className="px-4 py-2 text-[#2C312E] whitespace-nowrap">{r.quantity || "—"}</td>
                         <td className="px-2 py-2">
@@ -434,7 +455,7 @@ export default function ReturnsPage() {
                           )}
                         </td>
                       </tr>
-                    ))}
+                    ))])}
                   </tbody>
                 </table>
                 {tab === "pending" && addingTo === gkey && (
