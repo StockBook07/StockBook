@@ -1,19 +1,19 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
 
 /**
  * A Settings card that shows only its heading and a short description; the arrow on the left
- * opens it. Each card remembers on this device whether it was left open.
+ * opens it. Cards always start closed, and close again when you leave the app
+ * (close it, or press the phone's home button).
  */
 export default function SettingsSection({ id, title, icon: Icon, desc, children, right, className = "mt-3" }) {
-  const key = `stockbook-settings-open-${id}`;
-  const [open, setOpen] = useState(() => {
-    try { return localStorage.getItem(key) === "1"; } catch { return false; }
-  });
-  const toggle = () => setOpen((v) => {
-    try { localStorage.setItem(key, v ? "0" : "1"); } catch { /* private mode */ }
-    return !v;
-  });
+  const [open, setOpen] = useState(false);
+  const toggle = () => setOpen((v) => !v);
+  useEffect(() => {
+    const closeWhenLeft = () => { if (document.hidden) setOpen(false); };
+    document.addEventListener("visibilitychange", closeWhenLeft);
+    return () => document.removeEventListener("visibilitychange", closeWhenLeft);
+  }, []);
   return (
     <section className={`${className} bg-white rounded-2xl border border-[#E5E1DB]`} data-testid={id}>
       <div className="flex items-start gap-2">
