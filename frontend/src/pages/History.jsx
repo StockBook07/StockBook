@@ -4,6 +4,7 @@ import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
 import { Search, Check, AlertTriangle, History as HistoryIcon, BarChart3 } from "lucide-react";
 import { CategoryBadge, categoryById } from "../lib/categories";
+import DateField from "../components/DateField";
 
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return iso(d); };
@@ -23,11 +24,9 @@ function DateRange({ from, to, setFrom, setTo }) {
         <button key={label} onClick={() => { const [a, b] = fn(); setFrom(a); setTo(b); }}
           className="pill-btn px-3 py-1.5 text-xs border border-[#E5E1DB] bg-white hover:bg-[#F2EFEB]">{label}</button>
       ))}
-      <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} data-testid="from-date"
-        className="px-3 py-1.5 rounded-full border border-[#E5E1DB] bg-white text-sm" />
+      <DateField small value={from} onChange={(v) => v && setFrom(v)} testid="from-date" placeholder="From" />
       <span className="text-[#6B726C] text-sm">to</span>
-      <input type="date" value={to} onChange={(e) => setTo(e.target.value)} data-testid="to-date"
-        className="px-3 py-1.5 rounded-full border border-[#E5E1DB] bg-white text-sm" />
+      <DateField small value={to} onChange={(v) => v && setTo(v)} testid="to-date" placeholder="To" />
     </div>
   );
 }
