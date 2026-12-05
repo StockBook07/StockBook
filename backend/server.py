@@ -4054,6 +4054,57 @@ def undo_activity(activity_id: int, force: bool = False, admin: dict = Depends(r
     return {"ok": True, "changed": n, "activity_id": new_id_}
 
 
+class ActivityDeleteIn(BaseModel):
+    ids: List[int]
+
+
+@api_router.post("/activity/delete")
+def delete_activity(payload: ActivityDeleteIn, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Delete activity entries for good (frees space). What they could undo goes with them."""
+    ids = list(dict.fromkeys(payload.ids))[:10000]
+    n = 0
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        marks = ",".join("?" * len(chunk))
+        conn.execute(f"DELETE FROM undo_rows WHERE activity_id IN ({marks})", chunk)
+        n += conn.execute(f"DELETE FROM activity WHERE id IN ({marks})", chunk).rowcount
+    return {"deleted": n}
+
+
+class TrashDeleteIn(BaseModel):
+    ids: List[str]
+
+
+@api_router.post("/trash/delete")
+def delete_trash_forever(payload: TrashDeleteIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Delete items from the trash for good: their photo and the copies kept for Undo go too
+    (so they can't come back and really free space)."""
+    ids = list(dict.fromkeys(payload.ids))[:10000]
+    n = 0
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        marks = ",".join("?" * len(chunk))
+        found = conn.execute(f"SELECT rowid AS rid, id, data FROM deleted_logs WHERE id IN ({marks})", chunk).fetchall()
+        if not found:
+            continue
+        for r in found:
+            try:
+                photo = json.loads(r["data"]).get("photo")
+            except (ValueError, AttributeError):
+                photo = None
+            if photo and not conn.execute("SELECT 1 FROM logs WHERE photo = ?", (photo,)).fetchone():
+                _remove_photo_file(photo)
+        rids = [r["rid"] for r in found]
+        conn.execute(f"DELETE FROM undo_rows WHERE tbl = 'deleted_logs' AND rid IN ({','.join('?' * len(rids))})", rids)
+        conn.execute(f"DELETE FROM undo_rows WHERE tbl = 'logs' AND data IS NOT NULL AND json_extract(data, '$.id') IN ({marks})", chunk)
+        conn.execute(f"DELETE FROM undo_rows WHERE tbl = 'log_suppliers' AND data IS NOT NULL AND json_extract(data, '$.log_id') IN ({marks})", chunk)
+        n += conn.execute(f"DELETE FROM deleted_logs WHERE id IN ({marks})", chunk).rowcount
+    conn.execute("DELETE FROM undo_rows WHERE activity_id IS NULL")  # deleting for good can't be undone
+    if n:
+        log_activity(conn, admin, "Deleted forever from trash", f"{n} item{'s' if n != 1 else ''}")
+    return {"deleted": n}
+
+
 @api_router.get("/trash")
 def trash(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     _purge_trash(conn)

@@ -6,6 +6,41 @@ import { Search, RotateCcw, Trash2, ListChecks, AlertTriangle, Undo2 } from "luc
 import { CategoryBadge } from "../lib/categories";
 import { smartMatch } from "../lib/search";
 import { useFeatures } from "../lib/features";
+import { askConfirm } from "../components/ConfirmDialog";
+
+const box = "h-4 w-4 accent-[#B04A3A] cursor-pointer align-middle";
+
+/** Ticked rows: a Set of ids, a header box that ticks all shown rows, and "Delete forever". */
+function useTicks(shownIds) {
+  const [ticked, setTicked] = useState(() => new Set());
+  const shownTicked = shownIds.filter((id) => ticked.has(id));
+  const all = shownIds.length > 0 && shownTicked.length === shownIds.length;
+  const some = shownTicked.length > 0 && !all;
+  const toggle = (id) => setTicked((t) => { const n = new Set(t); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const toggleAll = () => setTicked(all ? new Set() : new Set(shownIds));
+  const clear = () => setTicked(new Set());
+  return { ticked, shownTicked, all, some, toggle, toggleAll, clear };
+}
+
+function DeleteBar({ count, onDelete, busy, testid }) {
+  if (!count) return null;
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-3 rounded-2xl border border-[#E8C9C1] bg-[#FBF1EE] px-4 py-2.5" data-testid={`${testid}-bar`}>
+      <span className="text-sm text-[#2C312E]">{count.toLocaleString()} selected</span>
+      <button onClick={onDelete} disabled={busy} data-testid={`${testid}-delete`}
+        className="pill-btn ml-auto inline-flex items-center gap-1.5 px-4 py-2 text-sm bg-[#B04A3A] text-white disabled:opacity-60">
+        <Trash2 size={14} /> {busy ? "Deleting…" : "Delete forever"}
+      </button>
+    </div>
+  );
+}
+
+function HeadBox({ t, testid }) {
+  return (
+    <input type="checkbox" className={box} checked={t.all} aria-label="Select all"
+      ref={(el) => { if (el) el.indeterminate = t.some; }} onChange={t.toggleAll} data-testid={testid} />
+  );
+}
 
 const when = (s) => {
   try { return new Date(s).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }); }
@@ -53,6 +88,23 @@ function ActivityList() {
     setItems((p) => [...p, ...r.data]);
   };
 
+  const t = useTicks(items.map((a) => a.id));
+  const [deleting, setDeleting] = useState(false);
+  const deleteTicked = async () => {
+    const ids = t.shownTicked;
+    if (!(await askConfirm(`Delete ${ids.length} activit${ids.length === 1 ? "y" : "ies"} forever? They can't be undone or brought back afterwards.`,
+      { title: "Delete forever?", yes: "Delete", no: "Cancel" }))) return;
+    setDeleting(true);
+    try {
+      const { data } = await api.post("/activity/delete", { ids });
+      toast.success(`${data.deleted} deleted`);
+      setItems((p) => p.filter((a) => !ids.includes(a.id)));
+      setTotal((n) => Math.max(0, n - data.deleted));
+      t.clear();
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setDeleting(false); }
+  };
+
   return (
     <>
       <div className="relative max-w-md mb-4">
@@ -60,16 +112,19 @@ function ActivityList() {
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search who, what…" data-testid="activity-search"
           className="w-full pl-11 pr-4 py-2.5 rounded-full bg-white border border-[#E5E1DB] focus:outline-none" />
       </div>
+      <DeleteBar count={t.shownTicked.length} onDelete={deleteTicked} busy={deleting} testid="activity" />
       <div className="bg-white rounded-2xl border border-[#E5E1DB] overflow-x-auto">
         <table className="w-full text-sm" data-testid="activity-table">
           <thead className="bg-[#F2EFEB] text-left text-xs uppercase tracking-wider text-[#6B726C]">
-            <tr><th className="px-4 py-3">When</th><th className="px-4 py-3">Who</th><th className="px-4 py-3">What</th><th className="px-4 py-3 w-0" /></tr>
+            <tr><th className="pl-4 pr-1 py-3 w-0"><HeadBox t={t} testid="activity-select-all" /></th><th className="px-4 py-3">When</th><th className="px-4 py-3">Who</th><th className="px-4 py-3">What</th><th className="px-4 py-3 w-0" /></tr>
           </thead>
           <tbody>
-            {loading ? <tr><td colSpan={4} className="px-4 py-10 text-center text-[#6B726C]">Loading…</td></tr>
-              : items.length === 0 ? <tr><td colSpan={4} className="px-4 py-10 text-center text-[#6B726C]">Nothing yet.</td></tr>
+            {loading ? <tr><td colSpan={5} className="px-4 py-10 text-center text-[#6B726C]">Loading…</td></tr>
+              : items.length === 0 ? <tr><td colSpan={5} className="px-4 py-10 text-center text-[#6B726C]">Nothing yet.</td></tr>
               : items.map((a) => (
-                <tr key={a.id} className="border-t border-[#E5E1DB] align-top">
+                <tr key={a.id} className={`border-t border-[#E5E1DB] align-top ${t.ticked.has(a.id) ? "bg-[#FBF1EE]" : ""}`}>
+                  <td className="pl-4 pr-1 py-3"><input type="checkbox" className={box} checked={t.ticked.has(a.id)} onChange={() => t.toggle(a.id)}
+                    aria-label="Select" data-testid={`activity-tick-${a.id}`} /></td>
                   <td className="px-4 py-2.5 whitespace-nowrap text-[#6B726C]">{when(a.at)}</td>
                   <td className="px-4 py-2.5 whitespace-nowrap">{a.user_name || "—"}</td>
                   <td className="px-4 py-2.5">
@@ -117,25 +172,43 @@ function Trash() {
   };
 
   const shown = (items || []).filter((it) => smartMatch(it.medicine_name, q));
+  const t = useTicks(shown.map((it) => it.id));
+  const [deleting, setDeleting] = useState(false);
+  const deleteTicked = async () => {
+    const ids = t.shownTicked;
+    if (!(await askConfirm(`Delete ${ids.length} item${ids.length === 1 ? "" : "s"} forever? They can't be brought back afterwards.`,
+      { title: "Delete forever?", yes: "Delete", no: "Cancel" }))) return;
+    setDeleting(true);
+    try {
+      const { data } = await api.post("/trash/delete", { ids });
+      toast.success(`${data.deleted} deleted forever`);
+      setItems((p) => p.filter((x) => !ids.includes(x.id)));
+      t.clear();
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setDeleting(false); }
+  };
   return (
     <>
-      <p className="text-sm text-[#6B726C] mb-3">Deleted items stay here for 30 days. Bring one back if it was deleted by mistake.</p>
+      <p className="text-sm text-[#6B726C] mb-3">Deleted items stay here for 30 days. Bring one back if it was deleted by mistake, or tick items and delete them forever to free space.</p>
       <div className="relative max-w-md mb-4">
         <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#6B726C]" />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search medicine…" data-testid="trash-search"
           className="w-full pl-11 pr-4 py-2.5 rounded-full bg-white border border-[#E5E1DB] focus:outline-none" />
       </div>
+      <DeleteBar count={t.shownTicked.length} onDelete={deleteTicked} busy={deleting} testid="trash" />
       <div className="bg-white rounded-2xl border border-[#E5E1DB] overflow-x-auto">
         <table className="w-full text-sm" data-testid="trash-table">
           <thead className="bg-[#F2EFEB] text-left text-xs uppercase tracking-wider text-[#6B726C]">
-            <tr><th className="px-4 py-3">Medicine</th><th className="px-4 py-3">Left</th><th className="px-4 py-3">Noted</th>
+            <tr><th className="pl-4 pr-1 py-3 w-0"><HeadBox t={t} testid="trash-select-all" /></th><th className="px-4 py-3">Medicine</th><th className="px-4 py-3">Left</th><th className="px-4 py-3">Noted</th>
               <th className="px-4 py-3">Deleted</th><th className="px-4 py-3"></th></tr>
           </thead>
           <tbody>
-            {items === null ? <tr><td colSpan={5} className="px-4 py-10 text-center text-[#6B726C]">Loading…</td></tr>
-              : shown.length === 0 ? <tr><td colSpan={5} className="px-4 py-10 text-center text-[#6B726C]">The trash is empty.</td></tr>
+            {items === null ? <tr><td colSpan={6} className="px-4 py-10 text-center text-[#6B726C]">Loading…</td></tr>
+              : shown.length === 0 ? <tr><td colSpan={6} className="px-4 py-10 text-center text-[#6B726C]">The trash is empty.</td></tr>
               : shown.map((it) => (
-                <tr key={it.id} className="border-t border-[#E5E1DB] align-top">
+                <tr key={it.id} className={`border-t border-[#E5E1DB] align-top ${t.ticked.has(it.id) ? "bg-[#FBF1EE]" : ""}`}>
+                  <td className="pl-4 pr-1 py-3"><input type="checkbox" className={box} checked={t.ticked.has(it.id)} onChange={() => t.toggle(it.id)}
+                    aria-label="Select" data-testid={`trash-tick-${it.id}`} /></td>
                   <td className="px-4 py-2.5">
                     <div className="font-medium text-[#2C312E]">
                       {it.urgent && urgentOn ? <AlertTriangle size={13} className="inline text-[#B04A3A] mr-1 -mt-0.5" /> : null}{it.medicine_name}
