@@ -11,7 +11,7 @@ import { shrinkPhoto, uploadLogPhoto } from "../lib/photo";
 import { toast } from "sonner";
 import { Check, Trash2, PackageOpen, Camera, ImagePlus, X, AlertTriangle, CloudOff, Pencil, Undo2 } from "lucide-react";
 
-// One section of the employee screen: Ethical / Generic / Ayurvedic / Veterinary / Homeopathy
+// One section of the employee screen: Ethical / Generic / Ayurvedic / Veterinary / Homeopathic
 function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onScan, onToggleUrgent, onEdit }) {
   const [name, setName] = useState("");
   return (
