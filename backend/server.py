@@ -25,6 +25,7 @@ import time
 import zipfile
 import hmac
 import hashlib
+import heapq
 import base64
 import gzip
 import asyncio
@@ -190,6 +191,12 @@ CREATE TABLE IF NOT EXISTS undo_rows (
 );
 CREATE INDEX IF NOT EXISTS idx_undo_activity ON undo_rows(activity_id);
 CREATE INDEX IF NOT EXISTS idx_undo_row ON undo_rows(tbl, rid);
+-- Goes up whenever a medicine is added, renamed or deleted, so the search list kept in memory is renewed.
+CREATE TABLE IF NOT EXISTS med_version (k INTEGER PRIMARY KEY CHECK (k = 1), n INTEGER NOT NULL DEFAULT 0);
+INSERT OR IGNORE INTO med_version (k, n) VALUES (1, 0);
+CREATE TRIGGER IF NOT EXISTS med_version_i AFTER INSERT ON medicines BEGIN UPDATE med_version SET n = n + 1; END;
+CREATE TRIGGER IF NOT EXISTS med_version_u AFTER UPDATE OF name, company, default_supplier_id ON medicines BEGIN UPDATE med_version SET n = n + 1; END;
+CREATE TRIGGER IF NOT EXISTS med_version_d AFTER DELETE ON medicines BEGIN UPDATE med_version SET n = n + 1; END;
 -- Every MRP a medicine has had (newest = medicines.mrp), so old MRPs are kept when prices change.
 CREATE TABLE IF NOT EXISTS medicine_mrps (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -421,6 +428,7 @@ def init_db():
         _give_return_lists_ids(conn)
         _install_undo_triggers(conn)
         conn.execute("DELETE FROM undo_rows WHERE activity_id IS NULL")  # start-up fixes are not undoable activities
+        _prune_activity(conn)
         _prune_undo(conn)
         _remove_hash_from_names(conn)
         _seed_supplier_sections_once(conn)
@@ -594,12 +602,16 @@ def rows(rs) -> List[dict]:
 
 
 def log_activity(conn: sqlite3.Connection, user: Optional[dict], action: str, details: str = "", undo_of: Optional[int] = None):
-    """Record who did what (Settings > Activity). Kept for a year. The rows this change touched
+    """Record who did what (Settings > Activity). Kept for 90 days. The rows this change touched
     (recorded by the undo triggers) are attached to it, so it can be undone from Activity."""
     cur = conn.execute("INSERT INTO activity (at, user_name, action, details, undo_of) VALUES (?, ?, ?, ?, ?)",
                        (datetime.now(timezone.utc).isoformat(), (user or {}).get("name", ""), action, (details or "")[:1000], undo_of))
     aid = cur.lastrowid
     conn.execute("UPDATE undo_rows SET activity_id = ? WHERE activity_id IS NULL", (aid,))
+    global _activity_pruned_at
+    if time.time() - _activity_pruned_at > 6 * 3600:  # at most every few hours
+        _activity_pruned_at = time.time()
+        _prune_activity(conn)
     if isinstance(conn, StockConn):
         conn.last_activity = aid
     return aid
@@ -610,6 +622,13 @@ def log_activity(conn: sqlite3.Connection, user: Optional[dict], action: str, de
 UNDO_TABLES = ("users", "suppliers", "medicines", "logs", "medicine_suppliers", "log_suppliers", "barcodes",
                "deleted_logs", "deleted_medicines", "returns", "tally_bills", "medicine_mrps", "return_pool")
 UNDO_KEEP_DAYS = 30
+ACTIVITY_KEEP_DAYS = 90  # older Activity rows are deleted to keep the app small and fast
+_activity_pruned_at = 0.0
+
+
+def _prune_activity(conn: sqlite3.Connection):
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=ACTIVITY_KEEP_DAYS)).isoformat()
+    conn.execute("DELETE FROM activity WHERE at < ?", (cutoff,))
 
 
 def _install_undo_triggers(conn: sqlite3.Connection):
@@ -1765,7 +1784,7 @@ def hide_quantity(payload: QtyHideIn, user: dict = Depends(get_current_user), co
 # Fast typing swaps or misses letters ("rajineer" for "rajinder", "paracetmol"). When the
 # normal search finds little, names spelt *nearly* like what was typed are suggested too,
 # like a phone's contact search. Every typed word must be close to a word of the name.
-_FUZZY: dict = {}  # database file -> {"sig", "built", "n", "first": {letter: [word]}, "mid": {two letters: [word]}, "ids": {word: [medicine id]}}
+_FUZZY: dict = {}  # database file -> {"sig", "names": [(name key, company key, id, name)], "first": {letter: [word]}, "mid": {two letters: [word]}, "ids": {word: [medicine id]}}
 
 
 def _osa(a: str, b: str) -> int:
@@ -1791,6 +1810,9 @@ def _typo_limit(word: str) -> int:
 def _close(typed: str, word: str, limit: int) -> Optional[int]:
     """How far `typed` is from the start of `word` (word may go on: "rajin" ~ "rajinder"), or None if too far."""
     n = len(typed)
+    # Quick no: more different letters than mistakes allowed (each mistake fixes at most one)
+    if len(set(typed).difference(word[:n + 1])) > limit:
+        return None
     best = None
     for size in (n - 1, n, n + 1):
         if size < 1 or size > len(word):
@@ -1803,14 +1825,21 @@ def _close(typed: str, word: str, limit: int) -> Optional[int]:
     return best if best is not None and best <= limit else None
 
 
+def _med_signature(conn: sqlite3.Connection) -> tuple:
+    """Changes whenever any medicine is added, renamed or deleted (cheap to read)."""
+    v = conn.execute("SELECT n FROM med_version WHERE k = 1").fetchone()
+    return (v[0] if v else None,) + tuple(conn.execute("SELECT count(*), max(rowid) FROM medicines").fetchone())
+
+
 def _fuzzy_index(conn: sqlite3.Connection) -> dict:
-    sig = tuple(conn.execute("SELECT count(*), max(rowid), total(length(name)) FROM medicines").fetchone())
+    sig = _med_signature(conn)
     key = str(DB_PATH)
     idx = _FUZZY.get(key)
-    stale = idx is not None and idx["n"] != _CHANGE["n"] and time.time() - idx["built"] > 60
-    if idx is None or idx["sig"] != sig or stale:
+    if idx is None or idx["sig"] != sig:
         ids: dict = {}
-        for r in conn.execute("SELECT id, name FROM medicines"):
+        names = []  # (name key, company key, id, name) for quick "contains" search
+        for r in conn.execute("SELECT id, name, company FROM medicines"):
+            names.append((search_key(r["name"]), search_key(r["company"] or ""), r["id"], r["name"]))
             words = set(search_words(r["name"]))
             words.add(search_key(r["name"]))  # the whole name too: "dolo65o" ~ "DOLO 650"
             for w in words:
@@ -1822,7 +1851,7 @@ def _fuzzy_index(conn: sqlite3.Connection) -> dict:
             first.setdefault(w[0], []).append(w)
             if len(w) >= 3:
                 mid.setdefault(w[1:3], []).append(w)
-        idx = {"sig": sig, "built": time.time(), "n": _CHANGE["n"], "first": first, "mid": mid, "ids": ids}
+        idx = {"sig": sig, "first": first, "mid": mid, "ids": ids, "names": names}
         _FUZZY[key] = idx
     return idx
 
@@ -1869,17 +1898,19 @@ def _fuzzy_words(idx: dict, typed: List[str]) -> dict:
 def suggest_medicines(q: str = "", returns: bool = False, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
     if not q.strip():
         return []
-    by_name, p1 = smart_match("name", q)
-    by_company, p2 = smart_match("company", q)
+    words = search_words(q)
+    if not words:
+        return []
     whole = search_key(q)
-    # Best first: names starting with what was typed, then containing it, then shorter names
-    found = rows(conn.execute(
-        "SELECT id, name, company, default_supplier_id FROM medicines "
-        f"WHERE ({by_name}) OR ({by_company}) "
-        "ORDER BY (instr(sbkey(name), ?) = 1) DESC, (instr(sbkey(name), ?) > 0) DESC, "
-        "length(sbkey(name)), name COLLATE NOCASE LIMIT 15",
-        p1 + p2 + [whole, whole],
-    ))
+    # Every typed word somewhere in the name (or in the company), searched in the list kept in memory.
+    # Best first: names starting with what was typed, then containing it, then shorter names.
+    longest = max(words, key=len)
+    hits = ((not nk.startswith(whole), whole not in nk, len(nk), name.lower(), mid)
+            for nk, ck, mid, name in [t for t in _fuzzy_index(conn)["names"] if longest in t[0] or longest in t[1]]
+            if all(w in nk for w in words) or all(w in ck for w in words))
+    best = [h[4] for h in heapq.nsmallest(15, hits)]
+    got = {r["id"]: r for r in _rows_in(conn, "SELECT id, name, company, default_supplier_id FROM medicines WHERE id IN ({marks})", best)} if best else {}
+    found = [got[m] for m in best if m in got]
     if len(found) < 8:  # few or none: add names spelt nearly the same (typing mistakes)
         have = {f["id"] for f in found}
         near = {m: d for m, d in fuzzy_medicine_ids(conn, q).items() if m not in have}

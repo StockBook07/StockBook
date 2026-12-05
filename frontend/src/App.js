@@ -1,4 +1,4 @@
-import React from "react";
+import React, { Suspense, lazy } from "react";
 import "@/App.css";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { Toaster } from "sonner";
@@ -8,13 +8,68 @@ import ConfirmHost from "@/components/ConfirmDialog";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import Login from "@/pages/Login";
-import EmployeeHome from "@/pages/EmployeeHome";
-import ReturnsPage from "@/pages/ReturnsPage";
-import AdminHome from "@/pages/AdminHome";
-import MedicineDatabase from "@/pages/MedicineDatabase";
-import Settings from "@/pages/Settings";
-import HistoryPage from "@/pages/History";
-import ActivityPage from "@/pages/Activity";
+// Each page is its own file, loaded when first needed, so the app opens faster.
+// A page whose file is already here is shown at once (no waiting screen in between).
+function page(importer) {
+  let ready = null; // the page, once its file has loaded
+  let loading = null;
+  const load = () => {
+    if (!loading) {
+      loading = importer().then((m) => {
+        ready = m.default;
+        sessionStorage.removeItem("sb-page-reload");
+        return m;
+      }, (err) => {
+        loading = null;
+        // The file is missing (the app was updated while it was open): reload once to get the new files
+        if (!sessionStorage.getItem("sb-page-reload")) {
+          sessionStorage.setItem("sb-page-reload", "1");
+          window.location.reload();
+          return new Promise(() => {});
+        }
+        throw err;
+      });
+    }
+    return loading;
+  };
+  const Waiting = lazy(load);
+  function Page(props) {
+    const [Ready] = React.useState(() => ready); // fixed for this visit, so the page is never rebuilt
+    return Ready ? <Ready {...props} /> : <Waiting {...props} />;
+  }
+  Page.load = load;
+  return Page;
+}
+
+const EmployeeHome = page(() => import("@/pages/EmployeeHome"));
+const ReturnsPage = page(() => import("@/pages/ReturnsPage"));
+const AdminHome = page(() => import("@/pages/AdminHome"));
+const MedicineDatabase = page(() => import("@/pages/MedicineDatabase"));
+const Settings = page(() => import("@/pages/Settings"));
+const HistoryPage = page(() => import("@/pages/History"));
+const ActivityPage = page(() => import("@/pages/Activity"));
+
+// Start fetching the page being opened right away, while the login is still being checked.
+const opening = {
+  "/employee": EmployeeHome, "/returns": ReturnsPage, "/admin": AdminHome, "/admin/medicines": MedicineDatabase,
+  "/admin/settings": Settings, "/admin/history": HistoryPage, "/admin/activity": ActivityPage,
+}[window.location.pathname.replace(/\/+$/, "")];
+if (opening) opening.load().catch(() => {});
+
+// After the first screen is up, fetch the user's other pages quietly, so they open at once (and offline).
+function PreloadPages() {
+  const { user } = useAuth();
+  const role = user?.role;
+  React.useEffect(() => {
+    if (!role) return undefined;
+    const wanted = role === "admin"
+      ? [AdminHome, ReturnsPage, Settings, MedicineDatabase, HistoryPage, ActivityPage, EmployeeHome]
+      : [EmployeeHome, ReturnsPage];
+    const t = setTimeout(() => wanted.forEach((p) => p.load().catch(() => {})), 2500);
+    return () => clearTimeout(t);
+  }, [role]);
+  return null;
+}
 
 function RoleRedirect() {
   const { user, loading } = useAuth();
@@ -31,6 +86,8 @@ function App() {
         <Toaster position="top-right" richColors theme={mode} />
         <VersionWatcher />
         <ConfirmHost />
+        <PreloadPages />
+        <Suspense fallback={null}>
         <Routes>
           <Route path="/" element={<RoleRedirect />} />
           <Route path="/login" element={<Login />} />
@@ -43,6 +100,7 @@ function App() {
           <Route path="/admin/activity" element={<ProtectedRoute requireAdmin><ActivityPage /></ProtectedRoute>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </Suspense>
       </BrowserRouter>
     </AuthProvider>
   );
