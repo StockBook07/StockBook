@@ -9,7 +9,7 @@ import SettingsSection from "../components/SettingsSection";
 import { useAuth } from "../context/AuthContext";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square, Eye, EyeOff, Contact, MessageCircle } from "lucide-react";
+import { Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square, Eye, EyeOff, Contact, MessageCircle, Pencil } from "lucide-react";
 import { askNotificationPermission, notificationsSupported, notify, canPickContact, pickContact, whatsappUrl, openExternal, saveDownload } from "../lib/device";
 import { reloadToNewest } from "../lib/reload";
 import { CATEGORIES } from "../lib/categories";
@@ -77,6 +77,95 @@ function DealsInChips({ value = [], onChange, testid }) {
 const supplierKey = (name) =>
   name.toLowerCase().replace(/\(.*?\)/g, " ").replace(/\b(new|old)\b/g, " ").replace(/[^a-z0-9]/g, "");
 
+// Always the newest Android app, built automatically on GitHub
+const APK_URL = "https://github.com/StockBook07/Stockbook/releases/latest/download/Stockbook.apk";
+// The server the Android app opens by itself (android MainActivity DEFAULT_URL)
+const APP_SERVER = "https://stockbook07.duckdns.org";
+
+const DEFAULT_INSTALL_MESSAGE = [
+  "📱 Stockbook app – install kaise karein",
+  "",
+  "1. App download karein:",
+  `   ${APK_URL}`,
+  '   (Phone pooche to "Install unknown apps" ko Allow karein)',
+  "",
+  "2. Login karein:",
+  "   Username - ",
+  "   Password - ",
+].join("\n");
+
+/** Message for a new employee: the admin can change it (add / delete lines); saved on the server for every device. */
+function InstallMessage({ copy }) {
+  const [saved, setSaved] = useState("");    // "" = the standard message
+  const [text, setText] = useState(DEFAULT_INSTALL_MESSAGE);
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api.get("/install-message").then(({ data }) => { setSaved(data.text || ""); setText(data.text || DEFAULT_INSTALL_MESSAGE); }).catch(() => {});
+  }, []);
+  const msg = saved || DEFAULT_INSTALL_MESSAGE;
+  const save = async (value) => {
+    setBusy(true);
+    try {
+      const v = value.trim() === DEFAULT_INSTALL_MESSAGE.trim() ? "" : value;
+      const { data } = await api.put("/install-message", { text: v });
+      setSaved(data.text || ""); setText(data.text || DEFAULT_INSTALL_MESSAGE); setEditing(false);
+      toast.success(data.text ? "Message saved" : "Standard message back");
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="mt-4 rounded-2xl border border-[#E5E1DB] bg-[#F9F8F6] p-3 sm:p-4" data-testid="install-message">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <div className="text-sm font-medium text-[#2C312E]">Message for an employee</div>
+          <div className="text-xs text-[#6B726C] mt-0.5">Copy it or send it on WhatsApp, then fill in their username and password. Tap Edit to add or delete lines.</div>
+        </div>
+        {!editing && (
+          <button type="button" onClick={() => { setText(msg); setEditing(true); }} data-testid="install-message-edit"
+            className="pill-btn shrink-0 inline-flex items-center gap-1.5 px-4 py-1.5 border border-[#E5E1DB] bg-white text-xs text-[#2C312E]">
+            <Pencil size={13} /> Edit
+          </button>
+        )}
+      </div>
+      {editing ? (
+        <>
+          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={Math.max(8, text.split("\n").length + 3)} autoFocus
+            data-testid="install-message-input"
+            className="mt-3 w-full text-[13px] leading-relaxed font-sans text-[#2C312E] bg-white rounded-xl border border-[#E5E1DB] p-3 focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button type="button" disabled={busy || !text.trim()} onClick={() => save(text)} data-testid="install-message-save"
+              className="pill-btn inline-flex items-center gap-2 px-5 py-2 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">Save</button>
+            <button type="button" disabled={busy} onClick={() => { setText(msg); setEditing(false); }} data-testid="install-message-cancel"
+              className="pill-btn inline-flex items-center gap-2 px-5 py-2 border border-[#E5E1DB] bg-white text-sm text-[#2C312E]">Cancel</button>
+            {saved && (
+              <button type="button" disabled={busy} onClick={() => { if (window.confirm("Go back to the standard message? Your changes will be removed.")) save(""); }}
+                data-testid="install-message-reset"
+                className="pill-btn inline-flex items-center gap-2 px-5 py-2 border border-[#E5E1DB] bg-white text-sm text-[#6B726C]">
+                <RefreshCw size={14} /> Standard message
+              </button>
+            )}
+          </div>
+        </>
+      ) : (
+        <>
+          <pre className="mt-3 whitespace-pre-wrap [overflow-wrap:anywhere] text-[13px] leading-relaxed font-sans text-[#2C312E] bg-white rounded-xl border border-[#E5E1DB] p-3" data-testid="install-message-text">{msg}</pre>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" onClick={() => copy(msg, "Message")} data-testid="install-message-copy"
+              className="pill-btn inline-flex items-center gap-2 px-5 py-2 bg-[#4A5D4E] text-white text-sm">
+              <Copy size={15} /> Copy message
+            </button>
+            <button type="button" onClick={() => openExternal(whatsappUrl("", msg))} data-testid="install-message-whatsapp"
+              className="pill-btn inline-flex items-center gap-2 px-5 py-2 border border-[#E5E1DB] bg-white text-sm text-[#2C312E]">
+              <MessageCircle size={15} /> Send on WhatsApp
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function likelyDuplicates(suppliers) {
   const groups = {};
   suppliers.forEach((s) => {
@@ -86,10 +175,6 @@ function likelyDuplicates(suppliers) {
   return Object.values(groups).filter((g) => g.length > 1);
 }
 
-// Always the newest Android app, built automatically on GitHub
-const APK_URL = "https://github.com/StockBook07/Stockbook/releases/latest/download/Stockbook.apk";
-// The server the Android app opens by itself (android MainActivity DEFAULT_URL)
-const APP_SERVER = "https://stockbook07.duckdns.org";
 
 function UserRow({ u, isMe, onDelete, onChanged }) {
   const [shown, setShown] = useState(null);     // the password, once the eye is pressed
@@ -751,39 +836,7 @@ export default function Settings() {
               <b className="break-all" data-testid="server-address">{window.location.origin}</b>
             </p>
           )}
-          {(() => {
-            const msg = [
-              "📱 Stockbook app – install kaise karein",
-              "",
-              "1. App download karein:",
-              `   ${APK_URL}`,
-              '   (Phone pooche to "Install unknown apps" ko Allow karein)',
-              "",
-              "2. App kholein – login page apne aap khul jayega",
-              "   (koi address daalne ki zaroorat nahi)",
-              "",
-              "3. Login karein:",
-              "   Username - ",
-              "   Password - ",
-            ].join("\n");
-            return (
-              <div className="mt-4 rounded-2xl border border-[#E5E1DB] bg-[#F9F8F6] p-3 sm:p-4" data-testid="install-message">
-                <div className="text-sm font-medium text-[#2C312E]">Message for an employee</div>
-                <div className="text-xs text-[#6B726C] mt-0.5">Copy it or send it on WhatsApp, then fill in their username and password.</div>
-                <pre className="mt-3 whitespace-pre-wrap [overflow-wrap:anywhere] text-[13px] leading-relaxed font-sans text-[#2C312E] bg-white rounded-xl border border-[#E5E1DB] p-3" data-testid="install-message-text">{msg}</pre>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button type="button" onClick={() => copy(msg, "Message")} data-testid="install-message-copy"
-                    className="pill-btn inline-flex items-center gap-2 px-5 py-2 bg-[#4A5D4E] text-white text-sm">
-                    <Copy size={15} /> Copy message
-                  </button>
-                  <button type="button" onClick={() => openExternal(whatsappUrl("", msg))} data-testid="install-message-whatsapp"
-                    className="pill-btn inline-flex items-center gap-2 px-5 py-2 border border-[#E5E1DB] bg-white text-sm text-[#2C312E]">
-                    <MessageCircle size={15} /> Send on WhatsApp
-                  </button>
-                </div>
-              </div>
-            );
-          })()}
+          <InstallMessage copy={copy} />
           {typeof window.StockbookAndroid?.checkForUpdate === "function" && (
             <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl bg-[#F9F8F6] border border-[#E5E1DB] p-3" data-testid="app-update">
               <span className="text-sm text-[#2C312E]">This phone: app version <b>{window.StockbookAndroid.appVersion?.() || "?"}</b></span>
