@@ -1668,7 +1668,7 @@ def suggest_medicines(q: str = "", returns: bool = False, user: dict = Depends(g
     if user.get("role") != "admin":
         for f in found:
             f.pop("default_supplier_id", None)
-    if returns and found:  # Item Return List: the medicine's MRP and packing (else the ones used last time)
+    if returns and found:  # Item Return List: the medicine's MRP and packing (else the ones used last time), QTY used last time
         memory = _return_memory(conn, [f["id"] for f in found])
         saved = {r["id"]: r for r in _rows_in(conn, "SELECT id, mrp, pack FROM medicines WHERE id IN ({marks})", [f["id"] for f in found])}
         for f in found:
@@ -1690,18 +1690,33 @@ def pack_of(quantity: str) -> str:
     return m.group(1) if m else ""
 
 
+_QTY_PACK_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*[x×*]\s*\d+\s*$", re.I)
+
+
+def qty_of(quantity: str) -> str:
+    """The QTY box part of a saved quantity: "2×10" -> "2"; "2pc" -> "2pc"."""
+    m = _QTY_PACK_RE.match(quantity or "")
+    return m.group(1) if m else (quantity or "").strip()
+
+
 def _return_memory(conn: sqlite3.Connection, ids: List[str]) -> dict:
-    """{medicine id: {"last_mrp": .., "pack": ..}} from the newest return items of each medicine."""
+    """{medicine id: {"last_mrp": .., "pack": .., "last_qty": ..}} from the newest return items
+    of each medicine (return lists and unsorted items)."""
     out = {}
     marks = ",".join("?" * len(ids))
-    for r in conn.execute(f"SELECT medicine_id, mrp, quantity FROM returns WHERE medicine_id IN ({marks}) "
-                          "AND status != 'deleted' ORDER BY created_at DESC", ids):
+    for r in conn.execute(
+        f"SELECT medicine_id, mrp, quantity, created_at FROM returns WHERE medicine_id IN ({marks}) AND status != 'deleted' "
+        f"UNION ALL SELECT medicine_id, mrp, quantity, created_at FROM return_pool WHERE medicine_id IN ({marks}) "
+        "ORDER BY created_at DESC", ids + ids):
         m = out.setdefault(r["medicine_id"], {})
         if r["mrp"] and "last_mrp" not in m:
             m["last_mrp"] = r["mrp"]
         pack = pack_of(r["quantity"])
         if pack and "pack" not in m:
             m["pack"] = pack
+        qty = qty_of(r["quantity"])
+        if qty and "last_qty" not in m:
+            m["last_qty"] = qty
     return out
 
 

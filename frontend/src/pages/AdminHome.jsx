@@ -929,7 +929,8 @@ export default function AdminHome() {
       {viewing && <PhotoViewer log={viewing} onClose={() => setViewing(null)} />}
       {editing && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-4">
-          <div className="bg-white rounded-3xl border border-[#E5E1DB] max-w-md w-full p-8" data-testid="edit-log-dialog">
+          <div className="bg-white rounded-3xl border border-[#E5E1DB] max-w-md w-full p-8" data-testid="edit-log-dialog"
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.defaultPrevented && e.target.tagName === "INPUT") { e.preventDefault(); saveEdit(); } }}>
             <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Edit entry</div>
             <label className="block mt-6 text-xs text-[#6B726C]">Quantity left</label>
             <input

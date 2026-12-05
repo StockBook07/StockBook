@@ -4,6 +4,7 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { Toaster } from "sonner";
 import { useTheme } from "@/lib/theme";
 import VersionWatcher from "@/components/VersionWatcher";
+import ConfirmHost from "@/components/ConfirmDialog";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import Login from "@/pages/Login";
@@ -29,6 +30,7 @@ function App() {
       <BrowserRouter>
         <Toaster position="top-right" richColors theme={mode} />
         <VersionWatcher />
+        <ConfirmHost />
         <Routes>
           <Route path="/" element={<RoleRedirect />} />
           <Route path="/login" element={<Login />} />

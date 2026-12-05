@@ -307,7 +307,8 @@ export default function EmployeeHome() {
       {/* Edit a noted item */}
       {editing && (
         <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="employee-edit-dialog">
-          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#E5E1DB] max-w-md w-full p-6 sm:p-8 max-h-[95vh] overflow-y-auto">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#E5E1DB] max-w-md w-full p-6 sm:p-8 max-h-[95vh] overflow-y-auto"
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.defaultPrevented && e.target.tagName === "INPUT") { e.preventDefault(); saveEdit(); } }}>
             <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Edit</div>
             <label className="block mt-4 text-xs uppercase tracking-wider text-[#6B726C]">Quantity left</label>
             <input

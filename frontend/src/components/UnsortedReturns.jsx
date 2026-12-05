@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Plus, Pencil, Trash2, X, Save, ClipboardPaste, Wand2, Search, ArrowRight, PackageOpen, GripVertical } from "lucide-react";
 import MedicineAutocomplete from "./MedicineAutocomplete";
 import SupplierNameInput from "./SupplierNameInput";
+import { confirmQtyMrp } from "./ConfirmDialog";
 import { api, formatApiError } from "../lib/api";
 import { smartMatch } from "../lib/search";
 import { joinQty, splitQty } from "../lib/returnsQty";
@@ -65,10 +66,11 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
   const suggestedCount = useMemo(() => unsorted.filter((i) => i.suggested_name).length, [unsorted]);
 
   // ---------- Noting items ----------
-  const pickMedicine = (m) => setForm((f) => ({ ...f, medicine_id: m.id, medicine_name: m.name, mrp: f.mrp || m.last_mrp || "", pack: f.pack || m.pack || "" }));
+  const pickMedicine = (m) => setForm((f) => ({ ...f, medicine_id: m.id, medicine_name: m.name, quantity: f.quantity || m.last_qty || "", mrp: f.mrp || m.last_mrp || "", pack: f.pack || m.pack || "" }));
   const add = async (e) => {
     e?.preventDefault();
     if (!form.medicine_name.trim()) { toast.error("Type the item name"); return; }
+    if (adding || !(await confirmQtyMrp(form.quantity, form.mrp))) return;
     setAdding(true);
     try {
       const { data } = await api.post("/returns/pool", {
@@ -93,6 +95,7 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
     finally { setBusy(false); }
   };
   const saveEdit = async () => {
+    if (!(await confirmQtyMrp(editing.quantity, editing.mrp))) return;
     try {
       const { data } = await api.put(`/returns/pool/${editing.id}`, {
         medicine_name: editing.medicine_name, quantity: joinQty(editing.quantity, editing.pack), mrp: editing.mrp,
@@ -182,7 +185,8 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
 
   const editRow = (
     editing && (
-      <div className="grid grid-cols-6 sm:grid-cols-12 gap-2 p-3 bg-[#F9F8F6]" data-testid="pool-edit">
+      <div className="grid grid-cols-6 sm:grid-cols-12 gap-2 p-3 bg-[#F9F8F6]" data-testid="pool-edit"
+        onKeyDown={(e) => { if (e.key === "Enter" && !e.defaultPrevented && e.target.tagName === "INPUT") { e.preventDefault(); saveEdit(); } }}>
         <input value={editing.quantity} onChange={(e) => setEditing((x) => ({ ...x, quantity: e.target.value }))} placeholder="QTY" className={`${inputCls} col-span-2 sm:col-span-2`} aria-label="QTY" />
         <input value={editing.medicine_name} onChange={(e) => setEditing((x) => ({ ...x, medicine_name: e.target.value }))} className={`${inputCls} col-span-4 sm:col-span-5`} aria-label="Item name" />
         <input value={editing.pack} onChange={(e) => setEditing((x) => ({ ...x, pack: e.target.value }))} placeholder="Packing" className={`${inputCls} col-span-3 sm:col-span-2`} aria-label="Packing" />

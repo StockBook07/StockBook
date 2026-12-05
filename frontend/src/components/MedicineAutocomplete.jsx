@@ -30,7 +30,7 @@ api.interceptors.response.use((res) => {
 export default function MedicineAutocomplete({
   value, onChange, onSelect, testid = "medicine-input",
   placeholder = "Start typing a medicine or company…", compact = false, autoFocus = false,
-  returns = false, // Item Return List: also show the MRP and packing used last time for each item
+  returns = false, // Item Return List: also show the QTY, MRP and packing used last time for each item
 }) {
   const [suggestions, setSuggestions] = useState([]);
   const [open, setOpen] = useState(false);
@@ -126,8 +126,9 @@ export default function MedicineAutocomplete({
                 <div className="font-medium text-[#2C312E]">{s.name}</div>
                 {s.company && <div className="text-xs text-[#6B726C] mt-0.5">{s.company}</div>}
               </div>
-              {(s.pack || s.last_mrp) && (
+              {(s.last_qty || s.pack || s.last_mrp) && (
                 <div className="shrink-0 text-right text-xs text-[#4A5D4E] leading-tight" data-testid={`suggestion-memory-${s.id}`}>
+                  {s.last_qty && <div>Qty {s.last_qty}</div>}
                   {s.pack && <div>Pack {s.pack}</div>}
                   {s.last_mrp && <div className="font-medium">MRP {s.last_mrp}</div>}
                 </div>
