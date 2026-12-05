@@ -3773,6 +3773,73 @@ def gbackup_settings(payload: GmailBackupIn, admin: dict = Depends(require_admin
     return _gbackup_status(conn)
 
 
+# ---------- The shop's Gmail account (app password) — used by the Gmail backup and the alert emails ----------
+class GmailAccountIn(BaseModel):
+    user: str
+    password: Optional[str] = None  # None = keep the saved one
+
+
+def _gmail_account(conn: sqlite3.Connection) -> dict:
+    st = _get_settings(conn, GBACKUP_KEYS)
+    user, pw = _gbackup_creds(st)
+    return {"user": user, "password_saved": bool(pw)}
+
+
+@api_router.get("/gmail-account")
+def gmail_account(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    return _gmail_account(conn)
+
+
+@api_router.get("/gmail-account/password")
+def gmail_account_password(which: str = "backup", admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """The saved app password (eye icon), for the admin only; every look is in Activity.
+    which=alerts gives the alert-email password (Health & alerts card), otherwise the Gmail backup one."""
+    st = _get_settings(conn, GBACKUP_KEYS)
+    if which == "alerts":
+        pw = unseal_password(st["smtp_password"]) if st["smtp_password"] else ""
+        pw = pw or ""
+    else:
+        _, pw = _gbackup_creds(st)
+    log_activity(conn, admin, "Looked at the alert email password" if which == "alerts" else "Looked at the Gmail app password")
+    return {"password": pw or ""}
+
+
+@api_router.put("/gmail-account")
+def set_gmail_account(payload: GmailAccountIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    user = payload.user.strip()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", user):
+        raise HTTPException(status_code=400, detail="Type the full Gmail address, e.g. shop@gmail.com")
+    st = _get_settings(conn, GBACKUP_KEYS)
+    if payload.password is not None:
+        pw = payload.password.replace(" ", "")
+        if pw and len(pw) != 16:
+            raise HTTPException(status_code=400, detail=f"A Gmail app password has 16 letters — this one has {len(pw)}")
+        sealed = seal_password(pw) if pw else ""
+    else:
+        _, old = _gbackup_creds(st)
+        sealed = seal_password(old) if old else ""
+    values = {"gbackup_user": user, "gbackup_password": sealed}
+    if not st["smtp_host"] or "gmail" in st["smtp_host"]:  # the alert emails use the same Gmail account
+        values.update({"smtp_host": "smtp.gmail.com", "smtp_port": "587", "smtp_user": user, "smtp_password": sealed})
+    _put_settings(conn, values)
+    log_activity(conn, admin, "Set the Gmail app password" if payload.password else "Changed the Gmail account", user)
+    return _gmail_account(conn)
+
+
+@api_router.post("/gmail-account/test")
+def test_gmail_account(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    user, pw = _gbackup_creds(_get_settings(conn, GBACKUP_KEYS))
+    if not user or not pw:
+        raise HTTPException(status_code=400, detail="Save the Gmail address and app password first")
+    try:
+        gmail_backup.check_login(user, pw)
+    except RuntimeError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Could not reach Gmail: {e}")
+    return {"ok": True, "user": user}
+
+
 @api_router.post("/gbackup/now")
 def gbackup_now(admin: dict = Depends(require_admin)):
     try:
