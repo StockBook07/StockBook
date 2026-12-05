@@ -7,3 +7,12 @@
 - The app itself (buttons, labels, messages) stays in English.
 - The owner doesn't code: explain things simply, without technical jargon.
 - In chat, use the 😊 emoji instead of 🙂.
+
+## Getting changes into the app
+- The app's **Update app** button only takes new versions from `main` (see `backend/updater.py`).
+- The owner wants every finished change in the app: once the build and tests pass, push the branch,
+  open the PR and **merge it into `main` yourself**, without asking first.
+- Use the REST API (`gh api repos/StockBook07/stockbook/pulls ...`, then
+  `gh api -X PUT repos/StockBook07/stockbook/pulls/<n>/merge -f merge_method=merge`).
+- If the merge is blocked, give the owner the PR link with simple steps:
+  open it → Merge pull request → Confirm merge → press Update app.
