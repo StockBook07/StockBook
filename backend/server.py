@@ -1694,20 +1694,43 @@ def qty_of(quantity: str) -> str:
     return m.group(1) if m else re.sub(r"\s+", " ", (quantity or "").strip())
 
 
+# Each QTY box has its own memory: "left" = Quantity left (noting short items),
+# "return" = Quantity on return lists, "order" = how much to order (board).
+_QTY_SOURCES = {
+    "return": ["SELECT quantity AS q, created_at AS at FROM (SELECT quantity, created_at FROM returns WHERE status != 'deleted' ORDER BY created_at DESC LIMIT 3000)",
+               "SELECT quantity, created_at FROM (SELECT quantity, created_at FROM return_pool ORDER BY created_at DESC LIMIT 3000)"],
+    "left": ["SELECT quantity AS q, created_at AS at FROM (SELECT quantity, created_at FROM logs ORDER BY created_at DESC LIMIT 3000)"],
+    "order": ["SELECT order_qty AS q, created_at AS at FROM (SELECT order_qty, created_at FROM logs WHERE order_qty != '' ORDER BY created_at DESC LIMIT 3000)"],
+}
+
+
+def _qty_hidden(conn: sqlite3.Connection) -> dict:
+    """{kind: {lower-case quantity: when it was removed}} (suggestions removed with ×)."""
+    r = conn.execute("SELECT value FROM settings WHERE key = 'qty_hidden'").fetchone()
+    try:
+        return json.loads(r["value"]) if r and r["value"] else {}
+    except ValueError:
+        return {}
+
+
 @api_router.get("/quantities")
-def quantity_memory(user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
-    """The QTY boxes' own memory: quantities typed before (return lists, unsorted items, quantity left,
-    quantity to order), not tied to any item. Most used first, then most recent."""
+def quantity_memory(kind: Optional[str] = None, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """A QTY box's own memory: quantities typed before in that kind of box, not tied to any item.
+    Most used first, then most recent. A removed suggestion only comes back if it's typed again later."""
+    kinds = [kind] if kind in _QTY_SOURCES else list(_QTY_SOURCES)
+    hidden = {}
+    for k in kinds:
+        for q, at in _qty_hidden(conn).get(k, {}).items():
+            hidden[q] = max(hidden.get(q, ""), at) if len(kinds) > 1 else at
     seen = {}  # lower-case -> [text, uses, newest]
-    for r in conn.execute(
-        "SELECT quantity AS q, created_at AS at FROM (SELECT quantity, created_at FROM returns WHERE status != 'deleted' ORDER BY created_at DESC LIMIT 3000) "
-        "UNION ALL SELECT quantity, created_at FROM (SELECT quantity, created_at FROM return_pool ORDER BY created_at DESC LIMIT 3000) "
-        "UNION ALL SELECT quantity, created_at FROM (SELECT quantity, created_at FROM logs ORDER BY created_at DESC LIMIT 3000) "
-        "UNION ALL SELECT order_qty, created_at FROM (SELECT order_qty, created_at FROM logs WHERE order_qty != '' ORDER BY created_at DESC LIMIT 3000)"):
+    sql = " UNION ALL ".join(part for k in kinds for part in _QTY_SOURCES[k])
+    for r in conn.execute(sql):
         q = qty_of(r["q"])
         if not q or len(q) > 40:
             continue
         k = q.lower()
+        if k in hidden and (r["at"] or "") <= hidden[k]:
+            continue
         hit = seen.get(k)
         if hit:
             hit[1] += 1
@@ -1717,6 +1740,25 @@ def quantity_memory(user: dict = Depends(get_current_user), conn: sqlite3.Connec
     best = sorted(seen.values(), key=lambda x: x[2], reverse=True)
     best.sort(key=lambda x: x[1], reverse=True)
     return [x[0] for x in best[:300]]
+
+
+class QtyHideIn(BaseModel):
+    kind: str
+    quantity: str
+
+
+@api_router.post("/quantities/hide")
+def hide_quantity(payload: QtyHideIn, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Remove a suggestion (×) from one QTY box's memory."""
+    if payload.kind not in _QTY_SOURCES:
+        raise HTTPException(status_code=400, detail="Unknown box")
+    q = qty_of(payload.quantity).lower()
+    if not q:
+        raise HTTPException(status_code=400, detail="Nothing to remove")
+    hidden = _qty_hidden(conn)
+    hidden.setdefault(payload.kind, {})[q] = datetime.now(timezone.utc).isoformat()
+    _put_settings(conn, {"qty_hidden": json.dumps(hidden)})
+    return {"ok": True}
 
 
 # ---------- Spelling-mistake friendly search ----------

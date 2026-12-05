@@ -86,7 +86,7 @@ function GroupAddRow({ supplier, listNo, onAdded, onClose }) {
   };
   return (
     <form onSubmit={submit} className="grid gap-2 grid-cols-6 md:grid-cols-12 items-center px-4 py-2.5 bg-[#F9F8F6] border-t border-[#E5E1DB]" data-testid={`return-group-form-${supplier}`}>
-      <QtyInput value={f.quantity} onChange={(v) => setF((x) => ({ ...x, quantity: v }))} placeholder="QTY" aria-label="QTY"
+      <QtyInput kind="return" value={f.quantity} onChange={(v) => setF((x) => ({ ...x, quantity: v }))} placeholder="QTY" aria-label="QTY"
         wrapClassName="col-span-2 md:col-span-1 order-1" className={cls} testid={`return-group-qty-${supplier}`} />
       <input value={f.pack} inputMode="numeric" onChange={(e) => setF((x) => ({ ...x, pack: e.target.value }))} placeholder="Packing" aria-label="Packing"
         className={`${packCls} col-span-3 md:col-span-2 order-3`} data-testid={`return-group-pack-${supplier}`} />
@@ -331,7 +331,7 @@ export default function ReturnsPage() {
             <div className={`grid grid-cols-3 gap-3 ${isAdmin ? "md:col-span-8" : "md:col-span-12"}`}>
               <div>
                 <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">QTY</label>
-                <QtyInput testid="return-qty" value={form.quantity} onChange={(v) => setForm((f) => ({ ...f, quantity: v }))}
+                <QtyInput kind="return" testid="return-qty" value={form.quantity} onChange={(v) => setForm((f) => ({ ...f, quantity: v }))}
                   placeholder="e.g. 2" className={inputCls} />
               </div>
               <div className="col-span-2">
@@ -539,7 +539,7 @@ export default function ReturnsPage() {
             <div className="grid grid-cols-3 gap-3 mt-4">
               <div>
                 <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">QTY</label>
-                <QtyInput value={editing.quantity} onChange={(v) => setEditing((x) => ({ ...x, quantity: v }))} className={inputCls} testid="return-edit-qty" />
+                <QtyInput kind="return" value={editing.quantity} onChange={(v) => setEditing((x) => ({ ...x, quantity: v }))} className={inputCls} testid="return-edit-qty" />
               </div>
               <div className="col-span-2">
                 <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Item name</label>
