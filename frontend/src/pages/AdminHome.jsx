@@ -3,7 +3,7 @@ import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import { toast } from "sonner";
-import { Download, Copy, CopyPlus, Trash2, PackageOpen, Pencil, LayoutGrid, List, Plus, Check, Camera, MessageCircle, AlertTriangle, Pin, PinOff, Search, X, ImagePlus } from "lucide-react";
+import { Download, Copy, CopyPlus, Trash2, PackageOpen, Pencil, LayoutGrid, List, Plus, Check, Camera, MessageCircle, AlertTriangle, Pin, PinOff, Search, X, ImagePlus, Send } from "lucide-react";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
 import QtyInput from "../components/QtyInput";
 import DateField from "../components/DateField";
@@ -18,6 +18,7 @@ import { checkAlreadyNoted } from "../lib/duplicate";
 import { smartMatch } from "../lib/search";
 import { shrinkPhoto, uploadLogPhoto } from "../lib/photo";
 import { whatsappUrl, openExternal, saveDownload } from "../lib/device";
+import { askConfirm } from "../components/ConfirmDialog";
 import { CATEGORIES, SectionSwitch } from "../lib/categories";
 import { tallyKeys, focusField } from "../lib/tally";
 import CompanyInput from "../components/CompanyInput";
@@ -590,6 +591,18 @@ export default function AdminHome() {
     } catch { toast.error("Couldn't make the list"); }
   };
 
+  // Two-way Tally: this supplier's list becomes a Purchase Order in Tally (the shop computer puts it in)
+  const sendToTally = async (col) => {
+    const ids = col.items.filter((it) => !it.log.ordered_supplier_id || it.log.ordered_supplier_id === col.id).map((it) => it.log.id);
+    if (!ids.length) return;
+    if (!(await askConfirm(`Make a Purchase Order in Tally for ${col.name} with ${ids.length} item${ids.length > 1 ? "s" : ""}? `
+      + "The supplier and medicine names must be the same as in Tally.", { yes: "Send to Tally" }))) return;
+    try {
+      const { data } = await api.post("/tally/send-order", { supplier_id: col.id, log_ids: ids });
+      toast.success(`Sent as order ${data.number} — it goes into Tally within a few minutes (Settings → Send to Tally shows when it's done)`, { duration: 7000 });
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+
   const renderCard = (log, sid, index, col = null) => {
     const key = `${log.id}${SEP}${sid || UNASSIGNED}`;
     const orderedHere = !!sid && log.ordered_supplier_id === sid;
@@ -957,6 +970,17 @@ export default function AdminHome() {
                                 title={suppliers.find((s) => s.id === col.id)?.phone ? `Send this list to ${col.name} on WhatsApp` : "Send this list on WhatsApp (add the supplier's number in Settings to send it straight to them)"}
                               >
                                 <MessageCircle size={14} />
+                              </button>
+                            )}
+                            {col.id !== UNASSIGNED && (
+                              <button
+                                data-testid={`tally-column-${col.id}`}
+                                onClick={() => sendToTally(col)}
+                                disabled={col.active === 0}
+                                className="p-1.5 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-white disabled:opacity-30"
+                                title="Send to Tally as a Purchase Order"
+                              >
+                                <Send size={14} />
                               </button>
                             )}
                             <button

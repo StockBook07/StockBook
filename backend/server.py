@@ -57,6 +57,7 @@ import gmail_backup
 import monitor
 import updater
 import upkeep
+import pharmacy
 from collections import deque
 
 JWT_ALGORITHM = "HS256"
@@ -465,6 +466,7 @@ def init_db():
             "INSERT OR IGNORE INTO medicine_suppliers (medicine_id, supplier_id) "
             "SELECT id, default_supplier_id FROM medicines WHERE default_supplier_id IS NOT NULL"
         )
+        pharmacy.migrate(conn)  # customer orders, refills, expiry, H1 register, two-way Tally...
         _give_return_lists_ids(conn)
         _install_undo_triggers(conn)
         conn.execute("DELETE FROM undo_rows WHERE activity_id IS NULL")  # start-up fixes are not undoable activities
@@ -953,6 +955,8 @@ class MedicineOut(BaseModel):
     pack: Optional[str] = ""
     mrp: Optional[str] = ""
     mrp_count: int = 0  # MRPs remembered (current + old)
+    salt: Optional[str] = ""  # e.g. "Paracetamol 650" (for substitutes)
+    h1: bool = False  # Schedule H1 (sales go in the H1 register)
     undo: Optional[str] = None  # token to take back the change just made
     board_moved: int = 0  # items on today's board that moved to the new supplier
 
@@ -1342,7 +1346,7 @@ def merge_supplier(supplier_id: str, payload: SupplierMerge, admin: dict = Depen
 
 # ---------- Medicines ----------
 MEDICINE_SELECT = """
-SELECT m.id, m.name, m.company, m.default_supplier_id, s.name AS default_supplier_name, m.pack, m.mrp,
+SELECT m.id, m.name, m.company, m.default_supplier_id, s.name AS default_supplier_name, m.pack, m.mrp, m.salt, m.h1,
        (SELECT COUNT(*) FROM medicine_mrps h WHERE h.medicine_id = m.id) AS mrp_count
 FROM medicines m LEFT JOIN suppliers s ON s.id = m.default_supplier_id
 """
@@ -2435,7 +2439,7 @@ def import_tally(
 
 
 def _import_tally_bytes(conn: sqlite3.Connection, raw: bytes, update_defaults: bool = False, allow_empty: bool = False,
-                        gentle: bool = False) -> dict:
+                        gentle: bool = False, company: str = "") -> dict:
     from tally_import import parse_tally_stream, TooLarge
     limit = 500 * 1024 * 1024
     # Read a piece at a time: one Tally answer can be ~200 MB and the server may have only 1 GB.
@@ -2454,11 +2458,11 @@ def _import_tally_bytes(conn: sqlite3.Connection, raw: bytes, update_defaults: b
     else:
         openers = [lambda: io.BytesIO(raw)]
 
-    bills, items = [], []
+    bills, items, extra = [], [], {}
     try:
         for open_part in openers:
             with open_part() as stream:
-                b, it = parse_tally_stream(stream, limit=limit)
+                b, it = parse_tally_stream(stream, limit=limit, extra=extra)
             bills.extend(b)
             items.extend(it)
     except TooLarge:
@@ -2472,16 +2476,24 @@ def _import_tally_bytes(conn: sqlite3.Connection, raw: bytes, update_defaults: b
     finally:
         if zf is not None:
             zf.close()
-    if not bills and not items and not allow_empty:
+    if not bills and not items and not extra and not allow_empty:
         raise HTTPException(status_code=400, detail="No purchase bills or stock items were found in this file.")
+    # Two-way Tally: closing stock, supplier balances, which items Tally has
+    pharmacy.save_stock_levels(conn, extra.get("stock"), search_key, company)
+    pharmacy.save_dues(conn, extra.get("dues"), search_key, company)
 
     new_items = _add_stock_items(conn, items, gentle)
+    pharmacy.mark_in_tally(conn, items, search_key)
     result = _apply_tally_bills(conn, bills, update_defaults, gentle)
     result["new_medicines"] += new_items
     result["stock_items_found"] = len(items)
     dates = [b.date for b in bills if b.date]
     result["first_bill_date"] = min(dates) if dates else ""
     result["last_bill_date"] = max(dates) if dates else ""
+    if dates:
+        pharmacy.note_company(conn, company, result["last_bill_date"])
+    result["stock_levels"] = len(extra.get("stock") or [])
+    result["supplier_balances"] = len(extra.get("dues") or [])
     result["max_alter_id"] = max([b.alter_id for b in bills] or [0])
     return result
 
@@ -2498,6 +2510,7 @@ def _record_tally_bills(conn: sqlite3.Connection, bills: list, result: dict, tou
     now = datetime.now(timezone.utc).isoformat()
     keys = MedicineKeys(conn)
     for bill in bills:
+        pharmacy.save_purchase_lines(conn, bill, search_key)  # batches, expiry, free qty (also for bills seen before)
         if conn.execute("SELECT 1 FROM tally_bills WHERE key = ?", (bill.key,)).fetchone():
             result["bills_already_imported"] += 1
             continue
@@ -2673,16 +2686,26 @@ def run_tally_sync() -> dict:
                 if first_sync and resume.get(key):
                     start = max(start, datetime.strptime(resume[key], "%Y-%m-%d").date())
                 _tally_progress["text"] = f"Reading stock items{label}…"
-                items = tally_sync.fetch_stock_items(url, company)
+                items, stock = tally_sync.fetch_items_and_stock(url, company)
                 items_total += len(items)
+                try:
+                    dues = tally_sync.fetch_creditors(url, company)
+                except tally_sync.TallyError:
+                    dues = []
                 with open_db() as conn:
                     result["new_medicines"] += _add_stock_items(conn, items)
+                    pharmacy.save_stock_levels(conn, stock, search_key, company or "")
+                    pharmacy.save_dues(conn, dues, search_key, company or "")
+                    pharmacy.mark_in_tally(conn, items, search_key)
                 months = list(tally_sync.month_ranges(start, today))
                 for i, (a, b) in enumerate(months, 1):
                     _tally_progress["text"] = f"Reading bills {a:%b %Y}{label} — {i} of {len(months)} months"
                     bills = tally_sync.fetch_purchase_bills(url, a, b, company)
                     with open_db() as conn:
                         _record_tally_bills(conn, bills, result, touched)
+                        dates = [x.date for x in bills if x.date]
+                        if dates:
+                            pharmacy.note_company(conn, company or "", max(dates))
                         if first_sync:
                             resume[key] = f"{b + timedelta(days=1):%Y-%m-%d}"
                             _put_settings(conn, {"tally_resume": json.dumps(resume)})
@@ -4707,7 +4730,7 @@ def _tally_push_sync(raw: bytes, key: Optional[str], company: str = "", no_alter
             raise HTTPException(status_code=400, detail="Empty upload")
         if len(raw) > 200 * 1024 * 1024:
             raise HTTPException(status_code=400, detail="Upload too large")
-        result = _import_tally_bytes(conn, raw, allow_empty=True, gentle=True)
+        result = _import_tally_bytes(conn, raw, allow_empty=True, gentle=True, company=company)
         # During a full read (month by month) the change number is saved only at the end,
         # otherwise an interrupted read would skip the months it hadn't reached.
         if not no_alter:
@@ -4908,6 +4931,9 @@ def tally_agent(payload: TallyAgentEvent, request: Request, conn: sqlite3.Connec
         req = st["tally_agent_request"]
         out["request"] = req or None
         out["auto"] = auto
+        out["jobs"] = conn.execute("SELECT COUNT(*) FROM tally_jobs WHERE status = 'waiting'").fetchone()[0]
+        out["script_version"] = _agent_script()[1]
+        values["tally_agent_version"] = (payload.version or "")[:10]
         values["tally_agent_stop"] = ""  # a new run: an old "stop" no longer applies
         # Was this run asked for (Sync now / Read all old bills)? Needed when automatic sync is off.
         values["tally_agent_asked"] = "1" if req in ("new", "all") else ""
@@ -5651,6 +5677,54 @@ async def wait_for_change(since: str = "", _: dict = Depends(get_current_user)):
     return {"stamp": _stamp()}
 
 
+def _note_on_board(conn, user, medicine_id, name, quantity, category):
+    """A customer order also goes on today's board, so it gets ordered."""
+    log = create_log(LogCreate(medicine_id=medicine_id, medicine_name=name, quantity=quantity or "1",
+                               category=category or None), user, conn)
+    return log["id"]
+
+
+def _return_value(mrp, quantity) -> float:
+    try:
+        price = float(re.sub(r"[^\d.]", "", mrp or "") or 0)
+    except ValueError:
+        price = 0.0
+    m = re.match(r"\s*(\d+)", quantity or "")
+    return price * (int(m.group(1)) if m else 1)
+
+
+def _check_agent_key(conn, request: Request):
+    if not _key_matches(conn, "tally_push_key", request.headers.get("X-Stockbook-Key")):
+        raise HTTPException(status_code=401, detail="Wrong or missing Tally upload key")
+
+
+def _agent_script() -> tuple:
+    """(bytes, version) of the Tally computer's upload script in this copy of Stockbook."""
+    path = updater.APP_DIR / "Tally-Export" / "upload-to-stockbook.ps1"
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return b"", ""
+    m = re.search(rb'\$AgentVersion = "([^"]+)"', data)
+    return data, (m.group(1).decode() if m else "")
+
+
+@api_router.get("/tally/agent-script", include_in_schema=False)
+def tally_agent_script(request: Request, conn: sqlite3.Connection = Depends(get_db)):
+    """The newest upload script, for the Tally computer to update itself (Tally upload key needed)."""
+    _check_agent_key(conn, request)
+    data, version = _agent_script()
+    if not data:
+        raise HTTPException(status_code=404, detail="Not found")
+    return Response(content=data, media_type="text/plain; charset=utf-8", headers={"X-Script-Version": version})
+
+
+api_router.include_router(pharmacy.make_router({
+    "get_db": get_db, "get_current_user": get_current_user, "require_admin": require_admin,
+    "log_activity": log_activity, "new_id": new_id, "search_key": search_key, "natural_key": natural_key,
+    "find_supplier": _find_supplier, "note_on_board": _note_on_board, "return_value": _return_value,
+    "check_agent_key": _check_agent_key, "wake_agent": lambda conn: None, "script_version": lambda: _agent_script()[1],
+}))
 app.include_router(api_router)
 
 # Only needed when running the React dev server separately (npm start).

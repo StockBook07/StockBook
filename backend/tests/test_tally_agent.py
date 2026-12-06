@@ -176,7 +176,7 @@ def test_automatic_sync_switch(tmp_path, monkeypatch):
         assert c.put("/api/tally/auto", json={"auto": False}, headers=a).json()["tally_agent_auto"] is False
 
         # New script: told auto is off
-        assert ev("check") == {"ok": True, "request": None, "auto": False}
+        assert ev("check") == {"ok": True, "request": None, "auto": False, "jobs": 0, "script_version": "4"}
         # Old script doesn't know the switch: its automatic run is stopped at once and nothing is shown
         ev("start", "Syncing with Tally...")
         assert ev("progress", "Reading stock items").get("stop") is True
