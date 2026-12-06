@@ -7,6 +7,7 @@ install the new Python packages (the old version keeps running) -> switch files 
 in place, so phones and computers only wait a second or two.
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -22,12 +23,94 @@ BACKEND_DIR = APP_DIR / "backend"
 _lock = threading.Lock()
 status = {"running": False, "step": "", "error": "", "finished_at": ""}
 
+# A private GitHub repository: the server reads it with its own "access key" (an SSH deploy key,
+# read-only). The secret half never leaves the server; the admin adds the public half on GitHub once.
+KEY_DIR = Path(os.environ.get("STOCKBOOK_DATA_DIR") or (APP_DIR / "data")) / "github-access"
+needs_access = False  # the last check was refused by GitHub (private repository, no key yet)
 
-def _git(*args: str, timeout: int = 60) -> str:
-    out = subprocess.run(["git", "-C", str(APP_DIR), *args], capture_output=True, text=True, timeout=timeout)
+
+def _git(*args: str, timeout: int = 60, env: Optional[dict] = None) -> str:
+    full_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})}  # never wait for a password
+    out = subprocess.run(["git", "-C", str(APP_DIR), *args], capture_output=True, text=True, timeout=timeout, env=full_env)
     if out.returncode != 0:
         raise RuntimeError((out.stderr or out.stdout or "git failed").strip().splitlines()[-1])
     return out.stdout.strip()
+
+
+def repo_name() -> str:
+    """'owner/name' of the GitHub repository this copy came from ('' if unknown)."""
+    try:
+        url = _git("remote", "get-url", "origin", timeout=10)
+    except Exception:
+        return ""
+    m = re.search(r"github\.com[/:]([^/]+)/([^/]+?)(?:\.git)?/?$", url)
+    return f"{m.group(1)}/{m.group(2)}" if m else ""
+
+
+def _key_file() -> Path:
+    return KEY_DIR / "id_ed25519"
+
+
+def access_key() -> str:
+    """The public half of the server's GitHub access key ('' if not made yet)."""
+    pub = KEY_DIR / "id_ed25519.pub"
+    return pub.read_text().strip() if pub.exists() and _key_file().exists() else ""
+
+
+def make_access_key() -> str:
+    if access_key():
+        return access_key()
+    if not shutil.which("ssh-keygen"):
+        raise RuntimeError("This server has no ssh-keygen (package openssh-client)")
+    KEY_DIR.mkdir(parents=True, exist_ok=True)
+    os.chmod(KEY_DIR, 0o700)
+    for f in (_key_file(), KEY_DIR / "id_ed25519.pub"):
+        f.unlink(missing_ok=True)
+    out = subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "stockbook-server", "-f", str(_key_file())],
+                         capture_output=True, text=True, timeout=30)
+    if out.returncode != 0:
+        raise RuntimeError((out.stderr or "ssh-keygen failed").strip())
+    return access_key()
+
+
+def access_info() -> dict:
+    repo = repo_name()
+    return {"needs_key": needs_access, "public_key": access_key(), "repo": repo,
+            "add_url": f"https://github.com/{repo}/settings/keys/new" if repo else ""}
+
+
+def _sources() -> list:
+    """Where to get new versions from, in order: (git source, extra environment)."""
+    found = []
+    repo = repo_name()
+    if access_key() and repo:
+        ssh = (f"ssh -i '{_key_file()}' -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 "
+               f"-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile='{KEY_DIR / 'known_hosts'}'")
+        found.append((f"git@github.com:{repo}.git", {"GIT_SSH_COMMAND": ssh}))
+        found.append((f"ssh://git@ssh.github.com:443/{repo}.git", {"GIT_SSH_COMMAND": ssh}))  # port 22 blocked
+    found.append(("origin", {}))
+    return found
+
+
+_REFUSED = ("could not read username", "authentication failed", "permission denied", "repository not found",
+            "terminal prompts disabled", "access denied", "could not read from remote")
+
+
+def _from_github(*args: str, timeout: int = 60) -> str:
+    """Run a git command against GitHub (ls-remote / fetch), trying each source in turn."""
+    global needs_access
+    errors = []
+    for src, env in _sources():
+        try:
+            out = _git(*[src if a == "{src}" else a for a in args], timeout=timeout, env=env)
+            needs_access = False
+            return out
+        except Exception as e:
+            errors.append(str(e))
+    needs_access = any(any(r in e.lower() for r in _REFUSED) for e in errors)
+    if needs_access:
+        raise RuntimeError("GitHub refused: this server needs an access key (Settings → Update Stockbook)")
+    raise RuntimeError(errors[-1] if errors else "Couldn't reach GitHub")
 
 
 def can_update() -> tuple:
@@ -56,7 +139,7 @@ def current_version() -> dict:
 def latest_commit() -> str:
     """Short commit id of the newest version on GitHub ('' if it can't be checked)."""
     try:
-        line = _git("ls-remote", "origin", "refs/heads/main", timeout=20)
+        line = _from_github("ls-remote", "{src}", "refs/heads/main", timeout=20)
         return line.split()[0][:7] if line else ""
     except Exception:
         return ""
@@ -67,11 +150,11 @@ def _run(make_backup: Callable[[], object], exit_after: bool):
         status["step"] = "Making a safety backup"
         make_backup()
         status["step"] = "Getting the new version"
-        _git("fetch", "--depth", "1", "origin", "main", timeout=300)
+        _from_github("fetch", "--depth", "1", "{src}", "main", timeout=300)  # -> FETCH_HEAD
         # Install the new version's packages while the old version keeps serving everyone,
         # then switch the files and restart in one quick step (a second or two).
         status["step"] = "Installing parts"
-        req_text = _git("show", "origin/main:backend/requirements.txt")
+        req_text = _git("show", "FETCH_HEAD:backend/requirements.txt")
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
             f.write(req_text + "\n")
             req = f.name
@@ -83,7 +166,7 @@ def _run(make_backup: Callable[[], object], exit_after: bool):
         if out.returncode != 0:
             raise RuntimeError("Installing parts failed: " + (out.stderr or out.stdout).strip().splitlines()[-1])
         status["step"] = "Switching to the new version"
-        _git("reset", "--hard", "origin/main")
+        _git("reset", "--hard", "FETCH_HEAD")
         status["step"] = "Restarting"
         status["finished_at"] = time.strftime("%Y-%m-%d %H:%M")
         if exit_after:
