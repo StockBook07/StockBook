@@ -12,7 +12,7 @@ def test_suggest_sees_renames_and_deletes_at_once(tmp_path, monkeypatch):
         mid = c.post("/api/medicines", json={"name": "PARACETAMOL 500", "company": "CIPLA"}, headers=a).json()["id"]
         c.post("/api/medicines", json={"name": "PARACIP 650"}, headers=a)
         names = lambda q, h=e: [m["name"] for m in c.get("/api/medicines/suggest", params={"q": q}, headers=h).json()]
-        assert names("para") == ["PARACIP 650", "PARACETAMOL 500"]   # shorter name first
+        assert names("para") == ["PARACETAMOL 500", "PARACIP 650"]   # A to Z
         assert names("cipla") == ["PARACETAMOL 500"]                  # found by company
         assert names("para 500") == ["PARACETAMOL 500"]               # every word must match
         # a rename with the same length is seen straight away
@@ -37,3 +37,19 @@ def test_activity_is_kept_for_90_days(tmp_path, monkeypatch):
         c.post("/api/medicines", json={"name": "ANY MED"}, headers=a)  # logs an activity, which tidies up
         acts = [x["action"] for x in c.get("/api/activity", params={"limit": 500}, headers=a).json()]
         assert "recent one" in acts and "old one" not in acts
+
+
+def test_lists_are_number_wise_a_to_z(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    assert sorted(["DOLO 1000", "dolo 250", "Dolo 650", "10 STRIP", "AB"], key=server.natural_key) == \
+        ["10 STRIP", "AB", "dolo 250", "Dolo 650", "DOLO 1000"]
+    with TestClient(server.app) as c:
+        a, e, _ = logins(c)
+        for n in ["Ved Prakash and Sons", "SACHDEVA PHARMA", "2 BROTHERS", "10 STAR PHARMA", "S.P. Medicose", "UPPAL AGENCIES"]:
+            c.post("/api/suppliers", json={"name": n}, headers=a)
+        assert [s["name"] for s in c.get("/api/suppliers", headers=a).json()] == \
+            ["2 BROTHERS", "10 STAR PHARMA", "S.P. Medicose", "SACHDEVA PHARMA", "UPPAL AGENCIES", "Ved Prakash and Sons"]
+        for n in ["DOLO 1000", "DOLO 250", "DOLO 650", "ADOLO 5"]:
+            c.post("/api/medicines", json={"name": n}, headers=a)
+        names = [m["name"] for m in c.get("/api/medicines/suggest", params={"q": "dolo"}, headers=e).json()]
+        assert names == ["DOLO 250", "DOLO 650", "DOLO 1000", "ADOLO 5"]  # starting with it first, each group A to Z

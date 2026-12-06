@@ -312,6 +312,15 @@ def same_key_medicine(conn: sqlite3.Connection, name: str) -> Optional[sqlite3.R
                         "ORDER BY default_supplier_id IS NULL, rowid LIMIT 1", (k,)).fetchone()
 
 
+_NUM_RE = re.compile(r"\d+|[^\W\d_]+")  # runs of digits / of letters (spaces, dashes, brackets don't count)
+
+
+def natural_key(text: Optional[str]) -> tuple:
+    """Sort "number-wise" A to Z: numbers first and by their value ("DOLO 250" before "DOLO 1000"),
+    capitals, spaces, dashes and brackets don't matter ("ARIP-MT 2 (TAB)" before "ARIP MT 20 TAB")."""
+    return tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in _NUM_RE.findall((text or "").lower()))
+
+
 def search_words(q: Optional[str]) -> list:
     """The words typed, as search keys: "Arip Mt-2" -> ["arip", "mt", "2"]."""
     return [w for w in (search_key(p) for p in re.split(r"[\W_]+", q or "")) if w]
@@ -1147,7 +1156,8 @@ def delete_user(user_id: str, admin: dict = Depends(require_admin), conn: sqlite
 # ---------- Suppliers ----------
 @api_router.get("/suppliers", response_model=List[SupplierOut])
 def list_suppliers(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    return [_supplier_out(r) for r in conn.execute("SELECT id, name, phone, deals_in FROM suppliers ORDER BY name COLLATE NOCASE")]
+    found = conn.execute("SELECT id, name, phone, deals_in FROM suppliers").fetchall()
+    return [_supplier_out(r) for r in sorted(found, key=lambda r: natural_key(r["name"]))]
 
 
 def _link_supplier(conn: sqlite3.Connection, medicine_id: Optional[str], supplier_id: Optional[str]):
@@ -1840,7 +1850,7 @@ def hide_quantity(payload: QtyHideIn, user: dict = Depends(get_current_user), co
 # Fast typing swaps or misses letters ("rajineer" for "rajinder", "paracetmol"). When the
 # normal search finds little, names spelt *nearly* like what was typed are suggested too,
 # like a phone's contact search. Every typed word must be close to a word of the name.
-_FUZZY: dict = {}  # database file -> {"sig", "names": [(name key, company key, id, name)], "first": {letter: [word]}, "mid": {two letters: [word]}, "ids": {word: [medicine id]}}
+_FUZZY: dict = {}  # database file -> {"sig", "names": [(name key, company key, id, sort order)], "first": {letter: [word]}, "mid": {two letters: [word]}, "ids": {word: [medicine id]}}
 
 
 def _osa(a: str, b: str) -> int:
@@ -1893,9 +1903,9 @@ def _fuzzy_index(conn: sqlite3.Connection) -> dict:
     idx = _FUZZY.get(key)
     if idx is None or idx["sig"] != sig:
         ids: dict = {}
-        names = []  # (name key, company key, id, name) for quick "contains" search
+        names = []  # (name key, company key, id, sort order) for quick "contains" search
         for r in conn.execute("SELECT id, name, company FROM medicines"):
-            names.append((search_key(r["name"]), search_key(r["company"] or ""), r["id"], r["name"]))
+            names.append((search_key(r["name"]), search_key(r["company"] or ""), r["id"], natural_key(r["name"])))
             words = set(search_words(r["name"]))
             words.add(search_key(r["name"]))  # the whole name too: "dolo65o" ~ "DOLO 650"
             for w in words:
@@ -1959,12 +1969,12 @@ def suggest_medicines(q: str = "", returns: bool = False, user: dict = Depends(g
         return []
     whole = search_key(q)
     # Every typed word somewhere in the name (or in the company), searched in the list kept in memory.
-    # Best first: names starting with what was typed, then containing it, then shorter names.
+    # Names starting with what was typed first, then names containing it; each group number-wise A to Z.
     longest = max(words, key=len)
-    hits = ((not nk.startswith(whole), whole not in nk, len(nk), name.lower(), mid)
-            for nk, ck, mid, name in [t for t in _fuzzy_index(conn)["names"] if longest in t[0] or longest in t[1]]
+    hits = ((not nk.startswith(whole), whole not in nk, order, mid)
+            for nk, ck, mid, order in [t for t in _fuzzy_index(conn)["names"] if longest in t[0] or longest in t[1]]
             if all(w in nk for w in words) or all(w in ck for w in words))
-    best = [h[4] for h in heapq.nsmallest(15, hits)]
+    best = [h[3] for h in heapq.nsmallest(15, hits)]
     got = {r["id"]: r for r in _rows_in(conn, "SELECT id, name, company, default_supplier_id FROM medicines WHERE id IN ({marks})", best)} if best else {}
     found = [got[m] for m in best if m in got]
     if len(found) < 8:  # few or none: add names spelt nearly the same (typing mistakes)
@@ -1972,7 +1982,7 @@ def suggest_medicines(q: str = "", returns: bool = False, user: dict = Depends(g
         near = {m: d for m, d in fuzzy_medicine_ids(conn, q).items() if m not in have}
         if near:
             ranked = _rows_in(conn, "SELECT id, name, company, default_supplier_id FROM medicines WHERE id IN ({marks})", list(near))
-            ranked.sort(key=lambda r: (near[r["id"]], len(r["name"]), r["name"]))
+            ranked.sort(key=lambda r: (near[r["id"]], natural_key(r["name"])))  # fewest mistakes first, then A to Z
             found += ranked[: 15 - len(found)]
     # Employees never see supplier info
     if user.get("role") != "admin":
