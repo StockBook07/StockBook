@@ -5,6 +5,8 @@ import SupplierPicker from "../components/SupplierPicker";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
 import { Plus, Search, Upload, ClipboardPaste, Pencil, Trash2, X, FileUp, CheckSquare, Copy, AlertTriangle } from "lucide-react";
+import CompanyInput from "../components/CompanyInput";
+import { capFirst } from "../lib/text";
 
 const PAGE = 500;
 
@@ -648,13 +650,13 @@ export default function MedicineDatabase() {
             <div className="space-y-4">
               <div>
                 <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-2">Name</label>
-                <input data-testid="medicine-name-input" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}
+                <input data-testid="medicine-name-input" required value={form.name} onChange={(e) => setForm({ ...form, name: capFirst(e.target.value) })}
                   className="w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
               </div>
               <div>
                 <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-2">Company</label>
-                <input data-testid="medicine-company-input" value={form.company} onChange={(e) => setForm({ ...form, company: e.target.value })}
-                  className="w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
+                <CompanyInput testid="medicine-company-input" value={form.company} onChange={(v) => setForm({ ...form, company: v })}
+                  placeholder="" className="w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>

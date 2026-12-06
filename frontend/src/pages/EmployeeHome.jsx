@@ -13,6 +13,7 @@ import { CATEGORIES, categoryById } from "../lib/categories";
 import { shrinkPhoto, uploadLogPhoto } from "../lib/photo";
 import { toast } from "sonner";
 import { Check, Trash2, PackageOpen, Camera, ImagePlus, X, AlertTriangle, CloudOff, Pencil } from "lucide-react";
+import CompanyInput from "../components/CompanyInput";
 
 // One section of the employee screen: Ethical / Generic / Ayurvedic / Veterinary / Homeopathic / Surgical / Milk & Cereals
 function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onScan, onToggleUrgent, onEdit, backTo }) {
@@ -399,14 +400,14 @@ export default function EmployeeHome() {
               </div>
               <div>
                 <label htmlFor="item-company" className="block text-xs uppercase tracking-wider text-[#6B726C]">Company name</label>
-                <input
+                <CompanyInput
                   id="item-company"
                   name="company_name"
-                  data-testid="company-input"
+                  testid="company-input"
                   enterKeyHint="go"
                   data-step="2"
                   value={company}
-                  onChange={(e) => setCompany(e.target.value)}
+                  onChange={setCompany}
                   placeholder="e.g. Cipla"
                   className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40 focus:border-[#4A5D4E]"
                 />

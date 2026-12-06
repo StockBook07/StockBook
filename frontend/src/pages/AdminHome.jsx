@@ -18,6 +18,8 @@ import { shrinkPhoto, uploadLogPhoto } from "../lib/photo";
 import { whatsappUrl, openExternal, saveDownload } from "../lib/device";
 import { CATEGORIES, SectionSwitch } from "../lib/categories";
 import { tallyKeys, focusField } from "../lib/tally";
+import CompanyInput from "../components/CompanyInput";
+import { capFirst } from "../lib/text";
 
 const UNASSIGNED = "unassigned";
 const SEP = "__"; // draggable id = <logId>__<supplierId | unassigned>
@@ -179,14 +181,14 @@ function AdminQuickAdd({ onSaved }) {
               </div>
               <div>
                 <label htmlFor="admin-item-company" className="block text-xs uppercase tracking-wider text-[#6B726C]">Company name</label>
-                <input
+                <CompanyInput
                   id="admin-item-company"
                   name="company_name"
-                  data-testid="admin-company-input"
+                  testid="admin-company-input"
                   enterKeyHint="go"
                   data-step="2"
                   value={company}
-                  onChange={(e) => setCompany(e.target.value)}
+                  onChange={setCompany}
                   placeholder="e.g. Cipla"
                   className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
                 />
@@ -993,7 +995,7 @@ export default function AdminHome() {
             <input
               data-testid="edit-log-name"
               value={editing.medicine_name}
-              onChange={(e) => setEditing({ ...editing, medicine_name: e.target.value })}
+              onChange={(e) => setEditing({ ...editing, medicine_name: capFirst(e.target.value) })}
               className="mt-1 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
             />
             <label className="block mt-4 text-xs text-[#6B726C]">Quantity to order (goes in the WhatsApp list)</label>
