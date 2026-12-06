@@ -65,7 +65,7 @@ export default function SupplierPicker({ suppliers, value, onChange, placeholder
     if (e.key === "ArrowDown") { e.preventDefault(); setOpen(true); setHi((h) => Math.min(h + 1, matches.length - 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)); }
     else if (e.key === "Enter" && open && matches[hi]) { e.preventDefault(); pick(matches[hi]); }
-    else if (e.key === "Escape") { setOpen(false); onDismiss?.(); }
+    else if (e.key === "Escape") { e.preventDefault(); setOpen(false); onDismiss?.(); }
   };
 
   return (

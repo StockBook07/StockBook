@@ -73,7 +73,7 @@ export default function HealthAlertsCard() {
   const input = "w-full px-3 py-2 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30";
 
   return (
-    <SettingsSection id="health-card" title="Health & alerts" icon={issues.length ? ShieldAlert : ShieldCheck}
+    <SettingsSection id="health-card" keywords="health alert security threat email login attack check" title="Health & alerts" icon={issues.length ? ShieldAlert : ShieldCheck}
       desc={issues.length ? <span className="text-[#B04A3A] font-medium">{issues.length} problem{issues.length === 1 ? "" : "s"} found — open to see what to do</span>
         : <>{st.auto ? "Automatic check every 6 hours" : "Automatic check is off"}{st.last?.checked_at ? ` · all fine, checked ${when(st.last.checked_at)}` : ""}</>}>
       <p className="text-sm text-[#6B726C]">

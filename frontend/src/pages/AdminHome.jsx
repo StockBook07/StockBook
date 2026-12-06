@@ -13,6 +13,8 @@ import PhotoViewer from "../components/PhotoViewer";
 import ScanVoice from "../components/ScanVoice";
 import SupplierMultiPicker from "../components/SupplierMultiPicker";
 import { undoToast } from "../lib/undo";
+import { rangeIds } from "../lib/range";
+import { checkAlreadyNoted } from "../lib/duplicate";
 import { smartMatch } from "../lib/search";
 import { shrinkPhoto, uploadLogPhoto } from "../lib/photo";
 import { whatsappUrl, openExternal, saveDownload } from "../lib/device";
@@ -20,6 +22,7 @@ import { CATEGORIES, SectionSwitch } from "../lib/categories";
 import { tallyKeys, focusField } from "../lib/tally";
 import CompanyInput from "../components/CompanyInput";
 import { capFirst } from "../lib/text";
+import { editOnDoubleClick } from "../lib/dblclick";
 
 const UNASSIGNED = "unassigned";
 const SEP = "__"; // draggable id = <logId>__<supplierId | unassigned>
@@ -94,6 +97,13 @@ function AdminQuickAdd({ onSaved }) {
     if (saving) return;
     setSaving(true);
     try {
+      const verdict = await checkAlreadyNoted({ medicineId: selected?.id, name: selected?.name || name.trim(), quantity, isAdmin: true });
+      if (verdict === "cancel") return;
+      if (verdict === "updated") {
+        toast.success("Quantity changed");
+        setName(""); setSelected(null); setQuantity(""); closeQty(); onSaved();
+        return;
+      }
       const { data } = await api.post("/logs", {
         medicine_id: selected?.id || null, medicine_name: selected?.name || name.trim(),
         quantity: quantity.trim(), category: quickCategory || null, urgent: urgentOn && urgent, company: company.trim() || null,
@@ -116,7 +126,7 @@ function AdminQuickAdd({ onSaved }) {
         <div className="mb-8 max-w-2xl">
           <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C] mb-2">Quick note</div>
           <div className="flex gap-2">
-            <div className="flex-1">
+            <div className="flex-1" data-main-input>
               <MedicineAutocomplete value={name} onChange={(v) => { setName(v); setSelected(null); }} onSelect={handleSelect} onEnter={() => addTyped()} testid="admin-medicine-input" />
             </div>
             <div className="flex items-center gap-1.5">
@@ -223,8 +233,8 @@ function AdminQuickAdd({ onSaved }) {
             )}
 
             <div className="mt-6 flex justify-end gap-3">
-              <button onClick={closeQty} className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
-              <button data-testid="admin-submit-quantity" onClick={submitAdd} disabled={saving}
+              <button onClick={closeQty} data-esc-close className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
+              <button data-testid="admin-submit-quantity" data-save-shortcut onClick={submitAdd} disabled={saving}
                 className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#4A5D4E] text-white disabled:opacity-60">
                 <Check size={16} /> {saving ? "Saving…" : "Save"}
               </button>
@@ -412,11 +422,20 @@ export default function AdminHome() {
   };
 
   // Select all: tick every item in a supplier's column (or untick them all)
-  const toggleColumnOrdered = async (col) => {
+  const toggleColumnOrdered = (col) => {
     const mine = col.items.filter((it) => !it.log.ordered_supplier_id || it.log.ordered_supplier_id === col.id);
     if (!mine.length) return;
-    const ordered = !mine.every((it) => it.log.ordered_supplier_id === col.id);
-    const ids = new Set(mine.map((it) => it.log.id));
+    orderMany(col, mine.map((it) => it.log.id), !mine.every((it) => it.log.ordered_supplier_id === col.id));
+  };
+  // Shift + click a tick box: every item between the last one clicked and this one, in the same column
+  const lastOrderClick = useRef(null);
+  const orderRange = (col, logIds, ordered) => {
+    const ok = new Set(col.items.filter((it) => !it.log.ordered_supplier_id || it.log.ordered_supplier_id === col.id).map((it) => it.log.id));
+    orderMany(col, logIds.filter((id) => ok.has(id)), ordered);
+  };
+  const orderMany = async (col, logIdList, ordered) => {
+    if (!logIdList.length) return;
+    const ids = new Set(logIdList);
     setLogs((prev) => prev.map((l) => {
       if (!ids.has(l.id)) return l;
       if (ordered && !l.ordered_supplier_id) return { ...l, ordered_supplier_id: col.id, ordered_supplier_name: col.name };
@@ -571,7 +590,7 @@ export default function AdminHome() {
     } catch { toast.error("Couldn't make the list"); }
   };
 
-  const renderCard = (log, sid, index) => {
+  const renderCard = (log, sid, index, col = null) => {
     const key = `${log.id}${SEP}${sid || UNASSIGNED}`;
     const orderedHere = !!sid && log.ordered_supplier_id === sid;
     const crossed = !!log.ordered_supplier_id && !orderedHere;
@@ -585,6 +604,8 @@ export default function AdminHome() {
             {...prov.draggableProps}
             {...prov.dragHandleProps}
             data-testid={`log-card-${key}`}
+            onDoubleClick={editOnDoubleClick(() => setEditing({ id: log.id, medicine_name: log.medicine_name, quantity: log.quantity || "", category: log.category || "", order_qty: log.order_qty || "" }))}
+            title="Double-click to edit"
             className={`kanban-card ${snap.isDragging ? "is-dragging" : ""} ${crossed || orderedHere ? "is-ordered" : ""}`}
           >
             <div className="flex items-start gap-2.5">
@@ -594,7 +615,10 @@ export default function AdminHome() {
                     type="checkbox"
                     data-testid={`order-check-${key}`}
                     checked={orderedHere}
-                    onChange={() => toggleOrdered(log, sid)}
+                    onChange={(e) => {
+                      const range = col ? rangeIds(e, col.items.map((it) => it.log.id), lastOrderClick, log.id) : null;
+                      if (range) orderRange(col, range, !orderedHere); else toggleOrdered(log, sid);
+                    }}
                     className="w-[18px] h-[18px] accent-[#4A5D4E] cursor-pointer"
                   />
                 </label>
@@ -833,7 +857,8 @@ export default function AdminHome() {
                   <tr><td colSpan={7} className="px-4 py-10 text-center text-[#6B726C]">No items noted on this day.</td></tr>
                 )}
                 {shownLogs.map((l) => (
-                  <tr key={l.id} className="border-t border-[#E5E1DB]" data-testid={`list-row-${l.id}`}>
+                  <tr key={l.id} className="border-t border-[#E5E1DB]" data-testid={`list-row-${l.id}`}
+                    onDoubleClick={editOnDoubleClick(() => setEditing({ id: l.id, medicine_name: l.medicine_name, quantity: l.quantity || "", category: l.category || "", order_qty: l.order_qty || "" }))}>
                     <td className="px-4 py-3">
                       <div className="font-medium text-[#2C312E]">{l.medicine_name}</div>
                       {l.company && <div className="text-xs text-[#6B726C]">{l.company}</div>}
@@ -966,7 +991,7 @@ export default function AdminHome() {
                             No items
                           </div>
                         )}
-                        {col.items.map((it, index) => renderCard(it.log, it.sid, index))}
+                        {col.items.map((it, index) => renderCard(it.log, it.sid, index, col))}
                         {provided.placeholder}
                       </div>
                     </div>
@@ -1020,8 +1045,8 @@ export default function AdminHome() {
               ))}
             </div>
             <div className="mt-6 flex justify-end gap-3">
-              <button onClick={() => setEditing(null)} className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
-              <button data-testid="edit-log-save" onClick={saveEdit} className="pill-btn px-6 py-2.5 bg-[#4A5D4E] text-white">Save</button>
+              <button onClick={() => setEditing(null)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
+              <button data-testid="edit-log-save" data-save-shortcut onClick={saveEdit} className="pill-btn px-6 py-2.5 bg-[#4A5D4E] text-white">Save</button>
             </div>
           </div>
         </div>

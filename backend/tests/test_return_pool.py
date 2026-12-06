@@ -64,7 +64,7 @@ def test_unsorted_items_edit_and_delete(tmp_path, monkeypatch):
         q = c.put(f"/api/returns/pool/{p['id']}", json={"medicine_name": "ITEM TWO", "mrp": "₹1,200"}, headers=e).json()
         assert (q["medicine_name"], q["mrp"]) == ("ITEM TWO", "1200.00")
         c.post("/api/returns/pool", json={"medicine_name": "ITEM THREE"}, headers=a)
-        assert c.post("/api/returns/pool/delete", json={"ids": [p["id"]]}, headers=e).json() == {"deleted": 1}
+        assert c.post("/api/returns/pool/delete", json={"ids": [p["id"]]}, headers=e).json()["deleted"] == 1
         assert [i["medicine_name"] for i in c.get("/api/returns/pool", headers=a).json()] == ["ITEM THREE"]
         assert c.post("/api/returns/pool/save", headers=a).status_code == 400  # nothing sorted
 
