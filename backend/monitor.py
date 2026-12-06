@@ -177,8 +177,12 @@ def check_website(host: str) -> Tuple[str, list]:
 ANDROID_RELEASE = "https://github.com/StockBook07/StockBook/releases/download/apk-latest/"
 
 
-def check_android_app(release: str = ANDROID_RELEASE) -> Tuple[str, list]:
-    """The phone app's update files (phones download new versions from here)."""
+def check_android_app(release: str = ANDROID_RELEASE, local: Optional[dict] = None, problem: Optional[str] = "") -> Tuple[str, list]:
+    """The phone app's update files. Phones download new versions from this server's own copy
+    (local); GitHub's release is the fallback while the repository is public.
+    problem: why the server couldn't copy the app (None = no app built yet: nothing to warn about)."""
+    if local:
+        return "Phone app updates", []
     try:
         status, data = _fetch(release + "version.json")
         apk, _ = _fetch(release + "Stockbook.apk", method="HEAD")
@@ -191,10 +195,13 @@ def check_android_app(release: str = ANDROID_RELEASE) -> Tuple[str, list]:
             return "Phone app updates", []
         except ValueError:
             pass
+    if problem is None:
+        return "Phone app updates", []
     return "Phone app updates", [issue("android-update", "warning", "Phone app updates are not available",
-                                       f"The update file answered {status}, the app file {apk}. Phones keep working, "
-                                       "but they won't get new versions.",
-                                       "Ask for the Android app to be built again (GitHub → Actions → Android app).", 24)]
+                                       (problem + ". " if problem else "")
+                                       + "Phones keep working, but they won't get new versions.",
+                                       "Settings → Update Stockbook → Check again (if GitHub asks for a key, add it there). "
+                                       "If that doesn't help: GitHub → Actions → Build Stockbook APK → Run workflow.", 24)]
 
 
 def check_logins(failures: list, now: Optional[float] = None) -> Tuple[str, list]:

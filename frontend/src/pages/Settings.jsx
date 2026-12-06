@@ -8,6 +8,7 @@ import GmailBackupCard from "../components/GmailBackupCard";
 import GmailAccountCard from "../components/GmailAccountCard";
 import PasswordInput from "../components/PasswordInput";
 import SettingsSection, { SettingsSearch } from "../components/SettingsSection";
+import StorageCard, { PhoneAppOnServer } from "../components/StorageCard";
 import { useAuth } from "../context/AuthContext";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
@@ -81,8 +82,11 @@ function DealsInChips({ value = [], onChange, testid }) {
 const supplierKey = (name) =>
   name.toLowerCase().replace(/\(.*?\)/g, " ").replace(/\b(new|old)\b/g, " ").replace(/[^a-z0-9]/g, "");
 
-// Always the newest Android app, built automatically on GitHub
-const APK_URL = "https://github.com/StockBook07/Stockbook/releases/latest/download/Stockbook.apk";
+// Always the newest Android app: built on GitHub, kept on this server (works while GitHub is private)
+const APK_URL = `${window.location.origin}/api/app/Stockbook.apk`;
+// Install messages saved earlier had the GitHub link, which doesn't open while the code is private
+const OLD_APK_LINK = /https:\/\/github\.com\/StockBook07\/Stockbook\/releases\/[^\s]*Stockbook\.apk/gi;
+const withServerLink = (text) => (text || "").replace(OLD_APK_LINK, APK_URL);
 // The server the Android app opens by itself (android MainActivity DEFAULT_URL)
 const APP_SERVER = "https://stockbook07.duckdns.org";
 
@@ -105,7 +109,7 @@ function InstallMessage({ copy }) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    api.get("/install-message").then(({ data }) => { setSaved(data.text || ""); setText(data.text || DEFAULT_INSTALL_MESSAGE); }).catch(() => {});
+    api.get("/install-message").then(({ data }) => { const t = withServerLink(data.text); setSaved(t); setText(t || DEFAULT_INSTALL_MESSAGE); }).catch(() => {});
   }, []);
   const msg = saved || DEFAULT_INSTALL_MESSAGE;
   const save = async (value) => {
@@ -954,6 +958,7 @@ export default function Settings() {
             <li>Open Stockbook. The login page opens by itself — no address to type.</li>
             <li>Log in with the username and password from <b>Team accounts</b> above.</li>
           </ol>
+          <PhoneAppOnServer />
           {window.location.origin !== APP_SERVER && (
             <p className="mt-2 text-xs text-[#6B726C]" data-testid="server-address-note">
               The app opens <b className="break-all">{APP_SERVER}</b> by itself. To use this server instead, press the phone's
@@ -976,6 +981,8 @@ export default function Settings() {
             (checked every few hours), then one tap on Install. New screens and features come from the server straight away, without any app update.
           </p>
         </SettingsSection>
+
+        <StorageCard />
 
         {/* Backups */}
         {backupInfo && (

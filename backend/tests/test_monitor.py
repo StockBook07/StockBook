@@ -245,7 +245,7 @@ def test_auto_health_check_every_6_hours_and_switch(tmp_path, monkeypatch):
         assert c.put("/api/monitor/auto", json={"on": True}, headers=a).json()["auto"] is True
         # A check now includes the website and the phone app update checks
         monkeypatch.setattr(server.monitor, "check_website", lambda host: ("Website", []))
-        monkeypatch.setattr(server.monitor, "check_android_app", lambda: ("Phone app updates", []))
+        monkeypatch.setattr(server.monitor, "check_android_app", lambda **kw: ("Phone app updates", []))
         names = [x["name"] for x in c.post("/api/monitor/check", headers=a).json()["last"]["checks"]]
         assert "Website" in names and "Phone app updates" in names
 
