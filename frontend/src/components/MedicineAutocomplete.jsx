@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { keepInView } from "../lib/listScroll";
 import { api } from "../lib/api";
 import { capFirst } from "../lib/text";
 import { markPicked } from "../lib/tally";
@@ -41,6 +42,13 @@ export default function MedicineAutocomplete({
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const wrapRef = useRef(null);
+  const listRef = useRef(null);
+  const keyMove = useRef(false); // the highlight moved by an arrow key (not the mouse)
+  useEffect(() => {
+    if (keyMove.current) keepInView(listRef.current, highlight);
+    keyMove.current = false;
+  }, [highlight]);
+  useEffect(() => { if (listRef.current) listRef.current.scrollTop = 0; }, [suggestions]); // new results: start at the top
   const picked = useRef(null); // name just chosen from the list: don't open the list again for it
 
   useEffect(() => {
@@ -107,6 +115,7 @@ export default function MedicineAutocomplete({
       return;
     }
     if (!open || suggestions.length === 0) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") keyMove.current = true;
     if (e.key === "ArrowDown") { e.preventDefault(); setHighlight((h) => Math.min(h + 1, suggestions.length - 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setHighlight((h) => Math.max(h - 1, 0)); }
     else if (e.key === "Enter" && suggestions[highlight]) {
@@ -136,6 +145,7 @@ export default function MedicineAutocomplete({
       />
       {open && suggestions.length > 0 && (
         <ul
+          ref={listRef}
           data-testid="suggestion-list"
           className="absolute z-20 left-0 right-0 mt-2 max-h-80 overflow-y-auto rounded-2xl bg-white border border-[#E5E1DB] shadow-[0_10px_30px_rgba(74,93,78,0.12)]"
         >

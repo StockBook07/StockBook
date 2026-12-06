@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { ChevronDown, Search, X } from "lucide-react";
 import { smartMatch } from "../lib/search";
 import { byName } from "../lib/sort";
+import { keepInView } from "../lib/listScroll";
 
 /** Type-to-search supplier dropdown (instead of a long list of every supplier). */
 export default function SupplierPicker({ suppliers, value, onChange, placeholder = "Search supplier…", exclude, testid,
@@ -51,12 +52,16 @@ export default function SupplierPicker({ suppliers, value, onChange, placeholder
     window.addEventListener("resize", place);
     return () => { window.removeEventListener("scroll", place, true); window.removeEventListener("resize", place); };
   }, [open]);
+  const keyMove = useRef(false); // the highlight moved by an arrow key (not the mouse)
   useEffect(() => {
-    listRef.current?.children[hi]?.scrollIntoView({ block: "nearest" });
+    if (keyMove.current) keepInView(listRef.current, hi);
+    keyMove.current = false;
   }, [hi]);
+  useEffect(() => { if (listRef.current) listRef.current.scrollTop = 0; }, [q]); // new letters: start at the top
 
   const pick = (s) => { onChange(s ? s.id : ""); setQ(""); setOpen(false); };
   const onKey = (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") keyMove.current = true;
     if (e.key === "ArrowDown") { e.preventDefault(); setOpen(true); setHi((h) => Math.min(h + 1, matches.length - 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)); }
     else if (e.key === "Enter" && open && matches[hi]) { e.preventDefault(); pick(matches[hi]); }
