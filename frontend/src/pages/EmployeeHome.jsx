@@ -16,6 +16,7 @@ import { quickUndoToast } from "../lib/undo";
 import { checkAlreadyNoted } from "../lib/duplicate";
 import { Check, Trash2, PackageOpen, Camera, ImagePlus, X, AlertTriangle, CloudOff, Pencil } from "lucide-react";
 import CompanyInput from "../components/CompanyInput";
+import Substitutes from "../components/Substitutes";
 import { editOnDoubleClick } from "../lib/dblclick";
 
 // One section of the employee screen: Ethical / Generic / Ayurvedic / Veterinary / Homeopathic / Surgical / Milk & Cereals
@@ -390,6 +391,7 @@ export default function EmployeeHome() {
             {!entry.medicine && (
               <div className="text-xs text-[#B04A3A] mt-1">New medicine — a photo helps the admin identify it.</div>
             )}
+            {entry.medicine?.id && <Substitutes medicineId={entry.medicine.id} />}
 
             {/* Quantity left | Company name (side by side) */}
             <div className="mt-5 grid grid-cols-2 gap-2" onKeyDown={tallyKeys({ onSubmit: () => { if (!submitting) submit(); }, onBackFromFirst: backToItem })}>

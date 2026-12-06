@@ -19,9 +19,10 @@ export default function MedicineDatabase() {
   const [showForm, setShowForm] = useState(false);
   const [showPaste, setShowPaste] = useState(false);
   const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState({ name: "", company: "", default_supplier_id: "", other_supplier_ids: [], pack: "", mrp: "" });
+  const [form, setForm] = useState({ name: "", company: "", default_supplier_id: "", other_supplier_ids: [], pack: "", mrp: "", salt: "", h1: false });
   const [mrps, setMrps] = useState([]); // MRP history of the medicine being edited (newest first)
   const [pasteText, setPasteText] = useState("");
+  const [saltPaste, setSaltPaste] = useState(null); // text of the "Paste salts" box (null = closed)
   const [showTally, setShowTally] = useState(false);
   const [tallyFile, setTallyFile] = useState(null);
   const [tallyUpdateDefaults, setTallyUpdateDefaults] = useState(false);
@@ -234,11 +235,11 @@ export default function MedicineDatabase() {
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
 
-  const openNew = () => { setEditing(null); setMrps([]); setForm({ name: "", company: "", default_supplier_id: "", other_supplier_ids: [], pack: "", mrp: "" }); setShowForm(true); };
+  const openNew = () => { setEditing(null); setMrps([]); setForm({ name: "", company: "", default_supplier_id: "", other_supplier_ids: [], pack: "", mrp: "", salt: "", h1: false }); setShowForm(true); };
   const openEdit = (m) => {
     setEditing(m);
     setForm({ name: m.name, company: m.company || "", default_supplier_id: m.default_supplier_id || "", other_supplier_ids: m.other_supplier_ids || [],
-      pack: m.pack || "", mrp: m.mrp || "" });
+      pack: m.pack || "", mrp: m.mrp || "", salt: m.salt || "", h1: !!m.h1 });
     setMrps([]);
     if (m.mrp_count) api.get(`/medicines/${m.id}/mrps`).then((r) => setMrps(r.data)).catch(() => {});
     setShowForm(true);
@@ -263,11 +264,16 @@ export default function MedicineDatabase() {
 
   const submit = async (e) => {
     e.preventDefault();
-    const body = { ...form, default_supplier_id: form.default_supplier_id || null };
+    const { salt, h1, ...rest } = form;
+    const body = { ...rest, default_supplier_id: form.default_supplier_id || null };
+    const saltChanged = (salt || "").trim() !== (editing?.salt || "") || !!h1 !== !!editing?.h1;
+    const saveSalt = (id) => (saltChanged ? api.put("/medicines-salt", { medicine_id: id, salt: salt || "", h1 }) : Promise.resolve());
     try {
       if (editing) {
         // Change the row where it is (it doesn't jump to another place in the list)
+        await saveSalt(editing.id);
         const { data } = await api.put(`/medicines/${editing.id}`, body);
+        data.salt = (salt || "").trim().split(/\s+/).join(" "); data.h1 = !!h1;
         setMedicines((list) => list.map((x) => (x.id === editing.id ? { ...x, ...data } : x)));
         refreshCounts();
         const id = editing.id;
@@ -282,7 +288,8 @@ export default function MedicineDatabase() {
           } catch { quietReload(); }
         });
       } else {
-        await api.post("/medicines", body);
+        const { data } = await api.post("/medicines", body);
+        if (data?.id) await saveSalt(data.id);
         quietReload();
         toast.success("Added");
       }
@@ -377,6 +384,13 @@ export default function MedicineDatabase() {
               className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#E5E1DB] bg-white text-sm hover:bg-[#F2EFEB]"
             >
               <ClipboardPaste size={16} /> Paste rows
+            </button>
+            <button
+              data-testid="paste-salts-btn"
+              onClick={() => setSaltPaste("")}
+              className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#E5E1DB] bg-white text-sm hover:bg-[#F2EFEB]"
+            >
+              <ClipboardPaste size={16} /> Paste salts
             </button>
             <button
               data-testid="add-medicine-btn"
@@ -475,6 +489,11 @@ export default function MedicineDatabase() {
                     <td className="px-2 md:px-6 py-3 text-[#2C312E] font-medium break-words text-sm md:text-base">
                       {m.name}
                       {m.company && <div className="md:hidden text-xs font-normal text-[#6B726C] mt-0.5">{m.company}</div>}
+                      {(m.salt || m.h1) && (
+                        <div className="text-xs font-normal text-[#4A5D4E] mt-0.5">
+                          {m.salt}{m.h1 ? <span className="ml-1 px-1.5 rounded bg-[#FBF1EE] text-[#B04A3A] text-[10px] font-semibold">H1</span> : null}
+                        </div>
+                      )}
                       {(m.pack || m.mrp) && (
                         <div className="lg:hidden text-xs font-normal text-[#6B726C] mt-0.5" data-testid={`pack-mrp-${m.id}`}>
                           {[m.pack && `Packing ${m.pack}`, m.mrp && `MRP ₹${m.mrp}`].filter(Boolean).join(" · ")}
@@ -676,6 +695,15 @@ export default function MedicineDatabase() {
                 </div>
                 <p className="col-span-2 -mt-1 text-xs text-[#6B726C]">A new MRP becomes the current one; the old MRP is kept below.</p>
               </div>
+              <div>
+                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-2">Salt (for substitutes)</label>
+                <input data-testid="medicine-salt-input" value={form.salt} onChange={(e) => setForm({ ...form, salt: e.target.value })}
+                  placeholder="e.g. Paracetamol 650" className="w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
+                <label className="mt-2 inline-flex items-center gap-2 text-sm text-[#2C312E]">
+                  <input type="checkbox" checked={form.h1} onChange={(e) => setForm({ ...form, h1: e.target.checked })} className="h-4 w-4 accent-[#4A5D4E]" data-testid="medicine-h1-input" />
+                  Schedule H1 medicine (sales go in the H1 register)
+                </label>
+              </div>
               {mrps.length > 0 && (
                 <div data-testid="medicine-mrp-history">
                   <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-2">MRP history</label>
@@ -852,6 +880,38 @@ export default function MedicineDatabase() {
                 </li>
               ))}
             </ul>
+          </div>
+        </div>
+      )}
+
+      {saltPaste !== null && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-4">
+          <div className="bg-white rounded-3xl border border-[#E5E1DB] max-w-2xl w-full p-8">
+            <div className="flex items-center justify-between mb-2">
+              <div>
+                <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Substitutes</div>
+                <h3 className="font-serif text-3xl mt-1 text-[#2C312E]">Paste salts</h3>
+              </div>
+              <button onClick={() => setSaltPaste(null)} className="p-2 rounded-full hover:bg-[#F2EFEB]"><X size={18} /></button>
+            </div>
+            <p className="text-sm text-[#6B726C] mb-4">
+              One medicine per line: the name, then its salt — copied from two Excel columns, or separated by <span className="font-mono">;</span>.
+              Add a third column <span className="font-mono">H1</span> for Schedule H1 medicines. Medicines with the same salt then show as substitutes.
+            </p>
+            <textarea data-testid="salt-paste-textarea" value={saltPaste} onChange={(e) => setSaltPaste(e.target.value)} rows={10}
+              placeholder={"Dolo 650 ; Paracetamol 650\nCalpol 650 ; Paracetamol 650\nAzithral 500 ; Azithromycin 500 ; H1"}
+              className="w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] font-mono text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
+            <div className="mt-6 flex justify-end gap-3">
+              <button onClick={() => setSaltPaste(null)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
+              <button data-testid="salt-paste-save" className="pill-btn px-6 py-2.5 bg-[#4A5D4E] text-white" onClick={async () => {
+                try {
+                  const { data } = await api.post("/medicines-salt/paste", { text: saltPaste });
+                  toast.success(`Salt saved for ${data.updated} medicine${data.updated === 1 ? "" : "s"}` +
+                    (data.not_found_count ? ` — ${data.not_found_count} not found: ${data.not_found.slice(0, 5).join(", ")}` : ""), { duration: 8000 });
+                  setSaltPaste(null); quietReload();
+                } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+              }}>Save</button>
+            </div>
           </div>
         </div>
       )}

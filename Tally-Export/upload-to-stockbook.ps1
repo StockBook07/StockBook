@@ -11,6 +11,10 @@
 #   pause=4           (seconds to rest between months, so the Stockbook website stays quick)
 # If Tally is closed it simply tries again next time. A log is kept in upload-log.txt.
 #
+# Two-way: it also sends Tally's closing stock and what each supplier is owed, and puts into Tally
+# what Stockbook asks for (new medicines as stock items, supplier orders as Purchase Orders).
+# It updates itself from the Stockbook server when a newer version is there.
+#
 # Only PURCHASE bills are asked from Tally (not the whole Day Book with thousands of sales
 # bills), so Tally answers quickly. If Tally is still slow, the period is split into smaller
 # parts automatically.
@@ -39,6 +43,8 @@ $script:BillsFound = 0       # bills the server found in what Tally sent (new or
 $script:Requested = $false
 $script:FullCo = $null       # company whose full read is in progress
 $SampleFile = Join-Path $Here "tally-sample.xml"
+$AgentVersion = "4"
+$Self = $MyInvocation.MyCommand.Path
 
 function Log($msg) {
     $line = "{0:yyyy-MM-dd HH:mm}  {1}" -f (Get-Date), $msg
@@ -191,7 +197,7 @@ function Get-ServerAlterId($cfg, [bool]$single) {
 
 # Tell the Stockbook server what is happening (shown under Settings > Tally connection)
 function Agent-Event($cfg, [string]$kind, [string]$text = "", $alters = $null) {
-    $body = @{ event = $kind; text = $text; version = "3" }
+    $body = @{ event = $kind; text = $text; version = $AgentVersion }
     if ($alters) { $body["alters"] = $alters }
     $json = ConvertTo-Json $body -Compress
     $wc = New-Object System.Net.WebClient
@@ -202,7 +208,7 @@ function Agent-Event($cfg, [string]$kind, [string]$text = "", $alters = $null) {
 }
 
 function Agent-Event-Tally($cfg, [bool]$open, [string]$text, $companies) {
-    $json = ConvertTo-Json @{ event = "tally"; tally_open = $open; text = $text; companies = @($companies); version = "3" } -Compress
+    $json = ConvertTo-Json @{ event = "tally"; tally_open = $open; text = $text; companies = @($companies); version = $AgentVersion } -Compress
     $wc = New-Object System.Net.WebClient
     $wc.Encoding = [System.Text.Encoding]::UTF8
     $wc.Headers.Add("X-Stockbook-Key", $cfg["key"])
@@ -292,7 +298,71 @@ function StockItems-Request {
     return "<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE>" +
         "<ID>StockbookStockItems</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>`$`$SysName:XML</SVEXPORTFORMAT>" +
         (Sv-Company) + "</STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION NAME=`"StockbookStockItems`" ISMODIFY=`"No`">" +
-        "<TYPE>StockItem</TYPE><FETCH>Name,Parent</FETCH></COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>"
+        "<TYPE>StockItem</TYPE><FETCH>Name,Parent,ClosingBalance</FETCH></COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>"
+}
+
+# Supplier ledgers with their balance (what is owed to each party)
+function Creditors-Request {
+    return "<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE>" +
+        "<ID>StockbookCreditors</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>`$`$SysName:XML</SVEXPORTFORMAT>" +
+        (Sv-Company) + "</STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION NAME=`"StockbookCreditors`" ISMODIFY=`"No`">" +
+        "<TYPE>Ledger</TYPE><CHILDOF>`$`$GroupSundryCreditors</CHILDOF><BELONGSTO>Yes</BELONGSTO>" +
+        "<FETCH>Name,Parent,ClosingBalance</FETCH></COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>"
+}
+
+function Post-Json($cfg, [string]$path, $body) {
+    $wc = New-Object System.Net.WebClient
+    $wc.Encoding = [System.Text.Encoding]::UTF8
+    $wc.Headers.Add("X-Stockbook-Key", $cfg["key"])
+    $wc.Headers.Add("Content-Type", "application/json; charset=utf-8")
+    return $wc.UploadString("$($cfg['server'])$path", "POST", (ConvertTo-Json $body -Compress))
+}
+
+# Two-way Tally: put into Tally what Stockbook asks for, and tell Stockbook what Tally answered
+function Run-TallyJobs($cfg) {
+    $wc = New-Object System.Net.WebClient
+    $wc.Encoding = [System.Text.Encoding]::UTF8
+    $wc.Headers.Add("X-Stockbook-Key", $cfg["key"])
+    try { $ans = $wc.DownloadString("$($cfg['server'])/api/tally/agent-jobs") | ConvertFrom-Json } catch { return }
+    foreach ($job in @($ans.jobs)) {
+        if (-not $job) { continue }
+        $answer = ""
+        $err = ""
+        try {
+            $bytes = Invoke-Tally ([string]$job.xml)
+            $answer = [System.Text.Encoding]::UTF8.GetString($bytes)
+            if ($bytes.Length -gt 1 -and $bytes[1] -eq 0) { $answer = [System.Text.Encoding]::Unicode.GetString($bytes) }
+        } catch {
+            $m = $_.Exception.Message
+            if ($m -eq "TALLY_CLOSED") { $err = "TALLY_CLOSED" }
+            elseif ($m -like "TALLY_ERROR:*") { $err = "Tally said: " + $m.Substring(13) }
+            elseif ($m -eq "TALLY_SLOW") { $err = "Tally took too long to answer - check in Tally whether it was added, then press Try again" }
+            else { $err = $m }
+        }
+        try { $null = Post-Json $cfg "/api/tally/agent-jobs/result" @{ id = [int]$job.id; answer = $answer; error = $err } } catch {}
+        Log ("Put into Tally (job {0}): {1}" -f $job.id, $(if ($err) { $err } else { "OK" }))
+        if ($err -eq "TALLY_CLOSED") { break }
+    }
+}
+
+# A newer version of this script on the Stockbook server: replace this file (used from the next run)
+function Update-Self($cfg, [string]$ans) {
+    if (-not ($ans -match '"script_version"\s*:\s*"([^"]+)"')) { return }
+    $want = $Matches[1]
+    if ($want -eq $AgentVersion -or -not $Self) { return }
+    try {
+        $wc = New-Object System.Net.WebClient
+        $wc.Headers.Add("X-Stockbook-Key", $cfg["key"])
+        $bytes = $wc.DownloadData("$($cfg['server'])/api/tally/agent-script")
+        $text = [System.Text.Encoding]::UTF8.GetString($bytes)
+        if ($text -notmatch ('\$AgentVersion = "' + [regex]::Escape($want) + '"')) { return }
+        $errs = $null
+        $null = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$errs)
+        if ($errs -and $errs.Count -gt 0) { Log "The new upload script from Stockbook has a mistake - kept this one"; return }
+        [System.IO.File]::WriteAllBytes("$Self.new", $bytes)
+        Move-Item -Force "$Self.new" $Self
+        Log "Upload script updated to version $want"
+    } catch { Log "Could not update the upload script: $($_.Exception.Message)" }
 }
 
 # Send the bills of one period. If Tally is too slow, split the period in two and try again.
@@ -362,6 +432,8 @@ try {
     try {
         $ans = Agent-Event $cfg "check"
         if ($ans -match '"request"\s*:\s*"(new|all|connect)"') { $mode = $Matches[1] }
+        Update-Self $cfg $ans
+        if ($ans -match '"jobs"\s*:\s*[1-9]') { Run-TallyJobs $cfg }
         # Automatic sync switched off in Stockbook: Tally is read only when Sync is pressed there
         if (-not $mode -and $ans -match '"auto"\s*:\s*false') { exit 0 }
     } catch {
@@ -417,6 +489,7 @@ try {
         }
         $script:NoAlter = $false
         $null = Send-ToStockbook $cfg $items
+        try { $null = Send-ToStockbook $cfg (Invoke-Tally (Creditors-Request)) } catch { Log "Supplier balances not read$label - $($_.Exception.Message)" }
         $alter = 0
         if ($mode -ne "all") { $alter = Get-ServerAlterId $cfg ($list.Count -eq 1) }
         if ($alter -gt 0) {

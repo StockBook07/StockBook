@@ -1,7 +1,7 @@
 import React, { useEffect } from "react";
 import { NavLink, useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { LogOut, LayoutDashboard, PillBottle, Settings, Menu, History, ScrollText, X, Undo2, ClipboardList } from "lucide-react";
+import { LogOut, LayoutDashboard, PillBottle, Settings, Menu, History, ScrollText, X, Undo2, ClipboardList, Users, FileText, CalendarClock, BarChart3 } from "lucide-react";
 import { useState } from "react";
 import InstallAppButton from "./InstallAppButton";
 import AdminAlerts from "./AdminAlerts";
@@ -13,6 +13,10 @@ const adminNav = [
   { to: "/admin", label: "Today's Board", icon: LayoutDashboard, testid: "nav-admin-home" },
   { to: "/returns", label: "Item Return List", icon: Undo2, testid: "nav-returns" },
   { to: "/admin/medicines", label: "Medicine Database", icon: PillBottle, testid: "nav-medicines" },
+  { to: "/customers", label: "Customer Orders", icon: Users, testid: "nav-customers" },
+  { to: "/admin/expiry", label: "Expiring Medicines", icon: CalendarClock, testid: "nav-expiry" },
+  { to: "/admin/reports", label: "Shop Reports", icon: BarChart3, testid: "nav-reports" },
+  { to: "/h1", label: "H1 Register", icon: FileText, testid: "nav-h1" },
   { to: "/admin/history", label: "History & Reports", icon: History, testid: "nav-history" },
   { to: "/admin/activity", label: "Activity & Trash", icon: ScrollText, testid: "nav-activity" },
   { to: "/admin/settings", label: "Settings", icon: Settings, testid: "nav-settings" },
@@ -21,6 +25,8 @@ const adminNav = [
 const employeeNav = [
   { to: "/employee", label: "Note medicines", icon: ClipboardList, testid: "nav-employee-home" },
   { to: "/returns", label: "Item Return List", icon: Undo2, testid: "nav-returns" },
+  { to: "/customers", label: "Customer Orders", icon: Users, testid: "nav-customers" },
+  { to: "/h1", label: "H1 Register", icon: FileText, testid: "nav-h1" },
 ];
 
 export default function AppShell({ children }) {
@@ -59,7 +65,7 @@ export default function AppShell({ children }) {
           className={`fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] overflow-y-auto bg-[#F2EFEB] shadow-xl transition-transform duration-200 ease-out
             ${open ? "translate-x-0" : "-translate-x-full"}
             md:sticky md:top-0 md:h-screen md:w-64 md:max-w-none md:translate-x-0 md:shadow-none md:bg-[#F2EFEB]/60 md:backdrop-blur-sm
-            border-r border-[#E5E1DB] px-6 py-8`}>
+            border-r border-[#E5E1DB] px-6 py-8 print:hidden`}>
           <div className="mb-10 flex items-start justify-between">
             <div>
               <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Pharmacy</div>
@@ -102,7 +108,7 @@ export default function AppShell({ children }) {
 
       {/* Main */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="border-b border-[#E5E1DB] bg-[#F9F8F6]/95 backdrop-blur-md sticky top-0 z-30">
+        <header className="border-b border-[#E5E1DB] bg-[#F9F8F6]/95 backdrop-blur-md sticky top-0 z-30 print:hidden">
           <div className="flex items-center justify-between gap-2 px-3 sm:px-4 md:px-10 py-3 md:py-4">
             <div className="flex items-center gap-3">
               {(

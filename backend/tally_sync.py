@@ -33,7 +33,7 @@ def stock_items_request(company: Optional[str] = None) -> str:
         "<TYPE>Collection</TYPE><ID>StockbookStockItems</ID></HEADER><BODY><DESC>"
         f"{_static_vars(company)}"
         "<TDL><TDLMESSAGE><COLLECTION NAME=\"StockbookStockItems\" ISMODIFY=\"No\">"
-        "<TYPE>StockItem</TYPE><FETCH>Name,Parent</FETCH>"
+        "<TYPE>StockItem</TYPE><FETCH>Name,Parent,ClosingBalance</FETCH>"
         "</COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>"
     )
 
@@ -82,6 +82,38 @@ def fetch_stock_items(url: str, company: Optional[str] = None) -> List[Tuple[str
     raw = _post(url, stock_items_request(company))
     _check_error(raw)
     return parse_stock_items(raw)
+
+
+def fetch_items_and_stock(url: str, company: Optional[str] = None):
+    """([(item, group)], [(item, closing qty, unit)]) in one request."""
+    from tally_import import parse_tally_stream
+    raw = _post(url, stock_items_request(company))
+    _check_error(raw)
+    extra = {}
+    items = parse_tally_stream(io.BytesIO(raw), extra=extra)[1]
+    return items, extra.get("stock", [])
+
+
+def creditors_request(company: Optional[str] = None) -> str:
+    return (
+        "<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST>"
+        "<TYPE>Collection</TYPE><ID>StockbookCreditors</ID></HEADER><BODY><DESC>"
+        f"{_static_vars(company)}"
+        "<TDL><TDLMESSAGE><COLLECTION NAME=\"StockbookCreditors\" ISMODIFY=\"No\">"
+        "<TYPE>Ledger</TYPE><CHILDOF>$$GroupSundryCreditors</CHILDOF><BELONGSTO>Yes</BELONGSTO>"
+        "<FETCH>Name,Parent,ClosingBalance</FETCH>"
+        "</COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>"
+    )
+
+
+def fetch_creditors(url: str, company: Optional[str] = None) -> list:
+    """[(supplier ledger, closing balance)]."""
+    from tally_import import parse_tally_stream
+    raw = _post(url, creditors_request(company))
+    _check_error(raw)
+    extra = {}
+    parse_tally_stream(io.BytesIO(raw), extra=extra)
+    return extra.get("dues", [])
 
 
 def month_ranges(start: date, end: date) -> Iterator[Tuple[date, date]]:

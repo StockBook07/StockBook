@@ -1,0 +1,231 @@
+import React, { useCallback, useEffect, useState } from "react";
+import AppShell from "../components/AppShell";
+import MedicineAutocomplete from "../components/MedicineAutocomplete";
+import { api, formatApiError } from "../lib/api";
+import { toast } from "sonner";
+import { MessageCircle, Check, PackageCheck, X, Trash2, Pause, Play, Plus } from "lucide-react";
+import { useLiveRefresh } from "../lib/live";
+import { whatsappUrl, openExternal } from "../lib/device";
+import { CATEGORIES } from "../lib/categories";
+import { askConfirm } from "../components/ConfirmDialog";
+import { PageHeader, Card, Tabs, Field, input, primaryBtn, lightBtn, shortDate, todayStr } from "../components/PageBits";
+
+const wa = (phone) => (phone && phone.length === 10 ? "91" + phone : phone || "");
+
+function OrderForm({ onSaved }) {
+  const blank = { customer: "", phone: "", medicine_name: "", medicine_id: null, quantity: "", advance: "", note: "", category: "ethical", note_on_board: true };
+  const [f, setF] = useState(blank);
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value }));
+  const save = async (e) => {
+    e.preventDefault();
+    if (!f.customer.trim() || !f.medicine_name.trim()) { toast.error("Type the customer's name and the medicine"); return; }
+    setBusy(true);
+    try {
+      await api.post("/customer-orders", f);
+      toast.success(f.note_on_board ? "Saved — and put on today's list" : "Saved");
+      setF(blank);
+      onSaved();
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Card className="mb-5">
+      <form onSubmit={save} className="grid gap-3 md:grid-cols-3" data-testid="order-form">
+        <Field label="Customer name"><input className={input} value={f.customer} onChange={set("customer")} data-main-input data-testid="order-customer" /></Field>
+        <Field label="Phone (for WhatsApp)"><input className={input} value={f.phone} onChange={set("phone")} inputMode="tel" data-testid="order-phone" /></Field>
+        <Field label="Medicine">
+          <MedicineAutocomplete compact value={f.medicine_name} testid="order-medicine" placeholder="Medicine the customer wants"
+            onChange={(v) => setF((x) => ({ ...x, medicine_name: v, medicine_id: null }))}
+            onSelect={(m) => setF((x) => ({ ...x, medicine_name: m.name, medicine_id: m.id }))} />
+        </Field>
+        <Field label="Quantity"><input className={input} value={f.quantity} onChange={set("quantity")} placeholder="e.g. 2 strips" data-testid="order-qty" /></Field>
+        <Field label="Advance taken (₹)"><input className={input} value={f.advance} onChange={set("advance")} inputMode="decimal" /></Field>
+        <Field label="Note"><input className={input} value={f.note} onChange={set("note")} placeholder="e.g. needs by Friday" /></Field>
+        <div className="md:col-span-3 flex flex-wrap items-center gap-4">
+          <label className="inline-flex items-center gap-2 text-sm text-[#2C312E]">
+            <input type="checkbox" checked={f.note_on_board} onChange={set("note_on_board")} className="h-4 w-4 accent-[#4A5D4E]" />
+            Also put it on today's order list, section
+          </label>
+          <select value={f.category} onChange={set("category")} disabled={!f.note_on_board}
+            className="h-9 px-2 rounded-lg border border-[#E5E1DB] bg-white text-sm disabled:opacity-50">
+            {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+          </select>
+          <button type="submit" disabled={busy} className={`${primaryBtn} ml-auto`} data-testid="order-save"><Plus size={15} /> Save order</button>
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+function Orders() {
+  const [items, setItems] = useState(null);
+  const [show, setShow] = useState("open");
+  const load = useCallback(() => api.get("/customer-orders", { params: { show } }).then((r) => setItems(r.data)).catch(() => {}), [show]);
+  useEffect(() => { load(); }, [load]);
+  useLiveRefresh(load);
+  const change = async (o, body, msg) => {
+    try { await api.patch(`/customer-orders/${o.id}`, body); if (msg) toast.success(msg); load(); }
+    catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+  const tell = (o) => {
+    const text = `Namaste ${o.customer}, your medicine ${o.medicine_name}${o.quantity ? ` (${o.quantity})` : ""} has arrived. Please collect it from the shop.`;
+    openExternal(whatsappUrl(wa(o.phone), text));
+    change(o, { told: true });
+  };
+  const remove = async (o) => {
+    if (!(await askConfirm(`Delete the order of ${o.medicine_name} for ${o.customer}?`, { yes: "Delete" }))) return;
+    try { await api.delete(`/customer-orders/${o.id}`); load(); } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+  return (
+    <>
+      <OrderForm onSaved={load} />
+      <div className="flex items-center gap-2 mb-3">
+        <h2 className="font-serif text-2xl text-[#2C312E]">{show === "open" ? "Waiting orders" : "Finished orders"}</h2>
+        <button type="button" className={`${lightBtn} ml-auto`} onClick={() => setShow(show === "open" ? "done" : "open")} data-testid="orders-toggle">
+          {show === "open" ? "Show finished" : "Show waiting"}
+        </button>
+      </div>
+      {items && items.length === 0 && <p className="text-sm text-[#6B726C]">{show === "open" ? "No waiting orders." : "Nothing finished yet."}</p>}
+      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3" data-testid="orders-list">
+        {(items || []).map((o) => (
+          <Card key={o.id} className={o.status === "arrived" ? "border-[#4A5D4E]" : ""} data-testid="order-row">
+            <div className="flex items-start gap-2">
+              <div className="min-w-0">
+                <div className="font-medium text-[#2C312E]">{o.medicine_name}{o.quantity && <span className="text-[#6B726C] font-normal"> · {o.quantity}</span>}</div>
+                <div className="text-sm text-[#2C312E]">{o.customer}{o.phone && <span className="text-[#6B726C]"> · {o.phone}</span>}</div>
+                <div className="text-xs text-[#6B726C] mt-1">
+                  {shortDate(o.created_at)} by {o.added_by_name}{o.advance && <> · advance ₹{o.advance}</>}{o.note && <> · {o.note}</>}
+                </div>
+              </div>
+              <span className={`ml-auto shrink-0 text-[10px] uppercase tracking-wider font-semibold px-2 py-0.5 rounded-full ${
+                o.status === "arrived" ? "bg-[#E4EDE5] text-[#4A5D4E]" : o.status === "waiting" ? "bg-[#F2EFEB] text-[#6B726C]" : "bg-[#F2EFEB] text-[#6B726C]"}`}>
+                {o.status === "arrived" ? (o.told_at ? "told" : "arrived") : o.status}
+              </span>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {o.status === "waiting" && <button type="button" className={lightBtn} onClick={() => change(o, { status: "arrived" }, "Marked as arrived")} data-testid="order-arrived"><PackageCheck size={13} /> Arrived</button>}
+              {o.status === "arrived" && <button type="button" className={lightBtn} onClick={() => tell(o)} data-testid="order-tell"><MessageCircle size={13} /> Tell on WhatsApp</button>}
+              {(o.status === "waiting" || o.status === "arrived") && <>
+                <button type="button" className={lightBtn} onClick={() => change(o, { status: "given" }, "Done")} data-testid="order-given"><Check size={13} /> Given</button>
+                <button type="button" className={lightBtn} onClick={() => change(o, { status: "cancelled" })}><X size={13} /> Cancel</button>
+              </>}
+              {(o.status === "given" || o.status === "cancelled") && <button type="button" className={lightBtn} onClick={() => change(o, { status: "waiting" })}>Open again</button>}
+              <button type="button" className={`${lightBtn} ml-auto`} onClick={() => remove(o)} aria-label="Delete"><Trash2 size={13} /></button>
+            </div>
+          </Card>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function RefillForm({ onSaved }) {
+  const blank = { customer: "", phone: "", medicines: "", every_days: 30, next_due: "", note: "" };
+  const [f, setF] = useState(blank);
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const save = async (e) => {
+    e.preventDefault();
+    if (!f.customer.trim()) { toast.error("Type the customer's name"); return; }
+    setBusy(true);
+    try {
+      await api.post("/refills", { ...f, every_days: Number(f.every_days) || 30, next_due: f.next_due || null });
+      toast.success("Reminder saved");
+      setF(blank);
+      onSaved();
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Card className="mb-5">
+      <form onSubmit={save} className="grid gap-3 md:grid-cols-3" data-testid="refill-form">
+        <Field label="Customer name"><input className={input} value={f.customer} onChange={set("customer")} data-main-input data-testid="refill-customer" /></Field>
+        <Field label="Phone (for WhatsApp)"><input className={input} value={f.phone} onChange={set("phone")} inputMode="tel" data-testid="refill-phone" /></Field>
+        <Field label="Medicines taken every month"><input className={input} value={f.medicines} onChange={set("medicines")} placeholder="e.g. Glycomet 500, Telma 40" data-testid="refill-meds" /></Field>
+        <Field label="Every how many days">
+          <select className={input} value={f.every_days} onChange={set("every_days")}>
+            {[7, 10, 15, 20, 28, 30, 45, 60, 90].map((n) => <option key={n} value={n}>{n} days</option>)}
+          </select>
+        </Field>
+        <Field label="Next due (leave empty = from today)"><input type="date" className={input} value={f.next_due} onChange={set("next_due")} /></Field>
+        <Field label="Note"><input className={input} value={f.note} onChange={set("note")} /></Field>
+        <div className="md:col-span-3 flex"><button type="submit" disabled={busy} className={`${primaryBtn} ml-auto`} data-testid="refill-save"><Plus size={15} /> Save reminder</button></div>
+      </form>
+    </Card>
+  );
+}
+
+function Refills() {
+  const [items, setItems] = useState(null);
+  const load = useCallback(() => api.get("/refills").then((r) => setItems(r.data)).catch(() => {}), []);
+  useEffect(() => { load(); }, [load]);
+  useLiveRefresh(load);
+  const today = todayStr();
+  const act = async (x, path, msg) => {
+    try { await api.post(`/refills/${x.id}/${path}`); if (msg) toast.success(msg); load(); }
+    catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+  const patch = async (x, body) => {
+    try { await api.patch(`/refills/${x.id}`, body); load(); } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+  const remind = (x) => {
+    const text = `Namaste ${x.customer}, your monthly medicines${x.medicines ? ` (${x.medicines})` : ""} are due. Shall we keep them ready for you?`;
+    openExternal(whatsappUrl(wa(x.phone), text));
+    act(x, "reminded");
+  };
+  const remove = async (x) => {
+    if (!(await askConfirm(`Delete the refill reminder for ${x.customer}?`, { yes: "Delete" }))) return;
+    try { await api.delete(`/refills/${x.id}`); load(); } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
+  const due = (items || []).filter((x) => x.active && x.next_due <= today);
+  return (
+    <>
+      <RefillForm onSaved={load} />
+      {due.length > 0 && <p className="mb-3 text-sm text-[#B04A3A]" data-testid="refills-due">{due.length} customer{due.length > 1 ? "s are" : " is"} due today or late — send them a reminder.</p>}
+      {items && items.length === 0 && <p className="text-sm text-[#6B726C]">No reminders yet. Add customers who buy the same medicines every month.</p>}
+      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3" data-testid="refills-list">
+        {(items || []).map((x) => {
+          const late = x.active && x.next_due <= today;
+          return (
+            <Card key={x.id} className={`${late ? "border-[#B04A3A]" : ""} ${x.active ? "" : "opacity-60"}`} data-testid="refill-row">
+              <div className="flex items-start gap-2">
+                <div className="min-w-0">
+                  <div className="font-medium text-[#2C312E]">{x.customer}{x.phone && <span className="text-[#6B726C] font-normal text-sm"> · {x.phone}</span>}</div>
+                  {x.medicines && <div className="text-sm text-[#2C312E]">{x.medicines}</div>}
+                  <div className="text-xs text-[#6B726C] mt-1">
+                    Every {x.every_days} days{x.last_done && <> · last given {shortDate(x.last_done)}</>}{x.reminded_at && <> · reminded {shortDate(x.reminded_at)}</>}{x.note && <> · {x.note}</>}
+                  </div>
+                </div>
+                <span className={`ml-auto shrink-0 text-xs font-medium ${late ? "text-[#B04A3A]" : "text-[#6B726C]"}`}>
+                  {x.active ? (late ? "Due " : "Next ") + shortDate(x.next_due) : "Paused"}
+                </span>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {x.active && <button type="button" className={lightBtn} onClick={() => remind(x)} data-testid="refill-remind"><MessageCircle size={13} /> Remind on WhatsApp</button>}
+                {x.active && <button type="button" className={lightBtn} onClick={() => act(x, "done", "Next reminder set")} data-testid="refill-done"><Check size={13} /> Medicines given</button>}
+                <button type="button" className={lightBtn} onClick={() => patch(x, { active: !x.active })}>{x.active ? <><Pause size={13} /> Pause</> : <><Play size={13} /> Start again</>}</button>
+                <button type="button" className={`${lightBtn} ml-auto`} onClick={() => remove(x)} aria-label="Delete"><Trash2 size={13} /></button>
+              </div>
+            </Card>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+export default function Customers() {
+  const [tab, setTab] = useState("orders");
+  return (
+    <AppShell>
+      <div className="max-w-7xl mx-auto px-4 md:px-6 py-8 md:py-12">
+        <PageHeader kicker="Customers" title="Customer orders & refills">
+          Note medicines a customer asked for that aren't in stock, tell them on WhatsApp when they arrive, and remind regular customers when their monthly medicines are due.
+        </PageHeader>
+        <Tabs value={tab} onChange={setTab} tabs={[{ id: "orders", label: "Special orders" }, { id: "refills", label: "Refill reminders" }]} />
+        {tab === "orders" ? <Orders /> : <Refills />}
+      </div>
+    </AppShell>
+  );
+}

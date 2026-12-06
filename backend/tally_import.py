@@ -39,6 +39,84 @@ class PurchaseBill:
     party: str
     items: List[str] = field(default_factory=list)
     alter_id: int = 0  # Tally's change counter for the voucher (grows with every new/edited voucher)
+    # One per batch line: {item, batch, expiry (YYYY-MM-DD or ""), qty, free_qty, unit, rate, amount}
+    lines: List[dict] = field(default_factory=list)
+
+
+_NUM = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
+_MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
+
+
+def tally_number(text: str) -> float:
+    """ " 10 Strip" -> 10, "45.50/Strip" -> 45.5, "-1,250.00" -> -1250."""
+    m = _NUM.search(text or "")
+    return float(m.group(0).replace(",", "")) if m else 0.0
+
+
+def tally_unit(text: str) -> str:
+    """ " 10 Strip" -> "Strip", "45.50/Strip" -> "Strip"."""
+    t = (text or "").strip()
+    if "/" in t:
+        t = t.split("/", 1)[1]
+    t = _NUM.sub("", t, count=1).strip()
+    return t.split("=")[0].strip()[:20]
+
+
+def tally_expiry(text: str) -> str:
+    """Expiry as Tally writes it ("1-Mar-2027", "Mar-2027", "31/03/27", "20270331") -> "YYYY-MM-DD" ("" if unknown).
+    A month without a day means the end of that month."""
+    import calendar
+    t = (text or "").strip().lower().replace("/", "-").replace(".", "-").replace(" ", "-")
+    if not t:
+        return ""
+    if t.isdigit() and len(t) == 8:
+        y, m, d = int(t[:4]), int(t[4:6]), int(t[6:])
+    else:
+        parts = [x for x in t.split("-") if x]
+        try:
+            if len(parts) == 3:
+                d = int(parts[0])
+                m = _MONTHS.get(parts[1][:3]) or int(parts[1])
+                y = int(parts[2])
+            elif len(parts) == 2:
+                m = _MONTHS.get(parts[0][:3]) or int(parts[0])
+                y = int(parts[1])
+                d = 0
+            else:
+                return ""
+        except ValueError:
+            return ""
+    if y < 100:
+        y += 2000
+    if not (1 <= m <= 12 and 2000 <= y <= 2100):
+        return ""
+    last = calendar.monthrange(y, m)[1]
+    d = last if not d or d > last else d
+    return f"{y:04d}-{m:02d}-{d:02d}"
+
+
+def _bill_lines(el: ET.Element) -> List[dict]:
+    lines = []
+    entries = list(el.iter("ALLINVENTORYENTRIES.LIST")) + list(el.iter("INVENTORYENTRIES.LIST"))
+    for inv in entries:
+        item = clean_med_name(_text(inv.find("STOCKITEMNAME")))
+        if not item:
+            continue
+        actual, billed = _text(inv.find("ACTUALQTY")), _text(inv.find("BILLEDQTY"))
+        unit = tally_unit(actual or billed)
+        rate = abs(tally_number(_text(inv.find("RATE"))))
+        batches = list(inv.findall("BATCHALLOCATIONS.LIST"))
+        if not batches:
+            batches = [inv]
+        for b in batches:
+            a = _text(b.find("ACTUALQTY")) or actual
+            bq = _text(b.find("BILLEDQTY")) or billed or a
+            qty, paid = abs(tally_number(a)), abs(tally_number(bq))
+            lines.append({"item": item, "batch": _text(b.find("BATCHNAME")) if b is not inv else "",
+                          "expiry": tally_expiry(_text(b.find("EXPIRYPERIOD"))) if b is not inv else "",
+                          "qty": qty, "free_qty": max(0.0, qty - paid), "unit": unit, "rate": rate,
+                          "amount": abs(tally_number(_text(b.find("AMOUNT")) or _text(inv.find("AMOUNT"))))})
+    return lines
 
 
 def _to_utf8(raw: bytes) -> bytes:
@@ -163,21 +241,31 @@ def _bill_from(el: ET.Element) -> Optional["PurchaseBill"]:
     number = _text(el.find("VOUCHERNUMBER"))
     alter = _text(el.find("ALTERID"))
     return PurchaseBill(key=guid or f"{date}|{number}|{party}", date=date, party=party, items=items,
-                        alter_id=int(alter) if alter.isdigit() else 0)
+                        alter_id=int(alter) if alter.isdigit() else 0, lines=_bill_lines(el))
 
 
-def parse_tally_stream(stream, limit: int = 0):
-    """One pass over a Tally export: (purchase bills, [(stock item, group)])."""
+def parse_tally_stream(stream, limit: int = 0, extra: Optional[dict] = None):
+    """One pass over a Tally export: (purchase bills, [(stock item, group)]).
+    extra (a dict, filled in when given): "stock" = [(item, closing qty, unit)] when Tally sent closing
+    balances with the stock items; "dues" = [(party ledger, closing balance)] for supplier ledgers."""
     bills, items = [], []
-    for el in iter_elements(stream, {"VOUCHER", "STOCKITEM"}, limit=limit):
+    for el in iter_elements(stream, {"VOUCHER", "STOCKITEM", "LEDGER"}, limit=limit):
         if el.tag == "VOUCHER":
             b = _bill_from(el)
             if b:
                 bills.append(b)
-        else:
+        elif el.tag == "STOCKITEM":
             name = clean_med_name(el.get("NAME") or _text(el.find("NAME")))
             if name:
                 items.append((name, _text(el.find("PARENT"))))
+                closing = el.find("CLOSINGBALANCE")
+                if extra is not None and closing is not None:
+                    extra.setdefault("stock", []).append((name, tally_number(_text(closing)), tally_unit(_text(closing))))
+        elif extra is not None:
+            name = " ".join((el.get("NAME") or _text(el.find("NAME"))).split())
+            closing = el.find("CLOSINGBALANCE")
+            if name and closing is not None:
+                extra.setdefault("dues", []).append((name, tally_number(_text(closing))))
     return bills, items
 
 

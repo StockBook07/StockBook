@@ -48,6 +48,10 @@ const MedicineDatabase = page(() => import("@/pages/MedicineDatabase"));
 const Settings = page(() => import("@/pages/Settings"));
 const HistoryPage = page(() => import("@/pages/History"));
 const ActivityPage = page(() => import("@/pages/Activity"));
+const Customers = page(() => import("@/pages/Customers"));
+const H1Register = page(() => import("@/pages/H1Register"));
+const Expiry = page(() => import("@/pages/Expiry"));
+const ShopReports = page(() => import("@/pages/ShopReports"));
 
 // Start fetching the page being opened right away, while the login is still being checked.
 const opening = {
@@ -98,6 +102,10 @@ function App() {
           <Route path="/admin/settings" element={<ProtectedRoute requireAdmin><Settings /></ProtectedRoute>} />
           <Route path="/admin/history" element={<ProtectedRoute requireAdmin><HistoryPage /></ProtectedRoute>} />
           <Route path="/admin/activity" element={<ProtectedRoute requireAdmin><ActivityPage /></ProtectedRoute>} />
+          <Route path="/customers" element={<ProtectedRoute><Customers /></ProtectedRoute>} />
+          <Route path="/h1" element={<ProtectedRoute><H1Register /></ProtectedRoute>} />
+          <Route path="/admin/expiry" element={<ProtectedRoute requireAdmin><Expiry /></ProtectedRoute>} />
+          <Route path="/admin/reports" element={<ProtectedRoute requireAdmin><ShopReports /></ProtectedRoute>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         </Suspense>

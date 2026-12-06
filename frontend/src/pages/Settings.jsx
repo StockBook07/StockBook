@@ -18,6 +18,7 @@ import { reloadToNewest } from "../lib/reload";
 import { CATEGORIES } from "../lib/categories";
 import { useFeatures, setFeatures } from "../lib/features";
 import { byName } from "../lib/sort";
+import TallySendCard from "../components/TallySendCard";
 
 // Every supplier with its sections, to check and change them in one place
 function SuppliersBySection({ suppliers, onChange }) {
@@ -1207,6 +1208,7 @@ export default function Settings() {
             </details>
           </SettingsSection>
         )}
+        {tally && <TallySendCard />}
         </SettingsSearch.Provider>
       </div>
     </AppShell>
