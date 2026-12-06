@@ -1,9 +1,9 @@
 {
   "files": {
     "main.css": "/static/css/main.b4461642.css",
-    "main.js": "/static/js/main.f40f1dfb.js",
+    "main.js": "/static/js/main.a9923abe.js",
     "static/js/285.68aff952.chunk.js": "/static/js/285.68aff952.chunk.js",
-    "static/js/628.883a7d27.chunk.js": "/static/js/628.883a7d27.chunk.js",
+    "static/js/628.ee8fa87e.chunk.js": "/static/js/628.ee8fa87e.chunk.js",
     "static/js/9.acd30951.chunk.js": "/static/js/9.acd30951.chunk.js",
     "static/js/945.abc7f2fb.chunk.js": "/static/js/945.abc7f2fb.chunk.js",
     "static/js/373.526e9714.chunk.js": "/static/js/373.526e9714.chunk.js",
@@ -84,9 +84,9 @@
     "static/media/manrope-cyrillic-ext-700-normal.woff2": "/static/media/manrope-cyrillic-ext-700-normal.4ee2708831b279ef20f1.woff2",
     "index.html": "/index.html",
     "main.b4461642.css.map": "/static/css/main.b4461642.css.map",
-    "main.f40f1dfb.js.map": "/static/js/main.f40f1dfb.js.map",
+    "main.a9923abe.js.map": "/static/js/main.a9923abe.js.map",
     "285.68aff952.chunk.js.map": "/static/js/285.68aff952.chunk.js.map",
-    "628.883a7d27.chunk.js.map": "/static/js/628.883a7d27.chunk.js.map",
+    "628.ee8fa87e.chunk.js.map": "/static/js/628.ee8fa87e.chunk.js.map",
     "9.acd30951.chunk.js.map": "/static/js/9.acd30951.chunk.js.map",
     "945.abc7f2fb.chunk.js.map": "/static/js/945.abc7f2fb.chunk.js.map",
     "373.526e9714.chunk.js.map": "/static/js/373.526e9714.chunk.js.map",
@@ -100,6 +100,6 @@
   },
   "entrypoints": [
     "static/css/main.b4461642.css",
-    "static/js/main.f40f1dfb.js"
+    "static/js/main.a9923abe.js"
   ]
 }

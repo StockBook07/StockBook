@@ -4,8 +4,12 @@ import { byName } from "../lib/sort";
 import { keepInView } from "../lib/listScroll";
 import { markPicked } from "../lib/tally";
 
-/** Type a supplier name; matching suppliers are suggested, a new name can be typed too. */
-export default function SupplierNameInput({ value, onChange, suppliers, placeholder, testid, step }) {
+/**
+ * Type a supplier name; matching suppliers are suggested, a new name can be typed too.
+ * onEnter(name) (optional): Enter finishes at once with the highlighted supplier, else the one typed
+ * (or the first suggestion when only part of a name was typed), e.g. to move ticked items there.
+ */
+export default function SupplierNameInput({ value, onChange, suppliers, placeholder, testid, step, onEnter, inputRef }) {
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(-1); // line picked with the arrow keys
   const box = useRef(null);
@@ -24,6 +28,7 @@ export default function SupplierNameInput({ value, onChange, suppliers, placehol
   return (
     <div ref={box} className="relative">
       <input
+        ref={inputRef}
         data-testid={testid}
         data-step={step}
         enterKeyHint={step ? "next" : undefined}
@@ -35,6 +40,13 @@ export default function SupplierNameInput({ value, onChange, suppliers, placehol
           const listShown = open && matches.length > 0;
           if (e.key === "ArrowDown" && matches.length) { e.preventDefault(); setOpen(true); setHi((h) => Math.min(h + 1, matches.length - 1)); }
           else if (e.key === "ArrowUp" && listShown) { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)); }
+          else if (e.key === "Enter" && onEnter && value.trim()) {
+            e.preventDefault();
+            const typed = value.trim().replace(/\s+/g, " ");
+            const exact = matches.find((s) => s.name.toLowerCase() === typed.toLowerCase());
+            const name = (listShown && matches[hi]?.name) || exact?.name || matches[0]?.name || typed;
+            onChange(name); setOpen(false); onEnter(name);
+          }
           else if (e.key === "Enter" && listShown && matches[hi]) { e.preventDefault(); markPicked(e); onChange(matches[hi].name); setOpen(false); }
           else if (e.key === "Enter") setOpen(false);
           else if (e.key === "Escape" && open) { e.preventDefault(); setOpen(false); } // first Esc only closes the list

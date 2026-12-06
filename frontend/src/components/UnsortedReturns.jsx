@@ -36,6 +36,15 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
   const [pasteText, setPasteText] = useState("");
   const [selected, setSelected] = useState(() => new Set());
   const [moveTo, setMoveTo] = useState("");
+  // Ticking an item puts the cursor in the supplier box (type the name, Enter moves the ticked items).
+  // On computers only: on a phone the keyboard would cover the list while ticking more items.
+  const moveBox = useRef(null);
+  const tickedBefore = useRef(0);
+  useEffect(() => {
+    const more = selected.size > tickedBefore.current;
+    tickedBefore.current = selected.size;
+    if (more && window.matchMedia?.("(pointer: fine)").matches) setTimeout(() => moveBox.current?.focus({ preventScroll: true }), 0);
+  }, [selected]);
   const [boxes, setBoxes] = useState([]); // admin: empty supplier boxes added to drop items into
   const [newBox, setNewBox] = useState("");
   const [find, setFind] = useState("");
@@ -133,8 +142,8 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
       }
     } catch (err) { setItems(before); toast.error(formatApiError(err.response?.data?.detail)); }
   };
-  const moveTicked = () => {
-    const name = moveTo.trim();
+  const moveTicked = (picked) => {
+    const name = (typeof picked === "string" ? picked : moveTo).trim();
     if (!name) { toast.error("Choose or type a supplier"); return; }
     assign(Array.from(selected), name);
     setMoveTo("");
@@ -293,9 +302,10 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
           <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="pool-move-bar">
             <span className="text-xs text-[#2C312E]"><b>{selected.size}</b> ticked →</span>
             <div className="flex-1 min-w-[180px]">
-              <SupplierNameInput value={moveTo} onChange={setMoveTo} suppliers={suppliers} placeholder="Supplier name" testid="pool-move-supplier" />
+              <SupplierNameInput value={moveTo} onChange={setMoveTo} suppliers={suppliers} placeholder="Supplier name" testid="pool-move-supplier"
+                inputRef={moveBox} onEnter={moveTicked} />
             </div>
-            <button type="button" onClick={moveTicked} data-testid="pool-move"
+            <button type="button" onClick={() => moveTicked()} data-testid="pool-move"
               className="pill-btn px-4 py-2 bg-[#4A5D4E] text-white text-sm">Move to supplier</button>
             <button type="button" onClick={() => remove(Array.from(selected))} data-testid="pool-delete-ticked"
               className="pill-btn px-3 py-2 border border-[#E5E1DB] bg-white text-sm text-[#B04A3A]">Delete</button>
