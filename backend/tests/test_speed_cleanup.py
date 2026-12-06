@@ -53,3 +53,15 @@ def test_lists_are_number_wise_a_to_z(tmp_path, monkeypatch):
             c.post("/api/medicines", json={"name": n}, headers=a)
         names = [m["name"] for m in c.get("/api/medicines/suggest", params={"q": "dolo"}, headers=e).json()]
         assert names == ["DOLO 250", "DOLO 650", "DOLO 1000", "ADOLO 5"]  # starting with it first, each group A to Z
+
+
+def test_every_suggestion_is_sent(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, e, _ = logins(c)
+        with server.open_db() as conn:
+            conn.executemany("INSERT INTO medicines (id, name, company) VALUES (?, ?, ?)",
+                             [(f"m{i}", f"FLOMIST {i}", f"COMPANY {i}") for i in range(60)])
+        names = [m["name"] for m in c.get("/api/medicines/suggest", params={"q": "flomist"}, headers=e).json()]
+        assert len(names) == 60 and names[:3] == ["FLOMIST 0", "FLOMIST 1", "FLOMIST 2"] and names[-1] == "FLOMIST 59"
+        assert len(c.get("/api/companies", headers=e).json()) >= 60  # every company, not only a few
