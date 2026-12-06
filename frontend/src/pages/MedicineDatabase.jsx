@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef } from "react";
+import { useLiveRefresh } from "../lib/live";
 import AppShell from "../components/AppShell";
 import { undoToast } from "../lib/undo";
 import SupplierPicker from "../components/SupplierPicker";
@@ -71,6 +72,7 @@ export default function MedicineDatabase() {
       setTotal(Number(m.headers["x-total-count"] || m.data.length));
     } catch { /* the list stays as it is */ }
   };
+  useLiveRefresh(quietReload); // changes made on another phone or computer show here at once
   const refreshCounts = () => api.get("/medicines/counts").then((c) => setCounts(c.data)).catch(() => {});
 
   const loadMore = async () => {

@@ -39,7 +39,7 @@ api.interceptors.response.use(undefined, async (error) => {
   const restarting = status === 502 || status === 503 || status === 504;
   // No answer at all: only repeat reads (a save might have arrived before the line dropped)
   const dropped = !error.response && error.code !== "ERR_CANCELED" && (config?.method || "get") === "get";
-  if (!config || !(restarting || dropped)) throw error;
+  if (!config || config.noRetry || !(restarting || dropped)) throw error; // noRetry: the caller tries again itself
   config._retryStart = config._retryStart || Date.now();
   if (Date.now() - config._retryStart > RETRY_FOR_MS) throw error;
   config._tries = (config._tries || 0) + 1;

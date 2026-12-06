@@ -29,6 +29,7 @@ import heapq
 import base64
 import gzip
 import asyncio
+import contextvars
 from concurrent.futures import ThreadPoolExecutor
 import tempfile
 from contextlib import contextmanager
@@ -353,13 +354,23 @@ def connect() -> sqlite3.Connection:
     return conn
 
 
+# Set while a request that saves something (POST / PUT / DELETE) is being handled: once its changes are
+# written to disk, open screens on every phone and computer are told to update (see Live updates).
+_SAVING_REQUEST: contextvars.ContextVar = contextvars.ContextVar("saving_request", default=None)
+
+
 @contextmanager
 def open_db():
     conn = connect()
     try:
         yield conn
         _settle_undo(conn)
+        changed = conn.total_changes
         conn.commit()
+        req = _SAVING_REQUEST.get()
+        if changed and req is not None:
+            req["told"] = True
+            _changed()
     except Exception:
         conn.rollback()
         raise
@@ -1825,6 +1836,64 @@ def hide_company(payload: CompanyHideIn, user: dict = Depends(get_current_user),
     hidden[k] = datetime.now(timezone.utc).isoformat()
     _put_settings(conn, {"company_hidden": json.dumps(hidden)})
     return {"ok": True}
+
+
+_COMPANY_TABLES = ("medicines", "logs", "returns", "return_pool")  # every table with a Company
+
+
+def _company_key(name: Optional[str]) -> str:
+    return " ".join((name or "").split()).lower()
+
+
+@api_router.get("/companies/all")
+def all_companies(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Settings > Companies: every company name in use, with how many medicines / items have it,
+    number-wise A to Z. Spellings that differ only in capitals or spaces are one company."""
+    found: dict = {}  # key -> {"name", "count", "spellings": {text: count}}
+    for t in _COMPANY_TABLES:
+        for r in conn.execute(f"SELECT company, COUNT(*) AS n FROM {t} WHERE company != '' GROUP BY company"):
+            k = _company_key(r["company"])
+            if not k:
+                continue
+            c = found.setdefault(k, {"count": 0, "spellings": {}})
+            c["count"] += r["n"]
+            text = " ".join(r["company"].split())
+            c["spellings"][text] = c["spellings"].get(text, 0) + r["n"]
+    out = [{"name": max(c["spellings"].items(), key=lambda x: x[1])[0], "count": c["count"]} for c in found.values()]
+    return sorted(out, key=lambda c: natural_key(c["name"]))
+
+
+class CompanyRenameIn(BaseModel):
+    old: str
+    new: str
+
+
+@api_router.post("/companies/rename")
+def rename_company(payload: CompanyRenameIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Correct a company name everywhere: Medicine Database, noted items, return lists and unsorted items.
+    Renaming to a name already in use joins the two."""
+    old_k = _company_key(payload.old)
+    new = " ".join((payload.new or "").split())
+    if not old_k:
+        raise HTTPException(status_code=400, detail="Which company?")
+    if not new:
+        raise HTTPException(status_code=400, detail="Type the new name")
+    if len(new) > 80:
+        raise HTTPException(status_code=400, detail="The name is too long")
+    changed = 0
+    for t in _COMPANY_TABLES:
+        spellings = [r[0] for r in conn.execute(f"SELECT DISTINCT company FROM {t} WHERE company != ''") if _company_key(r[0]) == old_k]
+        for start in range(0, len(spellings), 500):
+            chunk = spellings[start:start + 500]
+            marks = ",".join("?" * len(chunk))
+            changed += conn.execute(f"UPDATE {t} SET company = ? WHERE company IN ({marks}) AND company != ?",
+                                    [new] + chunk + [new]).rowcount
+    # the new name shows in the Company boxes again even if it was removed with × before
+    hidden = _company_hidden(conn)
+    if hidden.pop(_company_key(new), None) is not None:
+        _put_settings(conn, {"company_hidden": json.dumps(hidden)})
+    log_activity(conn, admin, "Renamed company", f"{' '.join(payload.old.split())} → {new} ({changed} changed)")
+    return {"ok": True, "changed": changed, "name": new}
 
 
 class QtyHideIn(BaseModel):
@@ -5370,22 +5439,63 @@ def on_shutdown():
 _CHANGE = {"boot": secrets.token_hex(4), "n": 0}
 
 
+_CHANGE_WAITERS: set = set()  # futures of screens waiting for the next change (/changes/wait)
+_CHANGE_LOOP: dict = {}  # the server's event loop
+
+
 def _changed():
     _CHANGE["n"] += 1
+    loop = _CHANGE_LOOP.get("loop")
+    if loop is not None:
+        try:
+            loop.call_soon_threadsafe(_wake_change_waiters)
+        except RuntimeError:  # the server is stopping
+            pass
+
+
+def _wake_change_waiters():
+    waiting = list(_CHANGE_WAITERS)
+    _CHANGE_WAITERS.clear()
+    for f in waiting:
+        if not f.done():
+            f.set_result(True)
+
+
+def _stamp() -> str:
+    return f"{_CHANGE['boot']}-{_CHANGE['n']}"
 
 
 @app.middleware("http")
 async def _count_changes(request: Request, call_next):
-    response = await call_next(request)
+    # The change is counted when it is written to disk (open_db), so a screen that updates at once
+    # never reads the old data.
     if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/api/") \
-            and response.status_code < 400 and not request.url.path.startswith("/api/auth/"):
-        _changed()
-    return response
+            and not request.url.path.startswith("/api/auth/"):
+        _SAVING_REQUEST.set({"told": False})
+    return await call_next(request)
 
 
 @api_router.get("/changes")
 def changes(_: dict = Depends(get_current_user)):
-    return {"stamp": f"{_CHANGE['boot']}-{_CHANGE['n']}"}
+    return {"stamp": _stamp()}
+
+
+@api_router.get("/changes/wait")
+async def wait_for_change(since: str = "", _: dict = Depends(get_current_user)):
+    """Answers as soon as anything is saved on any phone or computer (or after 25 seconds with no change),
+    so open screens update within a moment of a change, without asking again and again."""
+    if since and since == _stamp():
+        loop = asyncio.get_running_loop()
+        _CHANGE_LOOP["loop"] = loop
+        f = loop.create_future()
+        _CHANGE_WAITERS.add(f)
+        try:
+            await asyncio.wait_for(asyncio.shield(f), timeout=25)
+        except asyncio.TimeoutError:
+            pass
+        finally:
+            _CHANGE_WAITERS.discard(f)
+    return {"stamp": _stamp()}
 
 
 app.include_router(api_router)

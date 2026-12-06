@@ -1,6 +1,8 @@
 import React, { useEffect, useState, useCallback } from "react";
+import { useLiveRefresh } from "../lib/live";
 import AppShell from "../components/AppShell";
 import SupplierPicker from "../components/SupplierPicker";
+import CompaniesCard from "../components/CompaniesCard";
 import HealthAlertsCard from "../components/HealthAlertsCard";
 import GmailBackupCard from "../components/GmailBackupCard";
 import GmailAccountCard from "../components/GmailAccountCard";
@@ -277,6 +279,7 @@ export default function Settings() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+  useLiveRefresh(load); // suppliers / logins changed on another phone or computer show here at once
 
   // ---- Supplier WhatsApp numbers ----
   const [phoneEdit, setPhoneEdit] = useState({}); // id -> text being typed
@@ -776,6 +779,7 @@ export default function Settings() {
             )}
           </div>
         </SettingsSection>
+        <CompaniesCard />
 
         {/* Update Stockbook */}
         {version && (
