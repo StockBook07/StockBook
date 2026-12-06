@@ -312,12 +312,12 @@ def same_key_medicine(conn: sqlite3.Connection, name: str) -> Optional[sqlite3.R
                         "ORDER BY default_supplier_id IS NULL, rowid LIMIT 1", (k,)).fetchone()
 
 
-_NUM_RE = re.compile(r"\d+|\D+")
+_NUM_RE = re.compile(r"\d+|[^\W\d_]+")  # runs of digits / of letters (spaces, dashes, brackets don't count)
 
 
 def natural_key(text: Optional[str]) -> tuple:
     """Sort "number-wise" A to Z: numbers first and by their value ("DOLO 250" before "DOLO 1000"),
-    capitals don't matter."""
+    capitals, spaces, dashes and brackets don't matter ("ARIP-MT 2 (TAB)" before "ARIP MT 20 TAB")."""
     return tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in _NUM_RE.findall((text or "").lower()))
 
 
