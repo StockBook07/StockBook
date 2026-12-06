@@ -11,9 +11,11 @@ import { api, formatApiError } from "../lib/api";
 import { smartMatch } from "../lib/search";
 import { joinQty, splitQty } from "../lib/returnsQty";
 import { useLiveRefresh } from "../lib/live";
+import CompanyInput from "./CompanyInput";
+import { capFirst } from "../lib/text";
 
 const UNSORTED = "unsorted";
-const emptyForm = { medicine_id: null, medicine_name: "", quantity: "", pack: "", mrp: "" };
+const emptyForm = { medicine_id: null, medicine_name: "", company: "", quantity: "", pack: "", mrp: "" };
 const inputCls = "w-full px-3 py-2.5 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40";
 const supplierOf = (i) => i.supplier_name || "";
 const bucketId = (name) => `b:${name}`;
@@ -69,7 +71,7 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
   const suggestedCount = useMemo(() => unsorted.filter((i) => i.suggested_name).length, [unsorted]);
 
   // ---------- Noting items ----------
-  const pickMedicine = (m) => setForm((f) => ({ ...f, medicine_id: m.id, medicine_name: m.name, mrp: f.mrp || m.last_mrp || "", pack: f.pack || m.pack || "" }));
+  const pickMedicine = (m) => setForm((f) => ({ ...f, medicine_id: m.id, medicine_name: m.name, company: f.company || m.company || "", mrp: f.mrp || m.last_mrp || "", pack: f.pack || m.pack || "" }));
   const add = async (e) => {
     e?.preventDefault();
     if (!form.medicine_name.trim()) { toast.error("Type the item name"); return; }
@@ -77,7 +79,7 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
     setAdding(true);
     try {
       const { data } = await api.post("/returns/pool", {
-        medicine_id: form.medicine_id, medicine_name: form.medicine_name, quantity: joinQty(form.quantity, form.pack), mrp: form.mrp,
+        medicine_id: form.medicine_id, medicine_name: form.medicine_name, company: form.company, quantity: joinQty(form.quantity, form.pack), mrp: form.mrp,
       });
       setItems((p) => [...p, data]);
       setForm(emptyForm);
@@ -102,7 +104,7 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
     if (!(await confirmQtyMrp(editing.quantity, editing.mrp))) return;
     try {
       const { data } = await api.put(`/returns/pool/${editing.id}`, {
-        medicine_name: editing.medicine_name, quantity: joinQty(editing.quantity, editing.pack), mrp: editing.mrp,
+        medicine_name: editing.medicine_name, company: editing.company || "", quantity: joinQty(editing.quantity, editing.pack), mrp: editing.mrp,
       });
       setItems((p) => p.map((i) => (i.id === data.id ? data : i)));
       setEditing(null);
@@ -185,16 +187,17 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
   // ---------- Pieces ----------
   const toggle = (id) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const allShownTicked = shown.length > 0 && shown.every((i) => selected.has(i.id));
-  const details = (i) => [i.quantity && `Qty ${i.quantity}`, i.mrp && `MRP ₹${i.mrp}`].filter(Boolean).join(" · ");
+  const details = (i) => [i.company, i.quantity && `Qty ${i.quantity}`, i.mrp && `MRP ₹${i.mrp}`].filter(Boolean).join(" · ");
 
   const editRow = (
     editing && (
       <div className="grid grid-cols-6 sm:grid-cols-12 gap-2 p-3 bg-[#F9F8F6]" data-testid="pool-edit"
         onKeyDown={(e) => { if (e.key === "Enter" && !e.defaultPrevented && e.target.tagName === "INPUT") { e.preventDefault(); saveEdit(); } }}>
         <QtyInput kind="return" value={editing.quantity} onChange={(v) => setEditing((x) => ({ ...x, quantity: v }))} placeholder="QTY" wrapClassName="col-span-2 sm:col-span-2" className={inputCls} aria-label="QTY" testid="pool-edit-qty" />
-        <input value={editing.medicine_name} onChange={(e) => setEditing((x) => ({ ...x, medicine_name: e.target.value }))} className={`${inputCls} col-span-4 sm:col-span-5`} aria-label="Item name" />
+        <input value={editing.medicine_name} onChange={(e) => setEditing((x) => ({ ...x, medicine_name: capFirst(e.target.value) }))} placeholder="Item name" className={`${inputCls} col-span-4 sm:col-span-4`} aria-label="Item name" />
+        <CompanyInput value={editing.company || ""} onChange={(v) => setEditing((x) => ({ ...x, company: v }))} wrapClassName="col-span-6 sm:col-span-2" className={inputCls} testid="pool-edit-company" />
         <input value={editing.pack} onChange={(e) => setEditing((x) => ({ ...x, pack: e.target.value }))} placeholder="Packing" className={`${inputCls} col-span-3 sm:col-span-2`} aria-label="Packing" />
-        <input value={editing.mrp} onChange={(e) => setEditing((x) => ({ ...x, mrp: e.target.value }))} placeholder="MRP" inputMode="decimal" className={`${inputCls} col-span-3 sm:col-span-3`} aria-label="MRP" />
+        <input value={editing.mrp} onChange={(e) => setEditing((x) => ({ ...x, mrp: e.target.value }))} placeholder="MRP" inputMode="decimal" className={`${inputCls} col-span-3 sm:col-span-2`} aria-label="MRP" />
         <div className="col-span-6 sm:col-span-12 flex gap-2">
           <button type="button" onClick={saveEdit} data-testid="pool-edit-save" className="pill-btn px-4 py-1.5 bg-[#4A5D4E] text-white text-sm">Save</button>
           <button type="button" onClick={() => setEditing(null)} className="pill-btn px-4 py-1.5 border border-[#E5E1DB] bg-white text-sm">Cancel</button>
@@ -326,14 +329,16 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
         <div className="grid gap-2 grid-cols-6 sm:grid-cols-12">
           <QtyInput kind="return" data-step="1" enterKeyHint="next" value={form.quantity} onChange={(v) => setForm((f) => ({ ...f, quantity: v }))} placeholder="QTY" aria-label="QTY"
             testid="pool-qty" wrapClassName="col-span-2 sm:col-span-2" className={inputCls} />
-          <div className="col-span-4 sm:col-span-5">
+          <div className="col-span-4 sm:col-span-4">
             <MedicineAutocomplete key={formKey} step="2" enterKeyHint="next" returns value={form.medicine_name} compact placeholder="Item name…" testid="pool-item"
               onChange={(v) => setForm((f) => ({ ...f, medicine_name: v, medicine_id: null }))} onSelect={pickMedicine} />
           </div>
-          <input value={form.pack} inputMode="numeric" data-step="3" enterKeyHint="next" onChange={(e) => setForm((f) => ({ ...f, pack: e.target.value }))} placeholder="Packing" aria-label="Packing"
+          <CompanyInput data-step="3" enterKeyHint="next" value={form.company} onChange={(v) => setForm((f) => ({ ...f, company: v }))}
+            testid="pool-company" wrapClassName="col-span-6 sm:col-span-2" className={inputCls} />
+          <input value={form.pack} inputMode="numeric" data-step="4" enterKeyHint="next" onChange={(e) => setForm((f) => ({ ...f, pack: e.target.value }))} placeholder="Packing" aria-label="Packing"
             data-testid="pool-pack" className={`${inputCls} col-span-3 sm:col-span-2`} />
-          <input value={form.mrp} inputMode="decimal" data-step="4" enterKeyHint="go" onChange={(e) => setForm((f) => ({ ...f, mrp: e.target.value }))} placeholder="MRP" aria-label="MRP"
-            data-testid="pool-mrp" className={`${inputCls} col-span-3 sm:col-span-3`} />
+          <input value={form.mrp} inputMode="decimal" data-step="5" enterKeyHint="go" onChange={(e) => setForm((f) => ({ ...f, mrp: e.target.value }))} placeholder="MRP" aria-label="MRP"
+            data-testid="pool-mrp" className={`${inputCls} col-span-3 sm:col-span-2`} />
         </div>
         <div className="mt-2 flex flex-wrap gap-2">
           <button type="submit" disabled={adding} data-testid="pool-add"

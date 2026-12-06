@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { api } from "../lib/api";
+import { capFirst } from "../lib/text";
 import { markPicked } from "../lib/tally";
 
 // Answers already fetched: going back (backspace) or typing the same thing again is instant.
@@ -124,7 +125,7 @@ export default function MedicineAutocomplete({
         enterKeyHint={enterKeyHint || (onEnter ? "next" : undefined)}
         data-step={step}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => onChange(capFirst(e.target.value))} // first letter capital on its own
         onFocus={() => { picked.current = null; if (value) setOpen(suggestions.length > 0); }} // back in the box (Esc/Backspace): Enter picks again
         onKeyDown={handleKey}
         placeholder={placeholder}

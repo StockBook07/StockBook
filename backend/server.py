@@ -411,6 +411,9 @@ def init_db():
         if "list_id" not in ret_cols:
             # Which list an item is on (an employee's new list has no supplier until the admin picks one)
             conn.execute("ALTER TABLE returns ADD COLUMN list_id TEXT")
+        for t in ("returns", "return_pool"):  # the Company box next to the item name
+            if "company" not in {r["name"] for r in conn.execute(f"PRAGMA table_info({t})")}:
+                conn.execute(f"ALTER TABLE {t} ADD COLUMN company TEXT NOT NULL DEFAULT ''")
         # Items not ordered by the end of a day move to the next day's board (only from this version on)
         conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('carry_forward', '1')")
         conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('carry_forward_since', ?)", (today_str(),))
@@ -1759,6 +1762,59 @@ def quantity_memory(kind: Optional[str] = None, user: dict = Depends(get_current
     best = sorted(seen.values(), key=lambda x: x[2], reverse=True)
     best.sort(key=lambda x: x[1], reverse=True)
     return [x[0] for x in best[:300]]
+
+
+def _company_hidden(conn: sqlite3.Connection) -> dict:
+    """{lower-case company: when it was removed} (suggestions removed with ×)."""
+    r = conn.execute("SELECT value FROM settings WHERE key = 'company_hidden'").fetchone()
+    try:
+        return json.loads(r["value"]) if r and r["value"] else {}
+    except ValueError:
+        return {}
+
+
+@api_router.get("/companies")
+def company_memory(user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """The Company boxes' own memory: company names from the Medicine Database and every company typed
+    before (noted items, return lists, unsorted items). Most used first, then most recent."""
+    hidden = _company_hidden(conn)
+    seen = {}  # lower-case -> [text, uses, newest]
+    for r in conn.execute(
+            "SELECT company AS c, '' AS at FROM medicines WHERE company != '' "
+            "UNION ALL SELECT company, created_at FROM (SELECT company, created_at FROM logs WHERE company != '' ORDER BY created_at DESC LIMIT 5000) "
+            "UNION ALL SELECT company, created_at FROM returns WHERE company != '' AND status != 'deleted' "
+            "UNION ALL SELECT company, created_at FROM return_pool WHERE company != ''"):
+        c = " ".join((r["c"] or "").split())
+        if not c or len(c) > 80:
+            continue
+        k = c.lower()
+        if k in hidden and (r["at"] or "") <= hidden[k]:
+            continue
+        hit = seen.get(k)
+        if hit:
+            hit[1] += 1
+            hit[2] = max(hit[2], r["at"] or "")
+        else:
+            seen[k] = [c, 1, r["at"] or ""]
+    best = sorted(seen.values(), key=lambda x: x[2], reverse=True)
+    best.sort(key=lambda x: x[1], reverse=True)
+    return [x[0] for x in best[:5000]]
+
+
+class CompanyHideIn(BaseModel):
+    company: str
+
+
+@api_router.post("/companies/hide")
+def hide_company(payload: CompanyHideIn, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Remove a suggestion (×) from the Company boxes' memory (the Medicine Database keeps the company)."""
+    k = " ".join((payload.company or "").split()).lower()
+    if not k:
+        raise HTTPException(status_code=400, detail="Nothing to remove")
+    hidden = _company_hidden(conn)
+    hidden[k] = datetime.now(timezone.utc).isoformat()
+    _put_settings(conn, {"company_hidden": json.dumps(hidden)})
+    return {"ok": True}
 
 
 class QtyHideIn(BaseModel):
@@ -3222,6 +3278,7 @@ class ReturnIn(BaseModel):
     supplier_name: Optional[str] = ""   # empty = the medicine's usual supplier
     medicine_id: Optional[str] = None
     medicine_name: str
+    company: Optional[str] = ""
     quantity: Optional[str] = ""
     mrp: Optional[str] = ""
     list_no: Optional[int] = None   # add to this list (List 1, List 2 …) — employees don't see supplier names
@@ -3231,6 +3288,7 @@ class ReturnIn(BaseModel):
 class ReturnUpdate(BaseModel):
     supplier_name: Optional[str] = None
     medicine_name: Optional[str] = None
+    company: Optional[str] = None
     quantity: Optional[str] = None
     mrp: Optional[str] = None
 
@@ -3246,6 +3304,18 @@ def _clean_mrp(v: Optional[str]) -> str:
         return f"{float(v):.2f}" if v else ""
     except ValueError:
         return v[:20]
+
+
+def clean_company(v: Optional[str]) -> str:
+    """A typed company name, tidied: "  sun   pharma " -> "Sun pharma" (first letter capital)."""
+    v = " ".join((v or "").split())[:80]
+    return v[:1].upper() + v[1:]
+
+
+def _remember_company(conn: sqlite3.Connection, medicine_id: Optional[str], company: str):
+    """A company typed with an item fills in the medicine's company when it has none yet."""
+    if medicine_id and company:
+        conn.execute("UPDATE medicines SET company = ? WHERE id = ? AND company = ''", (company, medicine_id))
 
 
 def _return_supplier(conn: sqlite3.Connection, name: str, medicine_id: Optional[str]) -> tuple:
@@ -3378,8 +3448,10 @@ def _learn_return_item(conn: sqlite3.Connection, r: dict, user: Optional[dict]) 
         med = (conn.execute("SELECT id, default_supplier_id FROM medicines WHERE name = ? COLLATE NOCASE LIMIT 1", (name,)).fetchone()
                or same_key_medicine(conn, name))
     pack, out = pack_of(r.get("quantity") or ""), None
-    if not sid:  # no party yet: only the MRP and packing of a known medicine
+    company = clean_company(r.get("company"))
+    if not sid:  # no party yet: only the MRP, packing (and company) of a known medicine
         _remember_price(conn, med["id"] if med else None, r.get("mrp"), pack, user, "Return list")
+        _remember_company(conn, med["id"] if med else None, company)
         if med and med["id"] != r.get("medicine_id"):
             conn.execute("UPDATE returns SET medicine_id = ? WHERE id = ?", (med["id"], r["id"]))
         return None
@@ -3390,12 +3462,13 @@ def _learn_return_item(conn: sqlite3.Connection, r: dict, user: Optional[dict]) 
             conn.execute("UPDATE medicines SET default_supplier_id = ?, default_manual = 1 WHERE id = ?", (sid, mid))
     elif name and not _is_deleted_name(conn, name):
         mid = new_id()
-        conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id, default_manual) VALUES (?, ?, '', ?, 1)",
-                     (mid, name, sid))
+        conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id, default_manual) VALUES (?, ?, ?, ?, 1)",
+                     (mid, name, company, sid))
         out = {"new": True, "default": True}
     else:
         return None
     _link_supplier(conn, mid, sid)  # shows as "Also available from" when it isn't the default
+    _remember_company(conn, mid, company)
     if mid != r.get("medicine_id"):
         conn.execute("UPDATE returns SET medicine_id = ? WHERE id = ?", (mid, r["id"]))
     _remember_price(conn, mid, r.get("mrp"), pack, user, "Return list")
@@ -3482,9 +3555,9 @@ def add_return(payload: ReturnIn, user: dict = Depends(get_current_user), conn: 
         list_id = open_list["list_id"] if open_list else new_id()
     rid = new_id()
     quantity, mrp = (payload.quantity or "").strip()[:40], _clean_mrp(payload.mrp)
-    conn.execute("INSERT INTO returns (id, list_id, supplier_id, supplier_name, medicine_id, medicine_name, quantity, mrp, status, "
-                 "created_at, added_by_id, added_by_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
-                 (rid, list_id, sid, sname, mid, name, quantity, mrp,
+    conn.execute("INSERT INTO returns (id, list_id, supplier_id, supplier_name, medicine_id, medicine_name, company, quantity, mrp, status, "
+                 "created_at, added_by_id, added_by_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
+                 (rid, list_id, sid, sname, mid, name, clean_company(payload.company), quantity, mrp,
                   datetime.now(timezone.utc).isoformat(), user["id"], user.get("name", "")))
     _learn_return_item(conn, row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone()), user)
     log_activity(conn, user, "Added to return list", f"{name} — {payload.quantity or ''} → {sname or 'no supplier'}")
@@ -3503,6 +3576,8 @@ def update_return(rid: str, payload: ReturnUpdate, user: dict = Depends(get_curr
         if name.lower() != r["medicine_name"].lower():
             m = conn.execute("SELECT id FROM medicines WHERE name = ? COLLATE NOCASE LIMIT 1", (name,)).fetchone()
             upd["medicine_id"] = m["id"] if m else None
+    if payload.company is not None:
+        upd["company"] = clean_company(payload.company)
     if payload.quantity is not None:
         upd["quantity"] = payload.quantity.strip()[:40]
     if payload.mrp is not None:
@@ -3614,12 +3689,14 @@ def move_returns(payload: ReturnMove, admin: dict = Depends(require_admin), conn
 class PoolIn(BaseModel):
     medicine_id: Optional[str] = None
     medicine_name: str
+    company: Optional[str] = ""
     quantity: Optional[str] = ""
     mrp: Optional[str] = ""
 
 
 class PoolUpdate(BaseModel):
     medicine_name: Optional[str] = None
+    company: Optional[str] = None
     quantity: Optional[str] = None
     mrp: Optional[str] = None
 
@@ -3641,11 +3718,13 @@ def _pool_medicine(conn: sqlite3.Connection, name: str, mid: Optional[str]) -> O
     return m["id"] if m else None
 
 
-def _pool_insert(conn: sqlite3.Connection, user: dict, name: str, mid: Optional[str], quantity: str, mrp: str, at: str) -> str:
+def _pool_insert(conn: sqlite3.Connection, user: dict, name: str, mid: Optional[str], quantity: str, mrp: str, at: str,
+                 company: str = "") -> str:
     pid = new_id()
-    conn.execute("INSERT INTO return_pool (id, medicine_id, medicine_name, quantity, mrp, created_at, added_by_id, added_by_name) "
-                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                 (pid, _pool_medicine(conn, name, mid), name, (quantity or "").strip()[:40], _clean_mrp(mrp), at, user["id"], user.get("name", "")))
+    conn.execute("INSERT INTO return_pool (id, medicine_id, medicine_name, company, quantity, mrp, created_at, added_by_id, added_by_name) "
+                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 (pid, _pool_medicine(conn, name, mid), name, clean_company(company), (quantity or "").strip()[:40], _clean_mrp(mrp),
+                  at, user["id"], user.get("name", "")))
     return pid
 
 
@@ -3697,7 +3776,8 @@ def add_pool(payload: PoolIn, user: dict = Depends(get_current_user), conn: sqli
     name = clean_med_name(payload.medicine_name)
     if not name:
         raise HTTPException(status_code=400, detail="Type the item name")
-    pid = _pool_insert(conn, user, name, payload.medicine_id, payload.quantity, payload.mrp, datetime.now(timezone.utc).isoformat())
+    pid = _pool_insert(conn, user, name, payload.medicine_id, payload.quantity, payload.mrp, datetime.now(timezone.utc).isoformat(),
+                       payload.company or "")
     log_activity(conn, user, "Added to unsorted return items", f"{name} — {payload.quantity or ''}")
     return _pool_out(conn, user, _pool_rows(conn, [pid]))[0]
 
@@ -3749,6 +3829,8 @@ def update_pool(pid: str, payload: PoolUpdate, user: dict = Depends(get_current_
             raise HTTPException(status_code=400, detail="Type the item name")
         if name != r["medicine_name"]:
             upd["medicine_name"], upd["medicine_id"] = name, _pool_medicine(conn, name, None)
+    if payload.company is not None:
+        upd["company"] = clean_company(payload.company)
     if payload.quantity is not None:
         upd["quantity"] = payload.quantity.strip()[:40]
     if payload.mrp is not None:
@@ -3816,10 +3898,10 @@ def save_pool(admin: dict = Depends(require_admin), conn: sqlite3.Connection = D
         if sid not in lists:
             lists[sid] = _supplier_list_id(conn, sid, sname)
         rid = new_id()
-        conn.execute("INSERT INTO returns (id, list_id, supplier_id, supplier_name, medicine_id, medicine_name, quantity, mrp, status, "
-                     "created_at, added_by_id, added_by_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
+        conn.execute("INSERT INTO returns (id, list_id, supplier_id, supplier_name, medicine_id, medicine_name, company, quantity, mrp, status, "
+                     "created_at, added_by_id, added_by_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
                      (rid, lists[sid], sid, sname, _pool_medicine(conn, i["medicine_name"], i["medicine_id"]), i["medicine_name"],
-                      i["quantity"], i["mrp"], i["created_at"], i["added_by_id"], i["added_by_name"]))
+                      i.get("company") or "", i["quantity"], i["mrp"], i["created_at"], i["added_by_id"], i["added_by_name"]))
         got = _learn_return_item(conn, row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone()), admin)
         if got:
             new += got["new"]

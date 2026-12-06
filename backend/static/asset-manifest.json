@@ -1,18 +1,18 @@
 {
   "files": {
-    "main.css": "/static/css/main.4ab1ef2a.css",
-    "main.js": "/static/js/main.0f47a959.js",
-    "static/js/285.bf65b3c5.chunk.js": "/static/js/285.bf65b3c5.chunk.js",
-    "static/js/628.64fe58b1.chunk.js": "/static/js/628.64fe58b1.chunk.js",
-    "static/js/9.f656c82e.chunk.js": "/static/js/9.f656c82e.chunk.js",
-    "static/js/812.c898dac3.chunk.js": "/static/js/812.c898dac3.chunk.js",
-    "static/js/638.b2b2c771.chunk.js": "/static/js/638.b2b2c771.chunk.js",
-    "static/js/17.4d7f6b57.chunk.js": "/static/js/17.4d7f6b57.chunk.js",
-    "static/js/370.b70bb978.chunk.js": "/static/js/370.b70bb978.chunk.js",
-    "static/js/889.9d662c06.chunk.js": "/static/js/889.9d662c06.chunk.js",
-    "static/js/368.85a076a7.chunk.js": "/static/js/368.85a076a7.chunk.js",
-    "static/js/252.2a350e82.chunk.js": "/static/js/252.2a350e82.chunk.js",
-    "static/js/666.82601e01.chunk.js": "/static/js/666.82601e01.chunk.js",
+    "main.css": "/static/css/main.803b1c5f.css",
+    "main.js": "/static/js/main.14047f9c.js",
+    "static/js/415.34bb3a74.chunk.js": "/static/js/415.34bb3a74.chunk.js",
+    "static/js/647.179af094.chunk.js": "/static/js/647.179af094.chunk.js",
+    "static/js/831.c86abc29.chunk.js": "/static/js/831.c86abc29.chunk.js",
+    "static/js/85.9ac50843.chunk.js": "/static/js/85.9ac50843.chunk.js",
+    "static/js/425.7c231acb.chunk.js": "/static/js/425.7c231acb.chunk.js",
+    "static/js/384.9f4693fa.chunk.js": "/static/js/384.9f4693fa.chunk.js",
+    "static/js/345.56304cd1.chunk.js": "/static/js/345.56304cd1.chunk.js",
+    "static/js/585.83580b71.chunk.js": "/static/js/585.83580b71.chunk.js",
+    "static/js/776.100ebf9b.chunk.js": "/static/js/776.100ebf9b.chunk.js",
+    "static/js/376.c3e2e6f4.chunk.js": "/static/js/376.c3e2e6f4.chunk.js",
+    "static/js/543.483001a5.chunk.js": "/static/js/543.483001a5.chunk.js",
     "static/media/cormorant-garamond-latin-400-normal.woff": "/static/media/cormorant-garamond-latin-400-normal.411da0b03f7b5266c0aa.woff",
     "static/media/cormorant-garamond-latin-700-normal.woff": "/static/media/cormorant-garamond-latin-700-normal.e082e0c90c6a0656be2f.woff",
     "static/media/cormorant-garamond-latin-ext-400-normal.woff": "/static/media/cormorant-garamond-latin-ext-400-normal.5a54cc8b054baae76854.woff",
@@ -81,23 +81,10 @@
     "static/media/manrope-cyrillic-ext-600-normal.woff2": "/static/media/manrope-cyrillic-ext-600-normal.089722617bc2a1516cec.woff2",
     "static/media/manrope-cyrillic-ext-500-normal.woff2": "/static/media/manrope-cyrillic-ext-500-normal.c803169a005534ccd3ce.woff2",
     "static/media/manrope-cyrillic-ext-700-normal.woff2": "/static/media/manrope-cyrillic-ext-700-normal.4ee2708831b279ef20f1.woff2",
-    "index.html": "/index.html",
-    "main.4ab1ef2a.css.map": "/static/css/main.4ab1ef2a.css.map",
-    "main.0f47a959.js.map": "/static/js/main.0f47a959.js.map",
-    "285.bf65b3c5.chunk.js.map": "/static/js/285.bf65b3c5.chunk.js.map",
-    "628.64fe58b1.chunk.js.map": "/static/js/628.64fe58b1.chunk.js.map",
-    "9.f656c82e.chunk.js.map": "/static/js/9.f656c82e.chunk.js.map",
-    "812.c898dac3.chunk.js.map": "/static/js/812.c898dac3.chunk.js.map",
-    "638.b2b2c771.chunk.js.map": "/static/js/638.b2b2c771.chunk.js.map",
-    "17.4d7f6b57.chunk.js.map": "/static/js/17.4d7f6b57.chunk.js.map",
-    "370.b70bb978.chunk.js.map": "/static/js/370.b70bb978.chunk.js.map",
-    "889.9d662c06.chunk.js.map": "/static/js/889.9d662c06.chunk.js.map",
-    "368.85a076a7.chunk.js.map": "/static/js/368.85a076a7.chunk.js.map",
-    "252.2a350e82.chunk.js.map": "/static/js/252.2a350e82.chunk.js.map",
-    "666.82601e01.chunk.js.map": "/static/js/666.82601e01.chunk.js.map"
+    "index.html": "/index.html"
   },
   "entrypoints": [
-    "static/css/main.4ab1ef2a.css",
-    "static/js/main.0f47a959.js"
+    "static/css/main.803b1c5f.css",
+    "static/js/main.14047f9c.js"
   ]
 }
