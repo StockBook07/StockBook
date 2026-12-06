@@ -25,6 +25,8 @@ function loadMemory(source, kind) {
   }
   return loading[key];
 }
+// Saved on another phone or computer (e.g. a company renamed in Settings): fetch the memory again next time
+window.addEventListener("stockbook-changed", () => Object.keys(memory).forEach((k) => delete memory[k]));
 api.interceptors.response.use((res) => {
   if ((res.config?.method || "get").toLowerCase() !== "get") Object.keys(memory).forEach((k) => delete memory[k]); // a new quantity may have been saved
   return res;

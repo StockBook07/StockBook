@@ -2,33 +2,84 @@ import { useEffect, useRef } from "react";
 import { api } from "./api";
 
 /**
- * Keeps a screen up to date without reloading: every few seconds it asks the server a tiny question
- * ("has anything been saved since?") and calls refresh() only when something changed — a change made on
- * another phone or page shows here within seconds. Checks right away when the app comes back on screen.
- * paused() (optional): return true while the user is in the middle of something (e.g. dragging).
+ * Keeps screens up to date without reloading. One request stays open with the server ("tell me when
+ * anything is saved"); the server answers the moment something changes on any phone or computer, and
+ * every open screen fetches its lists again — usually well within a second. Checks right away when the
+ * app comes back on screen. Other parts of the app can listen for the "stockbook-changed" event.
  */
-export function useLiveRefresh(refresh, { every = 1500, paused } = {}) {
+const subscribers = new Set();
+let stamp = null; // the server's latest change number
+let running = false;
+let oldServer = false; // a server without /changes/wait: ask every 1.5 seconds instead
+
+function announce(next) {
+  if (stamp !== null && next !== stamp) {
+    stamp = next;
+    window.dispatchEvent(new Event("stockbook-changed"));
+    subscribers.forEach((s) => s.check());
+  } else {
+    stamp = next;
+    subscribers.forEach((s) => { if (s.seen === null) s.seen = next; });
+  }
+}
+
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function watch() {
+  if (running) return;
+  running = true;
+  try {
+    while (subscribers.size && !document.hidden) {
+      try {
+        if (oldServer || stamp === null) {
+          const { data } = await api.get("/changes", { noRetry: true });
+          announce(data.stamp);
+          if (oldServer) await pause(1500);
+        } else {
+          const { data } = await api.get("/changes/wait", { params: { since: stamp }, timeout: 40000, noRetry: true });
+          announce(data.stamp);
+        }
+      } catch (err) {
+        if (err?.response?.status === 404) oldServer = true;
+        await pause(1500); // offline for a moment: try again shortly
+      }
+    }
+  } finally {
+    running = false;
+  }
+}
+
+const wake = () => {
+  if (document.hidden || !subscribers.size) return;
+  api.get("/changes").then(({ data }) => announce(data.stamp)).catch(() => {}); // catch up at once
+  watch();
+};
+document.addEventListener("visibilitychange", wake);
+window.addEventListener("focus", wake);
+window.addEventListener("online", wake);
+
+/**
+ * refresh(): fetch the screen's lists again. paused() (optional): return true while the user is in the
+ * middle of something (e.g. dragging); the refresh then happens as soon as they are done.
+ */
+export function useLiveRefresh(refresh, { paused } = {}) {
   const fn = useRef(refresh);
   const hold = useRef(paused);
   fn.current = refresh;
   hold.current = paused;
   useEffect(() => {
-    let last = null, stop = false, busy = false;
-    const check = async () => {
-      if (stop || busy || document.hidden) return;
-      busy = true;
-      try {
-        const { data } = await api.get("/changes");
-        if (last !== null && data.stamp !== last && !(hold.current && hold.current())) fn.current();
-        if (!(hold.current && hold.current())) last = data.stamp; // paused: try again next time
-      } catch { /* offline for a moment: next time */ }
-      finally { busy = false; }
+    const sub = {
+      seen: stamp,
+      check() {
+        if (stamp === null || sub.seen === stamp) return;
+        if (hold.current && hold.current()) return; // busy: the timer below tries again
+        sub.seen = stamp;
+        fn.current();
+      },
     };
-    check();
-    const t = setInterval(check, every);
-    const onVisible = () => { if (!document.hidden) check(); };
-    document.addEventListener("visibilitychange", onVisible);
-    window.addEventListener("focus", onVisible);
-    return () => { stop = true; clearInterval(t); document.removeEventListener("visibilitychange", onVisible); window.removeEventListener("focus", onVisible); };
-  }, [every]);
+    subscribers.add(sub);
+    watch();
+    const t = setInterval(() => sub.check(), 1000); // catches up after a pause (e.g. a drag ended)
+    return () => { subscribers.delete(sub); clearInterval(t); };
+  }, []);
 }

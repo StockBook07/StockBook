@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useLiveRefresh } from "../lib/live";
 import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
@@ -54,15 +55,20 @@ function ActivityList() {
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const shownCount = useRef(0);
+  shownCount.current = items.length;
+  // quiet: a change made on another phone or computer - fetch the rows shown again, without "Loading…"
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);
     try {
-      const r = await api.get("/activity", { params: { q: q || undefined, limit: PAGE, offset: 0 } });
+      const limit = quiet ? Math.max(PAGE, shownCount.current) : PAGE;
+      const r = await api.get("/activity", { params: { q: q || undefined, limit, offset: 0 } });
       setItems(r.data); setTotal(Number(r.headers["x-total-count"] || r.data.length));
-    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
-    finally { setLoading(false); }
+    } catch (err) { if (!quiet) toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { if (!quiet) setLoading(false); }
   }, [q]);
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
+  useLiveRefresh(() => load(true));
 
   const [busy, setBusy] = useState(null);
   // Undo one activity: what it changed goes back as it was (later changes to the same items: asked first)
@@ -162,6 +168,7 @@ function Trash() {
     api.get("/trash").then((r) => setItems(r.data)).catch((err) => toast.error(formatApiError(err.response?.data?.detail)));
   }, []);
   useEffect(load, [load]);
+  useLiveRefresh(() => api.get("/trash").then((r) => setItems(r.data)).catch(() => {}));
 
   const restore = async (it) => {
     try {

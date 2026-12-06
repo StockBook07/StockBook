@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useLiveRefresh } from "../lib/live";
 import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
@@ -137,14 +138,20 @@ export default function HistoryPage() {
     status: status || undefined, supplier_id: supplierId || undefined, limit: PAGE, offset,
   }), [from, to, q, status, supplierId]);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const shownCount = useRef(0);
+  shownCount.current = items.length;
+  // quiet: a change made on another phone or computer - fetch the rows shown again, without "Loading…"
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);
     try {
-      const r = await api.get("/history", { params: params(0) });
+      const p = params(0);
+      if (quiet) p.limit = Math.max(p.limit || 0, shownCount.current);
+      const r = await api.get("/history", { params: p });
       setItems(r.data); setTotal(Number(r.headers["x-total-count"] || r.data.length));
-    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
-    finally { setLoading(false); }
+    } catch (err) { if (!quiet) toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { if (!quiet) setLoading(false); }
   }, [params]);
+  useLiveRefresh(() => { if (tab === "history") load(true); });
 
   useEffect(() => { if (tab !== "history") return; const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load, tab]);
 
