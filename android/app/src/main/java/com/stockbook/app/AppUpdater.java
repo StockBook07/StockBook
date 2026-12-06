@@ -26,7 +26,8 @@ import java.util.Arrays;
 
 /**
  * Keeps the Stockbook app up to date by itself, like a phone software update:
- * checks the latest published app (GitHub release "apk-latest"), asks "Update now?",
+ * checks the latest app on the Stockbook server (it keeps a copy, so this works while the code on
+ * GitHub is private; GitHub release "apk-latest" is the fallback), asks "Update now?",
  * downloads it and opens Android's installer (one tap on Install).
  */
 final class AppUpdater {
@@ -44,6 +45,20 @@ final class AppUpdater {
 
     private SharedPreferences prefs() {
         return activity.getSharedPreferences("stockbook", Activity.MODE_PRIVATE);
+    }
+
+    /** The server's copy of the app ("" when no server is set yet). */
+    private String serverApp() {
+        String server = prefs().getString("server_url", "");
+        if (server == null || server.isEmpty()) return "";
+        while (server.endsWith("/")) server = server.substring(0, server.length() - 1);
+        return server + "/api/app/";
+    }
+
+    /** Where to get Stockbook.apk when it must be installed by hand. */
+    private String apkLink() {
+        String s = serverApp();
+        return s.isEmpty() ? RELEASE + "Stockbook.apk" : s + "Stockbook.apk";
     }
 
     long installedCode() {
@@ -83,9 +98,15 @@ final class AppUpdater {
         busy = true;
         new Thread(() -> {
             JSONObject info = null;
-            try {
-                info = new JSONObject(new String(fetch(RELEASE + "version.json", null), "UTF-8"));
-            } catch (Exception ignored) {
+            for (String place : new String[]{serverApp(), RELEASE}) {
+                if (place.isEmpty()) continue;
+                try {
+                    info = new JSONObject(new String(fetch(place + "version.json", null), "UTF-8"));
+                    if (!info.has("apk")) info.put("apk", place + "Stockbook.apk");
+                    break;
+                } catch (Exception ignored) {
+                    info = null;
+                }
             }
             final JSONObject got = info;
             activity.runOnUiThread(() -> {
@@ -204,7 +225,7 @@ final class AppUpdater {
                             + "After that, updates come by themselves. Your data is safe on the server; just log in again.")
                     .setPositiveButton("Open the link", (d, w) -> {
                         try {
-                            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(RELEASE + "Stockbook.apk")));
+                            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(apkLink())));
                         } catch (Exception ignored) {
                         }
                     })

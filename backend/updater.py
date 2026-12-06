@@ -159,7 +159,7 @@ def _run(make_backup: Callable[[], object], exit_after: bool):
             f.write(req_text + "\n")
             req = f.name
         try:
-            out = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "-r", req],
+            out = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--no-cache-dir", "-r", req],
                                  capture_output=True, text=True, timeout=900)
         finally:
             os.unlink(req)

@@ -5,12 +5,18 @@ Every backup is saved in two places:
   2. BACKUP_DIR from backend/.env, e.g. E:\\StockbookBackups on ANOTHER drive (second disk,
      other partition or USB). If that drive isn't available, the local copy is still made
      and the problem is reported (Settings page shows it).
-Medicine photos are copied into a "photos" folder next to the backups.
+Medicine photos are copied into a "photos" folder next to the backups. On the same disk the
+copy is a second name for the same file (a hard link), so it takes no extra space but still
+keeps the photo when it is deleted from the app.
+
+Which backups are kept (unless KEEP_BACKUPS sets a plain number): every backup of the last
+14, then one a week for 8 weeks, then one a month for a year — a long history in ~30 files.
 """
 import json
 import os
 import shutil
 import sqlite3
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -29,31 +35,110 @@ def extra_dir() -> Optional[Path]:
 
 
 def keep_count() -> int:
+    """0 = the smart plan (see the top of this file); a number = keep exactly that many."""
     try:
-        return int(os.environ.get("KEEP_BACKUPS", "60") or 60)
+        return int(os.environ.get("KEEP_BACKUPS", "0") or 0)
     except ValueError:
-        return 60
+        return 0
+
+
+RECENT, WEEKS, MONTHS = 14, 8, 12
+
+
+def _to_keep(names: list) -> set:
+    """The smart plan. names: backup file names (stockbook-YYYY-MM-DD_HHMMSS.db)."""
+    names = sorted(names, reverse=True)  # newest first
+    keep = set(names[:RECENT])
+    weeks, months = {}, {}
+    for n in names[RECENT:]:
+        try:
+            d = datetime.strptime(n[10:20], "%Y-%m-%d")
+        except ValueError:
+            keep.add(n)  # not ours: leave it
+            continue
+        week, month = d.strftime("%G-%V"), d.strftime("%Y-%m")
+        if len(weeks) < WEEKS and week not in weeks:
+            weeks[week] = n
+        elif week not in weeks and len(months) < MONTHS and month not in months:
+            months[month] = n
+    return keep | set(weeks.values()) | set(months.values())
 
 
 def _prune(folder: Path, keep: int):
-    if keep <= 0:
+    files = sorted(folder.glob("stockbook-*.db"))
+    if keep < 0:
         return
-    for f in sorted(folder.glob("stockbook-*.db"))[:-keep]:
+    wanted = set(f.name for f in files[-keep:]) if keep > 0 else _to_keep([f.name for f in files])
+    for f in files:
+        if f.name not in wanted:
+            try:
+                f.unlink()
+            except OSError:
+                pass
+
+
+ORPHAN_DAYS = 60  # a photo deleted from the app stays in the backup this long
+
+
+def _sync_photos(src: Path, dst: Path, link: bool = False) -> int:
+    """Copy new photos into the backup folder. link: same disk, use a second name instead of a copy
+    (and turn earlier copies into links, freeing their space)."""
+    copied = 0
+    if not src.is_dir():
+        return 0
+    dst.mkdir(parents=True, exist_ok=True)
+    names = set()
+    for f in src.iterdir():
+        if not f.is_file():
+            continue
+        names.add(f.name)
+        target = dst / f.name
         try:
-            f.unlink()
+            if target.exists():
+                if link and not os.path.samefile(f, target) and target.stat().st_size == f.stat().st_size:
+                    tmp = dst / (f.name + ".link")
+                    os.link(f, tmp)
+                    os.replace(tmp, target)
+                continue
+            if link:
+                try:
+                    os.link(f, target)
+                except OSError:
+                    shutil.copy2(str(f), str(target))
+            else:
+                shutil.copy2(str(f), str(target))
+            copied += 1
         except OSError:
             pass
-
-
-def _sync_photos(src: Path, dst: Path) -> int:
-    copied = 0
-    if src.is_dir():
-        dst.mkdir(parents=True, exist_ok=True)
-        for f in src.iterdir():
-            if f.is_file() and not (dst / f.name).exists():
-                shutil.copy2(str(f), str(dst / f.name))
-                copied += 1
+    _prune_orphans(dst, names)
     return copied
+
+
+def _prune_orphans(dst: Path, names: set):
+    """Photos deleted from the app: remove their backup copy ORPHAN_DAYS after they were first missed."""
+    book = dst / ".deleted.json"
+    try:
+        seen = json.loads(book.read_text())
+    except (OSError, ValueError):
+        seen = {}
+    now = time.time()
+    still = {}
+    for f in dst.iterdir():
+        if not f.is_file() or f.name.startswith(".") or f.name in names:
+            continue
+        first = float(seen.get(f.name, now))
+        if now - first > ORPHAN_DAYS * 86400:
+            try:
+                f.unlink()
+            except OSError:
+                still[f.name] = first
+        else:
+            still[f.name] = first
+    try:
+        if still or book.exists():
+            book.write_text(json.dumps(still))
+    except OSError:
+        pass
 
 
 def _drive_missing(path: Path) -> bool:
@@ -75,7 +160,7 @@ def run_backup(db_path: Path, photos_dir: Path, data_dir: Path) -> dict:
     dst.close()
     keep = keep_count()
     _prune(local, keep)
-    photos = _sync_photos(photos_dir, local / "photos")
+    photos = _sync_photos(photos_dir, local / "photos", link=True)
 
     status = {"time": now.isoformat(timespec="seconds"), "file": name, "local_dir": str(local),
               "photos_copied": photos, "extra_dir": "", "extra_ok": None, "extra_error": ""}

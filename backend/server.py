@@ -18,6 +18,7 @@ import json
 import csv
 import uuid
 import secrets
+import shutil
 import sqlite3
 import logging
 import threading
@@ -55,6 +56,7 @@ import backup
 import gmail_backup
 import monitor
 import updater
+import upkeep
 from collections import deque
 
 JWT_ALGORITHM = "HS256"
@@ -63,9 +65,23 @@ UNASSIGNED = "unassigned"
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("stockbook")
 
+
+class _QuietAccessLog(logging.Filter):
+    """Only failed requests go to the server's log: every phone asks for changes every few seconds,
+    and logging all of that would slowly fill the disk."""
+    def filter(self, record):
+        try:
+            return int(record.args[4]) >= 400
+        except Exception:
+            return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_QuietAccessLog())
+
 # ---------- Storage ----------
 DATA_DIR = Path(os.environ.get("STOCKBOOK_DATA_DIR") or (ROOT_DIR / "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
+APK_DIR = DATA_DIR / "phone-app"  # the server's copy of Stockbook.apk (see upkeep.py)
 updater.KEY_DIR = DATA_DIR / "github-access"  # the server's GitHub access key (not in backups)
 DB_PATH = DATA_DIR / "stockbook.db"
 PHOTOS_DIR = DATA_DIR / "photos"  # medicine photos attached to noted items
@@ -4730,6 +4746,76 @@ def system_access_key(admin: dict = Depends(require_admin)):
     return updater.access_info()
 
 
+# ---------- Phone app download (public: phones and the install link need it before logging in) ----------
+@api_router.get("/app/version.json", include_in_schema=False)
+def phone_app_version(request: Request):
+    info = upkeep.apk_info(APK_DIR)
+    if not info:
+        raise HTTPException(status_code=404, detail="The phone app isn't on this server yet")
+    base = str(request.base_url).rstrip("/")
+    return Response(json.dumps({"versionCode": info["versionCode"], "versionName": info["versionName"],
+                                "apk": f"{base}/api/app/Stockbook.apk"}),
+                    media_type="application/json", headers={"Cache-Control": "no-cache"})
+
+
+@api_router.get("/app/Stockbook.apk", include_in_schema=False)
+def phone_app_file():
+    apk = APK_DIR / "Stockbook.apk"
+    if not upkeep.apk_info(APK_DIR):
+        raise HTTPException(status_code=404, detail="The phone app isn't on this server yet")
+    return FileResponse(str(apk), media_type="application/vnd.android.package-archive", filename="Stockbook.apk",
+                        headers={"Cache-Control": "no-cache"})
+
+
+# ---------- Disk: what uses it, and the clean-up ----------
+def _storage() -> dict:
+    out = upkeep.storage(DATA_DIR, DB_PATH, PHOTOS_DIR, backup.local_dir(), APK_DIR)
+    out["phone_app"] = {**upkeep.apk_info(APK_DIR), "problem": upkeep.last_apk_problem() or ""}
+    return out
+
+
+@api_router.get("/system/storage")
+def system_storage(_: dict = Depends(require_admin)):
+    return _storage()
+
+
+@api_router.post("/system/cleanup")
+def system_cleanup(admin: dict = Depends(require_admin)):
+    before = shutil.disk_usage(str(DATA_DIR)).free
+    res = upkeep.clean(DATA_DIR, DB_PATH, server_only=updater.can_update()[0])
+    freed = max(0, shutil.disk_usage(str(DATA_DIR)).free - before)
+    with open_db() as conn:
+        log_activity(conn, admin, "Cleaned up the disk", f"{freed // 2**20} MB freed")
+    return {**res, "freed": freed, **_storage()}
+
+
+@api_router.post("/system/phone-app/refresh")
+def system_phone_app_refresh(_: dict = Depends(require_admin)):
+    try:
+        res = upkeep.refresh_apk(APK_DIR)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Couldn't get the phone app from GitHub: {e}")
+    return {**res, **_storage()}
+
+
+def _upkeep_loop(stop: threading.Event):
+    """Every 6 hours: copy a new phone app if there is one; once a week: the disk clean-up."""
+    if stop.wait(120):
+        return
+    while not stop.is_set():
+        try:
+            upkeep.refresh_apk(APK_DIR)
+        except Exception as e:
+            logger.info("Phone app copy: %s", e)
+        try:
+            if upkeep.clean_due(DATA_DIR):
+                upkeep.clean(DATA_DIR, DB_PATH, server_only=updater.can_update()[0])
+        except Exception:
+            logger.exception("Clean-up failed")
+        if stop.wait(6 * 3600):
+            return
+
+
 @api_router.post("/system/update")
 def system_update(user: dict = Depends(get_current_user)):
     """Admin: any time. Employee: only when GitHub has a newer version, so the app can't be
@@ -5315,7 +5401,7 @@ def run_monitor(heavy: Optional[bool] = None, send: bool = True) -> dict:
             checks.append(monitor.check_database(conn))
             checks.append(monitor.check_certificate(st["site_host"], now))
             checks.append(monitor.check_website(st["site_host"]))
-            checks.append(monitor.check_android_app())
+            checks.append(monitor.check_android_app(local=upkeep.apk_info(APK_DIR), problem=upkeep.last_apk_problem()))
             _put_settings(conn, {"monitor_heavy_at": str(now)})
         else:  # keep showing the last result of the slow checks
             for c in last.get("checks", []):
@@ -5490,6 +5576,7 @@ def on_startup():
         threading.Thread(target=_auto_dedupe_once, daemon=True, name="auto-dedupe").start()
         threading.Thread(target=_monitor_loop, args=(_stop_background,), daemon=True, name="health-monitor").start()
         threading.Thread(target=_gbackup_loop, args=(_stop_background,), daemon=True, name="gmail-backup").start()
+        threading.Thread(target=_upkeep_loop, args=(_stop_background,), daemon=True, name="upkeep").start()
 
 
 @app.on_event("shutdown")
