@@ -149,3 +149,30 @@ export async function saveDownload(blob, name, mime) {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
+
+/** Print a PDF. Android app: the phone's print screen (new app needed, else the PDF is saved to open and print).
+ *  Browser / laptop: the print box opens straight away. */
+export async function printPdf(blob, name) {
+  const { toast } = await import("sonner");
+  const file = blob.type === "application/pdf" ? blob : new Blob([blob], { type: "application/pdf" });
+  if (android()) {
+    if (hasAndroid("printPdf")) { android().printPdf(await toBase64(file), name); return; }
+    toast.info("Update the Android app (Settings → Android app) to print straight away. For now: open the PDF and print from there.", { duration: 7000 });
+    await saveDownload(file, name, "application/pdf");
+    return;
+  }
+  const url = URL.createObjectURL(file);
+  const frame = document.createElement("iframe");
+  frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden";
+  frame.src = url;
+  frame.onload = () => {
+    try {
+      frame.contentWindow.focus();
+      frame.contentWindow.print();
+    } catch {
+      window.open(url, "_blank", "noopener"); // this browser can't print from here: open the PDF to print it
+    }
+    setTimeout(() => { frame.remove(); URL.revokeObjectURL(url); }, 60000);
+  };
+  document.body.appendChild(frame);
+}

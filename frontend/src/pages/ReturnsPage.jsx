@@ -10,9 +10,9 @@ import UnsortedReturns from "../components/UnsortedReturns";
 import { confirmQtyMrp } from "../components/ConfirmDialog";
 import { joinQty, splitQty } from "../lib/returnsQty";
 import { useLiveRefresh } from "../lib/live";
-import { whatsappUrl, openExternal, saveDownload } from "../lib/device";
+import { whatsappUrl, openExternal, saveDownload, printPdf } from "../lib/device";
 import { toast } from "sonner";
-import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X, FileText } from "lucide-react";
+import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X, FileText, Printer } from "lucide-react";
 import CompanyInput from "../components/CompanyInput";
 import { editOnDoubleClick } from "../lib/dblclick";
 
@@ -318,6 +318,13 @@ export default function ReturnsPage() {
       await saveDownload(res.data, name, mime);
     } catch { toast.error(`${fmt === "pdf" ? "PDF" : "Word"} export failed`); }
   };
+  const printList = async (supplier, list) => {
+    const name = `return-list-${supplier.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") || "list"}.pdf`;
+    try {
+      const res = await api.post("/returns/export/pdf", { ids: list.map((r) => r.id) }, { responseType: "blob" });
+      await printPdf(res.data, name);
+    } catch { toast.error("Couldn't make the list for printing"); }
+  };
 
   // Admin: give a whole list to another supplier (any supplier, or a new name)
   const moveList = async () => {
@@ -434,6 +441,8 @@ export default function ReturnsPage() {
                       className="p-2 rounded-full text-[#6B726C] hover:bg-white hover:text-[#2C312E]"><Copy size={15} /></button>
                     <button onClick={() => sendList(supplier, list)} title="Send this list on WhatsApp" data-testid={`return-whatsapp-${supplier}`}
                       className="p-2 rounded-full text-[#1F8F4E] hover:bg-white"><MessageCircle size={15} /></button>
+                    <button onClick={() => printList(supplier, list)} title="Print this list" data-testid={`return-print-${supplier}`}
+                      className="p-2 rounded-full text-[#6B726C] hover:bg-white hover:text-[#2C312E]"><Printer size={15} /></button>
                     <button onClick={() => exportList(supplier, list, "pdf")} title="Export this list as PDF (small file)" data-testid={`return-pdf-${supplier}`}
                       className="px-2 py-1 rounded-full text-[11px] font-bold text-[#B23A2E] hover:bg-white inline-flex items-center gap-0.5"><FileText size={13} />PDF</button>
                     <button onClick={() => exportList(supplier, list, "docx")} title="Export this list to Word" data-testid={`return-word-${supplier}`}

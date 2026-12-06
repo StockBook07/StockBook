@@ -17,6 +17,13 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.CancellationSignal;
+import android.os.ParcelFileDescriptor;
+import android.print.PageRange;
+import android.print.PrintAttributes;
+import android.print.PrintDocumentAdapter;
+import android.print.PrintDocumentInfo;
+import android.print.PrintManager;
 import android.os.Build;
 import android.os.Environment;
 import android.media.MediaScannerConnection;
@@ -512,6 +519,39 @@ public class MainActivity extends Activity {
         public void copyText(String text) {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Stockbook", text));
+        }
+
+        /** Print a PDF (e.g. a return list) with Android's print screen: any printer, or "Save as PDF". */
+        @JavascriptInterface
+        public void printPdf(String base64, String filename) {
+            final byte[] data = Base64.decode(base64, Base64.DEFAULT);
+            final String job = filename.replaceAll("\\.pdf$", "");
+            runOnUiThread(() -> {
+                try {
+                    PrintManager pm = (PrintManager) getSystemService(Context.PRINT_SERVICE);
+                    pm.print(job, new PrintDocumentAdapter() {
+                        @Override
+                        public void onLayout(PrintAttributes oldAttr, PrintAttributes newAttr, CancellationSignal cancel,
+                                             LayoutResultCallback cb, Bundle extras) {
+                            if (cancel.isCanceled()) { cb.onLayoutCancelled(); return; }
+                            cb.onLayoutFinished(new PrintDocumentInfo.Builder(job + ".pdf")
+                                    .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT).build(), true);
+                        }
+
+                        @Override
+                        public void onWrite(PageRange[] pages, ParcelFileDescriptor dest, CancellationSignal cancel, WriteResultCallback cb) {
+                            try (FileOutputStream out = new FileOutputStream(dest.getFileDescriptor())) {
+                                out.write(data);
+                                cb.onWriteFinished(new PageRange[]{PageRange.ALL_PAGES});
+                            } catch (Exception e) {
+                                cb.onWriteFailed(e.getMessage());
+                            }
+                        }
+                    }, null);
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "Couldn't print: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                }
+            });
         }
 
         @JavascriptInterface
