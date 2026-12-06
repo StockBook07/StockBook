@@ -1782,7 +1782,7 @@ def quantity_memory(kind: Optional[str] = None, user: dict = Depends(get_current
             seen[k] = [q, 1, r["at"] or ""]
     best = sorted(seen.values(), key=lambda x: x[2], reverse=True)
     best.sort(key=lambda x: x[1], reverse=True)
-    return [x[0] for x in best[:300]]
+    return [x[0] for x in best[:2000]]
 
 
 def _company_hidden(conn: sqlite3.Connection) -> dict:
@@ -2029,6 +2029,9 @@ def _fuzzy_words(idx: dict, typed: List[str]) -> dict:
     return total or {}
 
 
+SUGGEST_LIMIT = 150  # medicine names suggested at most (the list scrolls)
+
+
 @api_router.get("/medicines/suggest")
 def suggest_medicines(q: str = "", returns: bool = False, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
     if not q.strip():
@@ -2043,7 +2046,7 @@ def suggest_medicines(q: str = "", returns: bool = False, user: dict = Depends(g
     hits = ((not nk.startswith(whole), whole not in nk, order, mid)
             for nk, ck, mid, order in [t for t in _fuzzy_index(conn)["names"] if longest in t[0] or longest in t[1]]
             if all(w in nk for w in words) or all(w in ck for w in words))
-    best = [h[3] for h in heapq.nsmallest(15, hits)]
+    best = [h[3] for h in heapq.nsmallest(SUGGEST_LIMIT, hits)]
     got = {r["id"]: r for r in _rows_in(conn, "SELECT id, name, company, default_supplier_id FROM medicines WHERE id IN ({marks})", best)} if best else {}
     found = [got[m] for m in best if m in got]
     if len(found) < 8:  # few or none: add names spelt nearly the same (typing mistakes)

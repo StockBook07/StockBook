@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { X } from "lucide-react";
 import { markPicked } from "../lib/tally";
@@ -11,6 +11,7 @@ import { keepInView } from "../lib/listScroll";
 // The same box is used for company names (source "companies": one memory for every Company box).
 // Fetched once and kept for a short while; forgotten after any save.
 const KEEP_MS = 30 * 1000;
+const STEP = 100; // suggestion lines drawn at a time
 const memory = {}; // "source:kind" -> { list, at }
 const loading = {}; // "source:kind" -> Promise
 function loadMemory(source, kind) {
@@ -32,11 +33,11 @@ api.interceptors.response.use((res) => {
   return res;
 });
 
-/** Typed "1" -> "1pc", "1 strip", … (starting with it first, then containing it). Empty -> the most used ones.
- * The most used ones are picked, then shown number-wise A to Z. */
+/** Typed "1" -> "1pc", "1 strip", … (starting with it first, then containing it). Empty -> all of them.
+ * Every match is shown (the list scrolls), number-wise A to Z (list comes sorted). */
 function matches(list, typed) {
   const t = (typed || "").trim().toLowerCase();
-  if (!t) return sortNatural(list.slice(0, 8));
+  if (!t) return list;
   const starts = [], has = [];
   list.forEach((q) => {
     const l = q.toLowerCase();
@@ -44,8 +45,7 @@ function matches(list, typed) {
     if (l.startsWith(t)) starts.push(q);
     else if (l.includes(t)) has.push(q);
   });
-  const pickedStarts = starts.slice(0, 8);
-  return [...sortNatural(pickedStarts), ...sortNatural(has.slice(0, 8 - pickedStarts.length))];
+  return [...starts, ...has]; // the list is already in order
 }
 
 /**
@@ -60,7 +60,16 @@ export default function QtyInput({ value, onChange, className = "", wrapClassNam
   const [highlight, setHighlight] = useState(-1);
   const wrapRef = useRef(null);
   const listRef = useRef(null);
-  const shown = open ? matches(list, value) : [];
+  const sorted = useMemo(() => sortNatural(list), [list]); // sorted once, not on every letter
+  const shown = useMemo(() => (open ? matches(sorted, value) : []), [open, sorted, value]);
+  // Long lists (thousands of companies) are drawn 100 at a time; more appear as you scroll or press ↓
+  const [drawn, setDrawn] = useState(STEP);
+  useEffect(() => { setDrawn(STEP); }, [value, open]);
+  useEffect(() => { if (highlight >= drawn - 5) setDrawn((d) => d + STEP); }, [highlight, drawn]);
+  const onListScroll = (e) => {
+    const el = e.currentTarget;
+    if (el.scrollTop + el.clientHeight > el.scrollHeight - 200 && drawn < shown.length) setDrawn((d) => d + STEP);
+  };
   const keyMove = useRef(false); // the highlight moved by an arrow key (not the mouse)
   useEffect(() => {
     if (keyMove.current || highlight < 0) keepInView(listRef.current, highlight);
@@ -112,9 +121,9 @@ export default function QtyInput({ value, onChange, className = "", wrapClassNam
         className={className}
       />
       {shown.length > 0 && (
-        <ul ref={listRef} data-testid={isCompany ? "company-suggestions" : "qty-suggestions"}
+        <ul ref={listRef} onScroll={onListScroll} data-testid={isCompany ? "company-suggestions" : "qty-suggestions"}
           className={`absolute z-30 left-0 mt-1 min-w-full w-max ${isCompany ? "max-w-[22rem]" : "max-w-[16rem]"} max-h-64 overflow-y-auto rounded-xl bg-white border border-[#E5E1DB] shadow-[0_10px_30px_rgba(74,93,78,0.12)]`}>
-          {shown.map((q, i) => (
+          {shown.slice(0, drawn).map((q, i) => (
             <li key={q}
               className={`flex items-center gap-2 pl-4 pr-1 text-sm cursor-pointer border-b border-[#F2EFEB] last:border-b-0 text-[#2C312E] ${i === highlight ? "bg-[#F2EFEB]" : "hover:bg-[#F9F8F6]"}`}
               onMouseDown={(e) => { e.preventDefault(); pick(q); }}
