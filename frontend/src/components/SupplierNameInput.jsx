@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { smartMatch } from "../lib/search";
+import { byName } from "../lib/sort";
 
 /** Type a supplier name; matching suppliers are suggested, a new name can be typed too. */
 export default function SupplierNameInput({ value, onChange, suppliers, placeholder, testid, step }) {
   const [open, setOpen] = useState(false);
   const box = useRef(null);
   const matches = useMemo(
-    () => (value.trim() ? suppliers.filter((s) => smartMatch(s.name, value)) : suppliers).slice(0, 8),
+    () => (value.trim() ? suppliers.filter((s) => smartMatch(s.name, value)) : [...suppliers]).sort(byName),
     [suppliers, value]
   );
   useEffect(() => {

@@ -1,13 +1,14 @@
 import React, { useMemo, useState } from "react";
 import { Search, Check } from "lucide-react";
 import { smartMatch } from "../lib/search";
+import { byName } from "../lib/sort";
 
 /** Tick several suppliers, then "Add". Used to copy an item into more supplier lists at once. */
 export default function SupplierMultiPicker({ suppliers, onDone, onCancel, testid, className = "" }) {
   const [q, setQ] = useState("");
   const [picked, setPicked] = useState([]); // in the order ticked: the first one ticked is the first list
   const matches = useMemo(
-    () => suppliers.filter((s) => !q.trim() || smartMatch(s.name, q)).slice(0, 80),
+    () => suppliers.filter((s) => !q.trim() || smartMatch(s.name, q)).sort(byName),
     [suppliers, q]
   );
   const toggle = (id) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));

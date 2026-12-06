@@ -14,6 +14,7 @@ import { askNotificationPermission, notificationsSupported, notify, canPickConta
 import { reloadToNewest } from "../lib/reload";
 import { CATEGORIES } from "../lib/categories";
 import { useFeatures, setFeatures } from "../lib/features";
+import { byName } from "../lib/sort";
 
 // Every supplier with its sections, to check and change them in one place
 function SuppliersBySection({ suppliers, onChange }) {
@@ -22,7 +23,7 @@ function SuppliersBySection({ suppliers, onChange }) {
   const count = (id) => suppliers.filter((s) => (id === "none" ? !s.deals_in?.length : s.deals_in?.includes(id))).length;
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const shown = suppliers.filter((s) => (!only || (only === "none" ? !s.deals_in?.length : s.deals_in?.includes(only)))
-    && words.every((w) => s.name.toLowerCase().includes(w)));
+    && words.every((w) => s.name.toLowerCase().includes(w))).sort(byName);
   const chip = (id, label) => (
     <button key={id} type="button" onClick={() => setOnly(only === id ? "" : id)} data-testid={`deals-filter-${id || "all"}`}
       className={`px-2.5 py-1 rounded-full border text-[11px] ${only === id ? "bg-[#2C312E] text-white border-[#2C312E]" : "bg-white border-[#E5E1DB] text-[#4D544F]"}`}>
@@ -42,7 +43,7 @@ function SuppliersBySection({ suppliers, onChange }) {
       <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a supplier…" data-testid="deals-search"
         className="mt-3 w-full max-w-sm px-3 py-2 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30" />
       <div className="mt-3 max-h-[26rem] overflow-y-auto divide-y divide-[#EFECE7]">
-        {shown.slice(0, 300).map((s) => (
+        {shown.map((s) => (
           <div key={s.id} className="py-2 flex flex-wrap items-center justify-between gap-2" data-testid={`deals-row-${s.id}`}>
             <span className="text-sm text-[#2C312E] break-words min-w-0">{s.name}</span>
             <DealsInChips value={s.deals_in || []} onChange={(v) => onChange(s, v)} testid={`deals-row-chips-${s.id}`} />
@@ -295,7 +296,7 @@ export default function Settings() {
     if (name === s.name) { setNameEdit(null); return; }
     try {
       const { data } = await api.put(`/suppliers/${s.id}`, { name });
-      setSuppliers((p) => p.map((x) => (x.id === s.id ? { ...x, ...data } : x)).sort((a, b) => a.name.localeCompare(b.name)));
+      setSuppliers((p) => p.map((x) => (x.id === s.id ? { ...x, ...data } : x)).sort(byName));
       setNameEdit(null);
       toast.success(`Renamed to ${data.name}`);
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }

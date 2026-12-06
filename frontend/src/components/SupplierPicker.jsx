@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import { createPortal } from "react-dom";
 import { ChevronDown, Search, X } from "lucide-react";
 import { smartMatch } from "../lib/search";
+import { byName } from "../lib/sort";
 
 /** Type-to-search supplier dropdown (instead of a long list of every supplier). */
 export default function SupplierPicker({ suppliers, value, onChange, placeholder = "Search supplier…", exclude, testid,
@@ -19,7 +20,7 @@ export default function SupplierPicker({ suppliers, value, onChange, placeholder
     const t = q.trim().toLowerCase();
     return suppliers
       .filter((s) => s.id !== exclude && (!t || smartMatch(s.name, t)))
-      .slice(0, 60);
+      .sort(byName); // every supplier, number-wise A to Z
   }, [suppliers, q, exclude]);
 
   useEffect(() => {

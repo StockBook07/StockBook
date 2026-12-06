@@ -3,6 +3,7 @@ import { api } from "../lib/api";
 import { X } from "lucide-react";
 import { markPicked } from "../lib/tally";
 import { capFirst } from "../lib/text";
+import { sortNatural } from "../lib/sort";
 
 // Each QTY box has its own memory (quantities typed before in that kind of box, not tied to any item):
 // "left" = Quantity left (noting short items), "return" = Quantity on return lists, "order" = how much to order.
@@ -28,10 +29,11 @@ api.interceptors.response.use((res) => {
   return res;
 });
 
-/** Typed "1" -> "1pc", "1 strip", … (starting with it first, then containing it). Empty -> the most used ones. */
+/** Typed "1" -> "1pc", "1 strip", … (starting with it first, then containing it). Empty -> the most used ones.
+ * The most used ones are picked, then shown number-wise A to Z. */
 function matches(list, typed) {
   const t = (typed || "").trim().toLowerCase();
-  if (!t) return list.slice(0, 8);
+  if (!t) return sortNatural(list.slice(0, 8));
   const starts = [], has = [];
   list.forEach((q) => {
     const l = q.toLowerCase();
@@ -39,7 +41,8 @@ function matches(list, typed) {
     if (l.startsWith(t)) starts.push(q);
     else if (l.includes(t)) has.push(q);
   });
-  return [...starts, ...has].slice(0, 8);
+  const pickedStarts = starts.slice(0, 8);
+  return [...sortNatural(pickedStarts), ...sortNatural(has.slice(0, 8 - pickedStarts.length))];
 }
 
 /**
