@@ -66,6 +66,7 @@ logger = logging.getLogger("stockbook")
 # ---------- Storage ----------
 DATA_DIR = Path(os.environ.get("STOCKBOOK_DATA_DIR") or (ROOT_DIR / "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
+updater.KEY_DIR = DATA_DIR / "github-access"  # the server's GitHub access key (not in backups)
 DB_PATH = DATA_DIR / "stockbook.db"
 PHOTOS_DIR = DATA_DIR / "photos"  # medicine photos attached to noted items
 PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
@@ -4710,9 +4711,23 @@ def system_version(check: bool = False, user: dict = Depends(get_current_user)):
         info["latest"] = latest
         info["update_available"] = bool(latest) and latest != info["commit"]
     info["update"] = dict(updater.status)
+    if user["role"] == "admin":
+        info["access"] = updater.access_info()
     if user["role"] != "admin":  # employees: only what the "Update app" button needs
         info = {k: info[k] for k in ("commit", "can_update", "latest", "update_available", "update") if k in info}
     return info
+
+
+@api_router.post("/system/access-key")
+def system_access_key(admin: dict = Depends(require_admin)):
+    """Admin: make the server's GitHub access key (only the public half is shown)."""
+    try:
+        updater.make_access_key()
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    with open_db() as conn:
+        log_activity(conn, admin, "Made the GitHub access key", "")
+    return updater.access_info()
 
 
 @api_router.post("/system/update")

@@ -379,6 +379,13 @@ export default function Settings() {
     finally { if (check) setChecking(false); }
   }, []);
   useEffect(() => { loadVersion(true); }, [loadVersion]);
+  const [makingKey, setMakingKey] = useState(false);
+  const makeAccessKey = async () => {
+    setMakingKey(true);
+    try { const { data } = await api.post("/system/access-key"); setVersion((v) => ({ ...v, access: data })); }
+    catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setMakingKey(false); }
+  };
   const updateNow = async () => {
     if (!window.confirm("Update Stockbook now?\n\nA safety backup is made first. Everyone can keep working: the other phones and computers switch to the new version by themselves.")) return;
     const before = version?.commit;
@@ -820,6 +827,35 @@ export default function Settings() {
                     : version.latest ? <span className="text-[#3D4D40]">✓ This is the newest version.</span>
                     : <span className="text-[#6B726C]">Couldn't check for a new version right now.</span>}
                 </div>
+                {version.access?.needs_key && !updating && (
+                  <div className="mt-3 rounded-xl border border-[#E8C9A0] bg-[#FBF3E8] p-3 sm:p-4 text-sm text-[#2C312E]" data-testid="access-key-box">
+                    <div className="font-semibold">GitHub needs to allow this server</div>
+                    <p className="mt-1 text-[#6B726C]">Your Stockbook code on GitHub is private, so the server needs its own key to get new versions. Do this once:</p>
+                    {!version.access.public_key ? (
+                      <button type="button" onClick={makeAccessKey} disabled={makingKey} data-testid="access-key-make"
+                        className="pill-btn mt-3 inline-flex items-center gap-2 px-4 py-2 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">
+                        <KeyRound size={15} /> {makingKey ? "Making…" : "1. Make the server's key"}
+                      </button>
+                    ) : (
+                      <ol className="mt-2 space-y-2 list-decimal pl-5">
+                        <li>
+                          <button type="button" data-testid="access-key-copy"
+                            onClick={() => navigator.clipboard?.writeText(version.access.public_key).then(() => toast.success("Key copied"), () => toast.error("Select the key below and copy it"))}
+                            className="pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#E5E1DB] bg-white text-sm"><Copy size={14} /> Copy the key</button>
+                          <textarea readOnly value={version.access.public_key} rows={2} onFocus={(e) => e.target.select()} data-testid="access-key-text"
+                            className="mt-2 w-full text-xs font-mono p-2 rounded-lg border border-[#E5E1DB] bg-white break-all" />
+                        </li>
+                        <li>
+                          Open <button type="button" onClick={() => openExternal(version.access.add_url)} data-testid="access-key-github"
+                            className="text-[#4A5D4E] font-semibold underline">GitHub → Add deploy key</button> (log in to GitHub if it asks).
+                        </li>
+                        <li>Title: <b>Stockbook server</b>. Paste the key in the <b>Key</b> box. Leave <b>Allow write access</b> off. Press <b>Add key</b>.</li>
+                        <li>Come back here and press <b>Check again</b>.</li>
+                      </ol>
+                    )}
+                    <p className="mt-2 text-xs text-[#6B726C]">This key only lets the server read the code. Your data and passwords never go to GitHub.</p>
+                  </div>
+                )}
                 <div className="mt-4 flex flex-wrap gap-3">
                   <button data-testid="update-now" onClick={updateNow} disabled={!!updating}
                     className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">
