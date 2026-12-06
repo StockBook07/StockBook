@@ -4,6 +4,7 @@ import { X } from "lucide-react";
 import { markPicked } from "../lib/tally";
 import { capFirst } from "../lib/text";
 import { sortNatural } from "../lib/sort";
+import { keepInView } from "../lib/listScroll";
 
 // Each QTY box has its own memory (quantities typed before in that kind of box, not tied to any item):
 // "left" = Quantity left (noting short items), "return" = Quantity on return lists, "order" = how much to order.
@@ -56,7 +57,13 @@ export default function QtyInput({ value, onChange, className = "", wrapClassNam
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(-1);
   const wrapRef = useRef(null);
+  const listRef = useRef(null);
   const shown = open ? matches(list, value) : [];
+  const keyMove = useRef(false); // the highlight moved by an arrow key (not the mouse)
+  useEffect(() => {
+    if (keyMove.current || highlight < 0) keepInView(listRef.current, highlight);
+    keyMove.current = false;
+  }, [highlight]);
 
   const focused = useRef(false);
   const show = () => { loadMemory(source, kind).then((l) => { if (focused.current) { setList(l); setOpen(true); setHighlight(-1); } }); };
@@ -81,6 +88,7 @@ export default function QtyInput({ value, onChange, className = "", wrapClassNam
   };
   const handleListKeys = (e) => {
     if (!shown.length) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") keyMove.current = true;
     if (e.key === "ArrowDown") { e.preventDefault(); setHighlight((h) => Math.min(h + 1, shown.length - 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setHighlight((h) => Math.max(h - 1, -1)); }
     else if (e.key === "Enter" && highlight >= 0 && shown[highlight]) { e.preventDefault(); markPicked(e); pick(shown[highlight]); }
@@ -102,7 +110,7 @@ export default function QtyInput({ value, onChange, className = "", wrapClassNam
         className={className}
       />
       {shown.length > 0 && (
-        <ul data-testid={isCompany ? "company-suggestions" : "qty-suggestions"}
+        <ul ref={listRef} data-testid={isCompany ? "company-suggestions" : "qty-suggestions"}
           className={`absolute z-30 left-0 mt-1 min-w-full w-max ${isCompany ? "max-w-[22rem]" : "max-w-[16rem]"} max-h-64 overflow-y-auto rounded-xl bg-white border border-[#E5E1DB] shadow-[0_10px_30px_rgba(74,93,78,0.12)]`}>
           {shown.map((q, i) => (
             <li key={q}
