@@ -50,7 +50,7 @@ export default function GmailBackupCard() {
   const ready = st.user && st.password_saved;
 
   return (
-    <SettingsSection id="gmail-backup-card" title="Gmail backup" icon={CloudUpload}
+    <SettingsSection id="gmail-backup-card" keywords="gmail email backup google mail" title="Gmail backup" icon={CloudUpload}
       desc={st.error ? <span className="text-[#B04A3A]">Last try failed — open to fix it</span>
         : st.last_ok ? `Every 12 hours into your Gmail · last backup ${when(st.last_ok)}` : st.on ? "Every 12 hours into your Gmail · no backup yet" : "Off — every 12 hours into your Gmail"}
       right={

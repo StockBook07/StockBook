@@ -7,6 +7,7 @@ import InstallAppButton from "./InstallAppButton";
 import AdminAlerts from "./AdminAlerts";
 import UpdateAppButton from "./UpdateAppButton";
 import ThemeSwitch from "./ThemeSwitch";
+import { useShortcuts } from "../lib/shortcuts";
 
 const adminNav = [
   { to: "/admin", label: "Today's Board", icon: LayoutDashboard, testid: "nav-admin-home" },
@@ -28,6 +29,7 @@ export default function AppShell({ children }) {
   const [open, setOpen] = useState(false);
   const location = useLocation();
   useEffect(() => { setOpen(false); }, [location.pathname]);
+  useShortcuts(location.pathname); // computers: / Ctrl+S Esc, and the cursor starts in the main box
   // Phone menu open: the page behind doesn't scroll, Back/Escape closes it
   useEffect(() => {
     if (!open) return;

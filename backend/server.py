@@ -3018,6 +3018,22 @@ def list_logs(date: Optional[str] = None, user: dict = Depends(get_current_user)
     return [{k: v for k, v in f.items() if k not in EMPLOYEE_HIDDEN_LOG_FIELDS} for f in found]
 
 
+@api_router.get("/logs/same")
+def same_on_board(medicine_name: str = "", medicine_id: Optional[str] = None, user: dict = Depends(get_current_user),
+                  conn: sqlite3.Connection = Depends(get_db)):
+    """Before noting an item: is the same medicine already on today's list and not ordered yet?
+    (so it isn't noted twice). mine = the person asking noted it (they may change its quantity)."""
+    key = search_key(medicine_name)
+    if not key and not medicine_id:
+        return []
+    found = conn.execute(
+        "SELECT id, medicine_name, quantity, added_by_id, added_by_name, category FROM logs "
+        "WHERE date = ? AND ordered_supplier_id IS NULL AND (medicine_id = ? OR sbkey(medicine_name) = ?) "
+        "ORDER BY created_at DESC LIMIT 5", (today_str(), medicine_id or "\x00", key or "\x00")).fetchall()
+    return [{"id": r["id"], "medicine_name": r["medicine_name"], "quantity": r["quantity"], "added_by_name": r["added_by_name"],
+             "category": r["category"], "mine": r["added_by_id"] == user.get("id")} for r in found]
+
+
 def _carry_forward(conn: sqlite3.Connection) -> int:
     """Items still not ordered at the end of a day move to today's board, so nothing is forgotten.
     Ordered items stay on their own day (History)."""
@@ -3348,8 +3364,8 @@ def delete_log(log_id: str, user: dict = Depends(get_current_user), conn: sqlite
         raise HTTPException(status_code=404, detail="Not found")
     snap = _snapshot(conn, log_ids=[log_id], with_medicines=False)
     _delete_logs(conn, [log_id], user)
-    log_activity(conn, user, "Deleted item", found["medicine_name"])
-    out = {"ok": True}
+    aid = log_activity(conn, user, "Deleted item", found["medicine_name"])
+    out = {"ok": True, "quick_undo": _quick_undo_token(aid, user)}
     if user.get("role") == "admin":
         out["undo"] = _save_undo(conn, snap, f"Deleted {found['medicine_name']}")
     return out
@@ -3927,11 +3943,13 @@ def update_pool(pid: str, payload: PoolUpdate, user: dict = Depends(get_current_
 def delete_pool(payload: ReturnIds, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
     ids = list(dict.fromkeys(i for i in payload.ids if i))
     found = _pool_rows(conn, ids) if ids else []
+    token = None
     if found:
         _pool_delete(conn, [r["id"] for r in found])
-        log_activity(conn, user, "Removed unsorted return items",
-                     found[0]["medicine_name"] if len(found) == 1 else f"{len(found)} items")
-    return {"deleted": len(found)}
+        aid = log_activity(conn, user, "Removed unsorted return items",
+                           found[0]["medicine_name"] if len(found) == 1 else f"{len(found)} items")
+        token = _quick_undo_token(aid, user)
+    return {"deleted": len(found), "quick_undo": token}
 
 
 @api_router.post("/returns/pool/assign")
@@ -4224,6 +4242,36 @@ def activity(response: Response, q: Optional[str] = None, limit: int = 100, offs
 def undo_activity(activity_id: int, force: bool = False, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     """Undo one activity: every row it changed goes back to how it was. If later activities changed
     the same items, the admin is asked first (force=true), because those changes go back too."""
+    return _undo_activity(conn, activity_id, force, admin)
+
+
+# "Undo" in the message right after a delete, for whoever did it (employees too), for a few minutes
+_QUICK_UNDO: dict = {}  # token -> (activity id, user id, time)
+QUICK_UNDO_SECONDS = 10 * 60
+
+
+def _quick_undo_token(activity_id: Optional[int], user: dict) -> Optional[str]:
+    if not activity_id:
+        return None
+    now = time.time()
+    for t in [t for t, v in _QUICK_UNDO.items() if now - v[2] > QUICK_UNDO_SECONDS]:
+        _QUICK_UNDO.pop(t, None)
+    token = secrets.token_urlsafe(12)
+    _QUICK_UNDO[token] = (activity_id, user.get("id"), now)
+    return token
+
+
+@api_router.post("/undo/quick/{token}")
+def quick_undo(token: str, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    v = _QUICK_UNDO.get(token)
+    if not v or v[1] != user.get("id") or time.time() - v[2] > QUICK_UNDO_SECONDS:
+        raise HTTPException(status_code=404, detail="Too late to undo this here — an admin can undo it from Activity")
+    out = _undo_activity(conn, v[0], False, user)
+    _QUICK_UNDO.pop(token, None)
+    return out
+
+
+def _undo_activity(conn: sqlite3.Connection, activity_id: int, force: bool, admin: dict) -> dict:
     a = row(conn.execute("SELECT * FROM activity WHERE id = ?", (activity_id,)).fetchone())
     if not a:
         raise HTTPException(status_code=404, detail="Not found")

@@ -19,3 +19,21 @@ export function undoToast(message, token, after, opts = {}) {
   };
   toast.success(message, { duration: 8000, ...opts, ...(opts.action ? { cancel: undo } : { action: undo }) });
 }
+
+/** After a delete: a message with "Undo" (for whoever deleted it, for a few minutes). */
+export function quickUndoToast(message, token, after) {
+  if (!token) { toast.success(message); return; }
+  toast.success(message, {
+    duration: 8000,
+    action: {
+      label: "Undo",
+      onClick: async () => {
+        try {
+          await api.post(`/undo/quick/${token}`);
+          toast("Undone — put back as it was");
+        } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+        after?.();
+      },
+    },
+  });
+}

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useLiveRefresh } from "../lib/live";
+import { rangeIds } from "../lib/range";
 import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
@@ -17,7 +18,17 @@ function useTicks(shownIds) {
   const shownTicked = shownIds.filter((id) => ticked.has(id));
   const all = shownIds.length > 0 && shownTicked.length === shownIds.length;
   const some = shownTicked.length > 0 && !all;
-  const toggle = (id) => setTicked((t) => { const n = new Set(t); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const last = useRef(null);
+  // e (optional): with Shift held, everything between the last box clicked and this one follows it
+  const toggle = (id, e) => {
+    const range = rangeIds(e, shownIds, last, id);
+    setTicked((t) => {
+      const n = new Set(t);
+      const on = !n.has(id);
+      (range || [id]).forEach((x) => (on ? n.add(x) : n.delete(x)));
+      return n;
+    });
+  };
   const toggleAll = () => setTicked(all ? new Set() : new Set(shownIds));
   const clear = () => setTicked(new Set());
   return { ticked, shownTicked, all, some, toggle, toggleAll, clear };
@@ -115,7 +126,7 @@ function ActivityList() {
     <>
       <div className="relative max-w-md mb-4">
         <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#6B726C]" />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search who, what…" data-testid="activity-search"
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search who, what…" data-testid="activity-search" data-main-input
           className="w-full pl-11 pr-4 py-2.5 rounded-full bg-white border border-[#E5E1DB] focus:outline-none" />
       </div>
       <DeleteBar count={t.shownTicked.length} onDelete={deleteTicked} busy={deleting} testid="activity" />
@@ -129,7 +140,7 @@ function ActivityList() {
               : items.length === 0 ? <tr><td colSpan={5} className="px-4 py-10 text-center text-[#6B726C]">Nothing yet.</td></tr>
               : items.map((a) => (
                 <tr key={a.id} className={`border-t border-[#E5E1DB] align-top ${t.ticked.has(a.id) ? "bg-[#FBF1EE]" : ""}`}>
-                  <td className="pl-4 pr-1 py-3"><input type="checkbox" className={box} checked={t.ticked.has(a.id)} onChange={() => t.toggle(a.id)}
+                  <td className="pl-4 pr-1 py-3"><input type="checkbox" className={box} checked={t.ticked.has(a.id)} onChange={(e) => t.toggle(a.id, e)}
                     aria-label="Select" data-testid={`activity-tick-${a.id}`} /></td>
                   <td className="px-4 py-2.5 whitespace-nowrap text-[#6B726C]">{when(a.at)}</td>
                   <td className="px-4 py-2.5 whitespace-nowrap">{a.user_name || "—"}</td>
@@ -199,7 +210,7 @@ function Trash() {
       <p className="text-sm text-[#6B726C] mb-3">Deleted items stay here for 30 days. Bring one back if it was deleted by mistake, or tick items and delete them forever to free space.</p>
       <div className="relative max-w-md mb-4">
         <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#6B726C]" />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search medicine…" data-testid="trash-search"
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search medicine…" data-testid="trash-search" data-main-input
           className="w-full pl-11 pr-4 py-2.5 rounded-full bg-white border border-[#E5E1DB] focus:outline-none" />
       </div>
       <DeleteBar count={t.shownTicked.length} onDelete={deleteTicked} busy={deleting} testid="trash" />
@@ -214,7 +225,7 @@ function Trash() {
               : shown.length === 0 ? <tr><td colSpan={6} className="px-4 py-10 text-center text-[#6B726C]">The trash is empty.</td></tr>
               : shown.map((it) => (
                 <tr key={it.id} className={`border-t border-[#E5E1DB] align-top ${t.ticked.has(it.id) ? "bg-[#FBF1EE]" : ""}`}>
-                  <td className="pl-4 pr-1 py-3"><input type="checkbox" className={box} checked={t.ticked.has(it.id)} onChange={() => t.toggle(it.id)}
+                  <td className="pl-4 pr-1 py-3"><input type="checkbox" className={box} checked={t.ticked.has(it.id)} onChange={(e) => t.toggle(it.id, e)}
                     aria-label="Select" data-testid={`trash-tick-${it.id}`} /></td>
                   <td className="px-4 py-2.5">
                     <div className="font-medium text-[#2C312E]">

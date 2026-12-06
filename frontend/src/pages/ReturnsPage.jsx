@@ -14,6 +14,7 @@ import { whatsappUrl, openExternal, saveDownload } from "../lib/device";
 import { toast } from "sonner";
 import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X, FileText } from "lucide-react";
 import CompanyInput from "../components/CompanyInput";
+import { editOnDoubleClick } from "../lib/dblclick";
 
 const NO_SUPPLIER = "No supplier";
 
@@ -153,7 +154,7 @@ function ReturnAddForm({ isAdmin, suppliers, onAdded }) {
     finally { setSaving(false); }
   };
   return (
-    <form ref={formRef} onSubmit={add} onKeyDown={tallyKeys({ onSubmit: (f) => f.requestSubmit() })} className="mt-4 bg-white rounded-2xl border border-[#E5E1DB] p-3 sm:p-4" data-testid="return-form">
+    <form ref={formRef} onSubmit={add} onKeyDown={tallyKeys({ onSubmit: (f) => f.requestSubmit() })} className="mt-4 bg-white rounded-2xl border border-[#E5E1DB] p-3 sm:p-4" data-testid="return-form" data-main-input>
       {!isAdmin && (
         <label className="mb-3 inline-flex items-center gap-2 text-sm text-[#2C312E] cursor-pointer select-none" data-testid="return-new-list">
           <input type="checkbox" checked={newList} onChange={(e) => setNewList(e.target.checked)} className="w-[18px] h-[18px] accent-[#4A5D4E]" />
@@ -465,7 +466,8 @@ export default function ReturnsPage() {
                         <td colSpan={4} className="px-4 pt-3 pb-1.5 text-xs font-semibold tracking-wide text-[#4A5D4E]">{dayLabel(day)}</td>
                       </tr>,
                       ...rows.map((r) => (
-                      <tr key={r.id} className="border-b border-[#E5E1DB]/60 last:border-0 align-top" data-testid={`return-row-${r.id}`}>
+                      <tr key={r.id} className="border-b border-[#E5E1DB]/60 last:border-0 align-top" data-testid={`return-row-${r.id}`}
+                        onDoubleClick={tab === "pending" && canChange(r) ? editOnDoubleClick(() => { const [qty, pack] = splitQty(r.quantity); setEditing({ ...r, quantity: qty, pack }); }) : undefined}>
                         <td className="px-4 py-2 text-[#2C312E] whitespace-nowrap">{r.quantity || "—"}</td>
                         <td className="px-2 py-2">
                           <div className="font-medium text-[#2C312E] [overflow-wrap:anywhere]">{r.medicine_name}</div>
@@ -540,8 +542,8 @@ export default function ReturnsPage() {
               this supplier as <b>default supplier</b>; items that already have one get it under <b>Also available from</b>.
             </p>
             <div className="mt-6 flex justify-end gap-3">
-              <button onClick={() => setMoving(null)} className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
-              <button onClick={moveList} data-testid="return-move-save" className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#4A5D4E] text-white"><Check size={16} /> Save</button>
+              <button onClick={() => setMoving(null)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
+              <button onClick={moveList} data-testid="return-move-save" data-save-shortcut className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#4A5D4E] text-white"><Check size={16} /> Save</button>
             </div>
           </div>
         </div>
@@ -585,8 +587,8 @@ export default function ReturnsPage() {
               </div>
             </div>
             <div className="mt-6 flex justify-end gap-3">
-              <button onClick={() => setEditing(null)} className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
-              <button onClick={saveEdit} data-testid="return-edit-save" className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#4A5D4E] text-white"><Check size={16} /> Save</button>
+              <button onClick={() => setEditing(null)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
+              <button onClick={saveEdit} data-testid="return-edit-save" data-save-shortcut className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#4A5D4E] text-white"><Check size={16} /> Save</button>
             </div>
           </div>
         </div>

@@ -53,7 +53,7 @@ function CompaniesList() {
               {editing === c.name ? (
                 <>
                   <input autoFocus value={text} onChange={(e) => setText(e.target.value)} data-testid="company-edit-input"
-                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); save(); } else if (e.key === "Escape") cancel(); }}
+                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); save(); } else if (e.key === "Escape") { e.preventDefault(); cancel(); } }}
                     className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-white border border-[#4A5D4E] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30" />
                   <button type="button" onClick={save} disabled={saving} aria-label="Save" title="Save" data-testid="company-edit-save"
                     className="shrink-0 w-9 h-9 inline-flex items-center justify-center rounded-full bg-[#4A5D4E] text-white disabled:opacity-50"><Check size={16} /></button>
@@ -79,7 +79,7 @@ function CompaniesList() {
 
 export default function CompaniesCard() {
   return (
-    <SettingsSection id="companies-card" title="Companies" icon={Building2}
+    <SettingsSection id="companies-card" keywords="company companies manufacturer brand rename correct spelling" title="Companies" icon={Building2}
       desc="Correct a company name (e.g. a spelling mistake) and it changes everywhere: Medicine Database, noted items, return lists and the Company boxes.">
       <CompaniesList />
     </SettingsSection>

@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import { toast } from "sonner";
+import { quickUndoToast } from "../lib/undo";
+import { rangeIds } from "../lib/range";
 import { Plus, Pencil, Trash2, X, Save, ClipboardPaste, Wand2, Search, ArrowRight, PackageOpen, GripVertical } from "lucide-react";
 import MedicineAutocomplete from "./MedicineAutocomplete";
 import QtyInput from "./QtyInput";
@@ -13,6 +15,7 @@ import { joinQty, splitQty } from "../lib/returnsQty";
 import { useLiveRefresh } from "../lib/live";
 import CompanyInput from "./CompanyInput";
 import { capFirst } from "../lib/text";
+import { editOnDoubleClick } from "../lib/dblclick";
 
 const UNSORTED = "unsorted";
 const emptyForm = { medicine_id: null, medicine_name: "", company: "", quantity: "", pack: "", mrp: "" };
@@ -122,10 +125,10 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
   const remove = async (ids) => {
     if (ids.length > 1 && !window.confirm(`Delete ${ids.length} items?`)) return;
     try {
-      await api.post("/returns/pool/delete", { ids });
+      const { data } = await api.post("/returns/pool/delete", { ids });
       setItems((p) => p.filter((i) => !ids.includes(i.id)));
       setSelected((s) => { const n = new Set(s); ids.forEach((id) => n.delete(id)); return n; });
-      toast.success(ids.length === 1 ? "Removed" : `${ids.length} items removed`);
+      quickUndoToast(ids.length === 1 ? "Removed" : `${ids.length} items removed`, data?.quick_undo, () => load());
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
 
@@ -194,7 +197,17 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
   };
 
   // ---------- Pieces ----------
-  const toggle = (id) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const lastTick = useRef(null);
+  // Shift + click: every item between the last box clicked and this one follows it
+  const toggle = (id, e) => {
+    const range = rangeIds(e, shown.map((i) => i.id), lastTick, id);
+    setSelected((s) => {
+      const n = new Set(s);
+      const on = !n.has(id);
+      (range || [id]).forEach((x) => (on ? n.add(x) : n.delete(x)));
+      return n;
+    });
+  };
   const allShownTicked = shown.length > 0 && shown.every((i) => selected.has(i.id));
   const details = (i) => [i.company, i.quantity && `Qty ${i.quantity}`, i.mrp && `MRP ₹${i.mrp}`].filter(Boolean).join(" · ");
 
@@ -208,8 +221,8 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
         <input value={editing.pack} onChange={(e) => setEditing((x) => ({ ...x, pack: e.target.value }))} placeholder="Packing" className={`${inputCls} col-span-3 sm:col-span-2`} aria-label="Packing" />
         <input value={editing.mrp} onChange={(e) => setEditing((x) => ({ ...x, mrp: e.target.value }))} placeholder="MRP" inputMode="decimal" className={`${inputCls} col-span-3 sm:col-span-2`} aria-label="MRP" />
         <div className="col-span-6 sm:col-span-12 flex gap-2">
-          <button type="button" onClick={saveEdit} data-testid="pool-edit-save" className="pill-btn px-4 py-1.5 bg-[#4A5D4E] text-white text-sm">Save</button>
-          <button type="button" onClick={() => setEditing(null)} className="pill-btn px-4 py-1.5 border border-[#E5E1DB] bg-white text-sm">Cancel</button>
+          <button type="button" onClick={saveEdit} data-testid="pool-edit-save" data-save-shortcut className="pill-btn px-4 py-1.5 bg-[#4A5D4E] text-white text-sm">Save</button>
+          <button type="button" onClick={() => setEditing(null)} data-esc-close className="pill-btn px-4 py-1.5 border border-[#E5E1DB] bg-white text-sm">Cancel</button>
         </div>
       </div>
     )
@@ -220,12 +233,13 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
       <li ref={prov?.innerRef} {...(prov?.draggableProps || {})}
         className={`bg-white ${snap?.isDragging ? "shadow-lg rounded-xl ring-2 ring-[#4A5D4E]/40" : ""}`} data-testid={`pool-item-${i.id}`}>
         {editing?.id === i.id ? editRow : (
-          <div className="flex items-start gap-2 px-3 py-2.5">
+          <div className="flex items-start gap-2 px-3 py-2.5"
+            onDoubleClick={inBucket ? undefined : editOnDoubleClick(() => { const [qty, pack] = splitQty(i.quantity); setEditing({ ...i, quantity: qty, pack }); })}>
             {isAdmin && (
               <span {...(prov?.dragHandleProps || {})} className="mt-0.5 text-[#B5B9B4] cursor-grab shrink-0" title="Drag to a supplier"><GripVertical size={16} /></span>
             )}
             {isAdmin && !inBucket && (
-              <input type="checkbox" checked={selected.has(i.id)} onChange={() => toggle(i.id)} aria-label={`Tick ${i.medicine_name}`}
+              <input type="checkbox" checked={selected.has(i.id)} onChange={(e) => toggle(i.id, e)} aria-label={`Tick ${i.medicine_name}`}
                 className="mt-0.5 w-[18px] h-[18px] shrink-0 accent-[#4A5D4E]" data-testid={`pool-tick-${i.id}`} />
             )}
             <div className="min-w-0 flex-1">
@@ -327,7 +341,7 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
             : "Note every item to return, even if you don't know the supplier. The admin sorts them later."}
         </p>
         {isAdmin && (
-          <button type="button" onClick={save} disabled={!sorted || busy} data-testid="pool-save"
+          <button type="button" onClick={save} disabled={!sorted || busy} data-testid="pool-save" data-save-shortcut
             className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#4A5D4E] text-white text-sm font-medium disabled:opacity-40 shadow-sm">
             <Save size={16} /> Save{sorted ? ` (${sorted})` : ""}
           </button>
@@ -335,7 +349,7 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
       </div>
 
       {/* Add items: one by one, or paste a whole list */}
-      <form ref={poolFormRef} onSubmit={add} onKeyDown={tallyKeys({ onSubmit: (f) => f.requestSubmit() })} className="mt-3 bg-white rounded-2xl border border-[#E5E1DB] p-3 sm:p-4" data-testid="pool-form">
+      <form ref={poolFormRef} onSubmit={add} onKeyDown={tallyKeys({ onSubmit: (f) => f.requestSubmit() })} className="mt-3 bg-white rounded-2xl border border-[#E5E1DB] p-3 sm:p-4" data-testid="pool-form" data-main-input>
         <div className="grid gap-2 grid-cols-6 sm:grid-cols-12">
           <QtyInput kind="return" data-step="1" enterKeyHint="next" value={form.quantity} onChange={(v) => setForm((f) => ({ ...f, quantity: v }))} placeholder="QTY" aria-label="QTY"
             testid="pool-qty" wrapClassName="col-span-2 sm:col-span-2" className={inputCls} />

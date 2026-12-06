@@ -2,12 +2,12 @@ import React, { useEffect, useRef, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 
 // One Yes/No box for the whole app. askConfirm("…") opens it and answers true (Yes) or false (No).
-// Keyboard: Enter = Yes; Esc or Backspace = No.
+// other (optional): a third button, answered as "other". Keyboard: Enter = Yes; Esc or Backspace = No.
 let openBox = null;
 
-export function askConfirm(message, { title = "Are you sure?", yes = "Yes", no = "No" } = {}) {
+export function askConfirm(message, { title = "Are you sure?", yes = "Yes", no = "No", other } = {}) {
   if (!openBox) return Promise.resolve(window.confirm(message));
-  return new Promise((resolve) => openBox({ message, title, yes, no, resolve }));
+  return new Promise((resolve) => openBox({ message, title, yes, no, other, resolve }));
 }
 
 /** Return items: warn when QTY and/or MRP were left empty. true = go ahead and save. */
@@ -64,7 +64,11 @@ export default function ConfirmHost() {
             <p className="mt-1 text-sm text-[#6B726C]">{box.message}</p>
           </div>
         </div>
-        <div className="mt-6 flex justify-end gap-3">
+        <div className="mt-6 flex flex-wrap justify-end gap-3">
+          {box.other && (
+            <button type="button" onClick={() => answer("other")} data-testid="confirm-other"
+              className="pill-btn px-5 py-2.5 border border-[#E5E1DB] bg-white text-sm">{box.other}</button>
+          )}
           <button type="button" onClick={() => answer(false)} data-testid="confirm-no"
             className="pill-btn px-6 py-2.5 border border-[#E5E1DB] bg-white text-sm">{box.no}</button>
           <button type="button" ref={yesRef} onClick={() => answer(true)} data-testid="confirm-yes"

@@ -183,7 +183,7 @@ export default function HistoryPage() {
             <div className="flex flex-wrap gap-2 mb-4">
               <div className="relative flex-1 min-w-[220px] max-w-md">
                 <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#6B726C]" />
-                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search medicine or person…" data-testid="history-search"
+                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search medicine or person…" data-testid="history-search" data-main-input
                   className="w-full pl-11 pr-4 py-2.5 rounded-full bg-white border border-[#E5E1DB] focus:outline-none" />
               </div>
               <select value={status} onChange={(e) => setStatus(e.target.value)} data-testid="history-status"

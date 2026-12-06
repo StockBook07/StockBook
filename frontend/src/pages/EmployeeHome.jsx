@@ -12,8 +12,11 @@ import { api, formatApiError } from "../lib/api";
 import { CATEGORIES, categoryById } from "../lib/categories";
 import { shrinkPhoto, uploadLogPhoto } from "../lib/photo";
 import { toast } from "sonner";
+import { quickUndoToast } from "../lib/undo";
+import { checkAlreadyNoted } from "../lib/duplicate";
 import { Check, Trash2, PackageOpen, Camera, ImagePlus, X, AlertTriangle, CloudOff, Pencil } from "lucide-react";
 import CompanyInput from "../components/CompanyInput";
+import { editOnDoubleClick } from "../lib/dblclick";
 
 // One section of the employee screen: Ethical / Generic / Ayurvedic / Veterinary / Homeopathic / Surgical / Milk & Cereals
 function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onScan, onToggleUrgent, onEdit, backTo }) {
@@ -33,7 +36,7 @@ function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onS
       </header>
       <div className="p-3 space-y-2">
         <div className="flex items-center gap-1.5">
-          <div className="flex-1 min-w-0">
+          <div className="flex-1 min-w-0" data-main-input>
             <MedicineAutocomplete
               value={name}
               onChange={setName}
@@ -75,7 +78,7 @@ function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onS
           </li>
         )}
         {logs.map((l) => (
-          <li key={l.id} data-testid={`log-${l.id}`} className="flex items-center justify-between gap-2 border border-[#E5E1DB] rounded-xl px-3 py-2.5">
+          <li key={l.id} data-testid={`log-${l.id}`} onDoubleClick={editOnDoubleClick(() => onEdit(l))} className="flex items-center justify-between gap-2 border border-[#E5E1DB] rounded-xl px-3 py-2.5">
             <div className="min-w-0">
               <div className="font-medium text-[#2C312E] text-sm leading-snug break-words">
                 {l.urgent && urgentOn ? <span className="inline-block mr-1.5 px-1.5 py-0.5 rounded bg-[#B04A3A] text-white text-[9px] font-bold uppercase tracking-wider align-middle">Urgent</span> : null}
@@ -229,7 +232,13 @@ export default function EmployeeHome() {
   };
 
   const submit = async () => {
+    if (submitting) return;
     setSubmitting(true);
+    try {
+      const verdict = await checkAlreadyNoted({ medicineId: entry.medicine?.id, name: entry.medicine?.name || entry.name, quantity });
+      if (verdict === "cancel") { setSubmitting(false); return; }
+      if (verdict === "updated") { toast.success("Quantity changed"); closeEntry(); loadLogs(); setSubmitting(false); return; }
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); setSubmitting(false); return; }
     const body = {
       medicine_id: entry.medicine?.id || null,
       medicine_name: entry.medicine?.name || entry.name,
@@ -269,8 +278,9 @@ export default function EmployeeHome() {
 
   const remove = async (id) => {
     try {
-      await api.delete(`/logs/${id}`);
+      const { data } = await api.delete(`/logs/${id}`);
       loadLogs();
+      quickUndoToast("Deleted", data?.quick_undo, loadLogs);
     } catch (err) {
       console.error("Delete log failed:", err);
       toast.error("Couldn't delete the note");
@@ -358,8 +368,8 @@ export default function EmployeeHome() {
               ))}
             </div>
             <div className="mt-6 flex justify-end gap-3">
-              <button onClick={() => setEditing(null)} className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
-              <button data-testid="employee-edit-save" onClick={saveEdit} disabled={savingEdit}
+              <button onClick={() => setEditing(null)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
+              <button data-testid="employee-edit-save" data-save-shortcut onClick={saveEdit} disabled={savingEdit}
                 className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#4A5D4E] text-white disabled:opacity-60">
                 <Check size={16} /> {savingEdit ? "Saving…" : "Save"}
               </button>
@@ -458,14 +468,14 @@ export default function EmployeeHome() {
 
             <div className="mt-6 flex items-center justify-end gap-3">
               <button
-                data-testid="cancel-quantity-btn"
+                data-testid="cancel-quantity-btn" data-esc-close
                 onClick={closeEntry}
                 className="pill-btn px-5 py-2.5 border border-[#E5E1DB] text-[#2C312E] hover:bg-[#F2EFEB]"
               >
                 Cancel
               </button>
               <button
-                data-testid="submit-quantity-btn"
+                data-testid="submit-quantity-btn" data-save-shortcut
                 onClick={submit}
                 disabled={submitting}
                 className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#4A5D4E] text-white hover:bg-[#3D4D40] disabled:opacity-50"
@@ -492,7 +502,7 @@ export default function EmployeeHome() {
               />
             </div>
             <div className="mt-5 flex justify-end gap-3">
-              <button onClick={() => setScanned(null)} className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
+              <button onClick={() => setScanned(null)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
               <button
                 disabled={!scannedName.trim()}
                 onClick={() => { const s = scanned; setScanned(null); openEntry(s.category, null, scannedName.trim(), s.code); }}

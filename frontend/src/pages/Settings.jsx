@@ -7,11 +7,11 @@ import HealthAlertsCard from "../components/HealthAlertsCard";
 import GmailBackupCard from "../components/GmailBackupCard";
 import GmailAccountCard from "../components/GmailAccountCard";
 import PasswordInput from "../components/PasswordInput";
-import SettingsSection from "../components/SettingsSection";
+import SettingsSection, { SettingsSearch } from "../components/SettingsSection";
 import { useAuth } from "../context/AuthContext";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { AlertTriangle, Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square, Eye, EyeOff, Contact, MessageCircle, Pencil } from "lucide-react";
+import { AlertTriangle, Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square, Eye, EyeOff, Contact, MessageCircle, Pencil, Search, X } from "lucide-react";
 import { askNotificationPermission, notificationsSupported, notify, canPickContact, pickContact, whatsappUrl, openExternal, saveDownload } from "../lib/device";
 import { reloadToNewest } from "../lib/reload";
 import { CATEGORIES } from "../lib/categories";
@@ -264,6 +264,13 @@ function UserRow({ u, isMe, onDelete, onChanged }) {
 }
 
 export default function Settings() {
+  const [findSetting, setFindSetting] = useState("");
+  const [noSettingFound, setNoSettingFound] = useState(false);
+  useEffect(() => { // after the cards have checked the words: is any card left?
+    if (!findSetting.trim()) { setNoSettingFound(false); return undefined; }
+    const t = setTimeout(() => setNoSettingFound(!document.querySelector('[data-settings-card="shown"]')), 50);
+    return () => clearTimeout(t);
+  }, [findSetting]);
   const { user } = useAuth();
   const [suppliers, setSuppliers] = useState([]);
   const [supplierName, setSupplierName] = useState("");
@@ -637,8 +644,25 @@ export default function Settings() {
           <h1 className="font-serif text-4xl md:text-5xl mt-1 text-[#2C312E]">Settings</h1>
         </div>
 
+        {/* Find a setting: cards that don't match hide, matching cards open */}
+        <div className="relative max-w-md mb-4">
+          <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#6B726C]" />
+          <input value={findSetting} onChange={(e) => setFindSetting(e.target.value)} data-main-input
+            onKeyDown={(e) => { if (e.key === "Escape" && findSetting) { e.preventDefault(); setFindSetting(""); } }}
+            placeholder="Find a setting… (e.g. password, backup, tally)" data-testid="settings-search" aria-label="Find a setting"
+            className="w-full pl-11 pr-10 py-3 rounded-full bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30" />
+          {findSetting && (
+            <button type="button" onClick={() => setFindSetting("")} aria-label="Clear search" data-testid="settings-search-clear"
+              className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full text-[#6B726C] hover:bg-[#F2EFEB]"><X size={16} /></button>
+          )}
+        </div>
+        {findSetting.trim() && noSettingFound && (
+          <p className="mb-4 text-sm text-[#6B726C]" data-testid="settings-search-empty">No setting matches “{findSetting.trim()}”.</p>
+        )}
+        <SettingsSearch.Provider value={findSetting}>
+
         {/* Team accounts */}
-        <SettingsSection id="team-card" title="Team accounts" className=""
+        <SettingsSection id="team-card" keywords="password login user staff employee account username role admin" title="Team accounts" className=""
           desc={<>Logins for father, staff and yourself. Tap the eye to see a password, or change it.</>}>
           <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_17rem] items-start">
           <ul className="space-y-2" data-testid="users-list">
@@ -664,7 +688,7 @@ export default function Settings() {
         </SettingsSection>
 
         {/* Suppliers */}
-        <SettingsSection id="suppliers-card" title="Suppliers"
+        <SettingsSection id="suppliers-card" keywords="supplier distributor party agency deals in section pin phone whatsapp rename" title="Suppliers"
           desc={<>Columns on the daily board · {suppliers.length.toLocaleString()} suppliers.</>}>
           <div className="mt-5 grid md:grid-cols-2 gap-4">
             <div>
@@ -680,7 +704,7 @@ export default function Settings() {
                         <div className="flex flex-wrap items-center gap-2">
                           <input autoFocus value={nameEdit.text} data-testid={`supplier-name-input-${s.id}`}
                             onChange={(e) => setNameEdit({ id: s.id, text: e.target.value })}
-                            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); saveName(s); } else if (e.key === "Escape") setNameEdit(null); }}
+                            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); saveName(s); } else if (e.key === "Escape") { e.preventDefault(); setNameEdit(null); } }}
                             className="flex-1 min-w-[10rem] px-3 py-1.5 rounded-lg border border-[#E5E1DB] bg-white text-sm font-medium text-[#2C312E] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30" />
                           <button type="button" onClick={() => saveName(s)} data-testid={`supplier-name-save-${s.id}`}
                             className="pill-btn px-4 py-1.5 text-xs bg-[#4A5D4E] text-white">Save</button>
@@ -783,7 +807,7 @@ export default function Settings() {
 
         {/* Update Stockbook */}
         {version && (
-          <SettingsSection id="update-card" title="Update Stockbook" icon={Sparkles}
+          <SettingsSection id="update-card" keywords="update version new app upgrade latest" title="Update Stockbook" icon={Sparkles}
             desc={<>Version: <b data-testid="version-commit">{version.commit || "unknown"}</b>
               {version.date && <> · {version.date}</>}
               {version.subject && <span className="block text-xs mt-0.5">Last change: {version.subject}</span>}
@@ -815,7 +839,7 @@ export default function Settings() {
         )}
 
         {/* Mark as urgent: on/off for everyone (switch visible without opening the card) */}
-        <SettingsSection id="urgent-settings" title="Mark as urgent" icon={AlertTriangle}
+        <SettingsSection id="urgent-settings" keywords="urgent red important" title="Mark as urgent" icon={AlertTriangle}
           desc={urgentOn ? "On — the team can mark items URGENT." : "Off — hidden everywhere."}
           right={
             <button type="button" role="switch" aria-checked={urgentOn} aria-label="Mark as urgent" onClick={toggleUrgent} data-testid="urgent-feature"
@@ -830,7 +854,7 @@ export default function Settings() {
         </SettingsSection>
 
         {/* Daily board + alerts */}
-        <SettingsSection id="board-settings" title="Daily list & alerts" icon={CalendarClock}
+        <SettingsSection id="board-settings" keywords="daily list board carry forward reminder alert time morning" title="Daily list & alerts" icon={CalendarClock}
           desc={urgentOn ? "Move unordered items to the next day, and urgent-item notifications." : "Move unordered items to the next day."}>
           {carry !== null && (
             <label className="mt-4 flex items-start gap-3 cursor-pointer">
@@ -855,7 +879,7 @@ export default function Settings() {
 
         {/* Keys for other computers */}
         {keys && (
-          <SettingsSection id="keys-settings" title="Keys for other computers" icon={KeyRound}
+          <SettingsSection id="keys-settings" keywords="key api token computer connect" title="Keys for other computers" icon={KeyRound}
             desc={<>Type these into the helper scripts on the Tally computer and the shop laptop. Keep them private, like passwords.</>}>
             <div className="mt-4 space-y-3 text-sm">
               <div className="rounded-xl bg-[#F9F8F6] border border-[#E5E1DB] p-3">
@@ -883,7 +907,7 @@ export default function Settings() {
         )}
 
         {/* Android app */}
-        <SettingsSection id="android-app" title="Android app" icon={Smartphone}
+        <SettingsSection id="android-app" keywords="android apk phone install download app" title="Android app" icon={Smartphone}
           desc={"Install the Stockbook app on phones — it updates itself."}>
           <ol className="mt-3 list-decimal pl-5 space-y-1.5 text-sm text-[#4A4F4B]">
             <li>
@@ -919,7 +943,7 @@ export default function Settings() {
 
         {/* Backups */}
         {backupInfo && (
-          <SettingsSection id="backup-settings" title="Backups" icon={HardDrive}
+          <SettingsSection id="backup-settings" keywords="backup restore download copy data export" title="Backups" icon={HardDrive}
             desc={<>A backup is made every time Stockbook starts and every day at 9 PM — on this computer, plus an extra copy on another drive.</>}>
             <div className="mt-4 grid gap-2 text-sm">
               <div>
@@ -969,7 +993,7 @@ export default function Settings() {
 
         {/* Tally Prime connection */}
         {tally && (
-          <SettingsSection id="tally-settings" title="Tally connection" icon={PlugZap}
+          <SettingsSection id="tally-settings" keywords="tally sync import export connection stock" title="Tally connection" icon={PlugZap}
             desc={<>Brings new items and purchase bills from Tally Prime, so new medicines and their suppliers appear here automatically.</>}>
 
             {agentMode ? (
@@ -1140,6 +1164,7 @@ export default function Settings() {
             </details>
           </SettingsSection>
         )}
+        </SettingsSearch.Provider>
       </div>
     </AppShell>
   );

@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { Plus, Search, Upload, ClipboardPaste, Pencil, Trash2, X, FileUp, CheckSquare, Copy, AlertTriangle } from "lucide-react";
 import CompanyInput from "../components/CompanyInput";
 import { capFirst } from "../lib/text";
+import { editOnDoubleClick } from "../lib/dblclick";
 
 const PAGE = 500;
 
@@ -391,6 +392,7 @@ export default function MedicineDatabase() {
           <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#6B726C]" />
           <input
             data-testid="search-medicines"
+            data-main-input
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Search by medicine or company…"
@@ -462,6 +464,7 @@ export default function MedicineDatabase() {
                   return (
                   <tr key={m.id} data-testid={`medicine-row-${m.id}`}
                     onClick={(e) => clickRow(e, i, m.id)}
+                    onDoubleClick={editOnDoubleClick(() => openEdit(m))}
                     onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }}
                     className={`border-t border-[#E5E1DB] cursor-default select-none ${isSel ? "bg-[#E8EEE9]" : "hover:bg-[#F9F8F6]"}`}>
                     <td className="pl-3 md:pl-4 pr-1 py-3">
@@ -605,7 +608,7 @@ export default function MedicineDatabase() {
                   </span>
                 </label>
                 <div className="mt-6 flex justify-end gap-3">
-                  <button onClick={() => setShowTally(false)} className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
+                  <button onClick={() => setShowTally(false)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
                   <button
                     data-testid="tally-import-submit"
                     disabled={!tallyFile || tallyBusy}
@@ -723,8 +726,8 @@ export default function MedicineDatabase() {
               </div>
             </div>
             <div className="mt-8 flex justify-end gap-3">
-              <button type="button" onClick={() => setShowForm(false)} className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
-              <button data-testid="save-medicine-btn" type="submit" className="pill-btn px-6 py-2.5 bg-[#4A5D4E] text-white">Save</button>
+              <button type="button" onClick={() => setShowForm(false)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
+              <button data-testid="save-medicine-btn" data-save-shortcut type="submit" className="pill-btn px-6 py-2.5 bg-[#4A5D4E] text-white">Save</button>
             </div>
           </form>
         </div>
@@ -811,7 +814,7 @@ export default function MedicineDatabase() {
                 {(() => { const p = dupPlan(); const n = p.reduce((t, x) => t + x.merge_ids.length, 0); return `${n} to merge in ${p.length} group${p.length === 1 ? "" : "s"}`; })()}
               </span>
               <div className="flex gap-2">
-                <button onClick={() => setDupes(null)} className="pill-btn px-4 py-2.5 border border-[#E5E1DB] text-sm">Close</button>
+                <button onClick={() => setDupes(null)} data-esc-close className="pill-btn px-4 py-2.5 border border-[#E5E1DB] text-sm">Close</button>
                 <button onClick={mergeDupes} disabled={dupBusy || dupPlan().length === 0} data-testid="merge-duplicates-btn"
                   className="pill-btn px-5 py-2.5 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">Merge selected</button>
               </div>
@@ -828,7 +831,7 @@ export default function MedicineDatabase() {
                 <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Medicines</div>
                 <h3 className="font-serif text-3xl mt-1 text-[#2C312E]">Recently deleted</h3>
               </div>
-              <button onClick={() => setDeletedList(null)} className="p-2 rounded-full hover:bg-[#F2EFEB]"><X size={18} /></button>
+              <button onClick={() => setDeletedList(null)} data-esc-close className="p-2 rounded-full hover:bg-[#F2EFEB]"><X size={18} /></button>
             </div>
             <p className="text-sm text-[#6B726C] mb-4">These stay deleted: Tally sync won't add them back. Bring one back if it was deleted by mistake.</p>
             {deletedList.batches.length === 0 && <div className="text-sm text-[#6B726C] py-6 text-center">Nothing deleted.</div>}
@@ -873,7 +876,7 @@ export default function MedicineDatabase() {
               className="w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] font-mono text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
             />
             <div className="mt-6 flex justify-end gap-3">
-              <button onClick={() => setShowPaste(false)} className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
+              <button onClick={() => setShowPaste(false)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
               <button data-testid="paste-import-btn" onClick={submitPaste} className="pill-btn px-6 py-2.5 bg-[#4A5D4E] text-white">Import</button>
             </div>
           </div>
