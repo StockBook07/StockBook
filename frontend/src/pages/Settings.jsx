@@ -335,11 +335,15 @@ export default function Settings() {
 
   // ---- Board: carry unordered items to the next day ----
   const [carry, setCarry] = useState(null);
-  useEffect(() => { api.get("/board-settings").then((r) => setCarry(r.data.carry_forward)).catch(() => {}); }, []);
-  const toggleCarry = async () => {
-    try { const { data } = await api.put("/board-settings", { carry_forward: !carry }); setCarry(data.carry_forward); }
+  const [hideOrderedItems, setHideOrderedItems] = useState(null);
+  const takeBoard = (d) => { setCarry(d.carry_forward); setHideOrderedItems(!!d.hide_ordered_items); };
+  useEffect(() => { api.get("/board-settings").then((r) => takeBoard(r.data)).catch(() => {}); }, []);
+  const saveBoard = async (change) => {
+    try { const { data } = await api.put("/board-settings", change); takeBoard(data); }
     catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
+  const toggleCarry = () => saveBoard({ carry_forward: !carry });
+  const toggleHideOrderedItems = () => saveBoard({ hide_ordered_items: !hideOrderedItems });
   // ---- Mark as urgent: on/off for everyone ----
   const { urgent: urgentOn } = useFeatures();
   const toggleUrgent = async () => {
@@ -385,6 +389,11 @@ export default function Settings() {
     finally { if (check) setChecking(false); }
   }, []);
   useEffect(() => { loadVersion(true); }, [loadVersion]);
+  const toggleAutoUpdate = async () => {
+    const on = !version?.auto_update;
+    try { const { data } = await api.put("/system/auto-update", { on }); setVersion((v) => ({ ...v, auto_update: data.auto_update })); }
+    catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
   const [makingKey, setMakingKey] = useState(false);
   const makeAccessKey = async () => {
     setMakingKey(true);
@@ -822,7 +831,7 @@ export default function Settings() {
 
         {/* Update Stockbook */}
         {version && (
-          <SettingsSection id="update-card" keywords="update version new app upgrade latest" title="Update Stockbook" icon={Sparkles}
+          <SettingsSection id="update-card" keywords="update version new app upgrade latest automatic auto by itself" title="Update Stockbook" icon={Sparkles}
             desc={<>Version: <b data-testid="version-commit">{version.commit || "unknown"}</b>
               {version.date && <> · {version.date}</>}
               {version.subject && <span className="block text-xs mt-0.5">Last change: {version.subject}</span>}
@@ -875,6 +884,15 @@ export default function Settings() {
                   </button>
                 </div>
                 <p className="text-xs text-[#6B726C] mt-2">Works from a phone too. A safety backup is made first; your data is kept. Nobody has to stop working — every device switches to the new version by itself.</p>
+                {version.auto_update !== undefined && (
+                  <label className="mt-4 flex items-start gap-3 cursor-pointer">
+                    <input type="checkbox" checked={!!version.auto_update} onChange={toggleAutoUpdate} data-testid="auto-update" className="mt-1 h-4 w-4 accent-[#4A5D4E]" />
+                    <span className="text-sm text-[#2C312E]">
+                      Update by itself
+                      <span className="block text-xs text-[#6B726C]">Stockbook looks for a new version every 10 minutes and updates itself (safety backup first). Open phones and computers switch over at a quiet moment — no button to press.</span>
+                    </span>
+                  </label>
+                )}
               </>
             ) : (
               <p className="text-xs text-[#6B726C] mt-2">{version.reason}</p>
@@ -898,14 +916,23 @@ export default function Settings() {
         </SettingsSection>
 
         {/* Daily board + alerts */}
-        <SettingsSection id="board-settings" keywords="daily list board carry forward reminder alert time morning" title="Daily list & alerts" icon={CalendarClock}
-          desc={urgentOn ? "Move unordered items to the next day, and urgent-item notifications." : "Move unordered items to the next day."}>
+        <SettingsSection id="board-settings" keywords="daily list board carry forward reminder alert time morning hide ordered items" title="Daily list & alerts" icon={CalendarClock}
+          desc={urgentOn ? "Move unordered items to the next day, hide ordered items, and urgent-item notifications." : "Move unordered items to the next day, and hide ordered items."}>
           {carry !== null && (
             <label className="mt-4 flex items-start gap-3 cursor-pointer">
               <input type="checkbox" checked={carry} onChange={toggleCarry} data-testid="carry-forward" className="mt-1 h-4 w-4 accent-[#4A5D4E]" />
               <span className="text-sm text-[#2C312E]">
                 Move items that weren't ordered to the next day
                 <span className="block text-xs text-[#6B726C]">Each morning, yesterday's unordered items come to today's list so nothing is forgotten. Ordered items stay in their day's history.</span>
+              </span>
+            </label>
+          )}
+          {hideOrderedItems !== null && (
+            <label className="mt-4 flex items-start gap-3 cursor-pointer">
+              <input type="checkbox" checked={hideOrderedItems} onChange={toggleHideOrderedItems} data-testid="hide-ordered-items" className="mt-1 h-4 w-4 accent-[#4A5D4E]" />
+              <span className="text-sm text-[#2C312E]">
+                Hide ordered items on the board
+                <span className="block text-xs text-[#6B726C]">Once an item is ticked as ordered it leaves the supplier's list on Today's Board, so only what's still to order is shown. Ordered items stay in History and the Short item list.</span>
               </span>
             </label>
           )}
@@ -986,7 +1013,7 @@ export default function Settings() {
           )}
           <p className="text-xs text-[#6B726C] mt-3">
             The app updates itself: when a new version is out, each phone shows "Stockbook update — Update now" when the app is opened
-            (checked every few hours), then one tap on Install. New screens and features come from the server straight away, without any app update.
+            (checked every hour), then one tap on Install. New screens and features come from the server straight away, without any app update.
           </p>
         </SettingsSection>
 

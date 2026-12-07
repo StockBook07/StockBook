@@ -3,7 +3,7 @@ import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import { toast } from "sonner";
-import { Download, Copy, CopyPlus, Trash2, PackageOpen, Pencil, LayoutGrid, List, Plus, Check, Camera, MessageCircle, AlertTriangle, Pin, PinOff, Search, X, ImagePlus, Send, ChevronDown, ChevronUp, Forward } from "lucide-react";
+import { Download, Copy, CopyPlus, Trash2, PackageOpen, Pencil, LayoutGrid, List, Plus, Check, Camera, MessageCircle, AlertTriangle, Pin, PinOff, Search, X, ImagePlus, Send, ChevronDown, ChevronUp, Forward, Eye, EyeOff } from "lucide-react";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
 import QtyInput from "../components/QtyInput";
 import DateField from "../components/DateField";
@@ -285,18 +285,29 @@ export default function AdminHome() {
     return next;
   });
 
+  // Settings → "Hide ordered items on the board": ticked items leave the lists
+  const [hideOrderedItems, setHideOrderedItems] = useState(false);
+  // "Hide ordered suppliers": lists where everything is ordered step aside (remembered on this device)
+  const [hideDoneSuppliers, setHideDoneSuppliers] = useState(() => localStorage.getItem("boardHideDoneSuppliers") === "1");
+  const toggleDoneSuppliers = () => setHideDoneSuppliers((v) => {
+    try { localStorage.setItem("boardHideDoneSuppliers", v ? "0" : "1"); } catch { /* full */ }
+    return !v;
+  });
+
   // quiet: refresh the lists in place (no "Loading…" over the board)
   const load = useCallback(async (quiet) => {
     if (quiet !== true) setLoading(true);
     try {
-      const [sRes, lRes, pRes] = await Promise.all([
+      const [sRes, lRes, pRes, bRes] = await Promise.all([
         api.get("/suppliers"),
         api.get("/logs", { params: { date } }),
         api.get("/board/pins").catch(() => ({ data: { ids: [] } })),
+        api.get("/board-settings").catch(() => ({ data: {} })),
       ]);
       setSuppliers(sRes.data);
       setLogs(lRes.data);
       setPins(pRes.data.ids || []);
+      setHideOrderedItems(!!bRes.data.hide_ordered_items);
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
     } finally { setLoading(false); }
@@ -323,7 +334,7 @@ export default function AdminHome() {
   const shownLogs = useMemo(() => (catFilter ? logs.filter((l) => l.category === catFilter) : logs), [logs, catFilter]);
 
   // One card per (item, supplier list). An item from 3 suppliers shows in 3 columns.
-  const columns = useMemo(() => {
+  const allColumns = useMemo(() => {
     const map = new Map();
     map.set(UNASSIGNED, { id: UNASSIGNED, name: "Unassigned", items: [] });
     // In a section (e.g. Ayurvedic) only the suppliers that deal in it show
@@ -365,7 +376,11 @@ export default function AdminHome() {
     () => (catFilter ? suppliers.filter((s) => !s.deals_in?.length || s.deals_in.includes(catFilter)).length : suppliers.length),
     [suppliers, catFilter]
   );
-  const hiddenSupplierCount = boardQ.trim() ? 0 : Math.max(0, sectionSupplierCount - columns.filter((c) => c.id !== UNASSIGNED).length);
+  const hiddenSupplierCount = boardQ.trim() ? 0 : Math.max(0, sectionSupplierCount - allColumns.filter((c) => c.id !== UNASSIGNED).length);
+  // A supplier list where every item is ordered (nothing left to order there)
+  const isDoneColumn = (c) => c.id !== UNASSIGNED && c.items.length > 0 && c.items.every((it) => it.log.ordered_supplier_id);
+  const doneSupplierCount = allColumns.filter(isDoneColumn).length;
+  const columns = hideDoneSuppliers && !boardQ.trim() ? allColumns.filter((c) => !isDoneColumn(c)) : allColumns;
 
   const togglePin = async (sid) => {
     const next = pins.includes(sid) ? pins.filter((x) => x !== sid) : [...pins, sid];
@@ -925,6 +940,18 @@ export default function AdminHome() {
                 : `Show all suppliers${hiddenSupplierCount > 0 ? ` (+${hiddenSupplierCount} empty)` : ""}`}
             </button>
           )}
+          {view === "board" && !boardQ.trim() && (doneSupplierCount > 0 || hideDoneSuppliers) && (
+            <button
+              data-testid="toggle-done-suppliers"
+              onClick={toggleDoneSuppliers}
+              aria-pressed={hideDoneSuppliers}
+              className={`pill-btn inline-flex items-center gap-2 px-4 py-2 text-sm border ${hideDoneSuppliers ? "bg-[#2C312E] text-white border-[#2C312E]" : "bg-white border-[#C9C3BA] text-[#4A5D4E] hover:bg-[#F2EFEB]"}`}
+              title="Suppliers whose whole list is ordered step aside, so the ones still pending come forward"
+            >
+              {hideDoneSuppliers ? <Eye size={15} /> : <EyeOff size={15} />}
+              {hideDoneSuppliers ? `Show ordered suppliers${doneSupplierCount ? ` (${doneSupplierCount})` : ""}` : `Hide ordered suppliers (${doneSupplierCount})`}
+            </button>
+          )}
         </div>
 
         {loading ? (
@@ -989,6 +1016,12 @@ export default function AdminHome() {
           </div>
         ) : (
           <DragDropContext onDragStart={() => { dragging.current = true; }} onDragEnd={(r) => { dragging.current = false; onDragEnd(r); }}>
+            {columns.length === 0 && hideDoneSuppliers && doneSupplierCount > 0 && (
+              <div className="py-16 text-center text-[#6B726C]" data-testid="all-suppliers-done">
+                <div className="font-serif text-2xl text-[#2C312E]">Everything is ordered ✓</div>
+                <div className="mt-1 text-sm">{doneSupplierCount} supplier{doneSupplierCount === 1 ? "" : "s"} hidden. Tap “Show ordered suppliers” to see them.</div>
+              </div>
+            )}
             <div className="flex gap-5 overflow-x-auto pb-6" data-testid="kanban-board">
               {columns.map((col) => (
                 <Droppable droppableId={col.id} key={col.id}>
@@ -1087,7 +1120,7 @@ export default function AdminHome() {
                                 <div className="px-1 text-sm text-[#6B726C]">Everything here is ordered ✓</div>
                               )}
                               {todo.map((it, index) => renderCard(it.log, it.sid, index, col))}
-                              {done.length > 0 && (
+                              {done.length > 0 && !hideOrderedItems && (
                                 <button type="button" onClick={() => toggleOrderedPart(col.id)} data-testid={`ordered-head-${col.id}`}
                                   className="w-full flex items-center gap-2 px-1 pt-3 text-xs uppercase tracking-[0.2em] font-semibold text-[#6B726C] hover:text-[#2C312E]">
                                   <span className="flex-1 border-t border-[#D9D4CC]" />
@@ -1095,7 +1128,7 @@ export default function AdminHome() {
                                   <span className="flex-1 border-t border-[#D9D4CC]" />
                                 </button>
                               )}
-                              {showDone && done.map((it, i) => renderCard(it.log, it.sid, todo.length + i, col))}
+                              {showDone && !hideOrderedItems && done.map((it, i) => renderCard(it.log, it.sid, todo.length + i, col))}
                               {provided.placeholder}
                             </div>
                           </>

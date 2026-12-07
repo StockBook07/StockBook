@@ -32,8 +32,10 @@ import java.util.Arrays;
  */
 final class AppUpdater {
     static final String RELEASE = "https://github.com/StockBook07/StockBook/releases/download/apk-latest/";
-    private static final long CHECK_EVERY_MS = 6L * 3600 * 1000;
-    private static final long LATER_MS = 24L * 3600 * 1000;
+    private static final long CHECK_EVERY_MS = 3600L * 1000; // every hour (when the app is opened)
+    private static final long LATER_MS = 6L * 3600 * 1000;
+    /** True while the Desk screen is locked for a supplier: don't ask about updates then. */
+    static volatile boolean paused;
 
     private final Activity activity;
     private boolean busy;
@@ -91,7 +93,7 @@ final class AppUpdater {
 
     /** manual = the person tapped "Check for app update": always check and always answer. */
     void check(boolean manual) {
-        if (busy) return;
+        if (busy || (paused && !manual)) return;
         long now = System.currentTimeMillis();
         if (!manual && now - prefs().getLong("update_checked_at", 0) < CHECK_EVERY_MS) return;
         prefs().edit().putLong("update_checked_at", now).apply();

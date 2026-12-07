@@ -546,6 +546,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void pinApp() {
             runOnUiThread(() -> {
+                AppUpdater.paused = true; // no update question while a supplier holds the phone
                 try { startLockTask(); } catch (Exception ignored) { }
             });
         }
@@ -553,6 +554,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void unpinApp() {
             runOnUiThread(() -> {
+                AppUpdater.paused = false;
                 try { stopLockTask(); } catch (Exception ignored) { }
             });
         }
