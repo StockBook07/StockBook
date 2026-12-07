@@ -66,8 +66,8 @@ def test_carry_forward_history_reports_activity_trash(tmp_path, monkeypatch):
         assert today == ["PAN 40"]
         assert [l["medicine_name"] for l in c.get("/api/logs", params={"date": yesterday}, headers=a).json()] == ["DOLO 650"]
         # Switched off: nothing moves
-        assert c.put("/api/board-settings", json={"carry_forward": False}, headers=a).json() == {"carry_forward": False}
-        assert c.get("/api/board-settings", headers=a).json() == {"carry_forward": False}
+        assert c.put("/api/board-settings", json={"carry_forward": False}, headers=a).json()["carry_forward"] is False
+        assert c.get("/api/board-settings", headers=a).json()["carry_forward"] is False
 
         # History across days and reports
         r = c.get("/api/history", headers=a)

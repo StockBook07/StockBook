@@ -4601,23 +4601,32 @@ def put_features(payload: FeaturesIn, admin: dict = Depends(require_admin), conn
 
 # ---------- Board settings ----------
 class BoardSettingsIn(BaseModel):
-    carry_forward: bool
+    carry_forward: Optional[bool] = None
+    hide_ordered_items: Optional[bool] = None  # the board leaves out the "Items that are ordered" part
+
+
+def _board_settings(conn: sqlite3.Connection) -> dict:
+    st = _get_settings(conn, ["carry_forward", "hide_ordered_items"])
+    return {"carry_forward": st.get("carry_forward") == "1", "hide_ordered_items": st.get("hide_ordered_items") == "1"}
 
 
 @api_router.get("/board-settings")
 def get_board_settings(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    st = _get_settings(conn, ["carry_forward"])
-    return {"carry_forward": st.get("carry_forward") == "1"}
+    return _board_settings(conn)
 
 
 @api_router.put("/board-settings")
 def put_board_settings(payload: BoardSettingsIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    values = {"carry_forward": "1" if payload.carry_forward else "0"}
-    if payload.carry_forward:
-        values["carry_forward_since"] = today_str()  # only items from now on move forward
-    _put_settings(conn, values)
-    log_activity(conn, admin, "Carry unordered items to the next day: " + ("on" if payload.carry_forward else "off"))
-    return {"carry_forward": payload.carry_forward}
+    if payload.carry_forward is not None:
+        values = {"carry_forward": "1" if payload.carry_forward else "0"}
+        if payload.carry_forward:
+            values["carry_forward_since"] = today_str()  # only items from now on move forward
+        _put_settings(conn, values)
+        log_activity(conn, admin, "Carry unordered items to the next day: " + ("on" if payload.carry_forward else "off"))
+    if payload.hide_ordered_items is not None:
+        _put_settings(conn, {"hide_ordered_items": "1" if payload.hide_ordered_items else "0"})
+        log_activity(conn, admin, "Hide ordered items on the board: " + ("on" if payload.hide_ordered_items else "off"))
+    return _board_settings(conn)
 
 
 # ---------- Message for a new employee (Settings → Android app) ----------
@@ -4813,6 +4822,8 @@ def system_version(check: bool = False, user: dict = Depends(get_current_user)):
     info["update"] = dict(updater.status)
     if user["role"] == "admin":
         info["access"] = updater.access_info()
+        with open_db() as conn:
+            info["auto_update"] = _auto_update_on(conn)
     if user["role"] != "admin":  # employees: only what the "Update app" button needs
         info = {k: info[k] for k in ("commit", "can_update", "latest", "update_available", "update") if k in info}
     return info
@@ -4883,7 +4894,7 @@ def system_phone_app_refresh(_: dict = Depends(require_admin)):
 
 
 def _upkeep_loop(stop: threading.Event):
-    """Every 6 hours: copy a new phone app if there is one; once a week: the disk clean-up."""
+    """Every hour: copy a new phone app if there is one; once a week: the disk clean-up."""
     if stop.wait(120):
         return
     while not stop.is_set():
@@ -4896,8 +4907,91 @@ def _upkeep_loop(stop: threading.Event):
                 upkeep.clean(DATA_DIR, DB_PATH, server_only=updater.can_update()[0])
         except Exception:
             logger.exception("Clean-up failed")
-        if stop.wait(6 * 3600):
+        if stop.wait(3600):
             return
+
+
+# ---------- Stockbook updates itself (Settings → "Update by itself", on unless turned off) ----------
+# Right away: GitHub tells the server the moment a new version is on main (POST /system/new-version,
+# sent by .github/workflows/tell-server.yml). Every few minutes the server also looks by itself,
+# in case that message was missed.
+AUTO_UPDATE_EVERY = 5 * 60  # seconds between looks at GitHub when nobody tells us
+_update_wake = threading.Event()
+_new_version_told_at = [0.0]
+
+
+def _auto_update_on(conn: sqlite3.Connection) -> bool:
+    return _get_settings(conn, ["auto_update"])["auto_update"] != "0"
+
+
+class AutoUpdateIn(BaseModel):
+    on: bool
+
+
+@api_router.put("/system/auto-update")
+def system_auto_update(payload: AutoUpdateIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    _put_settings(conn, {"auto_update": "1" if payload.on else "0"})
+    log_activity(conn, admin, "Update by itself: " + ("on" if payload.on else "off"))
+    return {"auto_update": payload.on}
+
+
+def auto_update_once(failed: dict) -> str:
+    """One look: when GitHub has a newer version, update (safety backup first) and restart.
+    failed: remembers a version whose update failed, so it isn't tried again every 10 minutes.
+    Returns what happened (for the log and tests)."""
+    with open_db() as conn:
+        if not _auto_update_on(conn):
+            return "off"
+    if not updater.can_update()[0] or updater.status.get("running"):
+        return "can't"
+    commit = updater.current_version().get("commit", "")
+    latest = updater.latest_commit()
+    if not latest or not commit or latest == commit:
+        return "newest"
+    if failed.get("version") == latest and time.time() - failed.get("at", 0) < 6 * 3600:
+        return "failed before"
+    err = updater.start(lambda: backup.run_backup(DB_PATH, PHOTOS_DIR, DATA_DIR))
+    if err:
+        return err
+    with open_db() as conn:
+        log_activity(conn, {"name": "Stockbook"}, "Started updating itself", f"{commit} → {latest}")
+    failed.update(version=latest, at=time.time())  # cleared by the restart when it works
+    return "started"
+
+
+@api_router.post("/system/new-version", include_in_schema=False)
+def system_new_version():
+    """GitHub: "a new version (or phone app) is ready". Needs no login: it only makes the server look
+    at GitHub now (at most every 20 seconds); the server still checks for itself what is there."""
+    now = time.time()
+    if now - _new_version_told_at[0] >= 20:
+        _new_version_told_at[0] = now
+        _update_wake.set()
+    return {"ok": True}
+
+
+def _auto_update_loop(stop: threading.Event):
+    failed: dict = {}
+    if stop.wait(60):  # let the server settle after a start (or the restart of an update)
+        return
+    while not stop.is_set():
+        _update_wake.clear()
+        try:
+            upkeep.refresh_apk(APK_DIR)  # a new phone app: phones see it at once
+        except Exception as e:
+            logger.info("Phone app copy: %s", e)
+        try:
+            what = auto_update_once(failed)
+            if what not in ("off", "can't", "newest", "failed before", "started"):
+                logger.info("Update by itself: %s", what)
+        except Exception:
+            logger.exception("Update by itself failed")
+        for _ in range(AUTO_UPDATE_EVERY):  # wake early when GitHub tells us
+            if stop.is_set():
+                return
+            if _update_wake.wait(1):
+                time.sleep(5)  # GitHub may still be finishing the push
+                break
 
 
 @api_router.post("/system/update")
@@ -5665,6 +5759,7 @@ def on_startup():
         threading.Thread(target=_monitor_loop, args=(_stop_background,), daemon=True, name="health-monitor").start()
         threading.Thread(target=_gbackup_loop, args=(_stop_background,), daemon=True, name="gmail-backup").start()
         threading.Thread(target=_upkeep_loop, args=(_stop_background,), daemon=True, name="upkeep").start()
+        threading.Thread(target=_auto_update_loop, args=(_stop_background,), daemon=True, name="auto-update").start()
 
 
 @app.on_event("shutdown")

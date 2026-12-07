@@ -1,0 +1,26 @@
+name: Tell the Stockbook server about the new version
+
+# The moment something new is on main, the shop's Stockbook server is told, so it updates itself
+# right away (Settings -> Update Stockbook -> "Update by itself"). The message carries nothing secret:
+# the server only looks at GitHub itself and takes what is on main.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  tell:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Tell the server
+        env:
+          SERVER: ${{ vars.STOCKBOOK_SERVER_URL || 'https://stockbook07.duckdns.org' }}
+        run: |
+          for i in 1 2 3; do
+            if curl -fsS -m 20 -X POST "$SERVER/api/system/new-version"; then echo; echo "Told $SERVER"; exit 0; fi
+            sleep 10
+          done
+          echo "::warning::Couldn't reach the server; it will find the new version by itself within a few minutes"

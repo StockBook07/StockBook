@@ -139,12 +139,13 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         visible = true;
-        updater.onResume(); // new app version? (checked every few hours)
+        updater.onResume(); // new app version? (checked now and every few minutes while open)
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        updater.onPause();
         visible = false;
         try {
             CookieManager.getInstance().flush();
@@ -546,6 +547,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void pinApp() {
             runOnUiThread(() -> {
+                AppUpdater.paused = true; // no update question while a supplier holds the phone
                 try { startLockTask(); } catch (Exception ignored) { }
             });
         }
@@ -553,6 +555,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void unpinApp() {
             runOnUiThread(() -> {
+                AppUpdater.paused = false;
                 try { stopLockTask(); } catch (Exception ignored) { }
             });
         }

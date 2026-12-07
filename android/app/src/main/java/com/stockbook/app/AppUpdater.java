@@ -9,6 +9,8 @@ import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.widget.Toast;
 
@@ -32,12 +34,24 @@ import java.util.Arrays;
  */
 final class AppUpdater {
     static final String RELEASE = "https://github.com/StockBook07/StockBook/releases/download/apk-latest/";
-    private static final long CHECK_EVERY_MS = 6L * 3600 * 1000;
-    private static final long LATER_MS = 24L * 3600 * 1000;
+    // Every 3 minutes while the app is open (and each time it is opened): a new app is offered almost at once.
+    // The server copies a new app the moment GitHub has built it.
+    private static final long CHECK_EVERY_MS = 3L * 60 * 1000;
+    private static final long LATER_MS = 3L * 3600 * 1000;
+    /** True while the Desk screen is locked for a supplier: don't ask about updates then. */
+    static volatile boolean paused;
 
     private final Activity activity;
     private boolean busy;
     private JSONObject waitingForPermission; // update to continue once "install unknown apps" is allowed
+    private AlertDialog asking; // the "Update now?" question, while it is on screen
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            check(false);
+            handler.postDelayed(this, CHECK_EVERY_MS);
+        }
+    };
 
     AppUpdater(Activity activity) {
         this.activity = activity;
@@ -78,20 +92,26 @@ final class AppUpdater {
         }
     }
 
-    /** Called when the app opens / comes back. */
+    /** Called when the app opens / comes back: check now, then every few minutes while it stays open. */
     void onResume() {
+        handler.removeCallbacks(tick);
         if (waitingForPermission != null && canInstall()) {
             JSONObject info = waitingForPermission;
             waitingForPermission = null;
             download(info);
             return;
         }
-        check(false);
+        handler.post(tick);
+    }
+
+    /** The app went to the background: stop looking until it comes back. */
+    void onPause() {
+        handler.removeCallbacks(tick);
     }
 
     /** manual = the person tapped "Check for app update": always check and always answer. */
     void check(boolean manual) {
-        if (busy) return;
+        if (busy || (paused && !manual) || (asking != null && asking.isShowing())) return;
         long now = System.currentTimeMillis();
         if (!manual && now - prefs().getLong("update_checked_at", 0) < CHECK_EVERY_MS) return;
         prefs().edit().putLong("update_checked_at", now).apply();
@@ -129,7 +149,7 @@ final class AppUpdater {
     }
 
     private void ask(JSONObject info) {
-        new AlertDialog.Builder(activity)
+        asking = new AlertDialog.Builder(activity)
                 .setTitle("Stockbook update")
                 .setMessage("A new version of the Stockbook app is ready (" + info.optString("versionName") + ").\n\n"
                         + "It takes about a minute. Your login and all data stay as they are.")
