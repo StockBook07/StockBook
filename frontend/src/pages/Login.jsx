@@ -118,6 +118,10 @@ export default function Login() {
           <p className="mt-10 text-xs text-[#6B726C]">
             Only the admin can create employee accounts. Ask them to invite you.
           </p>
+          {typeof window !== "undefined" && window.StockbookAndroid && typeof window.StockbookAndroid.changeServer === "function" && (
+            <button type="button" onClick={() => window.StockbookAndroid.changeServer()} data-testid="change-server"
+              className="mt-3 text-xs text-[#6B726C] underline">Change server address</button>
+          )}
         </div>
       </div>
     </div>

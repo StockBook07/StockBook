@@ -980,6 +980,7 @@ class LogCreate(BaseModel):
     client_id: Optional[str] = None
     barcode: Optional[str] = None  # scanned pack: remember which medicine it is
     company: Optional[str] = None  # company name typed with the item (remembered for the medicine if it has none)
+    order_qty: Optional[str] = None  # quantity required (how much to order) — shows in the admin's Order box
 
 
 class LogAssignSupplier(BaseModel):
@@ -1006,7 +1007,7 @@ class LogUpdate(BaseModel):
     medicine_name: Optional[str] = None
     quantity: Optional[str] = None
     category: Optional[str] = None   # move the item to another section ("" = no section)
-    order_qty: Optional[str] = None  # how much to order (admin only)
+    order_qty: Optional[str] = None  # quantity required / how much to order
 
 
 class PasteImport(BaseModel):
@@ -3046,6 +3047,7 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
         "category": category,
         "urgent": 1 if payload.urgent and _urgent_on(conn) else 0,
         "client_id": client_id,
+        "order_qty": (payload.order_qty or "").strip()[:60],
     }
     cols = ", ".join(doc.keys())
     conn.execute(f"INSERT INTO logs ({cols}) VALUES ({', '.join('?' * len(doc))})", list(doc.values()))
@@ -3056,7 +3058,8 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
     if code:
         conn.execute("INSERT OR REPLACE INTO barcodes (code, medicine_id, medicine_name, created_at) VALUES (?, ?, ?, ?)",
                      (code, medicine_id, name, doc["created_at"]))
-    log_activity(conn, user, "Noted item" + (" (URGENT)" if payload.urgent else ""), f"{name} — qty {doc['quantity']}")
+    log_activity(conn, user, "Noted item" + (" (URGENT)" if payload.urgent else ""),
+                 f"{name} — qty {doc['quantity']}" + (f", required {doc['order_qty']}" if doc["order_qty"] else ""))
     if user.get("role") != "admin":
         # Employees never see supplier info
         return {k: v for k, v in doc.items() if k not in EMPLOYEE_HIDDEN_LOG_FIELDS}
@@ -3328,7 +3331,7 @@ def update_log(log_id: str, payload: LogUpdate, user: dict = Depends(get_current
         if not cat and not is_admin:
             raise HTTPException(status_code=400, detail="Choose a section")
         upd["category"] = cat
-    if payload.order_qty is not None and is_admin:
+    if payload.order_qty is not None:  # employees: on their own items (checked above)
         upd["order_qty"] = payload.order_qty.strip()[:60]
     if not upd:
         raise HTTPException(status_code=400, detail="Nothing to update")
@@ -5702,8 +5705,8 @@ async def wait_for_change(since: str = "", _: dict = Depends(get_current_user)):
 
 def _note_on_board(conn, user, medicine_id, name, quantity, category):
     """A customer order also goes on today's board, so it gets ordered."""
-    log = create_log(LogCreate(medicine_id=medicine_id, medicine_name=name, quantity=quantity or "1",
-                               category=category or None), user, conn)
+    log = create_log(LogCreate(medicine_id=medicine_id, medicine_name=name, quantity="Nil",
+                               order_qty=quantity or "", category=category or None), user, conn)
     return log["id"]
 
 

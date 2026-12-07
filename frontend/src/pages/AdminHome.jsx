@@ -39,7 +39,7 @@ function OrderQty({ log, onSave, testid }) {
   useEffect(() => { setV(log.order_qty || ""); }, [log.order_qty]);
   return (
     <div className="flex items-center gap-2 mt-1.5" onMouseDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()}>
-      <label className="text-[11px] uppercase tracking-wider text-[#4A5D4E] font-semibold" htmlFor={testid}>Order</label>
+      <label className="text-[11px] uppercase tracking-wider text-[#4A5D4E] font-semibold" htmlFor={testid}>Required</label>
       <QtyInput
         id={testid}
         name="order_qty"
@@ -49,7 +49,7 @@ function OrderQty({ log, onSave, testid }) {
         onChange={setV}
         onBlur={() => onSave(v.trim())}
         onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
-        placeholder="qty to order"
+        placeholder="qty required"
         className="w-28 px-2 py-1 rounded-lg border border-[#E5E1DB] bg-[#F9F8F6] text-sm text-[#2C312E] placeholder:text-[#B5B9B5] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30 focus:bg-white"
       />
     </div>
@@ -1047,7 +1047,7 @@ export default function AdminHome() {
               onChange={(e) => setEditing({ ...editing, medicine_name: capFirst(e.target.value) })}
               className="mt-1 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
             />
-            <label className="block mt-4 text-xs text-[#6B726C]">Quantity to order (goes in the WhatsApp list)</label>
+            <label className="block mt-4 text-xs text-[#6B726C]">Quantity required (goes in the WhatsApp list)</label>
             <QtyInput
               testid="edit-log-order"
               kind="order"

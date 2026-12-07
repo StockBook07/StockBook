@@ -960,6 +960,10 @@ export default function Settings() {
             <li>Log in with the username and password from <b>Team accounts</b> above.</li>
           </ol>
           <PhoneAppOnServer />
+          {window.StockbookAndroid && typeof window.StockbookAndroid.changeServer === "function" && (
+            <button type="button" onClick={() => window.StockbookAndroid.changeServer()}
+              className="mt-2 text-xs text-[#6B726C] underline">Change this phone's server address</button>
+          )}
           {window.location.origin !== APP_SERVER && (
             <p className="mt-2 text-xs text-[#6B726C]" data-testid="server-address-note">
               The app opens <b className="break-all">{APP_SERVER}</b> by itself. To use this server instead, press the phone's
