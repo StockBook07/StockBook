@@ -214,3 +214,26 @@ def test_two_way_tally_jobs(tmp_path, monkeypatch):
         assert c.get("/api/tally/agent-script").status_code == 401
         s = c.get("/api/tally/agent-script", headers=k)
         assert s.status_code == 200 and b"$AgentVersion" in s.content
+
+
+def test_names_for_phone_search_and_quiet_agent(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, e, _m = logins(c)
+        sid = c.post("/api/suppliers", json={"name": "Kishoram Agencies"}, headers=a).json()["id"]
+        c.post("/api/medicines", json={"name": "Dolo 650", "company": "Micro", "default_supplier_id": sid}, headers=a)
+        full = c.get("/api/medicines/names", headers=a).json()
+        assert full["items"][0][1:] == ["Dolo 650", "Micro", sid]
+        assert c.get("/api/medicines/names", params={"v": full["v"]}, headers=a).json() == {"v": full["v"], "same": True}
+        emp = c.get("/api/medicines/names", headers=e).json()
+        assert emp["items"][0][1:] == ["Dolo 650", "Micro"] and emp["v"] != full["v"]  # employees never get supplier info
+        c.post("/api/medicines", json={"name": "Pan 40"}, headers=a)
+        assert "items" in c.get("/api/medicines/names", params={"v": full["v"]}, headers=a).json()
+        # The Tally computer checking in doesn't make every screen fetch its lists again
+        k = {"X-Stockbook-Key": c.get("/api/keys", headers=a).json()["tally_push_key"]["key"]}
+        before = c.get("/api/changes", headers=a).json()["stamp"]
+        c.post("/api/tally/agent", json={"event": "check"}, headers=k)
+        c.post("/api/tally/agent", json={"event": "progress", "text": "Reading"}, headers=k)
+        assert c.get("/api/changes", headers=a).json()["stamp"] == before
+        c.post("/api/logs", json={"medicine_name": "X", "quantity": "1"}, headers=a)
+        assert c.get("/api/changes", headers=a).json()["stamp"] != before
