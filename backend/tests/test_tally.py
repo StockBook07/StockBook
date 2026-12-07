@@ -132,9 +132,10 @@ def test_tally_import_and_copy(tmp_path, monkeypatch):
         assert c.put(f"/api/logs/{log['id']}/order", json={"supplier_id": sups["Shree Medicos"]}, headers=e).status_code == 403
         o = c.put(f"/api/logs/{log['id']}/order", json={"supplier_id": sups["Shree Medicos"]}, headers=a).json()
         assert o["ordered_supplier_name"] == "Shree Medicos" and o["ordered_by_name"] == "Admin" and o["ordered_at"]
-        assert "Dolo 650" in export(sups["Shree Medicos"]) and "Dolo 650" not in export(sups["Kishoram Agencies"])
+        # Once ordered it is left out of every WhatsApp list (so it isn't sent again)
+        assert "Dolo 650" not in export(sups["Shree Medicos"]) and "Dolo 650" not in export(sups["Kishoram Agencies"])
         full = export()
-        assert full.count("Dolo 650") == 1 and "*Kishoram Agencies*" not in full
+        assert "Dolo 650" not in full and "*Kishoram Agencies*" not in full
         # Can't tick for a supplier the item isn't listed under
         assert c.put(f"/api/logs/{log['id']}/order", json={"supplier_id": sups["Manual Choice"]}, headers=a).status_code == 400
         # Untick -> back in both lists

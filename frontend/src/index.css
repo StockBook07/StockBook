@@ -149,8 +149,8 @@ h1, h2, h3, h4, .font-serif {
     background: var(--surface-alt);
     border: 1px solid var(--border);
     border-radius: 1rem;
-    min-width: 300px;
-    max-width: 340px;
+    width: 340px;
+    max-width: 88vw;
     display: flex;
     flex-direction: column;
     max-height: calc(100vh - 220px);
@@ -166,8 +166,8 @@ h1, h2, h3, h4, .font-serif {
 }
 
 /* Ticked (ordered) items: faded grey card, sits at the bottom of the list */
-.kanban-card.is-ordered { background: #ECEAE6; opacity: 0.6; box-shadow: none; }
-html.dark .kanban-card.is-ordered { background: #161917; opacity: 0.55; }
+.kanban-card.is-ordered { background: #ECEAE6; box-shadow: none; padding: 0.6rem 0.85rem; }
+html.dark .kanban-card.is-ordered { background: #161917; }
 
 .kanban-card.is-dragging {
     transform: scale(1.03);

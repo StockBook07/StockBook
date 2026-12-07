@@ -253,3 +253,24 @@ def test_employee_quantity_required(tmp_path, monkeypatch):
         assert c.put(f"/api/logs/{lid}", json={"order_qty": "1"}, headers=m).status_code in (403, 404)
         row = [x for x in c.get("/api/logs", headers=a).json() if x["id"] == lid][0]
         assert row["order_qty"] == "10 bottles"
+
+
+def test_whatsapp_list_leaves_out_ordered_items(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, e, _m = logins(c)
+        sid = c.post("/api/suppliers", json={"name": "Kishoram"}, headers=a).json()["id"]
+        ids = []
+        for n in ("Dolo 650", "Pan 40"):
+            med = c.post("/api/medicines", json={"name": n, "default_supplier_id": sid}, headers=a).json()
+            ids.append(c.post("/api/logs", json={"medicine_id": med["id"], "medicine_name": n, "quantity": "1", "category": "ethical"}, headers=e).json()["id"])
+        c.post("/api/logs/order-bulk", json={"supplier_id": sid, "log_ids": ids, "ordered": True}, headers=a)
+        r = c.get("/api/logs/export/text", params={"supplier_id": sid}, headers=a).json()
+        assert r["count"] == 0 and r["ordered"] == 2 and "Dolo" not in r["text"]
+        # A new item noted the same evening: only it goes in the next list
+        med = c.post("/api/medicines", json={"name": "Softvisc 10ml", "default_supplier_id": sid}, headers=a).json()
+        c.post("/api/logs", json={"medicine_id": med["id"], "medicine_name": "Softvisc 10ml", "quantity": "Nil", "order_qty": "5 bottles", "category": "ethical"}, headers=e)
+        r = c.get("/api/logs/export/text", params={"supplier_id": sid}, headers=a).json()
+        assert r["count"] == 1 and "1. Softvisc 10ml — 5 bottles" in r["text"] and "Dolo" not in r["text"] and "Pan 40" not in r["text"]
+        assert "Softvisc" in c.get("/api/logs/export/text", headers=a).json()["text"]
+        assert c.get("/api/logs/export/pdf", headers=a).status_code == 200

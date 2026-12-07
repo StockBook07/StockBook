@@ -4643,16 +4643,25 @@ def _grouped_logs(conn: sqlite3.Connection, date: Optional[str], supplier_id: Op
 
 @api_router.get("/logs/export/text")
 def export_text(date: Optional[str] = None, supplier_id: Optional[str] = None, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """The list to send on WhatsApp: only items still to order. Items already ticked as ordered
+    (and crossed out on the board) are left out, so a second list sent the same day has only the new ones."""
     d = date or today_str()
     lines = [f"Order List — {d}", ""]
+    count = ordered = 0
     for sup_name, items in _grouped_logs(conn, d, supplier_id):
+        todo = [it for it in items if not it.get("ordered_supplier_id")]
+        ordered += len(items) - len(todo)
+        if not todo:
+            continue
+        items = todo
+        count += len(items)
         lines.append(f"*{sup_name}*")
         for i, it in enumerate(items, 1):
             comp = f" ({it['company']})" if it.get("company") else ""
             order = (it.get("order_qty") or "").strip()
             lines.append(f"{i}. {it['medicine_name']}{comp}" + (f" — {order}" if order else ""))
         lines.append("")
-    return {"text": "\n".join(lines)}
+    return {"text": "\n".join(lines), "count": count, "ordered": ordered}
 
 
 @api_router.get("/logs/export/pdf")
@@ -4669,11 +4678,18 @@ def export_pdf(date: Optional[str] = None, supplier_id: Optional[str] = None, _:
 
     for sup_name, items in grouped:
         story.append(Paragraph(xml_escape(sup_name), section_style))
-        data = [["#", "Medicine", "Company", "Qty left", "Order"]]
-        for i, it in enumerate(items, 1):
-            data.append([str(i), it["medicine_name"], it.get("company", ""), it.get("quantity", ""), it.get("order_qty") or ""])
+        # Still to order first; items already ordered after them, in grey
+        todo = [it for it in items if not it.get("ordered_supplier_id")]
+        done = [it for it in items if it.get("ordered_supplier_id")]
+        data = [["#", "Medicine", "Company", "Qty left", "Required"]]
+        for i, it in enumerate(todo + done, 1):
+            req = it.get("order_qty") or ""
+            if it.get("ordered_supplier_id"):
+                req = (req + " — " if req else "") + "Ordered"
+            data.append([str(i), it["medicine_name"], it.get("company", ""), it.get("quantity", ""), req])
         t = Table(data, colWidths=[1 * cm, 7 * cm, 4 * cm, 3 * cm, 3 * cm])
-        t.setStyle(TableStyle([
+        grey = [("TEXTCOLOR", (0, len(todo) + 1), (-1, -1), colors.HexColor("#8A908B"))] if done else []
+        t.setStyle(TableStyle(grey + [
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#4A5D4E")),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
             ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),

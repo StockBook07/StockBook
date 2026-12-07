@@ -63,4 +63,4 @@ def test_merge_suppliers(tmp_path, monkeypatch):
         assert logs[avas["id"]]["ordered_supplier_id"] == new
         assert [s["id"] for s in logs[only_old["id"]]["suppliers"]] == [new]
         text = c.get("/api/logs/export/text", params={"supplier_id": new}, headers=a).json()["text"]
-        assert "AVAS 40" in text and "OLD ONLY" in text
+        assert "AVAS 40" not in text and "OLD ONLY" in text  # already ordered: not sent on WhatsApp again
