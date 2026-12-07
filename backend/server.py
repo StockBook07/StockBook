@@ -58,7 +58,7 @@ import monitor
 import updater
 import upkeep
 import pharmacy
-import counter
+import desk
 from collections import deque
 
 JWT_ALGORITHM = "HS256"
@@ -122,7 +122,7 @@ CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
     username TEXT NOT NULL UNIQUE COLLATE NOCASE,
     name TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('admin', 'employee')),
+    role TEXT NOT NULL CHECK (role IN ('admin', 'employee', 'desk')),
     password_hash TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
@@ -421,6 +421,14 @@ def init_db():
         if "password_view" not in user_cols:
             # The password an admin set, kept so admins can look it up (sealed with the server's key)
             conn.execute("ALTER TABLE users ADD COLUMN password_view TEXT")
+        # The Desk login (shop phone for visiting suppliers) is a third role: older databases only allow two
+        users_sql = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").fetchone()[0]
+        if "'desk'" not in users_sql and "CHECK (role IN ('admin', 'employee'))" in users_sql:
+            cols = ", ".join(f'"{r["name"]}"' for r in conn.execute("PRAGMA table_info(users)"))
+            conn.execute("ALTER TABLE users RENAME TO users_before_desk")
+            conn.execute(users_sql.replace("CHECK (role IN ('admin', 'employee'))", "CHECK (role IN ('admin', 'employee', 'desk'))"))
+            conn.execute(f"INSERT INTO users (rowid, {cols}) SELECT rowid, {cols} FROM users_before_desk")
+            conn.execute("DROP TABLE users_before_desk")
         delmed_cols = {r["name"] for r in conn.execute("PRAGMA table_info(deleted_medicines)")}
         if "merged_into" not in delmed_cols:
             conn.execute("ALTER TABLE deleted_medicines ADD COLUMN merged_into TEXT NOT NULL DEFAULT ''")
@@ -476,7 +484,7 @@ def init_db():
             "SELECT id, default_supplier_id FROM medicines WHERE default_supplier_id IS NOT NULL"
         )
         pharmacy.migrate(conn)  # customer orders, refills, expiry, H1 register, two-way Tally...
-        counter.migrate(conn)  # supplier screen (shop tablet for visiting suppliers)
+        desk.migrate(conn)  # Desk login: the shop phone visiting suppliers tick on
         _give_return_lists_ids(conn)
         _install_undo_triggers(conn)
         conn.execute("DELETE FROM undo_rows WHERE activity_id IS NULL")  # start-up fixes are not undoable activities
@@ -873,6 +881,8 @@ def get_current_user(request: Request, conn: sqlite3.Connection = Depends(get_db
         raise HTTPException(status_code=401, detail="User not found")
     if payload.get("tv", 0) != (user.pop("token_version") or 0):
         raise HTTPException(status_code=401, detail="Signed out — please log in again")
+    if user["role"] == "desk" and not desk.desk_allowed(request.url.path):
+        raise HTTPException(status_code=403, detail="The Desk login only opens the supplier list")
     return user
 
 
@@ -1133,7 +1143,7 @@ def create_user(payload: UserCreate, admin: dict = Depends(require_admin), conn:
     username = payload.username.strip()
     if not username or not payload.name.strip() or not payload.password:
         raise HTTPException(status_code=400, detail="Name, username and password are required")
-    if payload.role not in ("admin", "employee"):
+    if payload.role not in ("admin", "employee", "desk"):
         raise HTTPException(status_code=400, detail="Invalid role")
     if conn.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
         raise HTTPException(status_code=400, detail="Username already exists")
@@ -2882,7 +2892,7 @@ def _decorate_logs(conn: sqlite3.Connection, logs: List[dict]) -> List[dict]:
       suppliers        [{id, name}] lists the item appears in (first = default)
       ordered_supplier_name
       alt_suppliers    other suppliers this medicine is known to come from, not yet listed
-      offers           visiting suppliers who ticked "I can bring this" on the supplier screen
+      offers           visiting suppliers who ticked "I can bring this" on the Desk
     """
     names = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM suppliers")}
     by_log = {}
@@ -2895,7 +2905,7 @@ def _decorate_logs(conn: sqlite3.Connection, logs: List[dict]) -> List[dict]:
             if r["supplier_id"] in names:
                 by_log.setdefault(r["log_id"], []).append({"id": r["supplier_id"], "name": names[r["supplier_id"]]})
     links = _supplier_links(conn, [l["medicine_id"] for l in logs])
-    offers = counter.offers_for(conn, ids)
+    offers = desk.offers_for(conn, ids)
     for l in logs:
         l["offers"] = offers.get(l["id"], [])
         l["suppliers"] = by_log.get(l["id"], [])
@@ -5777,10 +5787,11 @@ api_router.include_router(pharmacy.make_router({
     "find_supplier": _find_supplier, "note_on_board": _note_on_board, "return_value": _return_value,
     "check_agent_key": _check_agent_key, "wake_agent": lambda conn: None, "script_version": lambda: _agent_script()[1],
 }))
-api_router.include_router(counter.make_router({
-    "get_db": get_db, "require_admin": require_admin, "log_activity": log_activity,
-    "jwt_secret": JWT_SECRET, "jwt_algorithm": JWT_ALGORITHM, "get_settings": _get_settings, "put_settings": _put_settings,
+api_router.include_router(desk.make_router({
+    "get_db": get_db, "get_current_user": get_current_user, "require_admin": require_admin, "log_activity": log_activity,
     "carry_forward": _carry_forward, "today": today_str, "natural_key": natural_key,
+    "client_address": _client_address, "login_check": _login_check, "login_failed": _login_failed, "login_ok": _login_ok,
+    "verify_password": verify_password,
 }))
 app.include_router(api_router)
 

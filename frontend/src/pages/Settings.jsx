@@ -19,7 +19,7 @@ import { CATEGORIES } from "../lib/categories";
 import { useFeatures, setFeatures } from "../lib/features";
 import { byName } from "../lib/sort";
 import TallySendCard from "../components/TallySendCard";
-import CounterCard from "../components/CounterCard";
+import DeskCard from "../components/DeskCard";
 
 // Every supplier with its sections, to check and change them in one place
 function SuppliersBySection({ suppliers, onChange }) {
@@ -690,6 +690,7 @@ export default function Settings() {
               <select data-testid="new-user-role" value={newUser.role} onChange={(e) => setNewUser({ ...newUser, role: e.target.value })} className="px-4 py-2.5 rounded-xl border border-[#E5E1DB] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30">
                 <option value="employee">Employee</option>
                 <option value="admin">Admin</option>
+                <option value="desk">Desk (shop phone for visiting suppliers)</option>
               </select>
               <input data-testid="new-user-email" type="text" autoCapitalize="none" required value={newUser.username} onChange={(e) => setNewUser({ ...newUser, username: e.target.value })} placeholder="Username (used to log in)" className="px-4 py-2.5 rounded-xl border border-[#E5E1DB] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30" />
               <PasswordInput testid="new-user-password" required value={newUser.password} onChange={(v) => setNewUser({ ...newUser, password: v })} placeholder="Password" className="w-full px-4 py-2.5 rounded-xl border border-[#E5E1DB] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30" />
@@ -816,7 +817,7 @@ export default function Settings() {
             )}
           </div>
         </SettingsSection>
-        <CounterCard suppliers={suppliers} />
+        <DeskCard suppliers={suppliers} />
         <CompaniesCard />
 
         {/* Update Stockbook */}

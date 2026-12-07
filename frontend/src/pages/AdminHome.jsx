@@ -733,7 +733,7 @@ export default function AdminHome() {
                 </div>
                 {log.offers?.length > 0 && (
                   <div className={`mt-3 ${sid ? "pl-8" : ""}`} data-testid={`offers-${key}`}>
-                    <div className="text-[11px] uppercase tracking-wider font-semibold text-[#1F8F4E] mb-1">Can bring (supplier screen)</div>
+                    <div className="text-[11px] uppercase tracking-wider font-semibold text-[#1F8F4E] mb-1">Can bring (told on the Desk)</div>
                     <div className="flex flex-wrap gap-1.5">
                       {log.offers.map((s) => {
                         const listed = (log.suppliers || []).some((x) => x.id === s.id);
