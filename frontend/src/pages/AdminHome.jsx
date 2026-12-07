@@ -731,11 +731,29 @@ export default function AdminHome() {
                   </div>
                   <OrderQty log={log} testid={`order-qty-${key}`} onSave={(v) => saveOrderQty(log, v)} />
                 </div>
-                {log.alt_suppliers?.length > 0 && (
+                {log.offers?.length > 0 && (
+                  <div className={`mt-3 ${sid ? "pl-8" : ""}`} data-testid={`offers-${key}`}>
+                    <div className="text-[11px] uppercase tracking-wider font-semibold text-[#1F8F4E] mb-1">Can bring (supplier screen)</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {log.offers.map((s) => {
+                        const listed = (log.suppliers || []).some((x) => x.id === s.id);
+                        return (
+                          <button key={s.id} type="button" disabled={listed} data-testid={`offer-${key}-${s.id}`}
+                            onClick={() => addToSupplier(log, s.id)}
+                            title={listed ? `Already in ${s.name}'s list` : `Put it in ${s.name}'s list too`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#E3F3E8] border border-[#BFE3CB] text-[13px] font-medium text-[#1F6B3B] hover:bg-[#1F8F4E] hover:text-white disabled:hover:bg-[#E3F3E8] disabled:hover:text-[#1F6B3B] disabled:cursor-default">
+                            {listed ? <Check size={12} /> : <Plus size={12} />} {s.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                {log.alt_suppliers?.some((s) => !(log.offers || []).some((o) => o.id === s.id)) && (
                   <div className={`mt-3 ${sid ? "pl-8" : ""}`} data-testid={`alt-suppliers-${key}`}>
                     <div className="text-[11px] uppercase tracking-wider text-[#6B726C] mb-1">Also available from</div>
                     <div className="flex flex-wrap gap-1.5">
-                      {log.alt_suppliers.map((s) => (
+                      {log.alt_suppliers.filter((s) => !(log.offers || []).some((o) => o.id === s.id)).map((s) => (
                         <button
                           key={s.id}
                           data-testid={`add-to-${key}-${s.id}`}

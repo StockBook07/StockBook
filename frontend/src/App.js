@@ -52,13 +52,16 @@ const Customers = page(() => import("@/pages/Customers"));
 const H1Register = page(() => import("@/pages/H1Register"));
 const Expiry = page(() => import("@/pages/Expiry"));
 const ShopReports = page(() => import("@/pages/ShopReports"));
+const CounterScreen = page(() => import("@/pages/CounterScreen"));
+// This device is the shop's supplier screen (Settings → Supplier screen): only that screen opens here
+const isCounter = (() => { try { return !!localStorage.getItem("sb-counter"); } catch { return false; } })();
 
 // Start fetching the page being opened right away, while the login is still being checked.
 const opening = {
   "/employee": EmployeeHome, "/returns": ReturnsPage, "/admin": AdminHome, "/admin/medicines": MedicineDatabase,
   "/admin/settings": Settings, "/admin/history": HistoryPage, "/admin/activity": ActivityPage,
 }[window.location.pathname.replace(/\/+$/, "")];
-if (opening) opening.load().catch(() => {});
+if (opening && !isCounter) opening.load().catch(() => {});
 
 // After the first screen is up, fetch the user's other pages quietly, so they open at once (and offline).
 function PreloadPages() {
@@ -84,6 +87,15 @@ function RoleRedirect() {
 
 function App() {
   const [, mode] = useTheme();
+  if (isCounter) {
+    return (
+      <>
+        <Toaster position="top-center" richColors theme={mode} />
+        <VersionWatcher />
+        <Suspense fallback={null}><CounterScreen /></Suspense>
+      </>
+    );
+  }
   return (
     <AuthProvider>
       <BrowserRouter>

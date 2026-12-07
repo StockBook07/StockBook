@@ -58,6 +58,7 @@ import monitor
 import updater
 import upkeep
 import pharmacy
+import counter
 from collections import deque
 
 JWT_ALGORITHM = "HS256"
@@ -475,6 +476,7 @@ def init_db():
             "SELECT id, default_supplier_id FROM medicines WHERE default_supplier_id IS NOT NULL"
         )
         pharmacy.migrate(conn)  # customer orders, refills, expiry, H1 register, two-way Tally...
+        counter.migrate(conn)  # supplier screen (shop tablet for visiting suppliers)
         _give_return_lists_ids(conn)
         _install_undo_triggers(conn)
         conn.execute("DELETE FROM undo_rows WHERE activity_id IS NULL")  # start-up fixes are not undoable activities
@@ -2880,6 +2882,7 @@ def _decorate_logs(conn: sqlite3.Connection, logs: List[dict]) -> List[dict]:
       suppliers        [{id, name}] lists the item appears in (first = default)
       ordered_supplier_name
       alt_suppliers    other suppliers this medicine is known to come from, not yet listed
+      offers           visiting suppliers who ticked "I can bring this" on the supplier screen
     """
     names = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM suppliers")}
     by_log = {}
@@ -2892,7 +2895,9 @@ def _decorate_logs(conn: sqlite3.Connection, logs: List[dict]) -> List[dict]:
             if r["supplier_id"] in names:
                 by_log.setdefault(r["log_id"], []).append({"id": r["supplier_id"], "name": names[r["supplier_id"]]})
     links = _supplier_links(conn, [l["medicine_id"] for l in logs])
+    offers = counter.offers_for(conn, ids)
     for l in logs:
+        l["offers"] = offers.get(l["id"], [])
         l["suppliers"] = by_log.get(l["id"], [])
         listed = {s["id"] for s in l["suppliers"]}
         l["alt_suppliers"] = [s for s in links.get(l["medicine_id"], []) if s["id"] not in listed]
@@ -5771,6 +5776,11 @@ api_router.include_router(pharmacy.make_router({
     "log_activity": log_activity, "new_id": new_id, "search_key": search_key, "natural_key": natural_key,
     "find_supplier": _find_supplier, "note_on_board": _note_on_board, "return_value": _return_value,
     "check_agent_key": _check_agent_key, "wake_agent": lambda conn: None, "script_version": lambda: _agent_script()[1],
+}))
+api_router.include_router(counter.make_router({
+    "get_db": get_db, "require_admin": require_admin, "log_activity": log_activity,
+    "jwt_secret": JWT_SECRET, "jwt_algorithm": JWT_ALGORITHM, "get_settings": _get_settings, "put_settings": _put_settings,
+    "carry_forward": _carry_forward, "today": today_str, "natural_key": natural_key,
 }))
 app.include_router(api_router)
 
