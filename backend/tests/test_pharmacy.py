@@ -274,3 +274,24 @@ def test_whatsapp_list_leaves_out_ordered_items(tmp_path, monkeypatch):
         assert r["count"] == 1 and "1. Softvisc 10ml — 5 bottles" in r["text"] and "Dolo" not in r["text"] and "Pan 40" not in r["text"]
         assert "Softvisc" in c.get("/api/logs/export/text", headers=a).json()["text"]
         assert c.get("/api/logs/export/pdf", headers=a).status_code == 200
+
+
+def test_send_to_another_supplier_makes_it_the_default(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, e, _m = logins(c)
+        wrong = c.post("/api/suppliers", json={"name": "Kishoram"}, headers=a).json()["id"]
+        right = c.post("/api/suppliers", json={"name": "Mahaveer"}, headers=a).json()["id"]
+        med = c.post("/api/medicines", json={"name": "Softvisc 10ml", "default_supplier_id": wrong}, headers=a).json()
+        lid = c.post("/api/logs", json={"medicine_id": med["id"], "medicine_name": "Softvisc 10ml", "quantity": "Nil", "category": "ethical"}, headers=e).json()["id"]
+        r = c.put(f"/api/logs/{lid}/assign", json={"supplier_id": right, "from_supplier_id": wrong, "remember": True, "forget_from": True}, headers=a).json()
+        assert [s["id"] for s in r["suppliers"]] == [right] and r["learned"]
+        m = [x for x in c.get("/api/medicines", headers=a).json() if x["id"] == med["id"]][0]
+        assert m["default_supplier_name"] == "Mahaveer" and m["other_suppliers"] == []  # the wrong one is forgotten
+        # Next time it is noted it goes to the right list by itself
+        l2 = c.post("/api/logs", json={"medicine_id": med["id"], "medicine_name": "Softvisc 10ml", "quantity": "1", "category": "ethical"}, headers=e).json()["id"]
+        assert [s["id"] for s in [x for x in c.get("/api/logs", headers=a).json() if x["id"] == l2][0]["suppliers"]] == [right]
+        # Undo puts everything back
+        assert c.post(f"/api/undo/{r['undo']}", headers=a).status_code == 200
+        m = [x for x in c.get("/api/medicines", headers=a).json() if x["id"] == med["id"]][0]
+        assert m["default_supplier_name"] == "Kishoram"
