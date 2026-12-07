@@ -9,6 +9,8 @@ const KEY = "sb-desk"; // { id, name, locked } — survives a reload, so a locke
 const readState = () => { try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch { return null; } };
 const saveState = (v) => { try { if (v) localStorage.setItem(KEY, JSON.stringify(v)); else localStorage.removeItem(KEY); } catch { /* private mode */ } };
 const app = () => window.StockbookAndroid;
+const QUOTE = "“Every tick helps someone get well sooner.”";
+const shortDay = () => new Date().toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
 const today = () => new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
 
 /**
@@ -116,43 +118,37 @@ function SupplierList({ sel, onBack, setLocked }) {
   };
 
   const shown = useMemo(() => (items || []).filter((x) => !q.trim() || smartMatch(x.name, q) || smartMatch(x.company, q)), [items, q]);
-  const ticked = (items || []).filter((x) => x.mine).length;
 
   return (
     <div className="min-h-screen bg-[#F9F8F6] text-[#2C312E]">
       <div className="max-w-3xl mx-auto px-4 pb-28" data-testid="desk-list">
-        <div className="sticky top-0 z-10 bg-[#F9F8F6] pt-4 pb-3">
-          <div className="flex items-center gap-2">
+        <div className="sticky top-0 z-10 bg-[#F9F8F6] pt-3 pb-3">
+          <div className="flex items-center gap-2 h-11">
             {!locked && (
-              <button type="button" onClick={onBack} title="Back to suppliers" className="shrink-0 p-2.5 -ml-2 rounded-full hover:bg-[#F2EFEB]" data-testid="desk-back">
-                <ArrowLeft size={24} />
+              <button type="button" onClick={onBack} title="Back to suppliers" className="shrink-0 p-2 -ml-2 rounded-full hover:bg-[#F2EFEB]" data-testid="desk-back">
+                <ArrowLeft size={22} />
               </button>
             )}
-            <div className="min-w-0 flex-1">
-              <div className="text-sm uppercase tracking-[0.25em] text-[#6B726C]">Shortage list · {today()}</div>
-              <h1 className="font-serif text-3xl md:text-4xl leading-tight [overflow-wrap:anywhere]">{locked ? `Hello, ${sel.name}` : sel.name}</h1>
-            </div>
+            <div className="flex-1 text-sm text-[#9AA09B]">{shortDay()}</div>
             {locked ? (
               <button type="button" onClick={() => setUnlocking(true)} title="Unlock" data-testid="desk-unlock"
-                className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-full border border-[#E5E1DB] text-[#6B726C] text-sm">
-                <Lock size={16} /> Locked
+                className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#E5E1DB] text-[#6B726C] text-sm">
+                <Lock size={15} /> Locked
               </button>
             ) : (
               <button type="button" onClick={lock} data-testid="desk-lock"
-                className="shrink-0 pill-btn inline-flex items-center gap-2 px-5 py-3 bg-[#2C312E] text-white text-lg font-semibold">
-                <Lock size={18} /> Lock
+                className="shrink-0 pill-btn inline-flex items-center gap-1.5 px-4 py-2 bg-[#2C312E] text-white text-base font-medium">
+                <Lock size={16} /> Lock
               </button>
             )}
           </div>
-          <p className="mt-2 text-lg text-[#6B726C]">
-            {locked ? "Tick the medicines you can bring." : "Press Lock, then give the phone to the supplier."}
-            {items && <> <b className="text-[#2C312E]">{items.length}</b> needed today{ticked > 0 && <>, <b className="text-[#3D4D40]">{ticked}</b> ticked</>}.</>}
-          </p>
-          <div className="relative mt-3">
-            <Search size={20} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#9AA09B]" />
+          <h1 className="mt-1 font-sans text-2xl font-semibold leading-snug [overflow-wrap:anywhere]">{sel.name}</h1>
+          <p className="mt-1.5 font-serif italic text-lg text-[#8A918B]" data-testid="desk-quote">{QUOTE}</p>
+          <div className="relative mt-4">
+            <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#9AA09B]" />
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a medicine…" data-testid="desk-find"
-              className="w-full pl-12 pr-12 py-3.5 rounded-2xl bg-white border border-[#E5E1DB] text-lg focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
-            {q && <button type="button" onClick={() => setQ("")} className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-[#6B726C]" aria-label="Clear"><X size={20} /></button>}
+              className="w-full pl-11 pr-11 py-3 rounded-xl bg-white border border-[#E5E1DB] text-base focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
+            {q && <button type="button" onClick={() => setQ("")} className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-[#6B726C]" aria-label="Clear"><X size={18} /></button>}
           </div>
         </div>
         {items === null && <div className="py-16 text-center text-xl text-[#6B726C]">Loading…</div>}
