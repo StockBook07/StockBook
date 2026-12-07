@@ -889,7 +889,7 @@ export default function Settings() {
                     <input type="checkbox" checked={!!version.auto_update} onChange={toggleAutoUpdate} data-testid="auto-update" className="mt-1 h-4 w-4 accent-[#4A5D4E]" />
                     <span className="text-sm text-[#2C312E]">
                       Update by itself
-                      <span className="block text-xs text-[#6B726C]">Stockbook looks for a new version every 10 minutes and updates itself (safety backup first). Open phones and computers switch over at a quiet moment — no button to press.</span>
+                      <span className="block text-xs text-[#6B726C]">As soon as a new version is out, Stockbook updates itself (safety backup first). Open phones and computers switch over at a quiet moment — no button to press.</span>
                     </span>
                   </label>
                 )}
@@ -1013,7 +1013,7 @@ export default function Settings() {
           )}
           <p className="text-xs text-[#6B726C] mt-3">
             The app updates itself: when a new version is out, each phone shows "Stockbook update — Update now" when the app is opened
-            (checked every hour), then one tap on Install. New screens and features come from the server straight away, without any app update.
+            (within a few minutes), then one tap on Install. New screens and features come from the server straight away, without any app update.
           </p>
         </SettingsSection>
 

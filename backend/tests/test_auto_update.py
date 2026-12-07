@@ -46,3 +46,12 @@ def test_update_by_itself(tmp_path, monkeypatch):
         assert c.put("/api/system/auto-update", json={"on": False}, headers=a).json() == {"auto_update": False}
         assert server.auto_update_once({}) == "off" and len(started) == 1
         assert c.get("/api/system/version", headers=a).json()["auto_update"] is False
+
+        # GitHub says "new version": no login needed, it only wakes the server to look now
+        server._update_wake.clear()
+        server._new_version_told_at[0] = 0
+        assert c.post("/api/system/new-version").json() == {"ok": True}
+        assert server._update_wake.is_set()
+        server._update_wake.clear()
+        assert c.post("/api/system/new-version").status_code == 200  # again at once: ignored
+        assert not server._update_wake.is_set()

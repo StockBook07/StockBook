@@ -4912,7 +4912,12 @@ def _upkeep_loop(stop: threading.Event):
 
 
 # ---------- Stockbook updates itself (Settings → "Update by itself", on unless turned off) ----------
-AUTO_UPDATE_EVERY = 10 * 60  # seconds between looks at GitHub
+# Right away: GitHub tells the server the moment a new version is on main (POST /system/new-version,
+# sent by .github/workflows/tell-server.yml). Every few minutes the server also looks by itself,
+# in case that message was missed.
+AUTO_UPDATE_EVERY = 5 * 60  # seconds between looks at GitHub when nobody tells us
+_update_wake = threading.Event()
+_new_version_told_at = [0.0]
 
 
 def _auto_update_on(conn: sqlite3.Connection) -> bool:
@@ -4954,19 +4959,39 @@ def auto_update_once(failed: dict) -> str:
     return "started"
 
 
+@api_router.post("/system/new-version", include_in_schema=False)
+def system_new_version():
+    """GitHub: "a new version (or phone app) is ready". Needs no login: it only makes the server look
+    at GitHub now (at most every 20 seconds); the server still checks for itself what is there."""
+    now = time.time()
+    if now - _new_version_told_at[0] >= 20:
+        _new_version_told_at[0] = now
+        _update_wake.set()
+    return {"ok": True}
+
+
 def _auto_update_loop(stop: threading.Event):
     failed: dict = {}
-    if stop.wait(300):  # let the server settle after a start (or the restart of an update)
+    if stop.wait(60):  # let the server settle after a start (or the restart of an update)
         return
     while not stop.is_set():
+        _update_wake.clear()
+        try:
+            upkeep.refresh_apk(APK_DIR)  # a new phone app: phones see it at once
+        except Exception as e:
+            logger.info("Phone app copy: %s", e)
         try:
             what = auto_update_once(failed)
             if what not in ("off", "can't", "newest", "failed before", "started"):
                 logger.info("Update by itself: %s", what)
         except Exception:
             logger.exception("Update by itself failed")
-        if stop.wait(AUTO_UPDATE_EVERY):
-            return
+        for _ in range(AUTO_UPDATE_EVERY):  # wake early when GitHub tells us
+            if stop.is_set():
+                return
+            if _update_wake.wait(1):
+                time.sleep(5)  # GitHub may still be finishing the push
+                break
 
 
 @api_router.post("/system/update")

@@ -87,3 +87,9 @@ jobs:
           files: |
             Stockbook.apk
             version.json
+
+      - name: Tell the Stockbook server (it copies the new app at once, and phones offer it)
+        if: env.SIGNED == '1'
+        env:
+          SERVER: ${{ vars.STOCKBOOK_SERVER_URL || 'https://stockbook07.duckdns.org' }}
+        run: curl -fsS -m 20 -X POST "$SERVER/api/system/new-version" || echo "::warning::Server not reached; it copies the app by itself within the hour"
