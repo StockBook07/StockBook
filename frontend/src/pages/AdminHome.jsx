@@ -3,7 +3,7 @@ import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import { toast } from "sonner";
-import { Download, Copy, CopyPlus, Trash2, PackageOpen, Pencil, LayoutGrid, List, Plus, Check, Camera, MessageCircle, AlertTriangle, Pin, PinOff, Search, X, ImagePlus, Send, ChevronDown, ChevronUp } from "lucide-react";
+import { Download, Copy, CopyPlus, Trash2, PackageOpen, Pencil, LayoutGrid, List, Plus, Check, Camera, MessageCircle, AlertTriangle, Pin, PinOff, Search, X, ImagePlus, Send, ChevronDown, ChevronUp, Forward } from "lucide-react";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
 import QtyInput from "../components/QtyInput";
 import DateField from "../components/DateField";
@@ -12,6 +12,7 @@ import { useFeatures } from "../lib/features";
 import PhotoViewer from "../components/PhotoViewer";
 import ScanVoice from "../components/ScanVoice";
 import SupplierMultiPicker from "../components/SupplierMultiPicker";
+import SupplierPicker from "../components/SupplierPicker";
 import { undoToast } from "../lib/undo";
 import { rangeIds } from "../lib/range";
 import { checkAlreadyNoted } from "../lib/duplicate";
@@ -272,6 +273,8 @@ export default function AdminHome() {
   const [editing, setEditing] = useState(null); // { id, medicine_name, quantity }
   // Card whose "add to another supplier" picker is open: "<logId>__<supplierId>"
   const [addingFor, setAddingFor] = useState(null);
+  // Card whose "Send to" picker is open: "<logId>__<supplierId>"
+  const [sendingFor, setSendingFor] = useState(null);
   const [viewing, setViewing] = useState(null); // log whose photo is open
   const [catFilter, setCatFilter] = useState(""); // "" = all categories
   // Suppliers whose "Items that are ordered" part is folded away (remembered on this device)
@@ -482,6 +485,29 @@ export default function AdminHome() {
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
       load(true);
+    }
+  };
+
+  // "Send to" on a card (it was in the wrong list): move it from this list to another supplier's,
+  // and that supplier becomes the medicine's usual one (the wrong one is forgotten for this medicine)
+  const sendTo = async (log, from, to) => {
+    setSendingFor(null);
+    if (!to || to === from) return;
+    const prev = log;
+    setLogs((p) => p.map((l) => {
+      if (l.id !== log.id) return l;
+      const cur = l.suppliers || [];
+      const next = (from && cur.some((s) => s.id === from) ? cur.map((s) => (s.id === from ? { id: to, name: supplierName(to) } : s)) : [{ id: to, name: supplierName(to) }])
+        .filter((s, i, arr) => arr.findIndex((x) => x.id === s.id) === i);
+      return { ...l, suppliers: next };
+    }));
+    try {
+      const { data } = await api.put(`/logs/${log.id}/assign`, { supplier_id: to, from_supplier_id: from, remember: true, forget_from: true });
+      replaceLog(data);
+      undoToast(`${log.medicine_name} sent to ${supplierName(to)} — from now on it goes there by itself`, data.undo, () => load(true));
+    } catch (err) {
+      replaceLog(prev);
+      toast.error(formatApiError(err.response?.data?.detail));
     }
   };
 
@@ -723,30 +749,48 @@ export default function AdminHome() {
                     </div>
                   </div>
                 )}
+                {sendingFor === key && (
+                  <div className={`mt-3 ${sid ? "ml-8" : ""}`} onMouseDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()}>
+                    <div className="text-[13px] text-[#2C312E] mb-1">Send to which supplier? It becomes this medicine's usual supplier.</div>
+                    <SupplierPicker suppliers={suppliers} exclude={sid} autoFocus value=""
+                      onChange={(id) => sendTo(log, sid, id)} onDismiss={() => setSendingFor(null)}
+                      testid={`send-select-${key}`} />
+                  </div>
+                )}
                 {addingFor === key && (
                   <SupplierMultiPicker suppliers={addable} className={`mt-2 ${sid ? "ml-8" : ""}`}
                     onDone={(ids) => addToSupplier(log, ids)} onCancel={() => setAddingFor(null)}
                     testid={`add-select-${key}`} />
                 )}
-                <div className={`flex items-center gap-2 mt-3 pt-2 border-t border-[#E5E1DB]/70 ${sid ? "pl-8" : ""}`}>
-                  <div className="min-w-0 flex-1 text-[13px] text-[#6B726C] leading-snug">
+                <div className={`mt-3 pt-2 border-t border-[#E5E1DB]/70 ${sid ? "pl-8" : ""}`}>
+                  <div className="text-[13px] text-[#6B726C] leading-snug">
                     by {log.added_by_name}
                     {otherLists.length > 0 && <span className="block">Also in: {otherLists.map((s) => s.name).join(", ")}</span>}
                   </div>
-                  <button data-testid={`add-supplier-${key}`} onClick={() => setAddingFor(addingFor === key ? null : key)} className={iconBtn} title="Copy to another supplier's list">
-                    <CopyPlus size={16} />
-                  </button>
-                  <button data-testid={`edit-log-${key}`} onClick={() => openEdit(log)} className={iconBtn} title="Edit">
-                    <Pencil size={16} />
-                  </button>
-                  <button
-                    data-testid={`delete-log-${key}`}
-                    onClick={() => removeFromList(log, sid)}
-                    className="p-2 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"
-                    title={sid && otherLists.length ? "Remove from this supplier's list" : "Delete"}
-                  >
-                    <Trash2 size={16} />
-                  </button>
+                  <div className="flex items-center gap-1.5 mt-2">
+                    <button data-testid={`send-to-${key}`} onClick={() => { setAddingFor(null); setSendingFor(sendingFor === key ? null : key); }}
+                      className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-full border text-[13px] font-medium ${sendingFor === key ? "bg-[#4A5D4E] border-[#4A5D4E] text-white" : "border-[#E5E1DB] text-[#4A5D4E] hover:bg-[#F2EFEB]"}`}
+                      title="Wrong supplier? Send it to the right one — that supplier becomes its usual one">
+                      <Forward size={15} /> Send to
+                    </button>
+                    <button data-testid={`add-supplier-${key}`} onClick={() => { setSendingFor(null); setAddingFor(addingFor === key ? null : key); }}
+                      className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-full border text-[13px] font-medium ${addingFor === key ? "bg-[#4A5D4E] border-[#4A5D4E] text-white" : "border-[#E5E1DB] text-[#4A5D4E] hover:bg-[#F2EFEB]"}`}
+                      title="Also put it in another supplier's list (it stays here too)">
+                      <CopyPlus size={15} /> Copy to
+                    </button>
+                    <span className="flex-1" />
+                    <button data-testid={`edit-log-${key}`} onClick={() => openEdit(log)} className={iconBtn} title="Edit">
+                      <Pencil size={16} />
+                    </button>
+                    <button
+                      data-testid={`delete-log-${key}`}
+                      onClick={() => removeFromList(log, sid)}
+                      className="p-2 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"
+                      title={sid && otherLists.length ? "Remove from this supplier's list" : "Delete"}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
                 </div>
               </>
             )}

@@ -992,6 +992,9 @@ class LogAssignSupplier(BaseModel):
     # When True, the chosen supplier is also saved as the medicine's default
     # (creating the medicine if it was a brand-new, unknown item).
     remember: bool = False
+    # "Send to" on a card (it was in the wrong list): with remember, the list it came from is also
+    # taken off the medicine, so it never goes there again (not even under "Also available from").
+    forget_from: bool = False
 
 
 class LogSupplierAdd(BaseModel):
@@ -3197,6 +3200,8 @@ def assign_log_supplier(log_id: str, payload: LogAssignSupplier, admin: dict = D
                 (medicine_id, log["medicine_name"], log["company"] or "", payload.supplier_id),
             )
         _link_supplier(conn, medicine_id, payload.supplier_id)
+        if payload.forget_from and payload.from_supplier_id and payload.from_supplier_id != payload.supplier_id and medicine_id:
+            conn.execute("DELETE FROM medicine_suppliers WHERE medicine_id = ? AND supplier_id = ?", (medicine_id, payload.from_supplier_id))
     conn.execute("UPDATE logs SET medicine_id = ? WHERE id = ?", (medicine_id, log_id))
 
     current = _log_supplier_ids(conn, log_id)
