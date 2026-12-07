@@ -3,6 +3,8 @@ import { keepInView } from "../lib/listScroll";
 import { api } from "../lib/api";
 import { capFirst } from "../lib/text";
 import { markPicked } from "../lib/tally";
+import { searchMedicines, refreshMedicines } from "../lib/medIndex";
+import { searchKey } from "../lib/search";
 
 // Answers already fetched: going back (backspace) or typing the same thing again is instant.
 // Kept only briefly, and forgotten after any save, so a medicine added a moment ago
@@ -39,6 +41,8 @@ export default function MedicineAutocomplete({
   enterKeyHint,
 }) {
   const [suggestions, setSuggestions] = useState([]);
+  const [shown, setShown] = useState(40); // rows drawn so far (more while scrolling): typing stays smooth on phones
+  useEffect(() => { refreshMedicines(); }, []); // the medicine list on this device, for instant suggestions
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const wrapRef = useRef(null);
@@ -60,9 +64,17 @@ export default function MedicineAutocomplete({
     if (picked.current !== null && value === picked.current) { setOpen(false); return; }
     picked.current = null;
     const key = (returns ? "r:" : "") + value.trim().toLowerCase();
-    const show = (data) => { setSuggestions(data); setOpen(true); setHighlight(0); };
+    const show = (data) => { setSuggestions(data); setOpen(true); setHighlight(0); setShown(40); };
     const hit = cached(key);
     if (hit) { show(hit); return; }
+    // Instant: searched on this device. The server is asked too only for what it adds:
+    // close spellings when little matched, and the MRP / packing on the Item Return List.
+    const local = searchMedicines(value);
+    if (local) {
+      show(local);
+      const fewMatches = local.length < 8 && searchKey(value).length >= 4;
+      if (!returns && !fewMatches) { remember(key, local); return; }
+    }
     let cancel = false;
     const t = setTimeout(async () => {
       try {
@@ -71,12 +83,12 @@ export default function MedicineAutocomplete({
         if (!cancel) {
           setSuggestions(data);
           setOpen(true);
-          setHighlight(0);
+          if (!local) { setHighlight(0); setShown(40); }
         }
       } catch (err) {
         console.error("Medicine suggest failed:", err);
       }
-    }, 150);
+    }, local ? 250 : 120);
     return () => { cancel = true; clearTimeout(t); };
   }, [value, returns]);
 
@@ -100,6 +112,7 @@ export default function MedicineAutocomplete({
     const typed = value.trim();
     const key = (returns ? "r:" : "") + typed.toLowerCase();
     let data = cached(key);
+    if (!data) { const local = searchMedicines(typed); if (local && local.length) data = local; }
     if (!data) {
       try { data = (await api.get(`/medicines/suggest`, { params: { q: typed, ...(returns ? { returns: true } : {}) } })).data; remember(key, data); }
       catch { data = []; }
@@ -147,9 +160,13 @@ export default function MedicineAutocomplete({
         <ul
           ref={listRef}
           data-testid="suggestion-list"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            if (shown < suggestions.length && el.scrollTop + el.clientHeight > el.scrollHeight - 300) setShown((n) => n + 60);
+          }}
           className="absolute z-20 left-0 right-0 mt-2 max-h-80 overflow-y-auto rounded-2xl bg-white border border-[#E5E1DB] shadow-[0_10px_30px_rgba(74,93,78,0.12)]"
         >
-          {suggestions.map((s, i) => (
+          {suggestions.slice(0, Math.max(shown, highlight + 10)).map((s, i) => (
             <li
               key={s.id}
               data-testid={`suggestion-${s.id}`}

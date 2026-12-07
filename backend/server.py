@@ -386,7 +386,7 @@ def open_db():
         changed = conn.total_changes
         conn.commit()
         req = _SAVING_REQUEST.get()
-        if changed and req is not None:
+        if changed and req is not None and not req.get("quiet"):
             req["told"] = True
             _changed()
     except Exception:
@@ -394,6 +394,14 @@ def open_db():
         raise
     finally:
         conn.close()
+
+
+def _quiet_request():
+    """This request only saves bookkeeping (e.g. "the Tally computer checked in"): open screens
+    don't need to fetch their lists again for it."""
+    req = _SAVING_REQUEST.get()
+    if req is not None:
+        req["quiet"] = True
 
 
 def get_db():
@@ -2051,6 +2059,18 @@ def _fuzzy_words(idx: dict, typed: List[str]) -> dict:
 
 
 SUGGEST_LIMIT = 150  # medicine names suggested at most (the list scrolls)
+
+
+@api_router.get("/medicines/names")
+def medicine_names(v: str = "", user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Every medicine name (and company), for searching on the phone itself while typing — instant,
+    no waiting for the internet. v: the version the phone has; nothing is sent when it is still current."""
+    admin = user.get("role") == "admin"
+    ver = "-".join(str(x) for x in _med_signature(conn)) + f"-{BUILD_ID}-{'a' if admin else 'e'}"
+    if v == ver:
+        return {"v": ver, "same": True}
+    sql = "SELECT id, name, company" + (", default_supplier_id" if admin else "") + " FROM medicines"
+    return {"v": ver, "items": [list(r) for r in conn.execute(sql)]}
 
 
 @api_router.get("/medicines/suggest")
@@ -4738,7 +4758,9 @@ def _tally_push_sync(raw: bytes, key: Optional[str], company: str = "", no_alter
         _put_settings(conn, {"tally_last_run": datetime.now(timezone.utc).isoformat(), "tally_last_ok": "1",
                              "tally_last_status": f"Upload from Tally computer: {result['new_medicines']} new items, "
                                                   f"{result['bills_new']} new bills"})
-        return result
+    if any(result.get(k) for k in ("bills_new", "new_medicines", "new_suppliers", "defaults_set")):
+        _changed()  # new medicines / suppliers: open screens (Medicine Database, board) show them
+    return result
 
 
 # ---------- Update Stockbook from Settings ----------
@@ -4922,6 +4944,7 @@ def _agent_state(conn: sqlite3.Connection) -> dict:
 def tally_agent(payload: TallyAgentEvent, request: Request, conn: sqlite3.Connection = Depends(get_db)):
     if not _key_matches(conn, "tally_push_key", request.headers.get("X-Stockbook-Key")):
         raise HTTPException(status_code=401, detail="Wrong or missing Tally upload key")
+    _quiet_request()  # check-ins and progress (every 2 minutes, or seconds while reading): Settings asks for these itself
     now = datetime.now(timezone.utc).isoformat()
     values = {"tally_agent_seen": now}
     out = {"ok": True}

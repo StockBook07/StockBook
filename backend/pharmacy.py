@@ -264,7 +264,7 @@ def mark_in_tally(conn: sqlite3.Connection, items: list, key_fn):
     conn.execute("DELETE FROM _seen_items")
     conn.executemany("INSERT OR IGNORE INTO _seen_items (k) VALUES (?)", keys)
     conn.execute("UPDATE medicines SET in_tally = 1 WHERE in_tally = 0 AND sbkey(name) IN (SELECT k FROM _seen_items)")
-    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('tally_items_seen_at', ?)", (_now(),))
+    conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('tally_items_seen_at', ?)", (_now(),))
 
 
 # ---------- Expiry ----------
