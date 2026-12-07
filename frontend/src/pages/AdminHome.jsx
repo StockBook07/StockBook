@@ -3,7 +3,7 @@ import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import { toast } from "sonner";
-import { Download, Copy, CopyPlus, Trash2, PackageOpen, Pencil, LayoutGrid, List, Plus, Check, Camera, MessageCircle, AlertTriangle, Pin, PinOff, Search, X, ImagePlus, Send } from "lucide-react";
+import { Download, Copy, CopyPlus, Trash2, PackageOpen, Pencil, LayoutGrid, List, Plus, Check, Camera, MessageCircle, AlertTriangle, Pin, PinOff, Search, X, ImagePlus, Send, ChevronDown, ChevronUp } from "lucide-react";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
 import QtyInput from "../components/QtyInput";
 import DateField from "../components/DateField";
@@ -33,13 +33,13 @@ const todayLocal = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
-// Small "Order" box on a card: type how much to order, saved when you leave the box or press Enter
+// "Required" box on a card: type how much to order, saved when you leave the box or press Enter
 function OrderQty({ log, onSave, testid }) {
   const [v, setV] = useState(log.order_qty || "");
   useEffect(() => { setV(log.order_qty || ""); }, [log.order_qty]);
   return (
-    <div className="flex items-center gap-2 mt-1.5" onMouseDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()}>
-      <label className="text-[11px] uppercase tracking-wider text-[#4A5D4E] font-semibold" htmlFor={testid}>Required</label>
+    <div className="min-w-0" onMouseDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()}>
+      <label className="block text-[11px] uppercase tracking-wider font-semibold text-[#4A5D4E]" htmlFor={testid}>Required</label>
       <QtyInput
         id={testid}
         name="order_qty"
@@ -49,8 +49,8 @@ function OrderQty({ log, onSave, testid }) {
         onChange={setV}
         onBlur={() => onSave(v.trim())}
         onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
-        placeholder="qty required"
-        className="w-28 px-2 py-1 rounded-lg border border-[#E5E1DB] bg-[#F9F8F6] text-sm text-[#2C312E] placeholder:text-[#B5B9B5] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30 focus:bg-white"
+        placeholder="add qty"
+        className="mt-0.5 w-full px-2 py-1 rounded-lg border border-[#E5E1DB] bg-[#F9F8F6] text-base font-semibold text-[#2C312E] placeholder:font-normal placeholder:text-[#B5B9B5] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30 focus:bg-white"
       />
     </div>
   );
@@ -274,6 +274,13 @@ export default function AdminHome() {
   const [addingFor, setAddingFor] = useState(null);
   const [viewing, setViewing] = useState(null); // log whose photo is open
   const [catFilter, setCatFilter] = useState(""); // "" = all categories
+  // Suppliers whose "Items that are ordered" part is folded away (remembered on this device)
+  const [hideOrdered, setHideOrdered] = useState(() => { try { return JSON.parse(localStorage.getItem("boardHideOrdered") || "[]"); } catch { return []; } });
+  const toggleOrderedPart = (id) => setHideOrdered((v) => {
+    const next = v.includes(id) ? v.filter((x) => x !== id) : [...v, id];
+    try { localStorage.setItem("boardHideOrdered", JSON.stringify(next)); } catch { /* full */ }
+    return next;
+  });
 
   // quiet: refresh the lists in place (no "Loading…" over the board)
   const load = useCallback(async (quiet) => {
@@ -348,13 +355,14 @@ export default function AdminHome() {
     // Searching shows every matching supplier (empty ones too) so an item can be dropped in
     if (boardQ.trim()) return all.filter((c) => c.id === UNASSIGNED || smartMatch(c.name, boardQ));
     // Pinned suppliers stay at the front, but an empty list stays hidden like any other
-    return showAllSuppliers ? all : all.filter((c) => c.id === UNASSIGNED || c.items.length > 0);
+    // An empty "Unassigned" column is hidden too (it would push the suppliers off a phone screen)
+    return showAllSuppliers ? all : all.filter((c) => c.items.length > 0);
   }, [shownLogs, suppliers, showAllSuppliers, pins, boardQ, catFilter, urgentOn]);
   const sectionSupplierCount = useMemo(
     () => (catFilter ? suppliers.filter((s) => !s.deals_in?.length || s.deals_in.includes(catFilter)).length : suppliers.length),
     [suppliers, catFilter]
   );
-  const hiddenSupplierCount = boardQ.trim() ? 0 : Math.max(0, sectionSupplierCount + 1 - columns.length);
+  const hiddenSupplierCount = boardQ.trim() ? 0 : Math.max(0, sectionSupplierCount - columns.filter((c) => c.id !== UNASSIGNED).length);
 
   const togglePin = async (sid) => {
     const next = pins.includes(sid) ? pins.filter((x) => x !== sid) : [...pins, sid];
@@ -570,6 +578,7 @@ export default function AdminHome() {
       const params = { date };
       if (supplierId) params.supplier_id = supplierId;
       const { data } = await api.get(`/logs/export/text`, { params });
+      if (data.count === 0) { toast(data.ordered ? "Everything here is already ordered — nothing new to send" : "No items to send"); return; }
       if (window.StockbookAndroid) {
         // Android app: copy, and open the share menu so it can go straight to WhatsApp
         window.StockbookAndroid.copyText(data.text);
@@ -586,6 +595,7 @@ export default function AdminHome() {
     const sup = suppliers.find((s) => s.id === col.id);
     try {
       const { data } = await api.get(`/logs/export/text`, { params: { date, supplier_id: col.id } });
+      if (data.count === 0) { toast("Everything here is already ordered — nothing new to send"); return; }
       if (!sup?.phone) toast("Tip: add this supplier's WhatsApp number in Settings → Suppliers to send it straight to them.", { duration: 6000 });
       openExternal(whatsappUrl(sup?.phone || "", data.text));
     } catch { toast.error("Couldn't make the list"); }
@@ -603,12 +613,32 @@ export default function AdminHome() {
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
 
+  const openEdit = (log) => setEditing({ id: log.id, medicine_name: log.medicine_name, quantity: log.quantity || "", category: log.category || "", order_qty: log.order_qty || "" });
+  const iconBtn = "p-2 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-[#F2EFEB]";
+
+  // One item card. Still to order: big name, Left and Required side by side, readable from a distance.
+  // Already ordered: a short, struck-through line (it is in the "Ordered" part of the list).
   const renderCard = (log, sid, index, col = null) => {
     const key = `${log.id}${SEP}${sid || UNASSIGNED}`;
     const orderedHere = !!sid && log.ordered_supplier_id === sid;
     const crossed = !!log.ordered_supplier_id && !orderedHere;
+    const done = orderedHere || crossed;
     const otherLists = (log.suppliers || []).filter((s) => s.id !== sid);
     const addable = suppliers.filter((s) => !(log.suppliers || []).some((x) => x.id === s.id));
+    const tick = sid && (
+      <label className="pt-1 shrink-0 cursor-pointer" title={orderedHere ? "Ordered to this supplier — click to untick" : crossed ? "Ordered to another supplier" : "Tick when ordered to this supplier"}>
+        <input
+          type="checkbox"
+          data-testid={`order-check-${key}`}
+          checked={orderedHere}
+          onChange={(e) => {
+            const range = col ? rangeIds(e, col.items.map((it) => it.log.id), lastOrderClick, log.id) : null;
+            if (range) orderRange(col, range, !orderedHere); else toggleOrdered(log, sid);
+          }}
+          className="w-5 h-5 accent-[#4A5D4E] cursor-pointer"
+        />
+      </label>
+    );
     return (
       <Draggable draggableId={key} index={index} key={key}>
         {(prov, snap) => (
@@ -617,123 +647,109 @@ export default function AdminHome() {
             {...prov.draggableProps}
             {...prov.dragHandleProps}
             data-testid={`log-card-${key}`}
-            onDoubleClick={editOnDoubleClick(() => setEditing({ id: log.id, medicine_name: log.medicine_name, quantity: log.quantity || "", category: log.category || "", order_qty: log.order_qty || "" }))}
+            onDoubleClick={editOnDoubleClick(() => openEdit(log))}
             title="Double-click to edit"
-            className={`kanban-card ${snap.isDragging ? "is-dragging" : ""} ${crossed || orderedHere ? "is-ordered" : ""}`}
+            className={`kanban-card ${snap.isDragging ? "is-dragging" : ""} ${done ? "is-ordered" : ""}`}
           >
-            <div className="flex items-start gap-2.5">
-              {sid && (
-                <label className="pt-0.5 cursor-pointer" title={orderedHere ? "Ordered to this supplier — click to untick" : "Tick when ordered to this supplier"}>
-                  <input
-                    type="checkbox"
-                    data-testid={`order-check-${key}`}
-                    checked={orderedHere}
-                    onChange={(e) => {
-                      const range = col ? rangeIds(e, col.items.map((it) => it.log.id), lastOrderClick, log.id) : null;
-                      if (range) orderRange(col, range, !orderedHere); else toggleOrdered(log, sid);
-                    }}
-                    className="w-[18px] h-[18px] accent-[#4A5D4E] cursor-pointer"
-                  />
-                </label>
-              )}
-              <div className="min-w-0 flex-1">
-                <div
-                  data-testid={`item-name-${key}`}
-                  className={`font-medium text-[15px] leading-snug ${crossed || orderedHere ? "line-through text-[#8A908B] decoration-[#6B726C] decoration-2" : "text-[#2C312E]"}`}
-                >
-                  {log.urgent && urgentOn ? <span className="inline-flex items-center gap-0.5 mr-1.5 px-1.5 py-0.5 rounded bg-[#B04A3A] text-white text-[9px] font-bold uppercase tracking-wider align-middle no-underline" data-testid={`urgent-${key}`}><AlertTriangle size={9} /> Urgent</span> : null}
-                  {log.medicine_name}
-                </div>
-                {(
-                  <div className={`flex flex-wrap items-center gap-1.5 mt-1 ${crossed ? "opacity-60" : ""}`}>
-                    <SectionSwitch id={log.category} onChange={(cat) => changeSection(log, cat)} testid={`-${key}`} />
-                    {log.photo && (
-                      <button
-                        data-testid={`view-photo-${key}`}
-                        onClick={() => setViewing(log)}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2C312E] text-white text-[10px] font-semibold uppercase tracking-wider hover:bg-[#4A5D4E]"
-                        title="This item has a photo — click to view"
-                      >
-                        <Camera size={11} /> Photo
-                      </button>
+            {done ? (
+              <div className="flex items-start gap-3">
+                {tick}
+                <div className="min-w-0 flex-1">
+                  <div data-testid={`item-name-${key}`} className="text-base font-medium leading-snug [overflow-wrap:anywhere] line-through decoration-[#6B726C] text-[#6B726C]">
+                    {log.medicine_name}
+                  </div>
+                  <div className="mt-0.5 text-[13px] text-[#6B726C]">
+                    {crossed ? (
+                      <span data-testid={`ordered-elsewhere-${key}`}>Ordered to {log.ordered_supplier_name || supplierName(log.ordered_supplier_id)}</span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-[#3D4D40] font-medium"><Check size={13} /> Ordered{log.ordered_by_name ? ` by ${log.ordered_by_name}` : ""}</span>
                     )}
+                    {log.order_qty ? <span> · {log.order_qty}</span> : null}
                   </div>
-                )}
-                {crossed && (
-                  <div className="text-[12px] italic text-[#8A908B] mt-0.5" data-testid={`ordered-elsewhere-${key}`}>
-                    (this item is ordered to {log.ordered_supplier_name || supplierName(log.ordered_supplier_id)})
+                </div>
+                <button data-testid={`edit-log-${key}`} onClick={() => openEdit(log)} className={iconBtn} title="Edit"><Pencil size={15} /></button>
+              </div>
+            ) : (
+              <>
+                <div className="flex items-start gap-3">
+                  {tick}
+                  <div className="min-w-0 flex-1">
+                    {log.urgent && urgentOn ? (
+                      <span className="inline-flex items-center gap-1 mb-1 px-2 py-0.5 rounded bg-[#B04A3A] text-white text-[11px] font-bold uppercase tracking-wider" data-testid={`urgent-${key}`}>
+                        <AlertTriangle size={11} /> Urgent
+                      </span>
+                    ) : null}
+                    <div data-testid={`item-name-${key}`} className="text-[19px] font-semibold leading-snug text-[#2C312E] [overflow-wrap:anywhere]">
+                      {log.medicine_name}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5">
+                      <SectionSwitch id={log.category} onChange={(cat) => changeSection(log, cat)} testid={`-${key}`} />
+                      {log.company && <span className="text-sm text-[#6B726C]">{log.company}</span>}
+                      {log.photo && (
+                        <button
+                          data-testid={`view-photo-${key}`}
+                          onClick={() => setViewing(log)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2C312E] text-white text-[11px] font-semibold uppercase tracking-wider hover:bg-[#4A5D4E]"
+                          title="This item has a photo — click to view"
+                        >
+                          <Camera size={12} /> Photo
+                        </button>
+                      )}
+                    </div>
                   </div>
-                )}
-                {orderedHere && (
-                  <div className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full bg-[#E7EEE8] text-[#3D4D40] text-[11px] font-medium">
-                    <Check size={11} /> Ordered{log.ordered_by_name ? ` by ${log.ordered_by_name}` : ""}
-                  </div>
-                )}
-                <div className={crossed ? "opacity-60" : ""}>
-                  {log.company && <div className="text-xs text-[#6B726C] mt-0.5">{log.company}</div>}
-                  <div className="flex items-center gap-2 mt-2">
-                    <span className="text-[11px] uppercase tracking-wider text-[#6B726C]">Left</span>
-                    <span className="text-sm text-[#2C312E]">{log.quantity || "—"}</span>
+                </div>
+                <div className={`grid grid-cols-2 gap-3 mt-3 ${sid ? "pl-8" : ""}`}>
+                  <div className="min-w-0">
+                    <div className="text-[11px] uppercase tracking-wider font-semibold text-[#6B726C]">Left</div>
+                    <div className="mt-0.5 py-1 text-base font-semibold text-[#2C312E] [overflow-wrap:anywhere]">{log.quantity || "—"}</div>
                   </div>
                   <OrderQty log={log} testid={`order-qty-${key}`} onSave={(v) => saveOrderQty(log, v)} />
-                  <div className="text-[11px] text-[#6B726C] mt-1.5">by {log.added_by_name}</div>
-                  {otherLists.length > 0 && !crossed && (
-                    <div className="text-[11px] text-[#6B726C] mt-1">
-                      Also in: {otherLists.map((s) => s.name).join(", ")}
-                    </div>
-                  )}
                 </div>
-                {!crossed && log.alt_suppliers?.length > 0 && (
-                  <div className="mt-2 pt-2 border-t border-[#E5E1DB]/70" data-testid={`alt-suppliers-${key}`}>
-                    <div className="text-[10px] uppercase tracking-wider text-[#6B726C] mb-1">Also available from</div>
-                    <div className="flex flex-wrap gap-1">
+                {log.alt_suppliers?.length > 0 && (
+                  <div className={`mt-3 ${sid ? "pl-8" : ""}`} data-testid={`alt-suppliers-${key}`}>
+                    <div className="text-[11px] uppercase tracking-wider text-[#6B726C] mb-1">Also available from</div>
+                    <div className="flex flex-wrap gap-1.5">
                       {log.alt_suppliers.map((s) => (
                         <button
                           key={s.id}
                           data-testid={`add-to-${key}-${s.id}`}
                           onClick={() => addToSupplier(log, s.id)}
                           title={`Also show this item in ${s.name}'s list`}
-                          className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full border border-[#E5E1DB] bg-[#F9F8F6] text-[11px] text-[#4A5D4E] hover:bg-[#4A5D4E] hover:text-white"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[#E5E1DB] bg-[#F9F8F6] text-[13px] text-[#4A5D4E] hover:bg-[#4A5D4E] hover:text-white"
                         >
-                          <Plus size={10} /> {s.name}
+                          <Plus size={12} /> {s.name}
                         </button>
                       ))}
                     </div>
                   </div>
                 )}
                 {addingFor === key && (
-                  <SupplierMultiPicker suppliers={addable} className="mt-2"
+                  <SupplierMultiPicker suppliers={addable} className={`mt-2 ${sid ? "ml-8" : ""}`}
                     onDone={(ids) => addToSupplier(log, ids)} onCancel={() => setAddingFor(null)}
                     testid={`add-select-${key}`} />
                 )}
-              </div>
-              <div className="flex flex-col">
-                <button
-                  data-testid={`add-supplier-${key}`}
-                  onClick={() => setAddingFor(addingFor === key ? null : key)}
-                  className="p-1.5 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-[#F2EFEB]"
-                  title="Copy to another supplier's list"
-                >
-                  <CopyPlus size={14} />
-                </button>
-                <button
-                  data-testid={`edit-log-${key}`}
-                  onClick={() => setEditing({ id: log.id, medicine_name: log.medicine_name, quantity: log.quantity || "", category: log.category || "", order_qty: log.order_qty || "" })}
-                  className="p-1.5 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-[#F2EFEB]"
-                  title="Edit"
-                >
-                  <Pencil size={14} />
-                </button>
-                <button
-                  data-testid={`delete-log-${key}`}
-                  onClick={() => removeFromList(log, sid)}
-                  className="p-1.5 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"
-                  title={sid && otherLists.length ? "Remove from this supplier's list" : "Delete"}
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
-            </div>
+                <div className={`flex items-center gap-2 mt-3 pt-2 border-t border-[#E5E1DB]/70 ${sid ? "pl-8" : ""}`}>
+                  <div className="min-w-0 flex-1 text-[13px] text-[#6B726C] leading-snug">
+                    by {log.added_by_name}
+                    {otherLists.length > 0 && <span className="block">Also in: {otherLists.map((s) => s.name).join(", ")}</span>}
+                  </div>
+                  <button data-testid={`add-supplier-${key}`} onClick={() => setAddingFor(addingFor === key ? null : key)} className={iconBtn} title="Copy to another supplier's list">
+                    <CopyPlus size={16} />
+                  </button>
+                  <button data-testid={`edit-log-${key}`} onClick={() => openEdit(log)} className={iconBtn} title="Edit">
+                    <Pencil size={16} />
+                  </button>
+                  <button
+                    data-testid={`delete-log-${key}`}
+                    onClick={() => removeFromList(log, sid)}
+                    className="p-2 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"
+                    title={sid && otherLists.length ? "Remove from this supplier's list" : "Delete"}
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         )}
       </Draggable>
@@ -747,7 +763,7 @@ export default function AdminHome() {
           <div>
             <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Order board</div>
             <h1 className="font-serif text-4xl md:text-5xl mt-1 text-[#2C312E]">Today's shortlist</h1>
-            <p className="mt-2 text-[#6B726C] text-sm">Tick an item when you order it. It gets crossed out in the other suppliers' lists.</p>
+            <p className="mt-2 text-[#6B726C] text-base">Tick an item when you order it — it moves to "Ordered" and isn't sent on WhatsApp again.</p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <DateField value={date} onChange={(v) => v && setDate(v)} testid="date-picker" />
@@ -789,7 +805,7 @@ export default function AdminHome() {
                 key={c.id || "all"}
                 data-testid={`filter-${c.id || "all"}`}
                 onClick={() => setCatFilter(c.id)}
-                className="pill-btn px-3 py-1.5 text-xs font-medium border"
+                className="pill-btn px-3.5 py-1.5 text-sm font-medium border"
                 style={on ? { backgroundColor: c.color, color: "white", borderColor: c.color } : { color: c.color, backgroundColor: c.bg, borderColor: "transparent" }}
               >
                 {c.label} <span className="opacity-75">({n})</span>
@@ -871,7 +887,7 @@ export default function AdminHome() {
                 )}
                 {shownLogs.map((l) => (
                   <tr key={l.id} className="border-t border-[#E5E1DB]" data-testid={`list-row-${l.id}`}
-                    onDoubleClick={editOnDoubleClick(() => setEditing({ id: l.id, medicine_name: l.medicine_name, quantity: l.quantity || "", category: l.category || "", order_qty: l.order_qty || "" }))}>
+                    onDoubleClick={editOnDoubleClick(() => openEdit(l))}>
                     <td className="px-4 py-3">
                       <div className="font-medium text-[#2C312E]">{l.medicine_name}</div>
                       {l.company && <div className="text-xs text-[#6B726C]">{l.company}</div>}
@@ -901,7 +917,7 @@ export default function AdminHome() {
                       )}
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
-                      <button onClick={() => setEditing({ id: l.id, medicine_name: l.medicine_name, quantity: l.quantity || "", category: l.category || "", order_qty: l.order_qty || "" })} className="p-1.5 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-[#F2EFEB]" title="Edit"><Pencil size={14} /></button>
+                      <button onClick={() => openEdit(l)} className="p-1.5 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-[#F2EFEB]" title="Edit"><Pencil size={14} /></button>
                       <button onClick={() => removeLog(l.id)} className="p-1.5 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]" title="Delete"><Trash2 size={14} /></button>
                     </td>
                   </tr>
@@ -921,103 +937,108 @@ export default function AdminHome() {
                       className={`kanban-column ${snapshot.isDraggingOver ? "is-drop-target" : ""} flex-shrink-0`}
                       data-testid={`column-${col.id}`}
                     >
-                      <div className="px-4 pt-4 pb-3 sticky top-0 bg-[#F2EFEB] rounded-t-2xl z-10 border-b border-[#E5E1DB]/70">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-start gap-2.5 min-w-0">
-                          {col.id !== UNASSIGNED && (() => {
-                            const mine = col.items.filter((it) => !it.log.ordered_supplier_id || it.log.ordered_supplier_id === col.id);
-                            const done = mine.filter((it) => it.log.ordered_supplier_id === col.id).length;
-                            const all = mine.length > 0 && done === mine.length;
-                            return (
-                              <label className="pt-[18px] cursor-pointer shrink-0" title={all ? "Untick all — not ordered" : "Select all — tick every item as ordered to this supplier"}>
-                                <input type="checkbox" data-testid={`select-all-${col.id}`} disabled={!mine.length}
-                                  checked={all} ref={(el) => { if (el) el.indeterminate = done > 0 && !all; }}
-                                  onChange={() => toggleColumnOrdered(col)}
-                                  className="w-[18px] h-[18px] accent-[#4A5D4E] cursor-pointer disabled:opacity-30 disabled:cursor-default" />
-                              </label>
-                            );
-                          })()}
-                          <div className="min-w-0">
-                            <div className="text-[10px] uppercase tracking-[0.25em] text-[#6B726C] flex items-center gap-1">
-                              {col.id === UNASSIGNED ? "Not in any list" : pins.includes(col.id) ? <><Pin size={10} className="text-[#4A5D4E]" /> Pinned</> : "Supplier"}
+                      {(() => {
+                        const isSup = col.id !== UNASSIGNED;
+                        const todo = isSup ? col.items.filter((it) => !it.log.ordered_supplier_id) : col.items;
+                        const done = isSup ? col.items.filter((it) => it.log.ordered_supplier_id) : [];
+                        const mine = col.items.filter((it) => !it.log.ordered_supplier_id || it.log.ordered_supplier_id === col.id);
+                        const ticked = mine.filter((it) => it.log.ordered_supplier_id === col.id).length;
+                        const allTicked = mine.length > 0 && ticked === mine.length;
+                        const phone = suppliers.find((s) => s.id === col.id)?.phone;
+                        const hb = "p-2 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-white disabled:opacity-30";
+                        const showDone = !hideOrdered.includes(col.id);
+                        return (
+                          <>
+                            <div className="px-4 pt-3.5 pb-2.5 sticky top-0 bg-[#F2EFEB] rounded-t-2xl z-10 border-b border-[#E5E1DB]/70">
+                              <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-[0.2em] text-[#6B726C]">
+                                <span className="flex items-center gap-1">
+                                  {!isSup ? "Not in any list" : pins.includes(col.id) ? <><Pin size={11} className="text-[#4A5D4E]" /> Pinned</> : "Supplier"}
+                                </span>
+                                <span className="normal-case tracking-normal text-[13px]" data-testid={`column-count-${col.id}`}>
+                                  <b className="text-[#2C312E]">{todo.length}</b> to order{done.length > 0 && <> · {done.length} ordered</>}
+                                </span>
+                              </div>
+                              <h3 className="font-serif text-2xl font-bold leading-tight text-[#2C312E] mt-1 [overflow-wrap:anywhere]">{col.name}</h3>
+                              <div className="flex items-center gap-1 mt-1.5 -mx-1">
+                                {isSup && (
+                                  <label className="inline-flex items-center gap-2 px-1 mr-auto text-[13px] text-[#4A5D4E] cursor-pointer" title={allTicked ? "Untick all — not ordered" : "Tick every item as ordered to this supplier"}>
+                                    <input type="checkbox" data-testid={`select-all-${col.id}`} disabled={!mine.length}
+                                      checked={allTicked} ref={(el) => { if (el) el.indeterminate = ticked > 0 && !allTicked; }}
+                                      onChange={() => toggleColumnOrdered(col)}
+                                      className="w-5 h-5 accent-[#4A5D4E] cursor-pointer disabled:opacity-30 disabled:cursor-default" />
+                                    All ordered
+                                  </label>
+                                )}
+                                {!isSup && <span className="mr-auto" />}
+                                {isSup && (
+                                  <button data-testid={`whatsapp-column-${col.id}`} onClick={() => sendWhatsApp(col)} disabled={todo.length === 0}
+                                    className={`${hb} ${phone ? "!text-[#1F8F4E]" : ""}`}
+                                    title={phone ? `Send the items still to order to ${col.name} on WhatsApp` : "Send the items still to order on WhatsApp (add the supplier's number in Settings to send it straight to them)"}>
+                                    <MessageCircle size={17} />
+                                  </button>
+                                )}
+                                <button data-testid={`copy-column-${col.id}`} onClick={() => copyText(col.id)} disabled={todo.length === 0} className={hb}
+                                  title="Copy the items still to order, for WhatsApp">
+                                  <Copy size={17} />
+                                </button>
+                                {isSup && (
+                                  <button data-testid={`tally-column-${col.id}`} onClick={() => sendToTally(col)} disabled={col.active === 0} className={hb} title="Send to Tally as a Purchase Order">
+                                    <Send size={17} />
+                                  </button>
+                                )}
+                                {isSup && (
+                                  <button data-testid={`pin-column-${col.id}`} onClick={() => togglePin(col.id)}
+                                    className={`${hb} ${pins.includes(col.id) ? "!text-[#4A5D4E]" : ""}`}
+                                    title={pins.includes(col.id) ? "Unpin" : "Pin — keep this supplier at the front"}>
+                                    {pins.includes(col.id) ? <PinOff size={17} /> : <Pin size={17} />}
+                                  </button>
+                                )}
+                                <button
+                                  data-testid={`clear-column-${col.id}`}
+                                  onClick={() => bulkDelete(
+                                    col.id,
+                                    !isSup
+                                      ? `Delete all ${col.items.length} unassigned item(s)?`
+                                      : `Remove all ${col.items.length} item(s) from ${col.name}'s list? Items that are in no other supplier's list will be deleted.`
+                                  )}
+                                  disabled={col.items.length === 0}
+                                  className={`${hb} hover:!text-[#B04A3A]`}
+                                  title="Clear this column"
+                                >
+                                  <Trash2 size={17} />
+                                </button>
+                              </div>
                             </div>
-                            <h3 className="font-serif text-xl text-[#2C312E] mt-0.5 break-words">{col.name}</h3>
-                          </div>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <span
-                              className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-white text-[11px] font-medium text-[#4A5D4E] border border-[#E5E1DB]"
-                              title={col.active !== col.items.length ? `${col.items.length - col.active} already ordered to another supplier` : undefined}
-                            >
-                              {col.active}{col.active !== col.items.length ? `/${col.items.length}` : ""}
-                            </span>
-                            {col.id !== UNASSIGNED && (
-                              <button
-                                data-testid={`pin-column-${col.id}`}
-                                onClick={() => togglePin(col.id)}
-                                className={`p-1.5 rounded-full hover:bg-white ${pins.includes(col.id) ? "text-[#4A5D4E]" : "text-[#9AA09B]"}`}
-                                title={pins.includes(col.id) ? "Unpin" : "Pin — keep this supplier at the front"}
-                              >
-                                {pins.includes(col.id) ? <PinOff size={14} /> : <Pin size={14} />}
-                              </button>
-                            )}
-                            {col.id !== UNASSIGNED && (
-                              <button
-                                data-testid={`whatsapp-column-${col.id}`}
-                                onClick={() => sendWhatsApp(col)}
-                                disabled={col.active === 0}
-                                className={`p-1.5 rounded-full hover:bg-white disabled:opacity-30 ${suppliers.find((s) => s.id === col.id)?.phone ? "text-[#1F8F4E]" : "text-[#6B726C]"}`}
-                                title={suppliers.find((s) => s.id === col.id)?.phone ? `Send this list to ${col.name} on WhatsApp` : "Send this list on WhatsApp (add the supplier's number in Settings to send it straight to them)"}
-                              >
-                                <MessageCircle size={14} />
-                              </button>
-                            )}
-                            {col.id !== UNASSIGNED && (
-                              <button
-                                data-testid={`tally-column-${col.id}`}
-                                onClick={() => sendToTally(col)}
-                                disabled={col.active === 0}
-                                className="p-1.5 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-white disabled:opacity-30"
-                                title="Send to Tally as a Purchase Order"
-                              >
-                                <Send size={14} />
-                              </button>
-                            )}
-                            <button
-                              data-testid={`copy-column-${col.id}`}
-                              onClick={() => copyText(col.id)}
-                              className="p-1.5 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-white"
-                              title="Copy this supplier's list for WhatsApp"
-                            >
-                              <Copy size={14} />
-                            </button>
-                            <button
-                              data-testid={`clear-column-${col.id}`}
-                              onClick={() => bulkDelete(
-                                col.id,
-                                col.id === UNASSIGNED
-                                  ? `Delete all ${col.items.length} unassigned item(s)?`
-                                  : `Remove all ${col.items.length} item(s) from ${col.name}'s list? Items that are in no other supplier's list will be deleted.`
+                            <div className="p-3 space-y-2.5 overflow-y-auto flex-1 min-h-[100px]">
+                              {col.items.length === 0 && (
+                                <div className="text-sm text-[#6B726C] text-center py-8 opacity-70">
+                                  <PackageOpen size={22} className="mx-auto mb-2" />
+                                  No items
+                                </div>
                               )}
-                              disabled={col.items.length === 0}
-                              className="p-1.5 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-white disabled:opacity-30"
-                              title="Clear this column"
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                      <div className="p-3 space-y-2 overflow-y-auto flex-1 min-h-[100px]">
-                        {col.items.length === 0 && (
-                          <div className="text-xs text-[#6B726C] text-center py-8 opacity-70">
-                            <PackageOpen size={20} className="mx-auto mb-2" />
-                            No items
-                          </div>
-                        )}
-                        {col.items.map((it, index) => renderCard(it.log, it.sid, index, col))}
-                        {provided.placeholder}
-                      </div>
+                              {isSup && col.items.length > 0 && (
+                                <div className="px-1 pt-0.5 text-xs uppercase tracking-[0.2em] font-semibold text-[#4A5D4E]" data-testid={`to-order-head-${col.id}`}>
+                                  Items to be ordered ({todo.length})
+                                </div>
+                              )}
+                              {isSup && col.items.length > 0 && todo.length === 0 && (
+                                <div className="px-1 text-sm text-[#6B726C]">Everything here is ordered ✓</div>
+                              )}
+                              {todo.map((it, index) => renderCard(it.log, it.sid, index, col))}
+                              {done.length > 0 && (
+                                <button type="button" onClick={() => toggleOrderedPart(col.id)} data-testid={`ordered-head-${col.id}`}
+                                  className="w-full flex items-center gap-2 px-1 pt-3 text-xs uppercase tracking-[0.2em] font-semibold text-[#6B726C] hover:text-[#2C312E]">
+                                  <span className="flex-1 border-t border-[#D9D4CC]" />
+                                  Items that are ordered ({done.length}) {showDone ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                                  <span className="flex-1 border-t border-[#D9D4CC]" />
+                                </button>
+                              )}
+                              {showDone && done.map((it, i) => renderCard(it.log, it.sid, todo.length + i, col))}
+                              {provided.placeholder}
+                            </div>
+                          </>
+                        );
+                      })()}
                     </div>
                   )}
                 </Droppable>
