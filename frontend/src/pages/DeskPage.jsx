@@ -145,7 +145,7 @@ function SupplierList({ sel, onBack, setLocked }) {
             )}
           </div>
           <p className="mt-2 text-lg text-[#6B726C]">
-            {locked ? "Tap the medicines you can bring." : "Press Lock, then give the phone to the supplier."}
+            {locked ? "Tick the medicines you can bring." : "Press Lock, then give the phone to the supplier."}
             {items && <> <b className="text-[#2C312E]">{items.length}</b> needed today{ticked > 0 && <>, <b className="text-[#3D4D40]">{ticked}</b> ticked</>}.</>}
           </p>
           <div className="relative mt-3">
@@ -160,8 +160,11 @@ function SupplierList({ sel, onBack, setLocked }) {
         <ul className="space-y-2.5">
           {shown.map((it) => (
             <li key={it.id}>
-              <button type="button" onClick={() => toggle(it)} data-testid={`desk-item-${it.id}`} aria-pressed={it.mine}
+              <button type="button" onClick={() => toggle(it)} data-testid={`desk-item-${it.id}`} role="checkbox" aria-checked={it.mine}
                 className={`w-full text-left flex items-center gap-4 px-4 py-4 rounded-2xl border-2 transition-colors ${it.mine ? "bg-[#E7EEE8] border-[#4A5D4E]" : "bg-white border-[#E5E1DB]"}`}>
+                <span aria-hidden="true" className={`shrink-0 w-9 h-9 rounded-lg border-2 flex items-center justify-center transition-colors ${it.mine ? "bg-[#4A5D4E] border-[#4A5D4E] text-white" : "bg-white border-[#9AA09B]"}`}>
+                  {it.mine && <Check size={24} strokeWidth={3} />}
+                </span>
                 <div className="min-w-0 flex-1">
                   <div className="text-xl font-semibold leading-snug [overflow-wrap:anywhere]">{it.name}</div>
                   {(it.company || it.required) && (
@@ -170,9 +173,6 @@ function SupplierList({ sel, onBack, setLocked }) {
                     </div>
                   )}
                 </div>
-                <span className={`shrink-0 inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-base font-semibold whitespace-nowrap ${it.mine ? "bg-[#4A5D4E] text-white" : "border-2 border-[#C9C3BA] text-[#4A5D4E]"}`}>
-                  {it.mine ? <><Check size={18} /> I'll bring</> : "I can bring"}
-                </span>
               </button>
             </li>
           ))}
