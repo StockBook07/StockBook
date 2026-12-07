@@ -6,7 +6,7 @@ import { askConfirm } from "../components/ConfirmDialog";
  * Answers "add" (note it), "cancel" (don't), or "updated" (the quantity of the one already there was
  * changed instead — allowed for the person who noted it, and for admins).
  */
-export async function checkAlreadyNoted({ medicineId, name, quantity, isAdmin }) {
+export async function checkAlreadyNoted({ medicineId, name, quantity, isAdmin, orderQty = "" }) {
   let found = [];
   try {
     const { data } = await api.get("/logs/same", { params: { medicine_id: medicineId || undefined, medicine_name: name }, timeout: 4000, noRetry: true });
@@ -24,7 +24,7 @@ export async function checkAlreadyNoted({ medicineId, name, quantity, isAdmin })
       : { title: "Already noted", yes: "Note again", no: "Don't add" },
   );
   if (ans === true && canChange) {
-    await api.put(`/logs/${d.id}`, { quantity: qty });
+    await api.put(`/logs/${d.id}`, orderQty.trim() ? { quantity: qty, order_qty: orderQty.trim() } : { quantity: qty });
     return "updated";
   }
   return ans === true || ans === "other" ? "add" : "cancel";

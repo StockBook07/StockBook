@@ -23,9 +23,9 @@ def test_employee_edit_and_order_qty(tmp_path, monkeypatch):
         r = r.json()
         assert r["medicine_name"] == "ARIP-MT 2" and r["medicine_id"] == med["id"] and r["category"] == "ethical"
         assert "suppliers" not in r and "ordered_supplier_id" not in r and "undo" not in r
-        # Can't take away the section, can't set order quantity, can't edit someone else's
+        # Can't take away the section, can't edit someone else's
         assert c.put(f"/api/logs/{log['id']}", json={"category": ""}, headers=e).status_code == 400
-        assert c.put(f"/api/logs/{log['id']}", json={"order_qty": "5"}, headers=e).status_code == 400
+        assert c.put(f"/api/logs/{log['id']}", json={"order_qty": "5"}, headers=e).json()["order_qty"] == "5"  # employees: quantity required on their own items
         if e2:
             assert c.put(f"/api/logs/{log['id']}", json={"quantity": "9"}, headers=e2).status_code == 404
 

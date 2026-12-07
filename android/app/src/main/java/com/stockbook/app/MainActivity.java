@@ -486,21 +486,20 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (web != null && web.canGoBack()) {
-            web.goBack();
+        if (web == null) {
+            super.onBackPressed();
             return;
         }
-        if (web != null) {
-            new AlertDialog.Builder(this)
-                    .setTitle("Stockbook")
-                    .setItems(new String[]{"Close the app", "Change server address", "Cancel"}, (d, which) -> {
-                        if (which == 0) finish();
-                        else if (which == 1) showSetup(null);
-                    })
-                    .show();
-            return;
-        }
-        super.onBackPressed();
+        // One step back, decided by the web app: close the open box / list / menu, else the page before.
+        // Nothing left to go back to: the app goes to the background (no "Close the app?" question).
+        web.evaluateJavascript("(function(){try{return window.stockbookBack?(window.stockbookBack()?'1':'0'):'n'}catch(e){return 'n'}})()", v -> {
+            if (v != null && v.contains("1")) return;
+            if (v != null && v.contains("n") && web.canGoBack()) {
+                web.goBack();
+                return;
+            }
+            moveTaskToBack(true);
+        });
     }
 
     // ---------- Called from the web app ----------

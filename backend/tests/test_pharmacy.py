@@ -237,3 +237,19 @@ def test_names_for_phone_search_and_quiet_agent(tmp_path, monkeypatch):
         assert c.get("/api/changes", headers=a).json()["stamp"] == before
         c.post("/api/logs", json={"medicine_name": "X", "quantity": "1"}, headers=a)
         assert c.get("/api/changes", headers=a).json()["stamp"] != before
+
+
+def test_employee_quantity_required(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, e, m = logins(c)
+        lid = c.post("/api/logs", json={"medicine_name": "Softvisc 10ml", "quantity": "Nil", "order_qty": "5 bottles", "category": "ethical"}, headers=e).json()["id"]
+        row = [x for x in c.get("/api/logs", headers=a).json() if x["id"] == lid][0]
+        assert row["order_qty"] == "5 bottles"  # shows in the admin's Required box
+        assert "5 bottles" in c.get("/api/quantities", params={"kind": "order"}, headers=e).json()  # its own memory
+        assert "5 bottles" not in c.get("/api/quantities", params={"kind": "left"}, headers=e).json()
+        # The employee can change it on their own item, not on someone else's
+        assert c.put(f"/api/logs/{lid}", json={"order_qty": "10 bottles"}, headers=e).status_code == 200
+        assert c.put(f"/api/logs/{lid}", json={"order_qty": "1"}, headers=m).status_code in (403, 404)
+        row = [x for x in c.get("/api/logs", headers=a).json() if x["id"] == lid][0]
+        assert row["order_qty"] == "10 bottles"

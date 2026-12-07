@@ -85,7 +85,10 @@ function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onS
                 {l.urgent && urgentOn ? <span className="inline-block mr-1.5 px-1.5 py-0.5 rounded bg-[#B04A3A] text-white text-[9px] font-bold uppercase tracking-wider align-middle">Urgent</span> : null}
                 {l.medicine_name}
               </div>
-              <div className="text-xs text-[#6B726C] mt-0.5">Qty left: <span className="text-[#2C312E]">{l.quantity || "—"}</span></div>
+              <div className="text-xs text-[#6B726C] mt-0.5">
+                Qty left: <span className="text-[#2C312E]">{l.quantity || "—"}</span>
+                {l.order_qty && <> · Required: <span className="text-[#2C312E] font-medium" data-testid={`required-${l.id}`}>{l.order_qty}</span></>}
+              </div>
             </div>
             <div className="flex items-center shrink-0">
               {urgentOn && <button
@@ -136,6 +139,7 @@ export default function EmployeeHome() {
   // Quantity dialog: { category, medicine (from suggestions or null), name }
   const [entry, setEntry] = useState(null);
   const [quantity, setQuantity] = useState("");
+  const [required, setRequired] = useState(""); // quantity required: the admin sees it in the card's Order box
   const [photo, setPhoto] = useState(null); // File
   const [photoPreview, setPhotoPreview] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -153,6 +157,7 @@ export default function EmployeeHome() {
     try {
       const { data } = await api.put(`/logs/${editing.id}`, {
         medicine_name: editing.medicine_name.trim(), quantity: editing.quantity, category: editing.category,
+        order_qty: (editing.order_qty || "").trim(),
       });
       setLogs((prev) => prev.map((x) => (x.id === data.id ? { ...x, ...data } : x)));
       setEditing(null);
@@ -199,6 +204,7 @@ export default function EmployeeHome() {
   const openEntry = (category, medicine, name, barcode = null) => {
     setEntry({ category, medicine, name, barcode });
     setQuantity("");
+    setRequired("");
     setCompany(medicine?.company || ""); // known company filled in (can be changed)
     setUrgent(false);
     setPhotoFile(null);
@@ -236,7 +242,7 @@ export default function EmployeeHome() {
     if (submitting) return;
     setSubmitting(true);
     try {
-      const verdict = await checkAlreadyNoted({ medicineId: entry.medicine?.id, name: entry.medicine?.name || entry.name, quantity });
+      const verdict = await checkAlreadyNoted({ medicineId: entry.medicine?.id, name: entry.medicine?.name || entry.name, quantity, orderQty: required });
       if (verdict === "cancel") { setSubmitting(false); return; }
       if (verdict === "updated") { toast.success("Quantity changed"); closeEntry(); loadLogs(); setSubmitting(false); return; }
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); setSubmitting(false); return; }
@@ -244,6 +250,7 @@ export default function EmployeeHome() {
       medicine_id: entry.medicine?.id || null,
       medicine_name: entry.medicine?.name || entry.name,
       quantity: quantity.trim(),
+      order_qty: required.trim() || null,
       category: entry.category,
       urgent: urgentOn && urgent,
       company: company.trim() || null,
@@ -326,7 +333,7 @@ export default function EmployeeHome() {
             <div key={c.id} className={tab === c.id ? "" : "hidden md:block"}>
               <CategoryColumn cat={c} logs={byCategory(c.id)} waiting={waitingIn(c.id)} onPick={openEntry} onRemove={remove} backTo={backTo}
                 onViewPhoto={setViewing} onScan={onScan} onToggleUrgent={toggleUrgent}
-                onEdit={(l) => setEditing({ id: l.id, medicine_name: l.medicine_name, quantity: l.quantity || "", category: l.category || c.id })} />
+                onEdit={(l) => setEditing({ id: l.id, medicine_name: l.medicine_name, quantity: l.quantity || "", category: l.category || c.id, order_qty: l.order_qty || "" })} />
             </div>
           ))}
         </div>
@@ -344,6 +351,15 @@ export default function EmployeeHome() {
               value={editing.quantity}
               onChange={(v) => setEditing((x) => ({ ...x, quantity: v }))}
               placeholder="e.g. 3 strips, 1 bottle, none"
+              className="mt-2 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
+            />
+            <label className="block mt-4 text-xs uppercase tracking-wider text-[#6B726C]">Quantity required</label>
+            <QtyInput
+              kind="order"
+              testid="employee-edit-required"
+              value={editing.order_qty || ""}
+              onChange={(v) => setEditing((x) => ({ ...x, order_qty: v }))}
+              placeholder="e.g. 10 strips"
               className="mt-2 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
             />
             <label className="block mt-4 text-xs uppercase tracking-wider text-[#6B726C]">Medicine name</label>
@@ -393,7 +409,7 @@ export default function EmployeeHome() {
             )}
             {entry.medicine?.id && <Substitutes medicineId={entry.medicine.id} />}
 
-            {/* Quantity left | Company name (side by side) */}
+            {/* Quantity left | Quantity required, then Company name */}
             <div className="mt-5 grid grid-cols-2 gap-2" onKeyDown={tallyKeys({ onSubmit: () => { if (!submitting) submit(); }, onBackFromFirst: backToItem })}>
               <div>
                 <label htmlFor="qty-left" className="block text-xs uppercase tracking-wider text-[#6B726C]">Quantity left</label>
@@ -411,13 +427,28 @@ export default function EmployeeHome() {
                 />
               </div>
               <div>
+                <label htmlFor="qty-required" className="block text-xs uppercase tracking-wider text-[#6B726C]">Quantity required</label>
+                <QtyInput
+                  id="qty-required"
+                  name="quantity_required"
+                  kind="order"
+                  testid="required-input"
+                  enterKeyHint="next"
+                  data-step="2"
+                  value={required}
+                  onChange={setRequired}
+                  placeholder="e.g. 10 strips"
+                  className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40 focus:border-[#4A5D4E]"
+                />
+              </div>
+              <div className="col-span-2">
                 <label htmlFor="item-company" className="block text-xs uppercase tracking-wider text-[#6B726C]">Company name</label>
                 <CompanyInput
                   id="item-company"
                   name="company_name"
                   testid="company-input"
                   enterKeyHint="go"
-                  data-step="2"
+                  data-step="3"
                   value={company}
                   onChange={setCompany}
                   placeholder="e.g. Cipla"
