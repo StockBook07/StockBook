@@ -16,7 +16,7 @@ export default function Login() {
   const [submitting, setSubmitting] = useState(false);
 
   if (user && user.role) {
-    return <Navigate to={user.role === "admin" ? "/admin" : "/employee"} replace />;
+    return <Navigate to={user.role === "admin" ? "/admin" : user.role === "desk" ? "/desk" : "/employee"} replace />;
   }
 
   const handleSubmit = async (e) => {
@@ -26,7 +26,7 @@ export default function Login() {
     try {
       const data = await login(username, password);
       toast.success(`Welcome back, ${data.name}`);
-      navigate(data.role === "admin" ? "/admin" : "/employee");
+      navigate(data.role === "admin" ? "/admin" : data.role === "desk" ? "/desk" : "/employee");
     } catch (err) {
       setError(formatApiError(err.response?.data?.detail) || err.message);
     } finally {

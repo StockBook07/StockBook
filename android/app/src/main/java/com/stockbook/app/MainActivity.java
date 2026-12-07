@@ -2,6 +2,7 @@ package com.stockbook.app;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.KeyguardManager;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -86,6 +87,7 @@ public class MainActivity extends Activity {
     private static final int REQ_CAMERA_PHOTO = 45;
     private static final int REQ_STORAGE = 46;
     private static final int REQ_CONTACT = 46;
+    private static final int REQ_UNLOCK = 47;
 
     /** True while the app is on screen (the background check then stays quiet). */
     static volatile boolean visible = false;
@@ -95,6 +97,7 @@ public class MainActivity extends Activity {
     private Uri cameraUri;
     private PermissionRequest pendingWebPermission;
     private AppUpdater updater;
+    private String unlockCallback;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -441,6 +444,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_UNLOCK) {
+            // Desk screen: the phone's own lock (PIN / pattern / fingerprint) was confirmed (or not)
+            if (unlockCallback != null) callJs(unlockCallback, resultCode == RESULT_OK ? "1" : "");
+            unlockCallback = null;
+            return;
+        }
         if (requestCode == REQ_CONTACT) {
             String json = null;
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
@@ -504,6 +513,50 @@ public class MainActivity extends Activity {
 
     // ---------- Called from the web app ----------
     private class Bridge {
+        /** Desk screen: can the phone's own lock (PIN, pattern, fingerprint) be asked for? */
+        @JavascriptInterface
+        public boolean canConfirmPhoneLock() {
+            KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+            return km != null && km.isDeviceSecure();
+        }
+
+        /** Desk screen: ask for the phone's own lock; the answer goes to window[callback]("1" or ""). */
+        @JavascriptInterface
+        public void confirmPhoneLock(String callback) {
+            if (callback == null || !callback.matches("[A-Za-z_$][A-Za-z0-9_$]*")) return;
+            runOnUiThread(() -> {
+                KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+                Intent ask = km == null ? null : km.createConfirmDeviceCredentialIntent("Unlock Stockbook", "Use the phone's lock to unlock the supplier list");
+                if (ask == null) {
+                    callJs(callback, "");
+                    return;
+                }
+                unlockCallback = callback;
+                try { stopLockTask(); } catch (Exception ignored) { } // the lock screen can't open while the app is pinned
+                try {
+                    startActivityForResult(ask, REQ_UNLOCK);
+                } catch (ActivityNotFoundException e) {
+                    unlockCallback = null;
+                    callJs(callback, "");
+                }
+            });
+        }
+
+        /** Desk screen locked: keep the app on the screen (Home / Recent apps don't leave it). */
+        @JavascriptInterface
+        public void pinApp() {
+            runOnUiThread(() -> {
+                try { startLockTask(); } catch (Exception ignored) { }
+            });
+        }
+
+        @JavascriptInterface
+        public void unpinApp() {
+            runOnUiThread(() -> {
+                try { stopLockTask(); } catch (Exception ignored) { }
+            });
+        }
+
         @JavascriptInterface
         public void shareText(String text) {
             Intent send = new Intent(Intent.ACTION_SEND);

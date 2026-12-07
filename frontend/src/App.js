@@ -52,23 +52,21 @@ const Customers = page(() => import("@/pages/Customers"));
 const H1Register = page(() => import("@/pages/H1Register"));
 const Expiry = page(() => import("@/pages/Expiry"));
 const ShopReports = page(() => import("@/pages/ShopReports"));
-const CounterScreen = page(() => import("@/pages/CounterScreen"));
-// This device is the shop's supplier screen (Settings → Supplier screen): only that screen opens here
-const isCounter = (() => { try { return !!localStorage.getItem("sb-counter"); } catch { return false; } })();
+const DeskPage = page(() => import("@/pages/DeskPage"));
 
 // Start fetching the page being opened right away, while the login is still being checked.
 const opening = {
   "/employee": EmployeeHome, "/returns": ReturnsPage, "/admin": AdminHome, "/admin/medicines": MedicineDatabase,
-  "/admin/settings": Settings, "/admin/history": HistoryPage, "/admin/activity": ActivityPage,
+  "/admin/settings": Settings, "/admin/history": HistoryPage, "/admin/activity": ActivityPage, "/desk": DeskPage,
 }[window.location.pathname.replace(/\/+$/, "")];
-if (opening && !isCounter) opening.load().catch(() => {});
+if (opening) opening.load().catch(() => {});
 
 // After the first screen is up, fetch the user's other pages quietly, so they open at once (and offline).
 function PreloadPages() {
   const { user } = useAuth();
   const role = user?.role;
   React.useEffect(() => {
-    if (!role) return undefined;
+    if (!role || role === "desk") return undefined;
     const wanted = role === "admin"
       ? [AdminHome, ReturnsPage, Settings, MedicineDatabase, HistoryPage, ActivityPage, EmployeeHome]
       : [EmployeeHome, ReturnsPage];
@@ -82,20 +80,11 @@ function RoleRedirect() {
   const { user, loading } = useAuth();
   if (loading || user === null) return null;
   if (!user) return <Navigate to="/login" replace />;
-  return <Navigate to={user.role === "admin" ? "/admin" : "/employee"} replace />;
+  return <Navigate to={user.role === "admin" ? "/admin" : user.role === "desk" ? "/desk" : "/employee"} replace />;
 }
 
 function App() {
   const [, mode] = useTheme();
-  if (isCounter) {
-    return (
-      <>
-        <Toaster position="top-center" richColors theme={mode} />
-        <VersionWatcher />
-        <Suspense fallback={null}><CounterScreen /></Suspense>
-      </>
-    );
-  }
   return (
     <AuthProvider>
       <BrowserRouter>
@@ -107,6 +96,7 @@ function App() {
         <Routes>
           <Route path="/" element={<RoleRedirect />} />
           <Route path="/login" element={<Login />} />
+          <Route path="/desk" element={<ProtectedRoute allowDesk><DeskPage /></ProtectedRoute>} />
           <Route path="/employee" element={<ProtectedRoute><EmployeeHome /></ProtectedRoute>} />
           <Route path="/returns" element={<ProtectedRoute><ReturnsPage /></ProtectedRoute>} />
           <Route path="/admin" element={<ProtectedRoute requireAdmin><AdminHome /></ProtectedRoute>} />
