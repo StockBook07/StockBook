@@ -56,6 +56,7 @@ import backup
 import gmail_backup
 import monitor
 import updater
+import daily
 import upkeep
 import pharmacy
 import desk
@@ -4100,7 +4101,7 @@ def _xml_text(t: str) -> str:
     return (t or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def returns_docx(title: str, subtitle: str, items: list) -> bytes:
+def returns_docx(title: str, subtitle: str, items: list, footer: str = "") -> bytes:
     """A small Word file: heading, then a table Quantity | Item Name | MRP with bold headings (no total),
     the items under the day they were noted."""
     def run(text, bold=False, size=None):
@@ -4136,6 +4137,8 @@ def returns_docx(title: str, subtitle: str, items: list) -> bytes:
                        for day, group in return_days(items))
              + "</w:tbl>")
     body = para(title, bold=True, size=32) + (para(subtitle, size=22) if subtitle else "") + para("") + table
+    if footer:
+        body += para("") + para(footer, size=19)
     document = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                 '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
                 + body + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" '
@@ -4171,7 +4174,7 @@ def return_days(items: list) -> list:
     return [(label, group) for (_, label), group in out.items()]
 
 
-def returns_pdf(title: str, subtitle: str, items: list) -> bytes:
+def returns_pdf(title: str, subtitle: str, items: list, footer: str = "") -> bytes:
     """A tiny PDF (a few KB): heading, then a table Quantity | Item Name | MRP with bold headings, no total.
     Uses the PDF's built-in Helvetica (nothing embedded) and compressed pages to keep the file small."""
     buf = io.BytesIO()
@@ -4200,7 +4203,9 @@ def returns_pdf(title: str, subtitle: str, items: list) -> bytes:
     ] + [x for n in day_rows for x in (("SPAN", (0, n), (-1, n)), ("BACKGROUND", (0, n), (-1, n), colors.HexColor("#F6F6F4")))]))
     head = ParagraphStyle("head", fontName="Helvetica-Bold", fontSize=16, leading=20)
     sub = ParagraphStyle("sub", fontName="Helvetica", fontSize=10.5, leading=14, textColor=colors.HexColor("#555555"))
-    doc.build([Paragraph(esc(title), head), Paragraph(esc(subtitle), sub), Spacer(1, 10), table])
+    foot = [Spacer(1, 14), Paragraph(esc(footer), ParagraphStyle("foot", fontName="Helvetica-Oblique", fontSize=9.5, leading=12,
+                                                                 textColor=colors.HexColor("#5B6F6B")))] if footer else []
+    doc.build([Paragraph(esc(title), head), Paragraph(esc(subtitle), sub), Spacer(1, 10), table] + foot)
     return buf.getvalue()
 
 
@@ -4221,7 +4226,7 @@ def _returns_for_export(conn: sqlite3.Connection, payload: "ReturnIds"):
 def export_returns_docx(payload: ReturnIds, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     """One list (the items shown in a supplier's card) as a Word file."""
     items, title, subtitle, name = _returns_for_export(conn, payload)
-    return Response(content=returns_docx(title, subtitle, items),
+    return Response(content=returns_docx(title, subtitle, items, _pdf_shloka(conn)),
                     media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     headers={"Content-Disposition": f'attachment; filename="{name}.docx"'})
 
@@ -4230,7 +4235,7 @@ def export_returns_docx(payload: ReturnIds, admin: dict = Depends(require_admin)
 def export_returns_pdf(payload: ReturnIds, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     """One list as a small PDF."""
     items, title, subtitle, name = _returns_for_export(conn, payload)
-    return Response(content=returns_pdf(title, subtitle, items), media_type="application/pdf",
+    return Response(content=returns_pdf(title, subtitle, items, _pdf_shloka(conn)), media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{name}.pdf"'})
 
 
@@ -4690,7 +4695,7 @@ def export_text(date: Optional[str] = None, supplier_id: Optional[str] = None, _
             order = (it.get("order_qty") or "").strip()
             lines.append(f"{i}. {it['medicine_name']}{comp}" + (f" — {order}" if order else ""))
         lines.append("")
-    return {"text": "\n".join(lines), "count": count, "ordered": ordered}
+    return {"text": _with_shloka(conn, "\n".join(lines)) if count else "\n".join(lines), "count": count, "ordered": ordered}
 
 
 @api_router.get("/logs/export/pdf")
@@ -4701,8 +4706,8 @@ def export_pdf(date: Optional[str] = None, supplier_id: Optional[str] = None, _:
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=1.5 * cm, bottomMargin=1.5 * cm, leftMargin=1.5 * cm, rightMargin=1.5 * cm)
     styles = getSampleStyleSheet()
-    title_style = ParagraphStyle("Title", parent=styles["Title"], textColor=colors.HexColor("#4A5D4E"), fontSize=22, spaceAfter=12)
-    section_style = ParagraphStyle("Section", parent=styles["Heading2"], textColor=colors.HexColor("#2C312E"), fontSize=14, spaceBefore=14, spaceAfter=6)
+    title_style = ParagraphStyle("Title", parent=styles["Title"], textColor=colors.HexColor("#0F766E"), fontSize=22, spaceAfter=12)
+    section_style = ParagraphStyle("Section", parent=styles["Heading2"], textColor=colors.HexColor("#1A2E2C"), fontSize=14, spaceBefore=14, spaceAfter=6)
     story = [Paragraph("Daily Order List", title_style), Paragraph(f"Date: {d}", styles["Normal"]), Spacer(1, 0.4 * cm)]
 
     for sup_name, items in grouped:
@@ -4717,13 +4722,13 @@ def export_pdf(date: Optional[str] = None, supplier_id: Optional[str] = None, _:
                 req = (req + " — " if req else "") + "Ordered"
             data.append([str(i), it["medicine_name"], it.get("company", ""), it.get("quantity", ""), req])
         t = Table(data, colWidths=[1 * cm, 7 * cm, 4 * cm, 3 * cm, 3 * cm])
-        grey = [("TEXTCOLOR", (0, len(todo) + 1), (-1, -1), colors.HexColor("#8A908B"))] if done else []
+        grey = [("TEXTCOLOR", (0, len(todo) + 1), (-1, -1), colors.HexColor("#7E928E"))] if done else []
         t.setStyle(TableStyle(grey + [
-            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#4A5D4E")),
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0F766E")),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
             ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.HexColor("#F9F8F6"), colors.white]),
-            ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#E5E1DB")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.HexColor("#F5FAF9"), colors.white]),
+            ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#D9E6E3")),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
             ("FONTSIZE", (0, 0), (-1, -1), 10),
             ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
@@ -4733,10 +4738,89 @@ def export_pdf(date: Optional[str] = None, supplier_id: Optional[str] = None, _:
 
     if not grouped:
         story.append(Paragraph("No items noted on this date.", styles["Normal"]))
+    line = _pdf_shloka(conn)
+    if line:
+        story += [Spacer(1, 0.6 * cm), Paragraph(xml_escape(line), ParagraphStyle(
+            "Shloka", parent=styles["Normal"], fontName="Helvetica-Oblique", fontSize=9.5, textColor=colors.HexColor("#5B6F6B")))]
 
     doc.build(story)
     buf.seek(0)
     return StreamingResponse(buf, media_type="application/pdf", headers={"Content-Disposition": f"attachment; filename=order-list-{d}.pdf"})
+
+
+# ---------- Daily content: shop name, shloka line under messages, festival list ----------
+DAILY_KEYS = ["shop_name", "shloka_in_messages", "festivals"]
+
+
+def _daily_settings(conn: sqlite3.Connection) -> dict:
+    st = _get_settings(conn, DAILY_KEYS)
+    try:
+        fest = json.loads(st["festivals"]) if st["festivals"] else None
+    except ValueError:
+        fest = None
+    return {"shop_name": st["shop_name"], "shloka_in_messages": st["shloka_in_messages"] != "0", "festivals": fest}
+
+
+def _with_shloka(conn: sqlite3.Connection, text: str) -> str:
+    """WhatsApp text + today's shloka line at the bottom (unless switched off in Settings)."""
+    if _get_settings(conn, ["shloka_in_messages"])["shloka_in_messages"] == "0":
+        return text
+    line = daily.shloka_line()
+    return f"{text.rstrip()}\n\n{line}" if line else text
+
+
+def _pdf_shloka(conn: sqlite3.Connection) -> str:
+    if _get_settings(conn, ["shloka_in_messages"])["shloka_in_messages"] == "0":
+        return ""
+    return daily.shloka_line_plain()
+
+
+class FestivalIn(BaseModel):
+    date: str
+    name: str
+    greeting: str = ""
+    theme: str = "festive"
+
+
+class DailyIn(BaseModel):
+    shop_name: Optional[str] = None
+    shloka_in_messages: Optional[bool] = None
+    festivals: Optional[List[FestivalIn]] = None
+    reset_festivals: Optional[bool] = None
+
+
+@api_router.get("/daily")
+def get_daily(conn: sqlite3.Connection = Depends(get_db)):
+    """Open to all (also the login page): nothing private in it. festivals: null = the app's built-in list."""
+    return _daily_settings(conn)
+
+
+@api_router.put("/daily")
+def put_daily(payload: DailyIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    vals, notes = {}, []
+    if payload.shop_name is not None:
+        vals["shop_name"] = payload.shop_name.strip()[:80]
+        notes.append(f"shop name: {vals['shop_name'] or '(none)'}")
+    if payload.shloka_in_messages is not None:
+        vals["shloka_in_messages"] = "1" if payload.shloka_in_messages else "0"
+        notes.append("shloka line under messages " + ("on" if payload.shloka_in_messages else "off"))
+    if payload.reset_festivals:
+        vals["festivals"] = ""
+        notes.append("festival list back to the built-in one")
+    elif payload.festivals is not None:
+        out = []
+        for f in payload.festivals:
+            d, name = f.date.strip(), f.name.strip()[:60]
+            if not name or not re.fullmatch(r"(\d{4}-)?\d{2}-\d{2}", d):
+                raise HTTPException(status_code=400, detail=f"Check the date of {name or 'a festival'} (day and month needed)")
+            out.append({"date": d, "name": name, "greeting": f.greeting.strip()[:200], "theme": (f.theme or "festive")[:20]})
+        out.sort(key=lambda f: (len(f["date"]) == 5, f["date"]))
+        vals["festivals"] = json.dumps(out, ensure_ascii=False)
+        notes.append(f"festival list saved ({len(out)})")
+    if vals:
+        _put_settings(conn, vals)
+        log_activity(conn, admin, "Changed daily shloka & festivals", "; ".join(notes))
+    return _daily_settings(conn)
 
 
 # ---------- Keys for other computers (Tally upload, backup download) ----------

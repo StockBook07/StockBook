@@ -10,6 +10,9 @@ import ThemeSwitch from "./ThemeSwitch";
 import { useShortcuts } from "../lib/shortcuts";
 import { goBackOneStep } from "../lib/back";
 import Logo, { LogoMark } from "./Logo";
+import FestivalBanner from "./FestivalBanner";
+import { scheduleMorning } from "../lib/morning";
+import { useDaily } from "../lib/daily";
 
 const adminNav = [
   { to: "/admin", label: "Today's Board", icon: LayoutDashboard, testid: "nav-admin-home" },
@@ -37,6 +40,8 @@ export default function AppShell({ children }) {
   const [open, setOpen] = useState(false);
   const location = useLocation();
   useEffect(() => { setOpen(false); }, [location.pathname]);
+  const daily = useDaily();
+  useEffect(() => { scheduleMorning(); }, [daily]); // morning shloka on the phone (again when the festival list changes)
   useShortcuts(location.pathname); // computers: / Ctrl+S Esc, and the cursor starts in the main box
   const home = user?.role === "admin" ? "/admin" : "/employee";
   useEffect(() => { // the phone's Back button (Android app asks this first)
@@ -147,7 +152,10 @@ export default function AppShell({ children }) {
             </div>
           </div>
         </header>
-        <main className="flex-1 min-w-0">{children}</main>
+        <main className="flex-1 min-w-0">
+          <FestivalBanner className="mx-3 sm:mx-4 md:mx-10 mt-4 max-w-5xl" />
+          {children}
+        </main>
       </div>
     </div>
   );
