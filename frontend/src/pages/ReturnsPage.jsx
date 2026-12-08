@@ -12,7 +12,8 @@ import { joinQty, splitQty } from "../lib/returnsQty";
 import { useLiveRefresh } from "../lib/live";
 import { whatsappUrl, openExternal, saveDownload, printPdf } from "../lib/device";
 import { toast } from "sonner";
-import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X, FileText, Printer } from "lucide-react";
+import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X, FileText, Printer, Search } from "lucide-react";
+import { smartMatch } from "../lib/search";
 import CompanyInput from "../components/CompanyInput";
 import { editOnDoubleClick } from "../lib/dblclick";
 
@@ -253,6 +254,27 @@ export default function ReturnsPage() {
       .sort((a, b) => (a[2] || 9999) - (b[2] || 9999) || (a[0] === NO_SUPPLIER) - (b[0] === NO_SUPPLIER) || a[0].localeCompare(b[0]));
   }, [items, isAdmin, tab]);
 
+  // "Find an item" (like Ctrl+F): which list is it in?
+  const [findQ, setFindQ] = useState("");
+  const found = useMemo(() => {
+    if (!findQ.trim()) return [];
+    const out = [];
+    groups.forEach(([title, list, listNo]) => list.forEach((r) => {
+      if (smartMatch(r.medicine_name || "", findQ) || smartMatch(r.company || "", findQ)) out.push({ r, title, listNo });
+    }));
+    return out;
+  }, [groups, findQ]);
+  const showRow = (id) => {
+    setFindQ("");
+    setTimeout(() => {
+      const el = document.querySelector(`[data-testid="return-row-${id}"]`);
+      if (!el) return;
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.classList.add("bg-[#FFF6D6]");
+      setTimeout(() => el.classList.remove("bg-[#FFF6D6]"), 2500);
+    }, 80);
+  };
+
 
 
   const setStatus = async (ids, status, message, undoStatus) => {
@@ -400,6 +422,44 @@ export default function ReturnsPage() {
             </button>
           ))}
         </div>
+
+        {!loading && items.length > 0 && (
+          <div className="relative mb-3 sm:max-w-md">
+            <Search size={17} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#9AA09B] pointer-events-none" />
+            <input value={findQ} onChange={(e) => setFindQ(e.target.value)} data-testid="returns-find"
+              onKeyDown={(e) => { if (e.key === "Escape") setFindQ(""); }}
+              placeholder={tab === "pending" ? "Find an item in the lists…" : "Find a returned item…"}
+              className="w-full pl-11 pr-10 py-2.5 rounded-full bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
+            {findQ && <button type="button" onClick={() => setFindQ("")} aria-label="Clear" className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full text-[#6B726C] hover:bg-[#F2EFEB]"><X size={15} /></button>}
+          </div>
+        )}
+        {findQ.trim() && !loading && (
+          <div className="mb-4 bg-white rounded-2xl border border-[#E5E1DB] overflow-hidden" data-testid="returns-find-results">
+            <div className="px-4 py-2 text-xs uppercase tracking-wider text-[#6B726C] bg-[#F9F8F6] border-b border-[#E5E1DB]">
+              {found.length ? `Found in the lists (${found.length})` : "Not in any list"}
+            </div>
+            {found.length === 0 && <p className="px-4 py-4 text-sm text-[#6B726C]">No item matches “{findQ.trim()}”.</p>}
+            <ul className="divide-y divide-[#E5E1DB]">
+              {found.map(({ r, title, listNo }) => (
+                <li key={r.id}>
+                  <button type="button" onClick={() => showRow(r.id)} data-testid={`returns-found-${r.id}`}
+                    className="w-full text-left flex items-start gap-3 px-4 py-2.5 hover:bg-[#F9F8F6]">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-medium text-[#2C312E] [overflow-wrap:anywhere]">{r.medicine_name}</div>
+                      <div className="text-xs text-[#6B726C] mt-0.5">
+                        {r.quantity || "—"}{r.mrp ? ` · MRP ${r.mrp}` : ""}{r.created_at ? ` · ${new Date(r.created_at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : ""}{r.added_by_name ? ` · by ${r.added_by_name}` : ""}
+                      </div>
+                    </div>
+                    <div className="shrink-0 max-w-[45%] text-right text-xs leading-snug">
+                      {listNo && <div className="font-semibold text-[#4A5D4E]">List {listNo}</div>}
+                      {(isAdmin || !listNo) && <div className="text-[#2C312E] [overflow-wrap:anywhere]">{title === NO_SUPPLIER ? "No supplier yet" : title}</div>}
+                    </div>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {loading ? (
           <div className="text-[#6B726C] font-serif text-2xl py-16 text-center">Loading…</div>

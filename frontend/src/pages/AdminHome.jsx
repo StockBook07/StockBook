@@ -382,6 +382,27 @@ export default function AdminHome() {
   const doneSupplierCount = allColumns.filter(isDoneColumn).length;
   const columns = hideDoneSuppliers && !boardQ.trim() ? allColumns.filter((c) => !isDoneColumn(c)) : allColumns;
 
+  // "Find item" (like Ctrl+F): which supplier list(s) is a noted item in?
+  const [itemQ, setItemQ] = useState("");
+  const foundItems = useMemo(
+    () => (itemQ.trim() ? logs.filter((l) => smartMatch(l.medicine_name || "", itemQ) || smartMatch(l.company || "", itemQ)) : []),
+    [logs, itemQ]
+  );
+  const showCard = (l) => {
+    setItemQ("");
+    setView("board");
+    setTimeout(() => {
+      const el = document.querySelector(`[data-testid^="log-card-${l.id}"]`);
+      if (!el) {
+        toast(l.ordered_supplier_id ? "This item is ordered, so it's hidden on the board right now." : "This item is hidden by a filter on the board.");
+        return;
+      }
+      el.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
+      el.classList.add("ring-2", "ring-[#C8A24A]");
+      setTimeout(() => el.classList.remove("ring-2", "ring-[#C8A24A]"), 2500);
+    }, 120);
+  };
+
   const togglePin = async (sid) => {
     const next = pins.includes(sid) ? pins.filter((x) => x !== sid) : [...pins, sid];
     setPins(next);
@@ -911,8 +932,26 @@ export default function AdminHome() {
               {t.count !== null && <span className="text-xs opacity-70">({t.count})</span>}
             </button>
           ))}
-          {view === "board" && suppliers.length > 0 && (
+          {logs.length > 0 && (
             <div className="relative w-full sm:w-64 sm:ml-auto order-last sm:order-none">
+              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9AA09B] pointer-events-none" />
+              <input
+                data-testid="board-item-search"
+                value={itemQ}
+                onChange={(e) => setItemQ(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Escape") setItemQ(""); }}
+                placeholder="Find item…"
+                className="w-full pl-9 pr-8 py-2 rounded-full bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
+              />
+              {itemQ && (
+                <button onClick={() => setItemQ("")} title="Clear" className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-full text-[#6B726C] hover:bg-[#F2EFEB]">
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+          )}
+          {view === "board" && suppliers.length > 0 && (
+            <div className="relative w-full sm:w-64 order-last sm:order-none">
               <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9AA09B] pointer-events-none" />
               <input
                 data-testid="board-supplier-search"
@@ -953,6 +992,36 @@ export default function AdminHome() {
             </button>
           )}
         </div>
+
+        {itemQ.trim() && !loading && (
+          <div className="mb-5 bg-white rounded-2xl border border-[#E5E1DB] overflow-hidden" data-testid="board-item-results">
+            <div className="px-4 py-2.5 text-xs uppercase tracking-wider text-[#6B726C] bg-[#F9F8F6] border-b border-[#E5E1DB]">
+              {foundItems.length ? `Found (${foundItems.length}) — tap to see it on the board` : "Not noted on this day"}
+            </div>
+            {foundItems.length === 0 && <p className="px-4 py-4 text-sm text-[#6B726C]">No item matches “{itemQ.trim()}”.</p>}
+            <ul className="divide-y divide-[#E5E1DB]">
+              {foundItems.map((l) => (
+                <li key={l.id}>
+                  <button type="button" onClick={() => showCard(l)} data-testid={`board-found-${l.id}`}
+                    className="w-full text-left px-4 py-3 hover:bg-[#F9F8F6]">
+                    <div className="text-[17px] font-medium text-[#2C312E] [overflow-wrap:anywhere]">{l.medicine_name}</div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-sm">
+                      {(l.suppliers || []).length === 0 && <span className="px-2.5 py-0.5 rounded-full bg-[#F7E9E4] text-[#B04A3A]">Not in any supplier list</span>}
+                      {(l.suppliers || []).map((sp) => (
+                        <span key={sp.id} className={`px-2.5 py-0.5 rounded-full border ${l.ordered_supplier_id === sp.id ? "bg-[#E7EEE8] border-[#4A5D4E] text-[#3D4D40]" : "bg-white border-[#E5E1DB] text-[#2C312E]"}`}>
+                          {l.ordered_supplier_id === sp.id && "✓ "}{sp.name}
+                        </span>
+                      ))}
+                      <span className="text-xs text-[#6B726C]">
+                        Left: {l.quantity || "—"}{l.order_qty ? ` · Required: ${l.order_qty}` : ""}{l.added_by_name ? ` · by ${l.added_by_name}` : ""}
+                      </span>
+                    </div>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {loading ? (
           <div className="text-[#6B726C] font-serif text-2xl py-20 text-center">Loading…</div>
