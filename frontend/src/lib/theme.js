@@ -25,10 +25,10 @@ const resolve = (choice) => (choice === "dark" || (choice === "system" && system
 
 // Fixed colours for the main neutrals; everything else is worked out below
 const FIXED = {
-  bg: { ffffff: "#1c201e", f9f8f6: "#121513", f2efeb: "#262b28", e5e1db: "#333935", f6f5f2: "#1f2321" },
-  text: { "2c312e": "#e6e8e4", "6b726c": "#a3aaa4", "4a5d4e": "#9fbfa5", "3d4d40": "#a9c7ae" },
-  border: { e5e1db: "#353b37", efece7: "#2c312e", "4a5d4e": "#6f8a74" },
-};
+  bg: { ffffff: "#16201f", f5faf9: "#0e1615", eaf3f1: "#1e2a28", d9e6e3: "#2a3836", f0f6f5: "#192321" },
+  text: { "1a2e2c": "#e4ecea", "5b6f6b": "#9fb2ae", "0f766e": "#5ec4b6", "115e59": "#7dd3c7" },
+  border: { d9e6e3: "#2c3a38", e5efed: "#243130", "0f766e": "#2c9c8e" },
+}
 
 function rgbToHsl(r, g, b) {
   r /= 255; g /= 255; b /= 255;
@@ -187,7 +187,7 @@ export function applyTheme(choice = getThemeChoice()) {
   root.classList.toggle("dark", mode === "dark");
   root.style.colorScheme = mode;
   root.style.background = "";
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", mode === "dark" ? "#121513" : "#4A5D4E");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", mode === "dark" ? "#121513" : "#0F766E");
   try { window.StockbookAndroid?.setDarkBars?.(mode === "dark"); } catch { /* old app */ }
   return mode;
 }

@@ -79,7 +79,7 @@ export default function VersionWatcher() {
 
   if (!reconnecting) return null;
   return (
-    <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] pill-btn inline-flex items-center gap-2 px-4 py-2 bg-[#2C312E] text-white text-xs shadow-lg" data-testid="reconnecting">
+    <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] pill-btn inline-flex items-center gap-2 px-4 py-2 bg-[#1A2E2C] text-white text-xs shadow-lg" data-testid="reconnecting">
       <RefreshCw size={13} className="animate-spin" /> Reconnecting…
     </div>
   );

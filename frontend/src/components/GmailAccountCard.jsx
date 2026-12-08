@@ -43,13 +43,13 @@ export default function GmailAccountCard() {
       setTested(msg); toast.error(msg);
     } finally { setBusy(""); }
   };
-  const input = "w-full px-4 py-2.5 rounded-xl border border-[#E5E1DB] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30";
+  const input = "w-full px-4 py-2.5 rounded-xl border border-[#D9E6E3] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30";
   const changed = pw || user.trim() !== (st.user || "");
 
   return (
-    <form onSubmit={save} className="mt-4 rounded-2xl border border-[#E5E1DB] bg-[#F9F8F6] p-4" data-testid="gmail-account-card">
-      <div className="text-sm font-semibold text-[#2C312E] flex items-center gap-2"><Mail size={15} /> Gmail app password</div>
-      <p className="text-xs text-[#6B726C] mt-1">
+    <form onSubmit={save} className="mt-4 rounded-2xl border border-[#D9E6E3] bg-[#F5FAF9] p-4" data-testid="gmail-account-card">
+      <div className="text-sm font-semibold text-[#1A2E2C] flex items-center gap-2"><Mail size={15} /> Gmail app password</div>
+      <p className="text-xs text-[#5B6F6B] mt-1">
         The shop's Gmail account, used for the Gmail backup and the alert emails. Set or reset it here; tap the eye to see it.
       </p>
       <div className="mt-3 grid gap-2 sm:grid-cols-2">
@@ -59,15 +59,15 @@ export default function GmailAccountCard() {
           placeholder={st.password_saved ? "Saved — type a new one to reset" : "16-letter app password"} />
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <button type="submit" disabled={!!busy || !changed} data-testid="gmail-save" className="pill-btn px-5 py-2 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">
+        <button type="submit" disabled={!!busy || !changed} data-testid="gmail-save" className="pill-btn px-5 py-2 bg-[#0F766E] text-white text-sm disabled:opacity-50">
           {busy === "save" ? "Saving…" : st.password_saved ? "Save / reset" : "Save"}
         </button>
         <button type="button" onClick={test} disabled={!!busy || !st.password_saved} data-testid="gmail-test"
-          className="pill-btn px-5 py-2 border border-[#E5E1DB] bg-white text-sm disabled:opacity-40">{busy === "test" ? "Testing…" : "Test"}</button>
-        {tested === "ok" && <span className="text-xs text-[#3D4D40] inline-flex items-center gap-1"><CheckCircle2 size={14} /> Works</span>}
+          className="pill-btn px-5 py-2 border border-[#D9E6E3] bg-white text-sm disabled:opacity-40">{busy === "test" ? "Testing…" : "Test"}</button>
+        {tested === "ok" && <span className="text-xs text-[#115E59] inline-flex items-center gap-1"><CheckCircle2 size={14} /> Works</span>}
       </div>
       {tested && tested !== "ok" && <div className="text-xs text-[#B04A3A] mt-2" data-testid="gmail-test-error">{tested}</div>}
-      <details className="mt-3 text-xs text-[#6B726C]">
+      <details className="mt-3 text-xs text-[#5B6F6B]">
         <summary className="cursor-pointer">How to make an app password</summary>
         <ol className="list-decimal pl-5 mt-2 space-y-1">
           <li>Open <b>myaccount.google.com</b> signed in to <b>{user || "the shop's Gmail"}</b> (the same account as above).</li>

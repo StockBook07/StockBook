@@ -122,17 +122,17 @@ export default function QtyInput({ value, onChange, className = "", wrapClassNam
       />
       {shown.length > 0 && (
         <ul ref={listRef} onScroll={onListScroll} data-testid={isCompany ? "company-suggestions" : "qty-suggestions"}
-          className={`absolute z-30 left-0 mt-1 min-w-full w-max ${isCompany ? "max-w-[22rem]" : "max-w-[16rem]"} max-h-64 overflow-y-auto rounded-xl bg-white border border-[#E5E1DB] shadow-[0_10px_30px_rgba(74,93,78,0.12)]`}>
+          className={`absolute z-30 left-0 mt-1 min-w-full w-max ${isCompany ? "max-w-[22rem]" : "max-w-[16rem]"} max-h-64 overflow-y-auto rounded-xl bg-white border border-[#D9E6E3] shadow-[0_10px_30px_rgba(74,93,78,0.12)]`}>
           {shown.slice(0, drawn).map((q, i) => (
             <li key={q}
-              className={`flex items-center gap-2 pl-4 pr-1 text-sm cursor-pointer border-b border-[#F2EFEB] last:border-b-0 text-[#2C312E] ${i === highlight ? "bg-[#F2EFEB]" : "hover:bg-[#F9F8F6]"}`}
+              className={`flex items-center gap-2 pl-4 pr-1 text-sm cursor-pointer border-b border-[#EAF3F1] last:border-b-0 text-[#1A2E2C] ${i === highlight ? "bg-[#EAF3F1]" : "hover:bg-[#F5FAF9]"}`}
               onMouseDown={(e) => { e.preventDefault(); pick(q); }}
               onMouseEnter={() => setHighlight(i)}>
               <span className="flex-1 py-2">{q}</span>
               <button type="button" tabIndex={-1} aria-label={`Remove ${q} from suggestions`} title="Remove from suggestions"
                 data-testid={isCompany ? "company-suggestion-remove" : "qty-suggestion-remove"}
                 onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); forget(q); }}
-                className="shrink-0 w-8 h-8 inline-flex items-center justify-center rounded-full text-[#8A908B] hover:text-[#B04A3A] hover:bg-white">
+                className="shrink-0 w-8 h-8 inline-flex items-center justify-center rounded-full text-[#7E928E] hover:text-[#B04A3A] hover:bg-white">
                 <X size={14} />
               </button>
             </li>

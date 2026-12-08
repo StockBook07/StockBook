@@ -9,6 +9,7 @@ import UpdateAppButton from "./UpdateAppButton";
 import ThemeSwitch from "./ThemeSwitch";
 import { useShortcuts } from "../lib/shortcuts";
 import { goBackOneStep } from "../lib/back";
+import Logo, { LogoMark } from "./Logo";
 
 const adminNav = [
   { to: "/admin", label: "Today's Board", icon: LayoutDashboard, testid: "nav-admin-home" },
@@ -60,7 +61,7 @@ export default function AppShell({ children }) {
   const isAdmin = user?.role === "admin";
 
   return (
-    <div className="min-h-screen bg-[#F9F8F6] text-[#2C312E] flex flex-col md:flex-row">
+    <div className="min-h-screen bg-[#F5FAF9] text-[#1A2E2C] flex flex-col md:flex-row">
       {isAdmin && <AdminAlerts />}
       {/* Sidebar (admin). On phones it slides in from the left over the page. */}
       {open && (
@@ -68,17 +69,14 @@ export default function AppShell({ children }) {
       )}
       {(
         <aside data-testid="side-menu"
-          className={`fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] overflow-y-auto bg-[#F2EFEB] shadow-xl transition-transform duration-200 ease-out
+          className={`fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] overflow-y-auto bg-[#EAF3F1] shadow-xl transition-transform duration-200 ease-out
             ${open ? "translate-x-0" : "-translate-x-full"}
-            md:sticky md:top-0 md:h-screen md:w-64 md:max-w-none md:translate-x-0 md:shadow-none md:bg-[#F2EFEB]/60 md:backdrop-blur-sm
-            border-r border-[#E5E1DB] px-6 py-8 print:hidden`}>
+            md:sticky md:top-0 md:h-screen md:w-64 md:max-w-none md:translate-x-0 md:shadow-none md:bg-[#EAF3F1]/60 md:backdrop-blur-sm
+            border-r border-[#D9E6E3] px-6 py-8 print:hidden`}>
           <div className="mb-10 flex items-start justify-between">
-            <div>
-              <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Pharmacy</div>
-              <h1 className="font-serif text-3xl mt-1 text-[#4A5D4E]">Stockbook</h1>
-            </div>
+            <Logo size={40} />
             <button onClick={() => setOpen(false)} aria-label="Close menu" data-testid="menu-close"
-              className="md:hidden p-2 -mr-2 rounded-full text-[#6B726C] hover:bg-[#E5E1DB]"><X size={20} /></button>
+              className="md:hidden p-2 -mr-2 rounded-full text-[#5B6F6B] hover:bg-[#D9E6E3]"><X size={20} /></button>
           </div>
           <nav className="space-y-1">
             {(isAdmin ? adminNav : employeeNav).map((n) => {
@@ -93,8 +91,8 @@ export default function AppShell({ children }) {
                   className={({ isActive }) =>
                     `flex items-center gap-3 px-4 py-3 rounded-full transition-colors duration-200 ${
                       isActive
-                        ? "bg-[#4A5D4E] text-white"
-                        : "text-[#2C312E] hover:bg-[#E5E1DB]"
+                        ? "bg-gradient-to-r from-[#14998A] to-[#0F766E] text-white shadow-[0_6px_16px_-8px_rgba(15,118,110,0.7)]"
+                        : "text-[#1A2E2C] hover:bg-[#D9E6E3]"
                     }`
                   }
                 >
@@ -105,7 +103,7 @@ export default function AppShell({ children }) {
             })}
           </nav>
           {!isAdmin && (
-            <div className="mt-4 pt-4 border-t border-[#E5E1DB]">
+            <div className="mt-4 pt-4 border-t border-[#D9E6E3]">
               <UpdateAppButton />
             </div>
           )}
@@ -114,7 +112,7 @@ export default function AppShell({ children }) {
 
       {/* Main */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="border-b border-[#E5E1DB] bg-[#F9F8F6]/95 backdrop-blur-md sticky top-0 z-30 print:hidden">
+        <header className="border-b border-[#D9E6E3] bg-[#F5FAF9]/95 backdrop-blur-md sticky top-0 z-30 print:hidden">
           <div className="flex items-center justify-between gap-2 px-3 sm:px-4 md:px-10 py-3 md:py-4">
             <div className="flex items-center gap-3">
               {(
@@ -122,16 +120,17 @@ export default function AppShell({ children }) {
                   data-testid="menu-toggle"
                   onClick={() => setOpen((v) => !v)}
                   aria-label="Menu"
-                  className="md:hidden p-2.5 rounded-full bg-[#F2EFEB] hover:bg-[#E5E1DB]"
+                  className="md:hidden p-2.5 rounded-full bg-[#EAF3F1] hover:bg-[#D9E6E3]"
                 >
                   <Menu size={20} />
                 </button>
               )}
+              <LogoMark size={36} className="hidden sm:block md:hidden" />
               <div className="min-w-0">
-                <div className="text-xs uppercase tracking-[0.2em] text-[#6B726C]">
+                <div className="text-xs uppercase tracking-[0.2em] text-[#5B6F6B]">
                   {isAdmin ? "Admin" : "Team"}
                 </div>
-                <div className="font-serif text-xl md:text-2xl text-[#2C312E] truncate">Welcome, {user?.name}</div>
+                <div className="font-serif text-xl md:text-2xl text-[#1A2E2C] truncate">Welcome, {user?.name}</div>
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -140,7 +139,7 @@ export default function AppShell({ children }) {
             <button
               data-testid="logout-btn"
               onClick={handleLogout}
-              className="pill-btn inline-flex items-center gap-2 px-3 sm:px-5 py-2 border border-[#E5E1DB] bg-white text-[#2C312E] hover:bg-[#F2EFEB]"
+              className="pill-btn inline-flex items-center gap-2 px-3 sm:px-5 py-2 border border-[#D9E6E3] bg-white text-[#1A2E2C] hover:bg-[#EAF3F1]"
             >
               <LogOut size={16} />
               <span className="text-sm hidden sm:inline">Logout</span>

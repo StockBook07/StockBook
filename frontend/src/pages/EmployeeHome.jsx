@@ -6,6 +6,7 @@ import { tallyKeys, focusField } from "../lib/tally";
 import { useLiveRefresh } from "../lib/live";
 import { useFeatures } from "../lib/features";
 import PhotoViewer from "../components/PhotoViewer";
+import ShlokaCard from "../components/ShlokaCard";
 import ScanVoice from "../components/ScanVoice";
 import { newClientId, enqueue, flush, pending, isNetworkError, blobToDataUrl } from "../lib/offlineQueue";
 import { api, formatApiError } from "../lib/api";
@@ -31,7 +32,7 @@ function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onS
   }, [backTo, cat.id]);
   const { urgent: urgentOn } = useFeatures();
   return (
-    <section className="bg-white rounded-2xl border border-[#E5E1DB] flex flex-col min-h-[360px]" data-testid={`category-column-${cat.id}`}>
+    <section className="bg-white rounded-2xl border border-[#D9E6E3] flex flex-col min-h-[360px]" data-testid={`category-column-${cat.id}`}>
       <header className="px-4 py-3 rounded-t-2xl flex items-center justify-between" style={{ backgroundColor: cat.bg }}>
         <h2 className="font-serif text-2xl" style={{ color: cat.color }}>{cat.label}</h2>
         <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-white/70" style={{ color: cat.color }}>{logs.length}</span>
@@ -64,10 +65,10 @@ function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onS
       </div>
       <ul className="px-3 pb-3 space-y-2 flex-1" data-testid={`employee-logs-${cat.id}`}>
         {waiting.map((w, i) => (
-          <li key={`w${i}`} data-testid="waiting-log" className="flex items-center justify-between gap-2 border border-dashed border-[#C9C3BA] rounded-xl px-3 py-2.5 bg-[#F9F8F6]">
+          <li key={`w${i}`} data-testid="waiting-log" className="flex items-center justify-between gap-2 border border-dashed border-[#B7CBC7] rounded-xl px-3 py-2.5 bg-[#F5FAF9]">
             <div className="min-w-0">
-              <div className="font-medium text-[#2C312E] text-sm leading-snug break-words">{w.body.medicine_name}</div>
-              <div className="text-xs text-[#6B726C] mt-0.5">Qty left: {w.body.quantity || "—"}</div>
+              <div className="font-medium text-[#1A2E2C] text-sm leading-snug break-words">{w.body.medicine_name}</div>
+              <div className="text-xs text-[#5B6F6B] mt-0.5">Qty left: {w.body.quantity || "—"}</div>
             </div>
             <span className="inline-flex items-center gap-1 text-[10px] text-[#8A6D3B] shrink-0" title="Saved on this phone. It will be sent when the internet is back.">
               <CloudOff size={13} /> Waiting
@@ -75,27 +76,27 @@ function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onS
           </li>
         ))}
         {logs.length === 0 && waiting.length === 0 && (
-          <li className="text-xs text-[#6B726C] text-center py-6 opacity-70">
+          <li className="text-xs text-[#5B6F6B] text-center py-6 opacity-70">
             <PackageOpen size={18} className="mx-auto mb-1" /> Nothing noted yet
           </li>
         )}
         {logs.map((l) => (
-          <li key={l.id} id={`log-${l.id}`} data-testid={`log-${l.id}`} onDoubleClick={editOnDoubleClick(() => onEdit(l))} className="flex items-center justify-between gap-2 border border-[#E5E1DB] rounded-xl px-3 py-2.5">
+          <li key={l.id} id={`log-${l.id}`} data-testid={`log-${l.id}`} onDoubleClick={editOnDoubleClick(() => onEdit(l))} className="flex items-center justify-between gap-2 border border-[#D9E6E3] rounded-xl px-3 py-2.5">
             <div className="min-w-0">
-              <div className="font-medium text-[#2C312E] text-sm leading-snug break-words">
+              <div className="font-medium text-[#1A2E2C] text-sm leading-snug break-words">
                 {l.urgent && urgentOn ? <span className="inline-block mr-1.5 px-1.5 py-0.5 rounded bg-[#B04A3A] text-white text-[9px] font-bold uppercase tracking-wider align-middle">Urgent</span> : null}
                 {l.medicine_name}
               </div>
-              <div className="text-xs text-[#6B726C] mt-0.5">
-                Qty left: <span className="text-[#2C312E]">{l.quantity || "—"}</span>
-                {l.order_qty && <> · Required: <span className="text-[#2C312E] font-medium" data-testid={`required-${l.id}`}>{l.order_qty}</span></>}
+              <div className="text-xs text-[#5B6F6B] mt-0.5">
+                Qty left: <span className="text-[#1A2E2C]">{l.quantity || "—"}</span>
+                {l.order_qty && <> · Required: <span className="text-[#1A2E2C] font-medium" data-testid={`required-${l.id}`}>{l.order_qty}</span></>}
               </div>
             </div>
             <div className="flex items-center shrink-0">
               {urgentOn && <button
                 data-testid={`urgent-log-${l.id}`}
                 onClick={() => onToggleUrgent(l)}
-                className={`p-2 rounded-full hover:bg-[#F7E9E4] ${l.urgent ? "text-[#B04A3A]" : "text-[#C9C3BA]"}`}
+                className={`p-2 rounded-full hover:bg-[#F7E9E4] ${l.urgent ? "text-[#B04A3A]" : "text-[#B7CBC7]"}`}
                 title={l.urgent ? "Urgent — tap to make it normal" : "Mark as urgent"}
               >
                 <AlertTriangle size={15} />
@@ -104,7 +105,7 @@ function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onS
                 <button
                   data-testid={`view-photo-${l.id}`}
                   onClick={() => onViewPhoto(l)}
-                  className="p-2 rounded-full text-[#4A5D4E] hover:bg-[#F2EFEB]"
+                  className="p-2 rounded-full text-[#0F766E] hover:bg-[#EAF3F1]"
                   title="View photo"
                 >
                   <Camera size={15} />
@@ -113,7 +114,7 @@ function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onS
               <button
                 data-testid={`edit-log-${l.id}`}
                 onClick={() => onEdit(l)}
-                className="p-2 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-[#F2EFEB]"
+                className="p-2 rounded-full text-[#5B6F6B] hover:text-[#1A2E2C] hover:bg-[#EAF3F1]"
                 title="Edit"
               >
                 <Pencil size={15} />
@@ -121,7 +122,7 @@ function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onS
               <button
                 data-testid={`delete-log-${l.id}`}
                 onClick={() => onRemove(l.id)}
-                className="p-2 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"
+                className="p-2 rounded-full text-[#5B6F6B] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"
                 title="Delete"
               >
                 <Trash2 size={15} />
@@ -315,8 +316,8 @@ export default function EmployeeHome() {
       const el = document.getElementById(`log-${l.id}`);
       if (!el) return;
       el.scrollIntoView({ behavior: "smooth", block: "center" });
-      el.classList.add("ring-2", "ring-[#4A5D4E]");
-      setTimeout(() => el.classList.remove("ring-2", "ring-[#4A5D4E]"), 2500);
+      el.classList.add("ring-2", "ring-[#0F766E]");
+      setTimeout(() => el.classList.remove("ring-2", "ring-[#0F766E]"), 2500);
     }, 80);
   };
 
@@ -324,53 +325,54 @@ export default function EmployeeHome() {
     <AppShell>
       <div className="max-w-7xl mx-auto px-4 md:px-6 py-8 md:py-12">
         <div className="mb-6 md:mb-8">
-          <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Today · {new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</div>
-          <h1 className="font-serif text-4xl md:text-5xl mt-2 text-[#2C312E] leading-none">Note a medicine that's running low</h1>
-          <p className="mt-3 text-[#6B726C]">Type it in the right section, pick it from the list, then enter what's left on the shelf.</p>
+          <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B]">Today · {new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</div>
+          <h1 className="font-serif text-4xl md:text-5xl mt-2 text-[#1A2E2C] leading-none">Note a medicine that's running low</h1>
+          <p className="mt-3 text-[#5B6F6B]">Type it in the right section, pick it from the list, then enter what's left on the shelf.</p>
         </div>
+        <ShlokaCard className="mb-5 md:max-w-3xl" />
 
         {/* Find in today's list */}
         <div className="relative mb-4 md:max-w-md">
-          <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#9AA09B] pointer-events-none" />
+          <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#8BA09B] pointer-events-none" />
           <input value={findQ} onChange={(e) => setFindQ(e.target.value)} placeholder="Find in today's list…" data-testid="find-today"
             onKeyDown={(e) => { if (e.key === "Escape") setFindQ(""); }}
-            className="w-full pl-11 pr-11 py-3 rounded-2xl bg-white border border-[#E5E1DB] text-base focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
+            className="w-full pl-11 pr-11 py-3 rounded-2xl bg-white border border-[#D9E6E3] text-base focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40" />
           {findQ && (
-            <button type="button" onClick={() => setFindQ("")} aria-label="Clear" className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 rounded-full text-[#6B726C] hover:bg-[#F2EFEB]"><X size={16} /></button>
+            <button type="button" onClick={() => setFindQ("")} aria-label="Clear" className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 rounded-full text-[#5B6F6B] hover:bg-[#EAF3F1]"><X size={16} /></button>
           )}
         </div>
         {findQ.trim() && (
-          <div className="mb-6 bg-white rounded-2xl border border-[#E5E1DB] overflow-hidden" data-testid="find-today-results">
-            <div className="px-4 py-2.5 text-xs uppercase tracking-wider text-[#6B726C] bg-[#F9F8F6] border-b border-[#E5E1DB]">
+          <div className="mb-6 bg-white rounded-2xl border border-[#D9E6E3] overflow-hidden" data-testid="find-today-results">
+            <div className="px-4 py-2.5 text-xs uppercase tracking-wider text-[#5B6F6B] bg-[#F5FAF9] border-b border-[#D9E6E3]">
               {found.length + foundWaiting.length === 0 ? "Not noted today" : `Noted today (${found.length + foundWaiting.length})`}
             </div>
             {found.length + foundWaiting.length === 0 && (
-              <p className="px-4 py-5 text-sm text-[#6B726C]">“{findQ.trim()}” isn't in today's list yet. Clear the search and add it in its section.</p>
+              <p className="px-4 py-5 text-sm text-[#5B6F6B]">“{findQ.trim()}” isn't in today's list yet. Clear the search and add it in its section.</p>
             )}
-            <ul className="divide-y divide-[#E5E1DB]">
+            <ul className="divide-y divide-[#D9E6E3]">
               {found.map((l) => {
                 const c = categoryById(l.category || "ethical") || CATEGORIES[0];
                 return (
                   <li key={l.id} className="flex items-center gap-3 px-4 py-3" data-testid={`found-${l.id}`}>
                     <button type="button" onClick={() => showInList(l)} className="min-w-0 flex-1 text-left">
-                      <div className="font-medium text-[#2C312E] leading-snug break-words">{l.medicine_name}</div>
-                      <div className="mt-0.5 text-xs text-[#6B726C] flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                      <div className="font-medium text-[#1A2E2C] leading-snug break-words">{l.medicine_name}</div>
+                      <div className="mt-0.5 text-xs text-[#5B6F6B] flex flex-wrap items-center gap-x-1.5 gap-y-1">
                         <span className="px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: c.bg, color: c.color }}>{c.label}</span>
-                        <span>Qty left: <span className="text-[#2C312E]">{l.quantity || "—"}</span></span>
-                        {l.order_qty && <span>· Required: <span className="text-[#2C312E]">{l.order_qty}</span></span>}
+                        <span>Qty left: <span className="text-[#1A2E2C]">{l.quantity || "—"}</span></span>
+                        {l.order_qty && <span>· Required: <span className="text-[#1A2E2C]">{l.order_qty}</span></span>}
                         {l.added_by_name && <span>· by {l.added_by_name}</span>}
                       </div>
                     </button>
                     <button type="button" title="Edit" data-testid={`found-edit-${l.id}`}
                       onClick={() => setEditing({ id: l.id, medicine_name: l.medicine_name, quantity: l.quantity || "", category: l.category || c.id, order_qty: l.order_qty || "" })}
-                      className="p-2 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-[#F2EFEB] shrink-0"><Pencil size={15} /></button>
+                      className="p-2 rounded-full text-[#5B6F6B] hover:text-[#1A2E2C] hover:bg-[#EAF3F1] shrink-0"><Pencil size={15} /></button>
                   </li>
                 );
               })}
               {foundWaiting.map((w, i) => (
                 <li key={`fw${i}`} className="flex items-center gap-3 px-4 py-3">
                   <div className="min-w-0 flex-1">
-                    <div className="font-medium text-[#2C312E] leading-snug break-words">{w.body.medicine_name}</div>
+                    <div className="font-medium text-[#1A2E2C] leading-snug break-words">{w.body.medicine_name}</div>
                     <div className="mt-0.5 text-xs text-[#8A6D3B] inline-flex items-center gap-1"><CloudOff size={12} /> Saved on this phone, waiting for the internet</div>
                   </div>
                 </li>
@@ -380,7 +382,7 @@ export default function EmployeeHome() {
         )}
 
         {/* Phones: one section at a time */}
-        <div className="md:hidden grid grid-cols-4 gap-1 mb-4 p-1 rounded-2xl bg-[#F2EFEB]" role="tablist">
+        <div className="md:hidden grid grid-cols-4 gap-1 mb-4 p-1 rounded-2xl bg-[#EAF3F1]" role="tablist">
           {CATEGORIES.map((c) => (
             <button
               key={c.id}
@@ -410,28 +412,28 @@ export default function EmployeeHome() {
 
       {/* Edit a noted item */}
       {editing && (
-        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="employee-edit-dialog">
-          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#E5E1DB] max-w-md w-full p-6 sm:p-8 max-h-[95vh] overflow-y-auto"
+        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#1A2E2C]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="employee-edit-dialog">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#D9E6E3] max-w-md w-full p-6 sm:p-8 max-h-[95vh] overflow-y-auto"
             onKeyDown={(e) => { if (e.key === "Enter" && !e.defaultPrevented && e.target.tagName === "INPUT") { e.preventDefault(); saveEdit(); } }}>
-            <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Edit</div>
-            <label className="block mt-4 text-xs uppercase tracking-wider text-[#6B726C]">Quantity left</label>
+            <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B]">Edit</div>
+            <label className="block mt-4 text-xs uppercase tracking-wider text-[#5B6F6B]">Quantity left</label>
             <QtyInput
               testid="employee-edit-quantity"
               value={editing.quantity}
               onChange={(v) => setEditing((x) => ({ ...x, quantity: v }))}
               placeholder="e.g. 3 strips, 1 bottle, none"
-              className="mt-2 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
+              className="mt-2 w-full px-4 py-3 rounded-xl bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40"
             />
-            <label className="block mt-4 text-xs uppercase tracking-wider text-[#6B726C]">Quantity required</label>
+            <label className="block mt-4 text-xs uppercase tracking-wider text-[#5B6F6B]">Quantity required</label>
             <QtyInput
               kind="order"
               testid="employee-edit-required"
               value={editing.order_qty || ""}
               onChange={(v) => setEditing((x) => ({ ...x, order_qty: v }))}
               placeholder="e.g. 10 strips"
-              className="mt-2 w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
+              className="mt-2 w-full px-4 py-3 rounded-xl bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40"
             />
-            <label className="block mt-4 text-xs uppercase tracking-wider text-[#6B726C]">Medicine name</label>
+            <label className="block mt-4 text-xs uppercase tracking-wider text-[#5B6F6B]">Medicine name</label>
             <div className="mt-2">
               <MedicineAutocomplete
                 value={editing.medicine_name}
@@ -441,7 +443,7 @@ export default function EmployeeHome() {
                 compact
               />
             </div>
-            <label className="block mt-4 text-xs uppercase tracking-wider text-[#6B726C]">Section</label>
+            <label className="block mt-4 text-xs uppercase tracking-wider text-[#5B6F6B]">Section</label>
             <div className="mt-2 grid grid-cols-2 gap-2">
               {CATEGORIES.map((c) => (
                 <button key={c.id} type="button" onClick={() => setEditing((x) => ({ ...x, category: c.id }))}
@@ -454,9 +456,9 @@ export default function EmployeeHome() {
               ))}
             </div>
             <div className="mt-6 flex justify-end gap-3">
-              <button onClick={() => setEditing(null)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
+              <button onClick={() => setEditing(null)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#D9E6E3]">Cancel</button>
               <button data-testid="employee-edit-save" data-save-shortcut onClick={saveEdit} disabled={savingEdit}
-                className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#4A5D4E] text-white disabled:opacity-60">
+                className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#0F766E] text-white disabled:opacity-60">
                 <Check size={16} /> {savingEdit ? "Saving…" : "Save"}
               </button>
             </div>
@@ -466,13 +468,13 @@ export default function EmployeeHome() {
 
       {/* Quantity (+ optional photo) dialog */}
       {entry && (
-        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="quantity-dialog">
-          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#E5E1DB] max-w-md w-full p-6 sm:p-8 shadow-[0_30px_60px_rgba(0,0,0,0.15)] max-h-[95vh] overflow-y-auto">
+        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#1A2E2C]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="quantity-dialog">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#D9E6E3] max-w-md w-full p-6 sm:p-8 shadow-[0_30px_60px_rgba(0,0,0,0.15)] max-h-[95vh] overflow-y-auto">
             <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider" style={{ color: cat.color, backgroundColor: cat.bg }}>
               {cat.label}
             </span>
-            <h3 className="font-serif text-3xl mt-2 text-[#2C312E]">{entry.medicine?.name || entry.name}</h3>
-            {entry.medicine?.company && <div className="text-sm text-[#6B726C] mt-1">{entry.medicine.company}</div>}
+            <h3 className="font-serif text-3xl mt-2 text-[#1A2E2C]">{entry.medicine?.name || entry.name}</h3>
+            {entry.medicine?.company && <div className="text-sm text-[#5B6F6B] mt-1">{entry.medicine.company}</div>}
             {!entry.medicine && (
               <div className="text-xs text-[#B04A3A] mt-1">New medicine — a photo helps the admin identify it.</div>
             )}
@@ -481,7 +483,7 @@ export default function EmployeeHome() {
             {/* Quantity left | Quantity required, then Company name */}
             <div className="mt-5 grid grid-cols-2 gap-2" onKeyDown={tallyKeys({ onSubmit: () => { if (!submitting) submit(); }, onBackFromFirst: backToItem })}>
               <div>
-                <label htmlFor="qty-left" className="block text-xs uppercase tracking-wider text-[#6B726C]">Quantity left</label>
+                <label htmlFor="qty-left" className="block text-xs uppercase tracking-wider text-[#5B6F6B]">Quantity left</label>
                 <QtyInput
                   id="qty-left"
                   name="quantity_left"
@@ -492,11 +494,11 @@ export default function EmployeeHome() {
                   value={quantity}
                   onChange={setQuantity}
                   placeholder="e.g. 3 strips"
-                  className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40 focus:border-[#4A5D4E]"
+                  className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40 focus:border-[#0F766E]"
                 />
               </div>
               <div>
-                <label htmlFor="qty-required" className="block text-xs uppercase tracking-wider text-[#6B726C]">Quantity required</label>
+                <label htmlFor="qty-required" className="block text-xs uppercase tracking-wider text-[#5B6F6B]">Quantity required</label>
                 <QtyInput
                   id="qty-required"
                   name="quantity_required"
@@ -507,11 +509,11 @@ export default function EmployeeHome() {
                   value={required}
                   onChange={setRequired}
                   placeholder="e.g. 10 strips"
-                  className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40 focus:border-[#4A5D4E]"
+                  className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40 focus:border-[#0F766E]"
                 />
               </div>
               <div className="col-span-2">
-                <label htmlFor="item-company" className="block text-xs uppercase tracking-wider text-[#6B726C]">Company name</label>
+                <label htmlFor="item-company" className="block text-xs uppercase tracking-wider text-[#5B6F6B]">Company name</label>
                 <CompanyInput
                   id="item-company"
                   name="company_name"
@@ -521,7 +523,7 @@ export default function EmployeeHome() {
                   value={company}
                   onChange={setCompany}
                   placeholder="e.g. Cipla"
-                  className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40 focus:border-[#4A5D4E]"
+                  className="mt-2 w-full px-3 py-3 rounded-xl bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40 focus:border-[#0F766E]"
                 />
               </div>
             </div>
@@ -531,13 +533,13 @@ export default function EmployeeHome() {
                 type="button"
                 data-testid="urgent-toggle"
                 onClick={() => setUrgent((v) => !v)}
-                className={`mt-4 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium ${urgent ? "bg-[#B04A3A] border-[#B04A3A] text-white" : "border-[#E5E1DB] text-[#B04A3A] hover:bg-[#F7E9E4]"}`}
+                className={`mt-4 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium ${urgent ? "bg-[#B04A3A] border-[#B04A3A] text-white" : "border-[#D9E6E3] text-[#B04A3A] hover:bg-[#F7E9E4]"}`}
               >
                 <AlertTriangle size={16} /> {urgent ? "URGENT — the admin gets an alert" : "Mark as urgent"}
               </button>
             )}
 
-            <label className="block mt-5 text-xs uppercase tracking-wider text-[#6B726C]">Photo (optional)</label>
+            <label className="block mt-5 text-xs uppercase tracking-wider text-[#5B6F6B]">Photo (optional)</label>
             <input
               ref={fileRef}
               data-testid="photo-input"
@@ -549,10 +551,10 @@ export default function EmployeeHome() {
             />
             {photoPreview ? (
               <div className="mt-2 relative">
-                <img src={photoPreview} alt="" className="w-full max-h-56 object-contain rounded-xl border border-[#E5E1DB] bg-[#F9F8F6]" data-testid="photo-preview" />
+                <img src={photoPreview} alt="" className="w-full max-h-56 object-contain rounded-xl border border-[#D9E6E3] bg-[#F5FAF9]" data-testid="photo-preview" />
                 <button
                   onClick={() => { setPhotoFile(null); if (fileRef.current) fileRef.current.value = ""; }}
-                  className="absolute top-2 right-2 p-1.5 rounded-full bg-white/90 border border-[#E5E1DB]"
+                  className="absolute top-2 right-2 p-1.5 rounded-full bg-white/90 border border-[#D9E6E3]"
                   title="Remove photo"
                 >
                   <X size={14} />
@@ -562,7 +564,7 @@ export default function EmployeeHome() {
               <button
                 data-testid="add-photo-btn"
                 onClick={() => fileRef.current?.click()}
-                className="mt-2 w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-dashed border-[#C9C3BA] text-[#4A5D4E] hover:bg-[#F9F8F6]"
+                className="mt-2 w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-dashed border-[#B7CBC7] text-[#0F766E] hover:bg-[#F5FAF9]"
               >
                 <ImagePlus size={18} /> Take or attach a photo
               </button>
@@ -572,7 +574,7 @@ export default function EmployeeHome() {
               <button
                 data-testid="cancel-quantity-btn" data-esc-close
                 onClick={closeEntry}
-                className="pill-btn px-5 py-2.5 border border-[#E5E1DB] text-[#2C312E] hover:bg-[#F2EFEB]"
+                className="pill-btn px-5 py-2.5 border border-[#D9E6E3] text-[#1A2E2C] hover:bg-[#EAF3F1]"
               >
                 Cancel
               </button>
@@ -580,7 +582,7 @@ export default function EmployeeHome() {
                 data-testid="submit-quantity-btn" data-save-shortcut
                 onClick={submit}
                 disabled={submitting}
-                className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#4A5D4E] text-white hover:bg-[#3D4D40] disabled:opacity-50"
+                className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#0F766E] text-white hover:bg-[#115E59] disabled:opacity-50"
               >
                 <Check size={16} /> {submitting ? "Saving…" : "Save"}
               </button>
@@ -590,10 +592,10 @@ export default function EmployeeHome() {
       )}
 
       {scanned && (
-        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm" data-testid="new-barcode-dialog">
-          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#E5E1DB] max-w-md w-full p-6 sm:p-8">
-            <h3 className="font-serif text-2xl text-[#2C312E]">New barcode</h3>
-            <p className="text-sm text-[#6B726C] mt-1">Which medicine is this? Type it once — next time the scan fills it in.</p>
+        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#1A2E2C]/40 backdrop-blur-sm" data-testid="new-barcode-dialog">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#D9E6E3] max-w-md w-full p-6 sm:p-8">
+            <h3 className="font-serif text-2xl text-[#1A2E2C]">New barcode</h3>
+            <p className="text-sm text-[#5B6F6B] mt-1">Which medicine is this? Type it once — next time the scan fills it in.</p>
             <div className="mt-4">
               <MedicineAutocomplete
                 value={scannedName}
@@ -604,11 +606,11 @@ export default function EmployeeHome() {
               />
             </div>
             <div className="mt-5 flex justify-end gap-3">
-              <button onClick={() => setScanned(null)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
+              <button onClick={() => setScanned(null)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#D9E6E3]">Cancel</button>
               <button
                 disabled={!scannedName.trim()}
                 onClick={() => { const s = scanned; setScanned(null); openEntry(s.category, null, scannedName.trim(), s.code); }}
-                className="pill-btn px-5 py-2.5 bg-[#4A5D4E] text-white disabled:opacity-50"
+                className="pill-btn px-5 py-2.5 bg-[#0F766E] text-white disabled:opacity-50"
               >
                 Next
               </button>

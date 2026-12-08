@@ -1,5 +1,10 @@
 @import '@fontsource/cormorant-garamond/400.css';
-@import '@fontsource/cormorant-garamond/700.css';
+@import '@fontsource/cormorant-garamond/400-italic.css';
+@import '@fontsource/cormorant-garamond/600-italic.css';
+@import '@fontsource/plus-jakarta-sans/500.css';
+@import '@fontsource/plus-jakarta-sans/600.css';
+@import '@fontsource/plus-jakarta-sans/700.css';
+@import '@fontsource/tiro-devanagari-sanskrit/devanagari-400.css';
 @import '@fontsource/manrope/400.css';
 @import '@fontsource/manrope/500.css';
 @import '@fontsource/manrope/600.css';
@@ -10,15 +15,15 @@
 @tailwind utilities;
 
 :root {
-    --bg: #F9F8F6;
+    --bg: #F5FAF9;
     --surface: #FFFFFF;
-    --surface-alt: #F2EFEB;
-    --primary: #4A5D4E;
-    --primary-hover: #3D4D40;
-    --accent: #C97A63;
-    --text-main: #2C312E;
-    --text-muted: #6B726C;
-    --border: #E5E1DB;
+    --surface-alt: #EAF3F1;
+    --primary: #0F766E;
+    --primary-hover: #115E59;
+    --accent: #E07A5F;
+    --text-main: #1A2E2C;
+    --text-muted: #5B6F6B;
+    --border: #D9E6E3;
     --cat-ethical: #3B5B7A; --cat-ethical-bg: #E6EDF4;
     --cat-generic: #2F6B5E; --cat-generic-bg: #E3F0EC;
     --cat-ayurvedic: #7A5A1E; --cat-ayurvedic-bg: #F5EDDC;
@@ -26,30 +31,32 @@
     --cat-homeopathy: #8A3D52; --cat-homeopathy-bg: #F6E6EA;
     --cat-surgical: #2D6E7E; --cat-surgical-bg: #E1F0F3;
     --cat-milk: #8A5A3C; --cat-milk-bg: #F5E9E0;
-    --chip-all: #2C312E;
+    --chip-all: #1A2E2C;
+    --mint: #E3F4F0;
+    --saffron: #C9822B;
 }
 
 /* Dark mode: the main colours (the rest is made by lib/theme.js from the light colours) */
 html.dark {
     color-scheme: dark;
-    --bg: #121513;
-    --surface: #1C201E;
-    --surface-alt: #262B28;
-    --primary-hover: #5A7060;
-    --text-main: #E6E8E4;
-    --text-muted: #A3AAA4;
-    --border: 140 5% 22%;
-    --background: 140 6% 8%;
-    --foreground: 90 6% 90%;
-    --card: 150 6% 12%;
-    --card-foreground: 90 6% 90%;
-    --popover: 150 6% 12%;
-    --popover-foreground: 90 6% 90%;
-    --secondary: 150 5% 16%;
-    --secondary-foreground: 90 6% 90%;
-    --muted: 150 5% 16%;
-    --muted-foreground: 120 4% 65%;
-    --input: 140 5% 22%;
+    --bg: #0E1615;
+    --surface: #16201F;
+    --surface-alt: #1E2A28;
+    --primary-hover: #2C9C8E;
+    --text-main: #E4ECEA;
+    --text-muted: #9FB2AE;
+    --border: 172 14% 20%;
+    --background: 172 22% 7%;
+    --foreground: 168 15% 91%;
+    --card: 172 17% 11%;
+    --card-foreground: 168 15% 91%;
+    --popover: 172 17% 11%;
+    --popover-foreground: 168 15% 91%;
+    --secondary: 172 15% 15%;
+    --secondary-foreground: 168 15% 91%;
+    --muted: 172 15% 15%;
+    --muted-foreground: 168 10% 66%;
+    --input: 172 14% 20%;
     --cat-ethical: #5F8AB4; --cat-ethical-bg: #1D2834;
     --cat-generic: #4F9C89; --cat-generic-bg: #1A2B27;
     --cat-ayurvedic: #B48E42; --cat-ayurvedic-bg: #2E2718;
@@ -57,10 +64,10 @@ html.dark {
     --cat-homeopathy: #C27489; --cat-homeopathy-bg: #301C22;
     --cat-surgical: #5FAFC0; --cat-surgical-bg: #16282C;
     --cat-milk: #C9967A; --cat-milk-bg: #2E221B;
-    --chip-all: #5A6B5E;
-    background: #121513;
+    --chip-all: #2C6E66;
+    background: #0E1615;
 }
-html.dark ::-webkit-scrollbar-thumb { background: #3A403C; }
+html.dark ::-webkit-scrollbar-thumb { background: #33433F; }
 html.dark ::placeholder { color: #7D847E; }
 
 body {
@@ -89,32 +96,40 @@ select option {
     color: var(--text-main);
 }
 
+/* Headings: a clean, friendly modern face (health / clinic feel) */
 h1, h2, h3, h4, .font-serif {
-    font-family: 'Cormorant Garamond', Georgia, serif;
-    letter-spacing: -0.01em;
+    font-family: 'Plus Jakarta Sans', 'Manrope', -apple-system, sans-serif;
+    letter-spacing: -0.02em;
 }
+@layer base {
+    h1, h2, h3, h4, .font-serif { font-weight: 650; }
+}
+/* Quotes (shlokas, sayings): elegant italic serif */
+.font-quote { font-family: 'Cormorant Garamond', Georgia, serif; letter-spacing: 0; }
+/* Sanskrit (Devanagari) */
+.font-sanskrit { font-family: 'Tiro Devanagari Sanskrit', 'Noto Serif Devanagari', serif; letter-spacing: 0; font-weight: 400; }
 
 @layer base {
     :root {
-        --background: 40 20% 97%;
-        --foreground: 130 6% 18%;
+        --background: 170 33% 97%;
+        --foreground: 172 28% 14%;
         --card: 0 0% 100%;
-        --card-foreground: 130 6% 18%;
+        --card-foreground: 172 28% 14%;
         --popover: 0 0% 100%;
-        --popover-foreground: 130 6% 18%;
-        --primary: 132 12% 33%;
-        --primary-foreground: 40 20% 97%;
-        --secondary: 36 15% 93%;
-        --secondary-foreground: 130 6% 18%;
-        --muted: 36 15% 93%;
-        --muted-foreground: 130 3% 43%;
-        --accent: 14 47% 59%;
+        --popover-foreground: 172 28% 14%;
+        --primary: 175 77% 26%;
+        --primary-foreground: 170 33% 97%;
+        --secondary: 168 30% 93%;
+        --secondary-foreground: 172 28% 14%;
+        --muted: 168 30% 93%;
+        --muted-foreground: 168 10% 40%;
+        --accent: 13 68% 62%;
         --accent-foreground: 0 0% 100%;
         --destructive: 0 65% 51%;
         --destructive-foreground: 0 0% 100%;
-        --border: 36 20% 87%;
-        --input: 36 20% 87%;
-        --ring: 132 12% 33%;
+        --border: 168 25% 88%;
+        --input: 168 25% 88%;
+        --ring: 175 77% 26%;
         --radius: 0.75rem;
     }
 }
@@ -137,11 +152,11 @@ h1, h2, h3, h4, .font-serif {
     background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-    background: #D6D2CB;
+    background: #C9DAD6;
     border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-    background: #B7B2A9;
+    background: #A6BDB8;
 }
 
 /* Kanban styles */
@@ -161,23 +176,23 @@ h1, h2, h3, h4, .font-serif {
     border: 1px solid var(--border);
     border-radius: 0.75rem;
     padding: 0.85rem 1rem;
-    box-shadow: 0 1px 2px rgba(74, 93, 78, 0.04);
+    box-shadow: 0 1px 2px rgba(15, 118, 110, 0.05);
     transition: transform 200ms ease, box-shadow 200ms ease;
 }
 
 /* Ticked (ordered) items: faded grey card, sits at the bottom of the list */
-.kanban-card.is-ordered { background: #ECEAE6; box-shadow: none; padding: 0.6rem 0.85rem; }
-html.dark .kanban-card.is-ordered { background: #161917; }
+.kanban-card.is-ordered { background: #E7EFED; box-shadow: none; padding: 0.6rem 0.85rem; }
+html.dark .kanban-card.is-ordered { background: #121B1A; }
 
 .kanban-card.is-dragging {
     transform: scale(1.03);
-    box-shadow: 0 10px 30px rgba(74, 93, 78, 0.18);
+    box-shadow: 0 10px 30px rgba(15, 118, 110, 0.18);
     border-color: var(--primary);
 }
 
 .kanban-column.is-drop-target {
     border-color: var(--primary);
-    background: #EDEAE4;
+    background: #E2EEEB;
 }
 
 .pill-btn {
@@ -185,6 +200,21 @@ html.dark .kanban-card.is-ordered { background: #161917; }
 }
 
 .grain-overlay {
-    background-image: radial-gradient(rgba(44,49,46,0.04) 1px, transparent 1px);
+    background-image: radial-gradient(rgba(15,118,110,0.05) 1px, transparent 1px);
     background-size: 3px 3px;
 }
+
+/* Soft clinical background: faint plus signs */
+.med-pattern {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44' viewBox='0 0 44 44'%3E%3Cpath d='M20 14h4v6h6v4h-6v6h-4v-6h-6v-4h6z' fill='%23ffffff' fill-opacity='0.07'/%3E%3C/svg%3E");
+}
+.med-pattern-light {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44' viewBox='0 0 44 44'%3E%3Cpath d='M20 14h4v6h6v4h-6v6h-4v-6h-6v-4h6z' fill='%230F766E' fill-opacity='0.05'/%3E%3C/svg%3E");
+}
+
+/* The heading face is larger than the old one: keep heading sizes as they were designed */
+:is(h1,h2,h3,h4,.font-serif).text-6xl{font-size:3.1rem}:is(h1,h2,h3,h4,.font-serif).text-5xl{font-size:2.55rem}:is(h1,h2,h3,h4,.font-serif).text-4xl{font-size:1.95rem}:is(h1,h2,h3,h4,.font-serif).text-3xl{font-size:1.62rem}:is(h1,h2,h3,h4,.font-serif).text-2xl{font-size:1.32rem}:is(h1,h2,h3,h4,.font-serif).text-xl{font-size:1.14rem}
+@media (min-width:640px){:is(h1,h2,h3,h4,.font-serif).sm\:text-6xl{font-size:3.1rem}:is(h1,h2,h3,h4,.font-serif).sm\:text-5xl{font-size:2.55rem}:is(h1,h2,h3,h4,.font-serif).sm\:text-4xl{font-size:1.95rem}:is(h1,h2,h3,h4,.font-serif).sm\:text-3xl{font-size:1.62rem}:is(h1,h2,h3,h4,.font-serif).sm\:text-2xl{font-size:1.32rem}:is(h1,h2,h3,h4,.font-serif).sm\:text-xl{font-size:1.14rem}}
+@media (min-width:768px){:is(h1,h2,h3,h4,.font-serif).md\:text-6xl{font-size:3.1rem}:is(h1,h2,h3,h4,.font-serif).md\:text-5xl{font-size:2.55rem}:is(h1,h2,h3,h4,.font-serif).md\:text-4xl{font-size:1.95rem}:is(h1,h2,h3,h4,.font-serif).md\:text-3xl{font-size:1.62rem}:is(h1,h2,h3,h4,.font-serif).md\:text-2xl{font-size:1.32rem}:is(h1,h2,h3,h4,.font-serif).md\:text-xl{font-size:1.14rem}}
+@media (min-width:1024px){:is(h1,h2,h3,h4,.font-serif).lg\:text-6xl{font-size:3.1rem}:is(h1,h2,h3,h4,.font-serif).lg\:text-5xl{font-size:2.55rem}:is(h1,h2,h3,h4,.font-serif).lg\:text-4xl{font-size:1.95rem}:is(h1,h2,h3,h4,.font-serif).lg\:text-3xl{font-size:1.62rem}:is(h1,h2,h3,h4,.font-serif).lg\:text-2xl{font-size:1.32rem}:is(h1,h2,h3,h4,.font-serif).lg\:text-xl{font-size:1.14rem}}
+@media (min-width:1280px){:is(h1,h2,h3,h4,.font-serif).xl\:text-6xl{font-size:3.1rem}:is(h1,h2,h3,h4,.font-serif).xl\:text-5xl{font-size:2.55rem}:is(h1,h2,h3,h4,.font-serif).xl\:text-4xl{font-size:1.95rem}:is(h1,h2,h3,h4,.font-serif).xl\:text-3xl{font-size:1.62rem}:is(h1,h2,h3,h4,.font-serif).xl\:text-2xl{font-size:1.32rem}:is(h1,h2,h3,h4,.font-serif).xl\:text-xl{font-size:1.14rem}}

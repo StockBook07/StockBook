@@ -118,8 +118,8 @@ public class MainActivity extends Activity {
 
     /** Status bar and bottom bar follow Stockbook's light / dark look. */
     private void setBars(boolean dark) {
-        getWindow().setStatusBarColor(Color.parseColor(dark ? "#121513" : "#4A5D4E"));
-        getWindow().setNavigationBarColor(Color.parseColor(dark ? "#121513" : "#F9F8F6"));
+        getWindow().setStatusBarColor(Color.parseColor(dark ? "#0E1615" : "#0F766E"));
+        getWindow().setNavigationBarColor(Color.parseColor(dark ? "#0E1615" : "#F5FAF9"));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             View d = getWindow().getDecorView();
             int f = d.getSystemUiVisibility();
@@ -176,13 +176,13 @@ public class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(28), dp(56), dp(28), dp(28));
-        box.setBackgroundColor(Color.parseColor("#F9F8F6"));
+        box.setBackgroundColor(Color.parseColor("#F5FAF9"));
 
         TextView title = new TextView(this);
         title.setText("Stockbook");
         title.setTextSize(34);
         title.setTypeface(Typeface.SERIF);
-        title.setTextColor(Color.parseColor("#4A5D4E"));
+        title.setTextColor(Color.parseColor("#0F766E"));
         box.addView(title);
 
         TextView info = new TextView(this);
@@ -191,7 +191,7 @@ public class MainActivity extends Activity {
                 + "Your own server: e.g. https://myshop.duckdns.org\n"
                 + "The shop's server: " + DEFAULT_URL);
         info.setTextSize(15);
-        info.setTextColor(Color.parseColor("#6B726C"));
+        info.setTextColor(Color.parseColor("#5B6F6B"));
         info.setPadding(0, dp(12), 0, dp(20));
         box.addView(info);
 
@@ -214,7 +214,7 @@ public class MainActivity extends Activity {
         Button save = new Button(this);
         save.setText("Connect");
         save.setTextColor(Color.WHITE);
-        save.setBackgroundColor(Color.parseColor("#4A5D4E"));
+        save.setBackgroundColor(Color.parseColor("#0F766E"));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
         lp.topMargin = dp(20);
         box.addView(save, lp);
@@ -310,19 +310,19 @@ public class MainActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
         box.setPadding(dp(28), dp(28), dp(28), dp(28));
-        box.setBackgroundColor(Color.parseColor("#F9F8F6"));
+        box.setBackgroundColor(Color.parseColor("#F5FAF9"));
 
         TextView t = new TextView(this);
         t.setText("Can't reach Stockbook");
         t.setTextSize(24);
         t.setTypeface(Typeface.SERIF);
-        t.setTextColor(Color.parseColor("#2C312E"));
+        t.setTextColor(Color.parseColor("#1A2E2C"));
         t.setGravity(Gravity.CENTER);
         box.addView(t);
 
         TextView d = new TextView(this);
         d.setText("Check the internet connection and that the Stockbook server is on.\n\n" + url + "\n(" + reason + ")");
-        d.setTextColor(Color.parseColor("#6B726C"));
+        d.setTextColor(Color.parseColor("#5B6F6B"));
         d.setGravity(Gravity.CENTER);
         d.setPadding(0, dp(12), 0, dp(20));
         box.addView(d);

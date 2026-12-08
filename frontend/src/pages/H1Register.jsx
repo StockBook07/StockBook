@@ -76,7 +76,7 @@ export default function H1Register() {
               </Field>
               <div className="md:col-span-4 flex flex-wrap items-center gap-3">
                 {h1Meds.length > 0 && (
-                  <span className="text-xs text-[#6B726C]">H1 medicines known: {h1Meds.slice(0, 8).join(", ")}{h1Meds.length > 8 ? ` and ${h1Meds.length - 8} more` : ""}</span>
+                  <span className="text-xs text-[#5B6F6B]">H1 medicines known: {h1Meds.slice(0, 8).join(", ")}{h1Meds.length > 8 ? ` and ${h1Meds.length - 8} more` : ""}</span>
                 )}
                 <button type="submit" disabled={busy} className={`${primaryBtn} ml-auto`} data-testid="h1-save"><Plus size={15} /> Add to register</button>
               </div>
@@ -84,20 +84,20 @@ export default function H1Register() {
           </Card>
           <div className="flex flex-wrap items-center gap-2 mb-3">
             <input type="month" value={month} onChange={(e) => setMonth(e.target.value || thisMonth())}
-              className="h-9 px-2 rounded-lg border border-[#E5E1DB] bg-white text-sm" data-testid="h1-month" />
+              className="h-9 px-2 rounded-lg border border-[#D9E6E3] bg-white text-sm" data-testid="h1-month" />
             <button type="button" className={lightBtn} onClick={() => window.print()}><Printer size={13} /> Print</button>
             <button type="button" className={lightBtn} onClick={csv} disabled={!items?.length}><Download size={13} /> Excel (CSV)</button>
           </div>
         </div>
         <h2 className="hidden print:block text-xl font-semibold mb-3">Schedule H1 register — {monthName(month)}</h2>
-        {items && items.length === 0 && <p className="text-sm text-[#6B726C]">No entries in {monthName(month)}.</p>}
+        {items && items.length === 0 && <p className="text-sm text-[#5B6F6B]">No entries in {monthName(month)}.</p>}
         {items && items.length > 0 && (
-          <div className="overflow-x-auto bg-white rounded-2xl border border-[#E5E1DB] print:border-0">
+          <div className="overflow-x-auto bg-white rounded-2xl border border-[#D9E6E3] print:border-0">
             <table className="w-full text-sm" data-testid="h1-table">
-              <thead className="text-left text-xs text-[#6B726C] border-b border-[#E5E1DB]">
+              <thead className="text-left text-xs text-[#5B6F6B] border-b border-[#D9E6E3]">
                 <tr>{head.map((h) => <th key={h} className="px-3 py-2 font-medium">{h}</th>)}{isAdmin && <th className="print:hidden" />}</tr>
               </thead>
-              <tbody className="divide-y divide-[#E5E1DB]">
+              <tbody className="divide-y divide-[#D9E6E3]">
                 {items.map((x) => (
                   <tr key={x.id} data-testid="h1-row">
                     <td className="px-3 py-2 whitespace-nowrap">{shortDate(x.date)}</td>
@@ -108,7 +108,7 @@ export default function H1Register() {
                     <td className="px-3 py-2">{x.quantity}</td>
                     <td className="px-3 py-2">{x.batch}</td>
                     <td className="px-3 py-2">{x.bill_no}</td>
-                    {isAdmin && <td className="px-2 py-2 print:hidden"><button type="button" onClick={() => remove(x)} className="p-1.5 text-[#6B726C] hover:text-[#B04A3A]" aria-label="Delete"><Trash2 size={14} /></button></td>}
+                    {isAdmin && <td className="px-2 py-2 print:hidden"><button type="button" onClick={() => remove(x)} className="p-1.5 text-[#5B6F6B] hover:text-[#B04A3A]" aria-label="Delete"><Trash2 size={14} /></button></td>}
                   </tr>
                 ))}
               </tbody>

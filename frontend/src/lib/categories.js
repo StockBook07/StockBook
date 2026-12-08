@@ -35,9 +35,9 @@ export function SectionSwitch({ id, onChange, testid = "" }) {
     <span className="inline-flex flex-wrap items-center gap-1" data-testid={`section-switch${testid}`}>
       <button type="button" title="Change section" onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
         onMouseDown={(e) => e.stopPropagation()}
-        className="inline-flex items-center rounded-full focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30">
+        className="inline-flex items-center rounded-full focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30">
         {categoryById(id) ? <CategoryBadge id={id} className="cursor-pointer" />
-          : <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider text-[#6B726C] bg-[#F2EFEB] cursor-pointer">No section</span>}
+          : <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider text-[#5B6F6B] bg-[#EAF3F1] cursor-pointer">No section</span>}
       </button>
       {open && CATEGORIES.filter((c) => c.id !== id).map((c) => (
         <button key={c.id} type="button" onClick={(e) => choose(e, c.id)} onMouseDown={(e) => e.stopPropagation()}

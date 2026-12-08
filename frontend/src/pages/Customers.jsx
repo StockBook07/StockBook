@@ -43,12 +43,12 @@ function OrderForm({ onSaved }) {
         <Field label="Advance taken (₹)"><input className={input} value={f.advance} onChange={set("advance")} inputMode="decimal" /></Field>
         <Field label="Note"><input className={input} value={f.note} onChange={set("note")} placeholder="e.g. needs by Friday" /></Field>
         <div className="md:col-span-3 flex flex-wrap items-center gap-4">
-          <label className="inline-flex items-center gap-2 text-sm text-[#2C312E]">
-            <input type="checkbox" checked={f.note_on_board} onChange={set("note_on_board")} className="h-4 w-4 accent-[#4A5D4E]" />
+          <label className="inline-flex items-center gap-2 text-sm text-[#1A2E2C]">
+            <input type="checkbox" checked={f.note_on_board} onChange={set("note_on_board")} className="h-4 w-4 accent-[#0F766E]" />
             Also put it on today's order list, section
           </label>
           <select value={f.category} onChange={set("category")} disabled={!f.note_on_board}
-            className="h-9 px-2 rounded-lg border border-[#E5E1DB] bg-white text-sm disabled:opacity-50">
+            className="h-9 px-2 rounded-lg border border-[#D9E6E3] bg-white text-sm disabled:opacity-50">
             {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
           </select>
           <button type="submit" disabled={busy} className={`${primaryBtn} ml-auto`} data-testid="order-save"><Plus size={15} /> Save order</button>
@@ -81,25 +81,25 @@ function Orders() {
     <>
       <OrderForm onSaved={load} />
       <div className="flex items-center gap-2 mb-3">
-        <h2 className="font-serif text-2xl text-[#2C312E]">{show === "open" ? "Waiting orders" : "Finished orders"}</h2>
+        <h2 className="font-serif text-2xl text-[#1A2E2C]">{show === "open" ? "Waiting orders" : "Finished orders"}</h2>
         <button type="button" className={`${lightBtn} ml-auto`} onClick={() => setShow(show === "open" ? "done" : "open")} data-testid="orders-toggle">
           {show === "open" ? "Show finished" : "Show waiting"}
         </button>
       </div>
-      {items && items.length === 0 && <p className="text-sm text-[#6B726C]">{show === "open" ? "No waiting orders." : "Nothing finished yet."}</p>}
+      {items && items.length === 0 && <p className="text-sm text-[#5B6F6B]">{show === "open" ? "No waiting orders." : "Nothing finished yet."}</p>}
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3" data-testid="orders-list">
         {(items || []).map((o) => (
-          <Card key={o.id} className={o.status === "arrived" ? "border-[#4A5D4E]" : ""} data-testid="order-row">
+          <Card key={o.id} className={o.status === "arrived" ? "border-[#0F766E]" : ""} data-testid="order-row">
             <div className="flex items-start gap-2">
               <div className="min-w-0">
-                <div className="font-medium text-[#2C312E]">{o.medicine_name}{o.quantity && <span className="text-[#6B726C] font-normal"> · {o.quantity}</span>}</div>
-                <div className="text-sm text-[#2C312E]">{o.customer}{o.phone && <span className="text-[#6B726C]"> · {o.phone}</span>}</div>
-                <div className="text-xs text-[#6B726C] mt-1">
+                <div className="font-medium text-[#1A2E2C]">{o.medicine_name}{o.quantity && <span className="text-[#5B6F6B] font-normal"> · {o.quantity}</span>}</div>
+                <div className="text-sm text-[#1A2E2C]">{o.customer}{o.phone && <span className="text-[#5B6F6B]"> · {o.phone}</span>}</div>
+                <div className="text-xs text-[#5B6F6B] mt-1">
                   {shortDate(o.created_at)} by {o.added_by_name}{o.advance && <> · advance ₹{o.advance}</>}{o.note && <> · {o.note}</>}
                 </div>
               </div>
               <span className={`ml-auto shrink-0 text-[10px] uppercase tracking-wider font-semibold px-2 py-0.5 rounded-full ${
-                o.status === "arrived" ? "bg-[#E4EDE5] text-[#4A5D4E]" : o.status === "waiting" ? "bg-[#F2EFEB] text-[#6B726C]" : "bg-[#F2EFEB] text-[#6B726C]"}`}>
+                o.status === "arrived" ? "bg-[#DDEEEA] text-[#0F766E]" : o.status === "waiting" ? "bg-[#EAF3F1] text-[#5B6F6B]" : "bg-[#EAF3F1] text-[#5B6F6B]"}`}>
                 {o.status === "arrived" ? (o.told_at ? "told" : "arrived") : o.status}
               </span>
             </div>
@@ -183,7 +183,7 @@ function Refills() {
     <>
       <RefillForm onSaved={load} />
       {due.length > 0 && <p className="mb-3 text-sm text-[#B04A3A]" data-testid="refills-due">{due.length} customer{due.length > 1 ? "s are" : " is"} due today or late — send them a reminder.</p>}
-      {items && items.length === 0 && <p className="text-sm text-[#6B726C]">No reminders yet. Add customers who buy the same medicines every month.</p>}
+      {items && items.length === 0 && <p className="text-sm text-[#5B6F6B]">No reminders yet. Add customers who buy the same medicines every month.</p>}
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3" data-testid="refills-list">
         {(items || []).map((x) => {
           const late = x.active && x.next_due <= today;
@@ -191,13 +191,13 @@ function Refills() {
             <Card key={x.id} className={`${late ? "border-[#B04A3A]" : ""} ${x.active ? "" : "opacity-60"}`} data-testid="refill-row">
               <div className="flex items-start gap-2">
                 <div className="min-w-0">
-                  <div className="font-medium text-[#2C312E]">{x.customer}{x.phone && <span className="text-[#6B726C] font-normal text-sm"> · {x.phone}</span>}</div>
-                  {x.medicines && <div className="text-sm text-[#2C312E]">{x.medicines}</div>}
-                  <div className="text-xs text-[#6B726C] mt-1">
+                  <div className="font-medium text-[#1A2E2C]">{x.customer}{x.phone && <span className="text-[#5B6F6B] font-normal text-sm"> · {x.phone}</span>}</div>
+                  {x.medicines && <div className="text-sm text-[#1A2E2C]">{x.medicines}</div>}
+                  <div className="text-xs text-[#5B6F6B] mt-1">
                     Every {x.every_days} days{x.last_done && <> · last given {shortDate(x.last_done)}</>}{x.reminded_at && <> · reminded {shortDate(x.reminded_at)}</>}{x.note && <> · {x.note}</>}
                   </div>
                 </div>
-                <span className={`ml-auto shrink-0 text-xs font-medium ${late ? "text-[#B04A3A]" : "text-[#6B726C]"}`}>
+                <span className={`ml-auto shrink-0 text-xs font-medium ${late ? "text-[#B04A3A]" : "text-[#5B6F6B]"}`}>
                   {x.active ? (late ? "Due " : "Next ") + shortDate(x.next_due) : "Paused"}
                 </span>
               </div>

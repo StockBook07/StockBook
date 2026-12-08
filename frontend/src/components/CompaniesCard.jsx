@@ -43,34 +43,34 @@ function CompaniesList() {
   return (
     <div className="mt-4">
       <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a company…" data-testid="companies-search"
-        className="w-full max-w-sm px-3 py-2 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30" />
+        className="w-full max-w-sm px-3 py-2 rounded-xl bg-white border border-[#D9E6E3] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30" />
       {list === null ? (
-        <div className="mt-3 text-sm text-[#6B726C]">Loading…</div>
+        <div className="mt-3 text-sm text-[#5B6F6B]">Loading…</div>
       ) : (
-        <ul className="mt-3 max-h-[26rem] overflow-y-auto divide-y divide-[#EFECE7]" data-testid="companies-list">
+        <ul className="mt-3 max-h-[26rem] overflow-y-auto divide-y divide-[#E5EFED]" data-testid="companies-list">
           {shown.map((c) => (
             <li key={c.name} className="py-2 flex items-center gap-2 min-h-[44px]" data-testid="company-row">
               {editing === c.name ? (
                 <>
                   <input autoFocus value={text} onChange={(e) => setText(e.target.value)} data-testid="company-edit-input"
                     onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); save(); } else if (e.key === "Escape") { e.preventDefault(); cancel(); } }}
-                    className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-white border border-[#4A5D4E] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30" />
+                    className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-white border border-[#0F766E] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30" />
                   <button type="button" onClick={save} disabled={saving} aria-label="Save" title="Save" data-testid="company-edit-save"
-                    className="shrink-0 w-9 h-9 inline-flex items-center justify-center rounded-full bg-[#4A5D4E] text-white disabled:opacity-50"><Check size={16} /></button>
+                    className="shrink-0 w-9 h-9 inline-flex items-center justify-center rounded-full bg-[#0F766E] text-white disabled:opacity-50"><Check size={16} /></button>
                   <button type="button" onClick={cancel} aria-label="Cancel" title="Cancel"
-                    className="shrink-0 w-9 h-9 inline-flex items-center justify-center rounded-full border border-[#E5E1DB] text-[#6B726C]"><X size={16} /></button>
+                    className="shrink-0 w-9 h-9 inline-flex items-center justify-center rounded-full border border-[#D9E6E3] text-[#5B6F6B]"><X size={16} /></button>
                 </>
               ) : (
                 <>
-                  <span className="flex-1 min-w-0 text-sm text-[#2C312E] break-words">{c.name}</span>
-                  <span className="shrink-0 text-xs text-[#8A908B]" title="Medicines and items with this company">{c.count.toLocaleString()}</span>
+                  <span className="flex-1 min-w-0 text-sm text-[#1A2E2C] break-words">{c.name}</span>
+                  <span className="shrink-0 text-xs text-[#7E928E]" title="Medicines and items with this company">{c.count.toLocaleString()}</span>
                   <button type="button" onClick={() => start(c)} aria-label={`Correct ${c.name}`} title="Correct the name" data-testid="company-edit"
-                    className="shrink-0 w-9 h-9 inline-flex items-center justify-center rounded-full text-[#6B726C] hover:bg-[#F2EFEB]"><Pencil size={15} /></button>
+                    className="shrink-0 w-9 h-9 inline-flex items-center justify-center rounded-full text-[#5B6F6B] hover:bg-[#EAF3F1]"><Pencil size={15} /></button>
                 </>
               )}
             </li>
           ))}
-          {!shown.length && <li className="py-3 text-sm text-[#6B726C]">No company found.</li>}
+          {!shown.length && <li className="py-3 text-sm text-[#5B6F6B]">No company found.</li>}
         </ul>
       )}
     </div>

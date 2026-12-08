@@ -41,25 +41,25 @@ export default function StorageCard() {
       desc={disk.total ? <>{size(disk.free)} free of {size(disk.total)}{low && <b className="text-[#B04A3A]"> — getting full</b>}</> : "What uses the server's disk"}>
       {disk.total > 0 && (
         <div className="mt-3">
-          <div className="h-3 rounded-full bg-[#F2EFEB] overflow-hidden" data-testid="disk-bar">
-            <div className="h-full rounded-full" style={{ width: `${usedPct}%`, backgroundColor: low ? "#B04A3A" : "#4A5D4E" }} />
+          <div className="h-3 rounded-full bg-[#EAF3F1] overflow-hidden" data-testid="disk-bar">
+            <div className="h-full rounded-full" style={{ width: `${usedPct}%`, backgroundColor: low ? "#B04A3A" : "#0F766E" }} />
           </div>
-          <div className="mt-1 text-xs text-[#6B726C]">{usedPct}% used · {size(disk.free)} free</div>
+          <div className="mt-1 text-xs text-[#5B6F6B]">{usedPct}% used · {size(disk.free)} free</div>
         </div>
       )}
-      <ul className="mt-3 divide-y divide-[#E5E1DB] text-sm" data-testid="storage-parts">
+      <ul className="mt-3 divide-y divide-[#D9E6E3] text-sm" data-testid="storage-parts">
         {st.parts.map((p) => (
           <li key={p.key} className="py-2">
             <div className="flex items-center justify-between gap-3">
-              <span className="text-[#2C312E]">{p.label}</span>
+              <span className="text-[#1A2E2C]">{p.label}</span>
               <span className="flex items-center gap-2">
                 {p.key === "photos" && (
                   <button type="button" onClick={() => setShowPhotos((v) => !v)} data-testid="storage-photos-manage" aria-expanded={showPhotos}
-                    className="pill-btn inline-flex items-center gap-1 px-3 py-1 text-xs border border-[#E5E1DB] bg-white">
+                    className="pill-btn inline-flex items-center gap-1 px-3 py-1 text-xs border border-[#D9E6E3] bg-white">
                     {showPhotos ? "Close" : "See & delete"} <ChevronDown size={13} className={showPhotos ? "rotate-180" : ""} />
                   </button>
                 )}
-                <b className="tabular-nums text-[#2C312E]">{size(p.bytes)}</b>
+                <b className="tabular-nums text-[#1A2E2C]">{size(p.bytes)}</b>
               </span>
             </div>
             {p.key === "photos" && showPhotos && <PhotosManager onChanged={load} />}
@@ -68,14 +68,14 @@ export default function StorageCard() {
       </ul>
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <button type="button" onClick={cleanNow} disabled={busy} data-testid="storage-clean"
-          className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">
+          className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#0F766E] text-white text-sm disabled:opacity-50">
           <Sparkles size={15} /> {busy ? "Cleaning…" : "Clean up now"}
         </button>
-        <button type="button" onClick={load} className="pill-btn inline-flex items-center gap-1.5 px-4 py-2.5 border border-[#E5E1DB] text-sm">
+        <button type="button" onClick={load} className="pill-btn inline-flex items-center gap-1.5 px-4 py-2.5 border border-[#D9E6E3] text-sm">
           <RefreshCw size={14} /> Refresh
         </button>
       </div>
-      <p className="mt-2 text-xs text-[#6B726C]">
+      <p className="mt-2 text-xs text-[#5B6F6B]">
         Removes only what isn't needed: old update files, download leftovers and unused space in the data file. Your data, photos and
         backups stay. It also runs by itself once a week{st.last_clean ? ` (last: ${st.last_clean})` : ""}.
         Backups kept: every one of the last 14, then one a week for 2 months, then one a month for a year.
@@ -101,13 +101,13 @@ export function PhoneAppOnServer() {
     finally { setBusy(false); }
   };
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl bg-[#F9F8F6] border border-[#E5E1DB] p-3 text-sm" data-testid="phone-app-on-server">
-      <span className="text-[#2C312E]">
+    <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl bg-[#F5FAF9] border border-[#D9E6E3] p-3 text-sm" data-testid="phone-app-on-server">
+      <span className="text-[#1A2E2C]">
         {st.versionName ? <>On this server: app version <b>{st.versionName}</b> ({size(st.size)})</> : <>The phone app isn't on this server yet.</>}
         {st.problem && <span className="block text-xs text-[#B04A3A] mt-0.5">{st.problem}</span>}
       </span>
       <button type="button" onClick={refresh} disabled={busy} data-testid="phone-app-refresh"
-        className="pill-btn inline-flex items-center gap-1.5 px-4 py-1.5 border border-[#E5E1DB] bg-white text-xs disabled:opacity-50">
+        className="pill-btn inline-flex items-center gap-1.5 px-4 py-1.5 border border-[#D9E6E3] bg-white text-xs disabled:opacity-50">
         <RefreshCw size={13} className={busy ? "animate-spin" : ""} /> Get the newest
       </button>
     </div>
