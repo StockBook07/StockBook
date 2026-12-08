@@ -370,10 +370,9 @@ export default function AdminHome() {
     all.sort((a, b) => pinRank(a) - pinRank(b)); // stable: the rest stay A→Z
     // Searching shows every matching supplier (empty ones too) so an item can be dropped in
     if (boardQ.trim()) return all.filter((c) => c.id === UNASSIGNED || smartMatch(c.name, boardQ));
-    // Pinned suppliers stay at the front, but an empty list stays hidden like any other
-    // An empty "Unassigned" column is hidden too (it would push the suppliers off a phone screen)
-    // In a section an empty "Unassigned" column would push that section's suppliers aside: hidden
-    return showAllSuppliers ? all.filter((c) => c.id !== UNASSIGNED || c.items.length > 0 || !catFilter) : all.filter((c) => c.items.length > 0);
+    // Pinned suppliers stay at the front (after Unassigned), but an empty list stays hidden like any other
+    // "Unassigned" always shows first, in every section (even when empty), so new items have a place
+    return showAllSuppliers ? all : all.filter((c) => c.id === UNASSIGNED || c.items.length > 0);
   }, [shownLogs, suppliers, showAllSuppliers, pins, boardQ, catFilter, urgentOn]);
   const sectionSupplierCount = useMemo(
     () => (catFilter ? suppliers.filter((s) => (s.deals_in || []).includes(catFilter)).length : suppliers.length),
