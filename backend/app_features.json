@@ -1,0 +1,113 @@
+{
+  "_note": "The Features list shown in Settings, on the public /features page and in the brochure PDF. Add a line here whenever a feature worth telling shop owners about is added; set \"new\": true on it (and take \"new\" off older ones after a month), and change \"updated\".",
+  "updated": "2026-12-08",
+  "name": "Stockbook",
+  "tagline": "Your pharmacy’s shortlist, orders and returns in one simple app.",
+  "intro": "No more notebooks, lost slips or missed sales. Your team notes what runs out, you send orders to suppliers in one tap, and nothing gets forgotten.",
+  "highlights": [
+    { "title": "Never miss a sale", "text": "Every item that runs out is noted in seconds and reaches the right supplier." },
+    { "title": "Save an hour a day", "text": "No rewriting lists, no calling around, no searching old pages." },
+    { "title": "One list for the whole team", "text": "Staff note items on their phones. You see them live, wherever you are." }
+  ],
+  "groups": [
+    {
+      "id": "shortlist",
+      "icon": "notebook",
+      "title": "Daily shortlist",
+      "lead": "Replaces the shortage notebook.",
+      "items": [
+        { "title": "Note an item in seconds", "text": "Type two letters and pick the medicine. Spelling mistakes are fine." },
+        { "title": "Speak or scan", "text": "Say the medicine name, or scan the barcode on the strip." },
+        { "title": "Paste a whole list", "text": "Paste a list from WhatsApp or notes and add everything at once.", "new": true },
+        { "title": "Every section", "text": "Ethical, Generic, Ayurvedic, Homeopathic, Veterinary, Surgical, Milk & Cereals." },
+        { "title": "Urgent items ring", "text": "Mark an item urgent and the owner’s phone rings straight away." },
+        { "title": "No double entries", "text": "Warns you if the same medicine is already on today’s list." },
+        { "title": "Works without internet", "text": "Items are kept on the phone and sent when the net is back." }
+      ]
+    },
+    {
+      "id": "orders",
+      "icon": "truck",
+      "title": "Orders to suppliers",
+      "lead": "From shortlist to order in one tap.",
+      "items": [
+        { "title": "Supplier-wise board", "text": "Drag items to suppliers. Each supplier gets a clean list of their own." },
+        { "title": "Send on WhatsApp or PDF", "text": "Send the order to any supplier in one tap." },
+        { "title": "Desk mode", "text": "Hand the shop phone to a visiting supplier. They see only what you need and tick what they can bring." },
+        { "title": "Ordered or pending", "text": "Tick what is ordered. Pending items stay on top so nothing is forgotten." },
+        { "title": "Carries forward", "text": "Items not ordered today come back on tomorrow’s list by themselves." }
+      ]
+    },
+    {
+      "id": "returns",
+      "icon": "undo",
+      "title": "Returns",
+      "lead": "Expiry and breakage returns, sorted.",
+      "items": [
+        { "title": "Return list", "text": "Note returns any time, even if you don’t know the supplier yet." },
+        { "title": "Sort later", "text": "Drag each item to the right supplier when you have time." },
+        { "title": "Ready to send", "text": "Export a small PDF or Word file for each supplier." }
+      ]
+    },
+    {
+      "id": "customers",
+      "icon": "users",
+      "title": "Customers",
+      "lead": "Keep customers coming back.",
+      "items": [
+        { "title": "Customer orders", "text": "Note what a customer asked for and the advance taken. Message them on WhatsApp when it arrives." },
+        { "title": "Monthly refill reminders", "text": "Regular patients are reminded when their medicines are due." },
+        { "title": "Same-salt substitutes", "text": "Out of stock? See medicines with the same salt to offer instead." }
+      ]
+    },
+    {
+      "id": "reports",
+      "icon": "chart",
+      "title": "Reports & records",
+      "lead": "Know your shop better.",
+      "items": [
+        { "title": "Lost sales report", "text": "See which medicines customers ask for most, so you stock the right things." },
+        { "title": "Supplier dues & credit notes", "text": "Keep track of what you owe and what is owed to you." },
+        { "title": "Expiry alerts", "text": "See medicines that will expire soon, before it is too late to return them." },
+        { "title": "Schedule H1 register", "text": "Every H1 sale recorded and ready to print for inspection." },
+        { "title": "Full history with undo", "text": "See who noted what and when. Made a mistake? Undo it." }
+      ]
+    },
+    {
+      "id": "tally",
+      "icon": "plug",
+      "title": "Works with Tally",
+      "lead": "No double typing.",
+      "items": [
+        { "title": "Two-way Tally link", "text": "Stock, batches and expiry come in from Tally. New medicines and purchase orders go back." }
+      ]
+    },
+    {
+      "id": "team",
+      "icon": "shield",
+      "title": "Team & safety",
+      "lead": "Your data stays yours.",
+      "items": [
+        { "title": "Logins for every staff member", "text": "Each employee has their own login and sees only their own entries." },
+        { "title": "Live on every device", "text": "A change on one phone shows on every phone and computer instantly." },
+        { "title": "Automatic backups", "text": "A full copy goes to your own Gmail every 12 hours." },
+        { "title": "Looks after itself", "text": "Checks itself every few hours, emails you if something is wrong, and updates by itself." }
+      ]
+    },
+    {
+      "id": "extras",
+      "icon": "sparkles",
+      "title": "Little things that help",
+      "lead": "Made to be pleasant to use.",
+      "items": [
+        { "title": "Phone, tablet or computer", "text": "Android app, or install it on any phone in one tap. Light and dark themes." },
+        { "title": "Fast on a computer", "text": "Tally-style keys: Enter moves forward, Esc goes back." },
+        { "title": "Daily shloka & health tip", "text": "A morning Gita shloka, a health tip and festival greetings to share on your WhatsApp status." }
+      ]
+    }
+  ],
+  "closing": {
+    "title": "Start today",
+    "text": "Set up in minutes. Works on the phones you already have."
+  }
+}

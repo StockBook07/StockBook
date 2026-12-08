@@ -22,6 +22,7 @@ import TallySendCard from "../components/TallySendCard";
 import DeskCard from "../components/DeskCard";
 import DailyContentCard from "../components/DailyContentCard";
 import MotionCard from "../components/MotionCard";
+import FeaturesCard from "../components/FeaturesCard";
 
 // Every supplier with its sections, to check and change them in one place
 function SuppliersBySection({ suppliers, onChange }) {
@@ -685,8 +686,10 @@ export default function Settings() {
         )}
         <SettingsSearch.Provider value={findSetting}>
 
+        <FeaturesCard className="" />
+
         {/* Team accounts */}
-        <SettingsSection id="team-card" keywords="password login user staff employee account username role admin" title="Team accounts" className=""
+        <SettingsSection id="team-card" keywords="password login user staff employee account username role admin" title="Team accounts"
           desc={<>Logins for father, staff and yourself. Tap the eye to see a password, or change it.</>}>
           <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_17rem] items-start">
           <ul className="space-y-2" data-testid="users-list">

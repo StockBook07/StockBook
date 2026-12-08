@@ -16,3 +16,8 @@
   `gh api -X PUT repos/StockBook07/stockbook/pulls/<n>/merge -f merge_method=merge`).
 - If the merge is blocked, give the owner the PR link with simple steps:
   open it → Merge pull request → Confirm merge → press Update app.
+
+## Features list (Settings → Features, the public /features page and the brochure PDF)
+- It all comes from `backend/app_features.json`. Whenever you add a feature a shop owner would care about,
+  add it there in the right group (short title + one simple line, plain English), mark it `"new": true`,
+  take `"new"` off items older than about a month, and change `"updated"`. Skip small fixes and settings tweaks.

@@ -57,6 +57,7 @@ import gmail_backup
 import monitor
 import updater
 import daily
+import app_features
 import upkeep
 import pharmacy
 import desk
@@ -4821,6 +4822,41 @@ def put_daily(payload: DailyIn, admin: dict = Depends(require_admin), conn: sqli
         _put_settings(conn, vals)
         log_activity(conn, admin, "Changed daily shloka & festivals", "; ".join(notes))
     return _daily_settings(conn)
+
+
+# ---------- Features list (Settings → Features, the public /features page, and the brochure PDF) ----------
+def _features_site(request: Request) -> str:
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+    return f"{host}/features" if host else ""
+
+
+@api_router.get("/app-features")
+def get_app_features(request: Request, conn: sqlite3.Connection = Depends(get_db)):
+    """Open to all: what Stockbook can do, to show other pharmacists. contact = the owner's name/phone for the brochure."""
+    data = app_features.load()
+    data["contact"] = _get_settings(conn, ["brochure_contact"])["brochure_contact"]
+    data["site"] = _features_site(request)
+    return data
+
+
+@api_router.get("/app-features/pdf", include_in_schema=False)
+def app_features_pdf(request: Request, conn: sqlite3.Connection = Depends(get_db)):
+    contact = _get_settings(conn, ["brochure_contact"])["brochure_contact"]
+    pdf = app_features.brochure_pdf(contact, _features_site(request))
+    return Response(pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": "attachment; filename=Stockbook-Features.pdf", "Cache-Control": "no-cache"})
+
+
+class BrochureContactIn(BaseModel):
+    contact: str = ""
+
+
+@api_router.put("/app-features/contact")
+def put_brochure_contact(payload: BrochureContactIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    contact = " ".join(payload.contact.split())[:110]
+    _put_settings(conn, {"brochure_contact": contact})
+    log_activity(conn, admin, "Changed the brochure contact", contact or "(none)")
+    return {"contact": contact}
 
 
 # ---------- Keys for other computers (Tally upload, backup download) ----------

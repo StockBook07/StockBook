@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useAuth } from "../context/AuthContext";
-import { useNavigate, Navigate } from "react-router-dom";
+import { useNavigate, Navigate, Link } from "react-router-dom";
 import { formatApiError } from "../lib/api";
 import { toast } from "sonner";
 import { Eye, EyeOff, ShieldCheck, Pill, HeartPulse } from "lucide-react";
@@ -127,6 +127,9 @@ export default function Login() {
           </div>
           <p className="mt-6 text-xs text-center text-[#5B6F6B]">
             Only the admin can create employee accounts. Ask them to invite you.
+          </p>
+          <p className="mt-2 text-xs text-center">
+            <Link to="/features" className="text-[#0F766E] font-medium" data-testid="login-features">See what Stockbook can do →</Link>
           </p>
           {typeof window !== "undefined" && window.StockbookAndroid && typeof window.StockbookAndroid.changeServer === "function" && (
             <button type="button" onClick={() => window.StockbookAndroid.changeServer()} data-testid="change-server"
