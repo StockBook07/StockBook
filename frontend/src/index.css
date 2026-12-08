@@ -218,3 +218,7 @@ html.dark .kanban-card.is-ordered { background: #121B1A; }
 @media (min-width:768px){:is(h1,h2,h3,h4,.font-serif).md\:text-6xl{font-size:3.1rem}:is(h1,h2,h3,h4,.font-serif).md\:text-5xl{font-size:2.55rem}:is(h1,h2,h3,h4,.font-serif).md\:text-4xl{font-size:1.95rem}:is(h1,h2,h3,h4,.font-serif).md\:text-3xl{font-size:1.62rem}:is(h1,h2,h3,h4,.font-serif).md\:text-2xl{font-size:1.32rem}:is(h1,h2,h3,h4,.font-serif).md\:text-xl{font-size:1.14rem}}
 @media (min-width:1024px){:is(h1,h2,h3,h4,.font-serif).lg\:text-6xl{font-size:3.1rem}:is(h1,h2,h3,h4,.font-serif).lg\:text-5xl{font-size:2.55rem}:is(h1,h2,h3,h4,.font-serif).lg\:text-4xl{font-size:1.95rem}:is(h1,h2,h3,h4,.font-serif).lg\:text-3xl{font-size:1.62rem}:is(h1,h2,h3,h4,.font-serif).lg\:text-2xl{font-size:1.32rem}:is(h1,h2,h3,h4,.font-serif).lg\:text-xl{font-size:1.14rem}}
 @media (min-width:1280px){:is(h1,h2,h3,h4,.font-serif).xl\:text-6xl{font-size:3.1rem}:is(h1,h2,h3,h4,.font-serif).xl\:text-5xl{font-size:2.55rem}:is(h1,h2,h3,h4,.font-serif).xl\:text-4xl{font-size:1.95rem}:is(h1,h2,h3,h4,.font-serif).xl\:text-3xl{font-size:1.62rem}:is(h1,h2,h3,h4,.font-serif).xl\:text-2xl{font-size:1.32rem}:is(h1,h2,h3,h4,.font-serif).xl\:text-xl{font-size:1.14rem}}
+
+/* A row that scrolls sideways on phones without showing a scrollbar */
+.no-scrollbar { scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.no-scrollbar::-webkit-scrollbar { display: none; }

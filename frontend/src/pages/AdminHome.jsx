@@ -126,10 +126,10 @@ function AdminQuickAdd({ onSaved }) {
   return (
     <>
         {/* Quick add for admin */}
-        <div className="mb-8 max-w-2xl">
+        <div className="mb-6 md:mb-8 max-w-2xl">
           <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B] mb-2">Quick note</div>
-          <div className="flex gap-2">
-            <div className="flex-1" data-main-input>
+          <div className="flex flex-wrap sm:flex-nowrap gap-2">
+            <div className="flex-1 min-w-0" data-main-input>
               <MedicineAutocomplete value={name} onChange={(v) => { setName(v); setSelected(null); }} onSelect={handleSelect} onEnter={() => addTyped()} testid="admin-medicine-input" />
             </div>
             <div className="flex items-center gap-1.5">
@@ -139,8 +139,8 @@ function AdminQuickAdd({ onSaved }) {
               data-testid="admin-category-select"
               value={quickCategory}
               onChange={(e) => setQuickCategory(e.target.value)}
-              className="px-3 rounded-2xl border border-[#D9E6E3] bg-white text-sm text-[#1A2E2C]"
-              title="Section"
+              className="w-full sm:w-auto px-3 py-2 sm:py-0 rounded-2xl border border-[#D9E6E3] bg-white text-sm text-[#1A2E2C]"
+              title="Section" aria-label="Section"
             >
               <option value="">No section</option>
               {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
@@ -858,54 +858,57 @@ export default function AdminHome() {
   return (
     <AppShell>
       <div className="px-3 sm:px-4 md:px-10 py-6 md:py-8">
-        <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-6 mb-8">
+        <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 md:gap-6 mb-5 md:mb-8">
           <div>
             <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B]">Order board</div>
             <h1 className="font-serif text-4xl md:text-5xl mt-1 text-[#1A2E2C]">Today's shortlist</h1>
-            <p className="mt-2 text-[#5B6F6B] text-base">Tick an item when you order it — it moves to "Ordered" and isn't sent on WhatsApp again.</p>
+            <p className="mt-2 text-[#5B6F6B] text-base hidden sm:block">Tick an item when you order it — it moves to "Ordered" and isn't sent on WhatsApp again.</p>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <DateField value={date} onChange={(v) => v && setDate(v)} testid="date-picker" />
             <button
               data-testid="copy-all-btn"
               onClick={() => copyText()}
-              className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#D9E6E3] bg-white text-sm hover:bg-[#EAF3F1]"
+              className="pill-btn inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-5 py-2.5 border border-[#D9E6E3] bg-white text-sm hover:bg-[#EAF3F1]"
             >
-              <Copy size={16} /> Copy for WhatsApp
+              <Copy size={16} /> <span className="sm:hidden">Copy</span><span className="hidden sm:inline">Copy for WhatsApp</span>
             </button>
             <button
               data-testid="download-pdf-btn"
               onClick={downloadPDF}
-              className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#0F766E] text-white text-sm hover:bg-[#115E59]"
+              className="pill-btn inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-5 py-2.5 bg-[#0F766E] text-white text-sm hover:bg-[#115E59]"
             >
-              <Download size={16} /> Download PDF
+              <Download size={16} /> <span className="sm:hidden">PDF</span><span className="hidden sm:inline">Download PDF</span>
             </button>
-            <button
+            {logs.length > 0 && <button
               data-testid="delete-all-btn"
               onClick={() => bulkDelete()}
               disabled={logs.length === 0}
-              className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#D9E6E3] bg-white text-sm text-[#B04A3A] hover:bg-[#F7E9E4] disabled:opacity-40"
+              aria-label="Delete all" title="Delete all"
+              className="pill-btn inline-flex items-center gap-2 px-3 sm:px-5 py-2.5 border border-[#D9E6E3] bg-white text-sm text-[#B04A3A] hover:bg-[#F7E9E4] disabled:opacity-40"
             >
-              <Trash2 size={16} /> Delete all
-            </button>
+              <Trash2 size={16} /> <span className="hidden sm:inline">Delete all</span>
+            </button>}
           </div>
         </div>
-        <ShlokaCard className="-mt-3 mb-6 md:max-w-3xl" />
+        <ShlokaCard className="mb-5 md:-mt-3 md:mb-6 md:max-w-3xl" />
 
         <AdminQuickAdd onSaved={() => load(true)} />
 
-        {/* Section filter */}
-        <div className="flex flex-wrap items-center gap-2 mb-4" data-testid="category-filter">
-          <span className="text-xs uppercase tracking-[0.2em] text-[#5B6F6B] mr-1">Section</span>
+        {/* Section filter: only sections that have items (one scrolling row on phones) */}
+        {logs.length > 0 && (
+        <div className="flex sm:flex-wrap items-center gap-2 mb-4 overflow-x-auto no-scrollbar -mx-3 px-3 sm:mx-0 sm:px-0" data-testid="category-filter">
+          <span className="hidden sm:inline text-xs uppercase tracking-[0.2em] text-[#5B6F6B] mr-1">Section</span>
           {[{ id: "", label: "All", color: "var(--chip-all)", bg: "var(--surface-alt)" }, ...CATEGORIES].map((c) => {
             const n = c.id ? logs.filter((l) => l.category === c.id).length : logs.length;
             const on = catFilter === c.id;
+            if (c.id && n === 0 && !on) return null;
             return (
               <button
                 key={c.id || "all"}
                 data-testid={`filter-${c.id || "all"}`}
                 onClick={() => setCatFilter(c.id)}
-                className="pill-btn px-3.5 py-1.5 text-sm font-medium border"
+                className="pill-btn shrink-0 whitespace-nowrap px-3.5 py-1.5 text-sm font-medium border"
                 style={on ? { backgroundColor: c.color, color: "white", borderColor: c.color } : { color: c.color, backgroundColor: c.bg, borderColor: "transparent" }}
               >
                 {c.label} <span className="opacity-75">({n})</span>
@@ -913,6 +916,7 @@ export default function AdminHome() {
             );
           })}
         </div>
+        )}
 
         {/* View tabs */}
         <div className="flex flex-wrap gap-2 mb-6" role="tablist">
@@ -973,12 +977,12 @@ export default function AdminHome() {
             <button
               data-testid="toggle-all-suppliers"
               onClick={toggleShowAll}
-              className="pill-btn inline-flex items-center gap-2 px-4 py-2 text-sm border border-dashed border-[#B7CBC7] text-[#0F766E] bg-white hover:bg-[#EAF3F1]"
+              className="pill-btn inline-flex items-center gap-2 px-3 sm:px-4 py-2 text-sm border border-dashed border-[#B7CBC7] text-[#0F766E] bg-white hover:bg-[#EAF3F1]"
               title="Show empty supplier columns too, so you can drag items into them"
             >
               {showAllSuppliers
                 ? "Hide empty suppliers"
-                : `Show all suppliers${hiddenSupplierCount > 0 ? ` (+${hiddenSupplierCount} empty)` : ""}`}
+                : <><span className="sm:hidden">All suppliers{hiddenSupplierCount > 0 ? ` (+${hiddenSupplierCount})` : ""}</span><span className="hidden sm:inline">{`Show all suppliers${hiddenSupplierCount > 0 ? ` (+${hiddenSupplierCount} empty)` : ""}`}</span></>}
             </button>
           )}
           {view === "board" && !boardQ.trim() && (doneSupplierCount > 0 || hideDoneSuppliers) && (
