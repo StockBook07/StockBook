@@ -2,8 +2,9 @@
   "_note": "The Features list shown in Settings, on the public /features page and in the brochure PDF. Add a line here whenever a feature worth telling shop owners about is added; set \"new\": true on it (and take \"new\" off older ones after a month), and change \"updated\".",
   "updated": "2026-12-08",
   "name": "Stockbook",
+  "subtitle": "Pharmacy Shortbook",
   "tagline": "Your pharmacy’s shortlist, orders and returns in one simple app.",
-  "intro": "No more notebooks, lost slips or missed sales. Your team notes what runs out, you send orders to suppliers in one tap, and nothing gets forgotten.",
+  "intro": "The short book you keep at the counter, now on every phone. No more lost slips or missed sales. Your team notes what runs out, you send orders to suppliers in one tap, and nothing gets forgotten.",
   "highlights": [
     { "title": "Never miss a sale", "text": "Every item that runs out is noted in seconds and reaches the right supplier." },
     { "title": "Save an hour a day", "text": "No rewriting lists, no calling around, no searching old pages." },

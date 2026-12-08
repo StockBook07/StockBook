@@ -23,13 +23,13 @@ export function LogoMark({ size = 40, className = "" }) {
 }
 
 /** Mark + "Stockbook" name. light: for dark (teal) backgrounds. */
-export default function Logo({ size = 40, light = false, sub = "Pharmacy" }) {
+export default function Logo({ size = 40, light = false, sub = "Pharmacy Shortbook" }) {
   return (
     <div className="flex items-center gap-3 min-w-0">
       <LogoMark size={size} className="drop-shadow-sm" />
       <div className="min-w-0 leading-none">
         <div className={`font-serif font-bold text-2xl tracking-tight ${light ? "text-white" : "text-[#1A2E2C]"}`}>Stockbook</div>
-        {sub && <div className={`mt-1 text-[10px] uppercase tracking-[0.28em] ${light ? "text-white/75" : "text-[#5B6F6B]"}`}>{sub}</div>}
+        {sub && <div className={`mt-1 text-[10px] uppercase tracking-[0.22em] ${light ? "text-white/75" : "text-[#5B6F6B]"}`}>{sub}</div>}
       </div>
     </div>
   );

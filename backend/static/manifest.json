@@ -1,7 +1,7 @@
 {
-  "name": "Stockbook",
+  "name": "Stockbook – Pharmacy Shortbook",
   "short_name": "Stockbook",
-  "description": "Pharmacy short item list",
+  "description": "The short book, orders and returns for your pharmacy",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

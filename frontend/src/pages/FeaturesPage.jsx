@@ -33,7 +33,10 @@ export default function FeaturesPage() {
         <div className="relative max-w-4xl mx-auto px-5 sm:px-8 pt-10 pb-12 anim-rise">
           <div className="flex items-center gap-3">
             <LogoMark size={44} />
-            <span className="font-serif text-3xl sm:text-4xl">{data.name}</span>
+            <div className="leading-none">
+              <span className="font-serif text-3xl sm:text-4xl">{data.name}</span>
+              {data.subtitle && <p className="mt-1.5 text-[11px] uppercase tracking-[0.25em] text-[#BFE5DF]">{data.subtitle}</p>}
+            </div>
           </div>
           <h1 className="mt-6 text-2xl sm:text-4xl font-semibold leading-tight max-w-2xl">{data.tagline}</h1>
           <p className="mt-3 text-[#D7F0EC] max-w-2xl text-[15px] sm:text-base leading-relaxed">{data.intro}</p>

@@ -42,14 +42,15 @@ def brochure_pdf(contact: str = "", site: str = "") -> bytes:
     W, H = A4
     M = 16 * mm
     c = canvas.Canvas(buf, pagesize=A4)
-    c.setTitle(f"{d['name']} — Features")
+    full = f"{d['name']} – {d['subtitle']}" if d.get("subtitle") else d["name"]
+    c.setTitle(f"{full} — Features")
     c.setAuthor(d["name"])
 
     def footer():
         c.setFillColor(MUTED)
         c.setFont("Helvetica", 8)
         bits = [b for b in (contact.strip(), site.strip()) if b]
-        c.drawString(M, 10 * mm, "   ·   ".join(bits) if bits else d["name"])
+        c.drawString(M, 10 * mm, "   ·   ".join(bits) if bits else full)
         c.drawRightString(W - M, 10 * mm, f"Page {c.getPageNumber()}")
 
     # ---- header band
@@ -62,7 +63,12 @@ def brochure_pdf(contact: str = "", site: str = "") -> bytes:
         x = M + 18 * mm
     c.setFillColor(colors.white)
     c.setFont("Helvetica-Bold", 26)
-    c.drawString(x, H - 26 * mm, d["name"])
+    c.drawString(x, H - 23.5 * mm, d["name"])
+    if d.get("subtitle"):
+        c.setFillColor(colors.HexColor("#BFE5DF"))
+        c.setFont("Helvetica-Bold", 8.5)
+        c.drawString(x + 0.5 * mm, H - 29 * mm, " ".join(d["subtitle"].upper()))
+        c.setFillColor(colors.white)
     c.setFont("Helvetica", 12.5)
     c.drawString(M, H - 40 * mm, d["tagline"])
     intro = Paragraph(escape(d["intro"]), ParagraphStyle("i", fontName="Helvetica", fontSize=10, leading=14,
