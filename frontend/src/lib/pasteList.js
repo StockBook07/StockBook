@@ -2,6 +2,7 @@
 // Understands lines like:
 //   Dolo 650 - 2            Pan 40: 1 strip          3. Liv 52 (Himalaya) – 1
 //   | 1 | Dolo 650 | 2 |    Dolo 650<TAB>2           • Crocin x2
+// Notebook shorthand: a line ending in a dash ("Telvas AM —") means Nil, and "1LB" means 1 left behind.
 // and section headings ("Ethical:", "## Ayurvedic") that set the section for the lines below them.
 import { CATEGORIES } from "./categories";
 
@@ -38,6 +39,7 @@ export function parsePastedList(text) {
     if (sec && line.length < 40) { section = sec; continue; }
 
     let name = "", qty = "", company = "";
+    const nilMark = /\s[-–—~_]+$/.test(line); // "Telvas AM —": the notebook's line = nothing left
     if (line.includes("|") || line.includes("\t")) {
       let cells = line.split(/\||\t/).map((c) => c.trim()).filter(Boolean);
       if (!cells.length || cells.every((c) => HEADER_WORDS.test(c))) continue;
@@ -52,9 +54,14 @@ export function parsePastedList(text) {
         if (t) { name = t[1]; qty = t[2]; } else name = line;
       }
     }
+    name = name.replace(/[\s\-–—~_:=,.]+$/, "");
+    const lb = /^(.*?)\s*\((\d+)\s*l\.?\s?b\.?\)$/i.exec(name); // "Cystopen (1LB)"
+    if (lb && !qty) { name = lb[1]; qty = lb[2]; }
     if (!company) ({ name, company } = splitCompany(name));
     name = name.replace(/[\s\-–—:=,.]+$/, "").replace(/\s+/g, " ").trim();
     qty = qty.replace(/^[xX×]\s*/, "").replace(/\s+/g, " ").trim();
+    qty = qty.replace(/^(\d+)\s*l\.?\s?b\.?$/i, "$1"); // 1LB = 1 left behind
+    if (!qty && nilMark) qty = "Nil";
     if (!name || HEADER_WORDS.test(name) || name.length > 80) continue;
     out.push({ name, qty: qty.slice(0, 40), company: company.slice(0, 80), section, check });
   }

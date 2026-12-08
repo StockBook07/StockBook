@@ -116,7 +116,7 @@ export default function PasteListDialog({ onClose, onAdded, needSection }) {
         {!rows ? (
           <div className="p-4 sm:p-6 overflow-y-auto">
             <p className="text-sm text-[#5B6F6B]">One item per line, with what's left. For example:</p>
-            <pre className="mt-1.5 text-xs bg-[#F5FAF9] border border-[#D9E6E3] rounded-xl px-3 py-2 text-[#3E4F4C] whitespace-pre-wrap">{"Dolo 650 - 2\nPan 40 - 1 strip\nLiv 52 (Himalaya) - 1"}</pre>
+            <pre className="mt-1.5 text-xs bg-[#F5FAF9] border border-[#D9E6E3] rounded-xl px-3 py-2 text-[#3E4F4C] whitespace-pre-wrap">{"Dolo 650 - 2\nPan 40 - 1 strip\nLiv 52 (Himalaya) - 1\nTelvas AM —        (a line means Nil)\nAcizap D - 1LB     (1 left behind)"}</pre>
             <textarea value={text} onChange={(e) => setText(e.target.value)} rows={9} autoFocus data-testid="paste-list-text"
               placeholder="Paste the list here…"
               className="mt-3 w-full px-3 py-2.5 rounded-2xl border border-[#D9E6E3] bg-white text-base focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30" />
