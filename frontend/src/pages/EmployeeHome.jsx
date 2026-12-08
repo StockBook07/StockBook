@@ -617,7 +617,7 @@ export default function EmployeeHome() {
         </div>
       )}
 
-      {viewing && <PhotoViewer log={viewing} onClose={() => setViewing(null)} />}
+      {viewing && <PhotoViewer log={viewing} onClose={() => setViewing(null)} canDelete onDeleted={() => loadLogs()} />}
     </AppShell>
   );
 }

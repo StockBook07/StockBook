@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from "react";
-import { X } from "lucide-react";
-import { api } from "../lib/api";
+import { X, Trash2 } from "lucide-react";
+import { api, formatApiError } from "../lib/api";
+import { askConfirm } from "./ConfirmDialog";
+import { toast } from "sonner";
 
 // Full-screen view of a medicine photo attached to an entry.
 // The photo is fetched with the login token, so it never needs a public link.
-export default function PhotoViewer({ log, onClose }) {
+// canDelete + onDeleted: shows a "Delete photo" button (the item stays, only the photo goes)
+export default function PhotoViewer({ log, onClose, canDelete = false, onDeleted }) {
   const [url, setUrl] = useState(null);
   const [error, setError] = useState(false);
 
@@ -27,6 +30,18 @@ export default function PhotoViewer({ log, onClose }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  const [deleting, setDeleting] = useState(false);
+  const del = async () => {
+    if (!(await askConfirm(`Delete the photo of ${log.medicine_name}? The item stays, only the photo goes.`, { title: "Delete photo?", yes: "Delete" }))) return;
+    setDeleting(true);
+    try {
+      await api.delete(`/logs/${log.id}/photo`);
+      toast.success("Photo deleted");
+      onDeleted?.(log);
+      onClose();
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); setDeleting(false); }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" onClick={onClose} data-testid="photo-viewer">
       <div className="relative max-w-3xl w-full" onClick={(e) => e.stopPropagation()}>
@@ -35,7 +50,15 @@ export default function PhotoViewer({ log, onClose }) {
             <div className="font-medium">{log.medicine_name}</div>
             <div className="text-xs opacity-75">Photo by {log.added_by_name}</div>
           </div>
-          <button onClick={onClose} className="p-2 rounded-full hover:bg-white/10" aria-label="Close"><X size={20} /></button>
+          <div className="flex items-center gap-1">
+            {canDelete && (
+              <button onClick={del} disabled={deleting} data-testid="photo-viewer-delete"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-sm hover:bg-white/10 disabled:opacity-50">
+                <Trash2 size={16} /> Delete photo
+              </button>
+            )}
+            <button onClick={onClose} className="p-2 rounded-full hover:bg-white/10" aria-label="Close"><X size={20} /></button>
+          </div>
         </div>
         {error ? (
           <div className="bg-white rounded-2xl p-10 text-center text-[#6B726C]">Couldn't load the photo.</div>

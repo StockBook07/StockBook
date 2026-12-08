@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { Database, Sparkles, RefreshCw } from "lucide-react";
+import { Database, Sparkles, RefreshCw, ChevronDown } from "lucide-react";
 import SettingsSection from "./SettingsSection";
+import PhotosManager from "./PhotosManager";
 
 export const size = (n) => {
   if (!n) return "0 MB";
@@ -16,6 +17,7 @@ export const size = (n) => {
 export default function StorageCard() {
   const [st, setSt] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [showPhotos, setShowPhotos] = useState(false);
   const load = useCallback(() => api.get("/system/storage").then((r) => setSt(r.data)).catch(() => {}), []);
   useEffect(() => { load(); }, [load]);
   if (!st) return null;
@@ -47,9 +49,20 @@ export default function StorageCard() {
       )}
       <ul className="mt-3 divide-y divide-[#E5E1DB] text-sm" data-testid="storage-parts">
         {st.parts.map((p) => (
-          <li key={p.key} className="flex items-center justify-between gap-3 py-2">
-            <span className="text-[#2C312E]">{p.label}</span>
-            <b className="tabular-nums text-[#2C312E]">{size(p.bytes)}</b>
+          <li key={p.key} className="py-2">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[#2C312E]">{p.label}</span>
+              <span className="flex items-center gap-2">
+                {p.key === "photos" && (
+                  <button type="button" onClick={() => setShowPhotos((v) => !v)} data-testid="storage-photos-manage" aria-expanded={showPhotos}
+                    className="pill-btn inline-flex items-center gap-1 px-3 py-1 text-xs border border-[#E5E1DB] bg-white">
+                    {showPhotos ? "Close" : "See & delete"} <ChevronDown size={13} className={showPhotos ? "rotate-180" : ""} />
+                  </button>
+                )}
+                <b className="tabular-nums text-[#2C312E]">{size(p.bytes)}</b>
+              </span>
+            </div>
+            {p.key === "photos" && showPhotos && <PhotosManager onChanged={load} />}
           </li>
         ))}
       </ul>
@@ -66,6 +79,7 @@ export default function StorageCard() {
         Removes only what isn't needed: old update files, download leftovers and unused space in the data file. Your data, photos and
         backups stay. It also runs by itself once a week{st.last_clean ? ` (last: ${st.last_clean})` : ""}.
         Backups kept: every one of the last 14, then one a week for 2 months, then one a month for a year.
+        To delete photos yourself, press “See &amp; delete” next to Photos.
       </p>
     </SettingsSection>
   );
