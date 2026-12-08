@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useMemo, useCallback, useRef } from "react";
+import { Link } from "react-router-dom";
 import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
@@ -11,7 +12,6 @@ import { useLiveRefresh } from "../lib/live";
 import { useFeatures } from "../lib/features";
 import PhotoViewer from "../components/PhotoViewer";
 import ShlokaCard from "../components/ShlokaCard";
-import { celebrate } from "../lib/motion";
 import ScanVoice from "../components/ScanVoice";
 import SupplierMultiPicker from "../components/SupplierMultiPicker";
 import SupplierPicker from "../components/SupplierPicker";
@@ -339,11 +339,11 @@ export default function AdminHome() {
   const allColumns = useMemo(() => {
     const map = new Map();
     map.set(UNASSIGNED, { id: UNASSIGNED, name: "Unassigned", items: [] });
-    // In a section (e.g. Ayurvedic) only the suppliers that deal in it show
-    // (suppliers with no sections set yet show everywhere). Items always follow their
-    // default supplier's section (the server moves them), so nothing gets lost.
+    // In a section (e.g. Ethical) only the suppliers that deal in it show (set in Settings → Suppliers).
+    // An item still shows under its own (first) supplier even if that supplier has no section yet,
+    // so nothing gets lost.
     const dealsIn = new Map(suppliers.map((s) => [s.id, s.deals_in || []]));
-    const outOfSection = (id) => catFilter && (dealsIn.get(id) || []).length > 0 && !dealsIn.get(id).includes(catFilter);
+    const outOfSection = (id) => catFilter && !(dealsIn.get(id) || []).includes(catFilter);
     suppliers.forEach((s) => {
       if (outOfSection(s.id)) return;
       map.set(s.id, { id: s.id, name: s.name, items: [] });
@@ -372,12 +372,14 @@ export default function AdminHome() {
     if (boardQ.trim()) return all.filter((c) => c.id === UNASSIGNED || smartMatch(c.name, boardQ));
     // Pinned suppliers stay at the front, but an empty list stays hidden like any other
     // An empty "Unassigned" column is hidden too (it would push the suppliers off a phone screen)
-    return showAllSuppliers ? all : all.filter((c) => c.items.length > 0);
+    // In a section an empty "Unassigned" column would push that section's suppliers aside: hidden
+    return showAllSuppliers ? all.filter((c) => c.id !== UNASSIGNED || c.items.length > 0 || !catFilter) : all.filter((c) => c.items.length > 0);
   }, [shownLogs, suppliers, showAllSuppliers, pins, boardQ, catFilter, urgentOn]);
   const sectionSupplierCount = useMemo(
-    () => (catFilter ? suppliers.filter((s) => !s.deals_in?.length || s.deals_in.includes(catFilter)).length : suppliers.length),
+    () => (catFilter ? suppliers.filter((s) => (s.deals_in || []).includes(catFilter)).length : suppliers.length),
     [suppliers, catFilter]
   );
+  const noSectionSuppliers = useMemo(() => suppliers.filter((s) => !(s.deals_in || []).length).length, [suppliers]);
   const hiddenSupplierCount = boardQ.trim() ? 0 : Math.max(0, sectionSupplierCount - allColumns.filter((c) => c.id !== UNASSIGNED).length);
   // A supplier list where every item is ordered (nothing left to order there)
   const isDoneColumn = (c) => c.id !== UNASSIGNED && c.items.length > 0 && c.items.every((it) => it.log.ordered_supplier_id);
@@ -458,22 +460,8 @@ export default function AdminHome() {
     }
   };
 
-  // Everything ordered for the day (after a tick by this person): a little celebration
-  const tickedByMe = useRef(false);
-  const pendingBefore = useRef(null);
-  useEffect(() => {
-    const pending = logs.filter((l) => !l.ordered_supplier_id).length;
-    if (tickedByMe.current && pendingBefore.current > 0 && pending === 0 && logs.length > 0) {
-      celebrate();
-      toast.success("Everything on today's list is ordered 🎉");
-    }
-    pendingBefore.current = pending;
-    tickedByMe.current = false;
-  }, [logs]);
-
   // Tick = "ordered to this supplier". Tick again to untick.
   const toggleOrdered = async (log, sid) => {
-    tickedByMe.current = true;
     const target = log.ordered_supplier_id === sid ? null : sid;
     replaceLog({ ...log, ordered_supplier_id: target, ordered_supplier_name: target ? supplierName(target) : null });
     try {
@@ -499,7 +487,6 @@ export default function AdminHome() {
   };
   const orderMany = async (col, logIdList, ordered) => {
     if (!logIdList.length) return;
-    tickedByMe.current = true;
     const ids = new Set(logIdList);
     setLogs((prev) => prev.map((l) => {
       if (!ids.has(l.id)) return l;
@@ -911,14 +898,13 @@ export default function AdminHome() {
 
         <AdminQuickAdd onSaved={() => load(true)} />
 
-        {/* Section filter: only sections that have items (one scrolling row on phones) */}
-        {logs.length > 0 && (
+        {/* Section filter: every section (one sideways-scrolling row on phones). In a section only its suppliers show. */}
+        {(
         <div className="flex sm:flex-wrap items-center gap-2 mb-4 overflow-x-auto no-scrollbar -mx-3 px-3 sm:mx-0 sm:px-0" data-testid="category-filter">
           <span className="hidden sm:inline text-xs uppercase tracking-[0.2em] text-[#5B6F6B] mr-1">Section</span>
           {[{ id: "", label: "All", color: "var(--chip-all)", bg: "var(--surface-alt)" }, ...CATEGORIES].map((c) => {
             const n = c.id ? logs.filter((l) => l.category === c.id).length : logs.length;
             const on = catFilter === c.id;
-            if (c.id && n === 0 && !on) return null;
             return (
               <button
                 key={c.id || "all"}
@@ -932,6 +918,12 @@ export default function AdminHome() {
             );
           })}
         </div>
+        )}
+        {catFilter && view === "board" && noSectionSuppliers > 0 && (
+          <p className="-mt-2 mb-4 text-xs text-[#5B6F6B]" data-testid="no-section-note">
+            Showing only {CATEGORIES.find((c) => c.id === catFilter)?.label || ""} suppliers. {noSectionSuppliers} supplier{noSectionSuppliers === 1 ? " has" : "s have"} no section yet —{" "}
+            <Link to="/admin/settings" className="underline text-[#0F766E]">set them in Settings → Suppliers</Link>.
+          </p>
         )}
 
         {/* View tabs */}
