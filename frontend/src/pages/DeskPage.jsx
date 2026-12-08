@@ -27,7 +27,7 @@ export default function DeskPage() {
 }
 
 function Choose({ onPick }) {
-  const { user, logout } = useAuth();
+  const { logout } = useAuth();
   const [data, setData] = useState(null);
   const [q, setQ] = useState("");
   useEffect(() => { api.get("/desk/suppliers").then((r) => setData(r.data)).catch((err) => toast.error(formatApiError(err.response?.data?.detail))); }, []);
@@ -42,7 +42,7 @@ function Choose({ onPick }) {
       <div className="max-w-2xl mx-auto px-4 py-6" data-testid="desk-choose">
         <div className="flex items-center gap-3">
           <div className="flex-1 min-w-0">
-            <div className="text-sm uppercase tracking-[0.25em] text-[#6B726C]">{user?.name || "Desk"} · {today()}</div>
+            <div className="text-sm uppercase tracking-[0.25em] text-[#6B726C]">{today()}</div>
             <h1 className="font-serif text-4xl mt-1">Which supplier is here?</h1>
           </div>
           <button type="button" onClick={logout} title="Log out" className="shrink-0 p-3 rounded-full text-[#6B726C] hover:bg-[#F2EFEB]" data-testid="desk-logout">

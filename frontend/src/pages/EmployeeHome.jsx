@@ -14,7 +14,8 @@ import { shrinkPhoto, uploadLogPhoto } from "../lib/photo";
 import { toast } from "sonner";
 import { quickUndoToast } from "../lib/undo";
 import { checkAlreadyNoted } from "../lib/duplicate";
-import { Check, Trash2, PackageOpen, Camera, ImagePlus, X, AlertTriangle, CloudOff, Pencil } from "lucide-react";
+import { Check, Trash2, PackageOpen, Camera, ImagePlus, X, AlertTriangle, CloudOff, Pencil, Search } from "lucide-react";
+import { smartMatch } from "../lib/search";
 import CompanyInput from "../components/CompanyInput";
 import Substitutes from "../components/Substitutes";
 import { editOnDoubleClick } from "../lib/dblclick";
@@ -79,7 +80,7 @@ function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onS
           </li>
         )}
         {logs.map((l) => (
-          <li key={l.id} data-testid={`log-${l.id}`} onDoubleClick={editOnDoubleClick(() => onEdit(l))} className="flex items-center justify-between gap-2 border border-[#E5E1DB] rounded-xl px-3 py-2.5">
+          <li key={l.id} id={`log-${l.id}`} data-testid={`log-${l.id}`} onDoubleClick={editOnDoubleClick(() => onEdit(l))} className="flex items-center justify-between gap-2 border border-[#E5E1DB] rounded-xl px-3 py-2.5">
             <div className="min-w-0">
               <div className="font-medium text-[#2C312E] text-sm leading-snug break-words">
                 {l.urgent && urgentOn ? <span className="inline-block mr-1.5 px-1.5 py-0.5 rounded bg-[#B04A3A] text-white text-[9px] font-bold uppercase tracking-wider align-middle">Urgent</span> : null}
@@ -301,6 +302,24 @@ export default function EmployeeHome() {
   const waitingIn = (id) => waiting.filter((w) => (w.body.category || "ethical") === id);
   const cat = entry && categoryById(entry.category);
 
+  // "Find in today's list": was it noted already, and in which section?
+  const [findQ, setFindQ] = useState("");
+  const found = findQ.trim()
+    ? logs.filter((l) => smartMatch(l.medicine_name, findQ) || smartMatch(l.company || "", findQ))
+    : [];
+  const foundWaiting = findQ.trim() ? waiting.filter((w) => smartMatch(w.body.medicine_name || "", findQ)) : [];
+  const showInList = (l) => {
+    setFindQ("");
+    setTab(l.category || "ethical");
+    setTimeout(() => {
+      const el = document.getElementById(`log-${l.id}`);
+      if (!el) return;
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.classList.add("ring-2", "ring-[#4A5D4E]");
+      setTimeout(() => el.classList.remove("ring-2", "ring-[#4A5D4E]"), 2500);
+    }, 80);
+  };
+
   return (
     <AppShell>
       <div className="max-w-7xl mx-auto px-4 md:px-6 py-8 md:py-12">
@@ -309,6 +328,56 @@ export default function EmployeeHome() {
           <h1 className="font-serif text-4xl md:text-5xl mt-2 text-[#2C312E] leading-none">Note a medicine that's running low</h1>
           <p className="mt-3 text-[#6B726C]">Type it in the right section, pick it from the list, then enter what's left on the shelf.</p>
         </div>
+
+        {/* Find in today's list */}
+        <div className="relative mb-4 md:max-w-md">
+          <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#9AA09B] pointer-events-none" />
+          <input value={findQ} onChange={(e) => setFindQ(e.target.value)} placeholder="Find in today's list…" data-testid="find-today"
+            onKeyDown={(e) => { if (e.key === "Escape") setFindQ(""); }}
+            className="w-full pl-11 pr-11 py-3 rounded-2xl bg-white border border-[#E5E1DB] text-base focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
+          {findQ && (
+            <button type="button" onClick={() => setFindQ("")} aria-label="Clear" className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 rounded-full text-[#6B726C] hover:bg-[#F2EFEB]"><X size={16} /></button>
+          )}
+        </div>
+        {findQ.trim() && (
+          <div className="mb-6 bg-white rounded-2xl border border-[#E5E1DB] overflow-hidden" data-testid="find-today-results">
+            <div className="px-4 py-2.5 text-xs uppercase tracking-wider text-[#6B726C] bg-[#F9F8F6] border-b border-[#E5E1DB]">
+              {found.length + foundWaiting.length === 0 ? "Not noted today" : `Noted today (${found.length + foundWaiting.length})`}
+            </div>
+            {found.length + foundWaiting.length === 0 && (
+              <p className="px-4 py-5 text-sm text-[#6B726C]">“{findQ.trim()}” isn't in today's list yet. Clear the search and add it in its section.</p>
+            )}
+            <ul className="divide-y divide-[#E5E1DB]">
+              {found.map((l) => {
+                const c = categoryById(l.category || "ethical") || CATEGORIES[0];
+                return (
+                  <li key={l.id} className="flex items-center gap-3 px-4 py-3" data-testid={`found-${l.id}`}>
+                    <button type="button" onClick={() => showInList(l)} className="min-w-0 flex-1 text-left">
+                      <div className="font-medium text-[#2C312E] leading-snug break-words">{l.medicine_name}</div>
+                      <div className="mt-0.5 text-xs text-[#6B726C] flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                        <span className="px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: c.bg, color: c.color }}>{c.label}</span>
+                        <span>Qty left: <span className="text-[#2C312E]">{l.quantity || "—"}</span></span>
+                        {l.order_qty && <span>· Required: <span className="text-[#2C312E]">{l.order_qty}</span></span>}
+                        {l.added_by_name && <span>· by {l.added_by_name}</span>}
+                      </div>
+                    </button>
+                    <button type="button" title="Edit" data-testid={`found-edit-${l.id}`}
+                      onClick={() => setEditing({ id: l.id, medicine_name: l.medicine_name, quantity: l.quantity || "", category: l.category || c.id, order_qty: l.order_qty || "" })}
+                      className="p-2 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-[#F2EFEB] shrink-0"><Pencil size={15} /></button>
+                  </li>
+                );
+              })}
+              {foundWaiting.map((w, i) => (
+                <li key={`fw${i}`} className="flex items-center gap-3 px-4 py-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium text-[#2C312E] leading-snug break-words">{w.body.medicine_name}</div>
+                    <div className="mt-0.5 text-xs text-[#8A6D3B] inline-flex items-center gap-1"><CloudOff size={12} /> Saved on this phone, waiting for the internet</div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {/* Phones: one section at a time */}
         <div className="md:hidden grid grid-cols-4 gap-1 mb-4 p-1 rounded-2xl bg-[#F2EFEB]" role="tablist">
