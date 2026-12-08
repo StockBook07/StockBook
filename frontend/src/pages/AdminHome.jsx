@@ -11,6 +11,7 @@ import { useLiveRefresh } from "../lib/live";
 import { useFeatures } from "../lib/features";
 import PhotoViewer from "../components/PhotoViewer";
 import ShlokaCard from "../components/ShlokaCard";
+import { celebrate } from "../lib/motion";
 import ScanVoice from "../components/ScanVoice";
 import SupplierMultiPicker from "../components/SupplierMultiPicker";
 import SupplierPicker from "../components/SupplierPicker";
@@ -457,8 +458,22 @@ export default function AdminHome() {
     }
   };
 
+  // Everything ordered for the day (after a tick by this person): a little celebration
+  const tickedByMe = useRef(false);
+  const pendingBefore = useRef(null);
+  useEffect(() => {
+    const pending = logs.filter((l) => !l.ordered_supplier_id).length;
+    if (tickedByMe.current && pendingBefore.current > 0 && pending === 0 && logs.length > 0) {
+      celebrate();
+      toast.success("Everything on today's list is ordered 🎉");
+    }
+    pendingBefore.current = pending;
+    tickedByMe.current = false;
+  }, [logs]);
+
   // Tick = "ordered to this supplier". Tick again to untick.
   const toggleOrdered = async (log, sid) => {
+    tickedByMe.current = true;
     const target = log.ordered_supplier_id === sid ? null : sid;
     replaceLog({ ...log, ordered_supplier_id: target, ordered_supplier_name: target ? supplierName(target) : null });
     try {
@@ -484,6 +499,7 @@ export default function AdminHome() {
   };
   const orderMany = async (col, logIdList, ordered) => {
     if (!logIdList.length) return;
+    tickedByMe.current = true;
     const ids = new Set(logIdList);
     setLogs((prev) => prev.map((l) => {
       if (!ids.has(l.id)) return l;
@@ -1030,7 +1046,14 @@ export default function AdminHome() {
         )}
 
         {loading ? (
-          <div className="text-[#5B6F6B] font-serif text-2xl py-20 text-center">Loading…</div>
+          <div className="flex gap-4 overflow-hidden" aria-label="Loading" data-testid="board-loading">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className={`w-[320px] shrink-0 rounded-2xl border border-[#D9E6E3] bg-white p-4 ${i ? "hidden sm:block" : ""}`}>
+                <div className="skeleton h-4 w-24" /><div className="skeleton h-6 w-40 mt-2" />
+                {[0, 1, 2].map((k) => <div key={k} className="skeleton h-24 w-full mt-4" />)}
+              </div>
+            ))}
+          </div>
         ) : view === "list" ? (
           <div className="bg-white rounded-2xl border border-[#D9E6E3] overflow-x-auto" data-testid="short-item-list">
             <table className="w-full text-sm">

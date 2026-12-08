@@ -38,11 +38,12 @@ export default function FestivalBanner({ className = "", date }) {
   const btn = t.light ? "bg-white/70 hover:bg-white" : "bg-white/15 hover:bg-white/25";
 
   return (
-    <div role="note" data-testid="festival-banner" className={`relative overflow-hidden rounded-2xl px-4 py-3 sm:px-5 sm:py-3.5 shadow-sm ${className}`}
+    <div role="note" data-testid="festival-banner" className={`anim-rise relative overflow-hidden rounded-2xl px-4 py-3 sm:px-5 sm:py-3.5 shadow-sm ${className}`}
       style={{ background: bg, color: t.text }}>
-      <span aria-hidden="true" className="absolute -right-2 -top-3 text-[64px] opacity-20 select-none">{DECO[t.deco] || "🎉"}</span>
+      <span aria-hidden="true" className="anim-glint" />
+      <span aria-hidden="true" className="absolute -right-2 -top-3 text-[64px] opacity-20 select-none anim-float-small">{DECO[t.deco] || "🎉"}</span>
       <div className="relative flex flex-wrap items-center gap-x-3 gap-y-2 pr-7">
-        <span aria-hidden="true" className="text-3xl leading-none">{DECO[t.deco] || "🎉"}</span>
+        <span aria-hidden="true" className={`text-3xl leading-none inline-block anim-float-small ${t.deco === "diya" ? "anim-flicker" : ""}`}>{DECO[t.deco] || "🎉"}</span>
         <div className="min-w-0 flex-1 basis-56">
           <div className="font-serif text-lg sm:text-xl leading-tight" style={{ color: t.text }} data-testid="festival-title">{festivalTitle(f)}</div>
           {f.greeting && <div className="text-sm opacity-90 leading-snug">{f.greeting}</div>}
