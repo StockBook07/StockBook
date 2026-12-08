@@ -234,10 +234,6 @@ html.dark .kanban-card.is-ordered { background: #121B1A; }
 @keyframes sb-glint { 0% { transform: translateX(-120%) skewX(-20deg); } 60%, 100% { transform: translateX(320%) skewX(-20deg); } }
 @keyframes sb-shimmer { from { background-position: -400px 0; } to { background-position: 400px 0; } }
 @keyframes sb-drift { from { background-position: 0 0; } to { background-position: 440px 220px; } }
-@keyframes sb-confetti {
-  0% { transform: translate3d(0, 0, 0) rotate(0deg); opacity: 1; }
-  100% { transform: translate3d(var(--dx), var(--dy), 0) rotate(var(--rot)); opacity: 0; }
-}
 
 /* Pages come in softly. "backwards" (not "both") so nothing is left transformed afterwards:
    a leftover transform would upset dragging items between suppliers. */
@@ -274,9 +270,6 @@ html.dark .kanban-card.is-ordered { background: #121B1A; }
 .skeleton { border-radius: 14px; background: linear-gradient(90deg, var(--surface-alt, #EAF3F1) 0%, rgba(255, 255, 255, .55) 50%, var(--surface-alt, #EAF3F1) 100%);
   background-size: 800px 100%; animation: sb-shimmer 1.4s linear infinite; }
 html.dark .skeleton, .dark .skeleton { background: linear-gradient(90deg, #1B2726 0%, #24302F 50%, #1B2726 100%); background-size: 800px 100%; }
-
-.confetti-piece { position: fixed; z-index: 9999; width: 9px; height: 14px; border-radius: 2px; pointer-events: none;
-  animation: sb-confetti var(--t, 1.4s) cubic-bezier(.15, .6, .35, 1) forwards; }
 
 /* Animations off */
 html.no-motion *, html.no-motion *::before, html.no-motion *::after { animation: none !important; transition-duration: 0s !important; }
