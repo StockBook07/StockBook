@@ -4874,6 +4874,84 @@ def system_storage(_: dict = Depends(require_admin)):
     return _storage()
 
 
+# ---------- Photos: see them all and delete the ones not needed (Settings > Storage) ----------
+def _photo_owners(conn: sqlite3.Connection) -> dict:
+    """photo file name -> what it belongs to: an item on the lists, or one in the trash."""
+    out = {}
+    for r in conn.execute("SELECT id, photo, medicine_name, added_by_name, created_at FROM logs WHERE photo IS NOT NULL AND photo != ''"):
+        out[Path(r["photo"]).name] = {"log_id": r["id"], "medicine_name": r["medicine_name"], "added_by_name": r["added_by_name"] or "",
+                                     "noted_at": r["created_at"] or "", "where": "list"}
+    for r in conn.execute("SELECT id, data FROM deleted_logs"):
+        try:
+            d = json.loads(r["data"])
+        except ValueError:
+            continue
+        if d.get("photo"):
+            out.setdefault(Path(d["photo"]).name, {"log_id": r["id"], "medicine_name": d.get("medicine_name", ""),
+                                                   "added_by_name": d.get("added_by_name") or "", "noted_at": d.get("created_at") or "",
+                                                   "where": "trash"})
+    return out
+
+
+@api_router.get("/system/photos")
+def list_photos(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    owners = _photo_owners(conn)
+    out = []
+    for f in PHOTOS_DIR.iterdir() if PHOTOS_DIR.is_dir() else []:
+        if not f.is_file():
+            continue
+        st = f.stat()
+        o = owners.get(f.name, {"log_id": None, "medicine_name": "", "added_by_name": "", "noted_at": "", "where": "none"})
+        out.append({"file": f.name, "size": st.st_size, "at": datetime.fromtimestamp(st.st_mtime, timezone.utc).isoformat(), **o})
+    out.sort(key=lambda x: x["at"], reverse=True)
+    return out
+
+
+@api_router.get("/system/photos/{name}")
+def get_photo_file(name: str, _: dict = Depends(require_admin)):
+    path = PHOTOS_DIR / Path(name).name
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="No photo")
+    return FileResponse(str(path), headers={"Cache-Control": "private, max-age=3600"})
+
+
+class PhotosDeleteIn(BaseModel):
+    files: List[str]
+
+
+@api_router.post("/system/photos/delete")
+def delete_photos(payload: PhotosDeleteIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Delete photos. The items they were attached to stay (only the photo goes)."""
+    names = {Path(n).name for n in payload.files if n and Path(n).name not in ("", ".", "..")}
+    if not names:
+        raise HTTPException(status_code=400, detail="Choose a photo")
+    owners = _photo_owners(conn)
+    seq0 = conn.execute("SELECT COALESCE(MAX(seq), 0) FROM undo_rows").fetchone()[0]
+    freed, done, items = 0, 0, []
+    for name in names:
+        o = owners.get(name)
+        if o and o["where"] == "list":
+            conn.execute("UPDATE logs SET photo = NULL WHERE id = ?", (o["log_id"],))
+        elif o and o["where"] == "trash":
+            r = conn.execute("SELECT data FROM deleted_logs WHERE id = ?", (o["log_id"],)).fetchone()
+            if r:
+                d = json.loads(r["data"])
+                d["photo"] = None
+                conn.execute("UPDATE deleted_logs SET data = ? WHERE id = ?", (json.dumps(d), o["log_id"]))
+        path = PHOTOS_DIR / name
+        if path.is_file():
+            freed += path.stat().st_size
+            _remove_photo_file(name)
+            done += 1
+            if o and o.get("medicine_name"):
+                items.append(o["medicine_name"])
+    # a deleted photo file can't come back, so this change has no Undo
+    conn.execute("DELETE FROM undo_rows WHERE seq > ? AND activity_id IS NULL", (seq0,))
+    if done:
+        log_activity(conn, admin, "Deleted photos", f"{done} photo{'s' if done != 1 else ''}" + (f": {', '.join(items[:20])}" if items else ""))
+    return {"deleted": done, "freed": freed}
+
+
 @api_router.post("/system/cleanup")
 def system_cleanup(admin: dict = Depends(require_admin)):
     before = shutil.disk_usage(str(DATA_DIR)).free

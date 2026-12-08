@@ -1212,7 +1212,7 @@ export default function AdminHome() {
         )}
       </div>
 
-      {viewing && <PhotoViewer log={viewing} onClose={() => setViewing(null)} />}
+      {viewing && <PhotoViewer log={viewing} onClose={() => setViewing(null)} canDelete onDeleted={() => load(true)} />}
       {editing && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-4">
           <div className="bg-white rounded-3xl border border-[#E5E1DB] max-w-md w-full p-8" data-testid="edit-log-dialog"
