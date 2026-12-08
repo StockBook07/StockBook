@@ -12,6 +12,7 @@ import { useLiveRefresh } from "../lib/live";
 import { useFeatures } from "../lib/features";
 import PhotoViewer from "../components/PhotoViewer";
 import ShlokaCard from "../components/ShlokaCard";
+import { PasteListButton } from "../components/PasteListDialog";
 import ScanVoice from "../components/ScanVoice";
 import SupplierMultiPicker from "../components/SupplierMultiPicker";
 import SupplierPicker from "../components/SupplierPicker";
@@ -128,7 +129,10 @@ function AdminQuickAdd({ onSaved }) {
     <>
         {/* Quick add for admin */}
         <div className="mb-6 md:mb-8 max-w-2xl">
-          <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B] mb-2">Quick note</div>
+          <div className="flex items-center gap-2 mb-2">
+            <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B] flex-1">Quick note</div>
+            <PasteListButton onAdded={onSaved} />
+          </div>
           <div className="flex flex-wrap sm:flex-nowrap gap-2">
             <div className="flex-1 min-w-0" data-main-input>
               <MedicineAutocomplete value={name} onChange={(v) => { setName(v); setSelected(null); }} onSelect={handleSelect} onEnter={() => addTyped()} testid="admin-medicine-input" />

@@ -1,0 +1,198 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { ClipboardPaste, X, Check, AlertTriangle, Trash2, ListPlus } from "lucide-react";
+import { toast } from "sonner";
+import { api, formatApiError } from "../lib/api";
+import { CATEGORIES } from "../lib/categories";
+import { parsePastedList } from "../lib/pasteList";
+import { searchKey } from "../lib/search";
+import { refreshMedicines, searchMedicines } from "../lib/medIndex";
+
+/** "Paste list" button + dialog: many items at once (e.g. from notebook photos turned into a list). */
+export function PasteListButton({ onAdded, needSection = false, className = "" }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} data-testid="paste-list-btn"
+        className={`pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#D9E6E3] bg-white text-xs sm:text-sm text-[#0F766E] hover:bg-[#EAF3F1] ${className}`}>
+        <ClipboardPaste size={15} /> Paste list
+      </button>
+      {open && <PasteListDialog onClose={() => setOpen(false)} onAdded={onAdded} needSection={needSection} />}
+    </>
+  );
+}
+
+const field = "w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-[#D9E6E3] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30";
+
+export default function PasteListDialog({ onClose, onAdded, needSection }) {
+  const [text, setText] = useState("");
+  const [rows, setRows] = useState(null); // null = still pasting
+  const [section, setSection] = useState("");
+  const [today, setToday] = useState(new Set());
+  const [adding, setAdding] = useState(null); // { done, total }
+
+  useEffect(() => {
+    refreshMedicines();
+    api.get("/logs").then((r) => setToday(new Set((r.data || []).map((l) => searchKey(l.medicine_name))))).catch(() => {});
+    const onKey = (e) => { if (e.key === "Escape" && !adding) onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, adding]);
+
+  const pasteClipboard = async () => {
+    try { const t = await navigator.clipboard.readText(); if (t) setText((v) => (v ? `${v}\n${t}` : t)); }
+    catch { toast.message("Long-press in the box and choose Paste"); }
+  };
+
+  // Find each item in the medicine list: the same name → linked; spelt a bit differently → "Did you mean"
+  const review = async () => {
+    const parsed = parsePastedList(text);
+    if (!parsed.length) { toast.error("No items found in the text"); return; }
+    await refreshMedicines();
+    const base = parsed.map((p, i) => {
+      const local = searchMedicines(p.name, 5) || [];
+      const exact = local.find((m) => searchKey(m.name) === searchKey(p.name));
+      return { ...p, key: i, include: true, match: exact || null, suggestion: null, dup: false };
+    });
+    setRows(base);
+    const need = base.filter((r) => !r.match);
+    await Promise.all(need.map(async (r) => {
+      try {
+        const { data } = await api.get("/medicines/suggest", { params: { q: r.name } });
+        const top = (data || [])[0];
+        if (top) setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, suggestion: top } : x)));
+      } catch { /* offline: added as written */ }
+    }));
+  };
+  // Already on today's list (by this name): left unticked so nothing is added twice
+  useEffect(() => {
+    if (!rows || !today.size) return;
+    setRows((rs) => rs.map((r) => {
+      const dup = today.has(searchKey(r.match?.name || r.name));
+      return dup && !r.dup ? { ...r, dup, include: false } : r;
+    }));
+  }, [today, rows?.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const set = (key, patch) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  const chosen = useMemo(() => (rows || []).filter((r) => r.include && r.name.trim()), [rows]);
+  const missingSection = needSection && chosen.some((r) => !r.section && !section);
+
+  const add = async () => {
+    if (!chosen.length) return;
+    if (missingSection) { toast.error("Choose a section for every item (or one for all)"); return; }
+    const stamp = Date.now();
+    setAdding({ done: 0, total: chosen.length });
+    let ok = 0; const failed = [];
+    for (const [i, r] of chosen.entries()) {
+      try {
+        await api.post("/logs", {
+          medicine_id: r.match?.id || undefined,
+          medicine_name: (r.match?.name || r.name).trim(),
+          quantity: r.qty.trim(),
+          category: r.section || section || null,
+          company: r.company || undefined,
+          client_id: `paste-${stamp}-${i}`,
+        });
+        ok += 1;
+      } catch (err) { failed.push(`${r.name}: ${formatApiError(err.response?.data?.detail)}`); }
+      setAdding({ done: i + 1, total: chosen.length });
+    }
+    setAdding(null);
+    window.dispatchEvent(new Event("stockbook-changed"));
+    onAdded && onAdded();
+    if (failed.length) toast.error(`Added ${ok}. Not added: ${failed.join("; ")}`);
+    else { toast.success(`Added ${ok} item${ok === 1 ? "" : "s"} to today's list`); onClose(); }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#1A2E2C]/40 backdrop-blur-sm sm:px-4" data-testid="paste-list-dialog"
+      onClick={(e) => { if (e.target === e.currentTarget && !adding) onClose(); }}>
+      <div className="anim-rise w-full sm:max-w-3xl max-h-[92vh] flex flex-col bg-white rounded-t-3xl sm:rounded-3xl border border-[#D9E6E3] shadow-xl">
+        <div className="flex items-center gap-2 px-4 sm:px-6 pt-4 pb-3 border-b border-[#EAF3F1]">
+          <ListPlus size={20} className="text-[#0F766E]" />
+          <h2 className="font-serif text-xl sm:text-2xl text-[#1A2E2C] flex-1">{rows ? `Check ${rows.length} item${rows.length === 1 ? "" : "s"}` : "Paste a list"}</h2>
+          <button type="button" onClick={onClose} disabled={!!adding} aria-label="Close" className="p-2 rounded-full text-[#5B6F6B] hover:bg-[#EAF3F1]"><X size={18} /></button>
+        </div>
+
+        {!rows ? (
+          <div className="p-4 sm:p-6 overflow-y-auto">
+            <p className="text-sm text-[#5B6F6B]">One item per line, with what's left. For example:</p>
+            <pre className="mt-1.5 text-xs bg-[#F5FAF9] border border-[#D9E6E3] rounded-xl px-3 py-2 text-[#3E4F4C] whitespace-pre-wrap">{"Dolo 650 - 2\nPan 40 - 1 strip\nLiv 52 (Himalaya) - 1"}</pre>
+            <textarea value={text} onChange={(e) => setText(e.target.value)} rows={9} autoFocus data-testid="paste-list-text"
+              placeholder="Paste the list here…"
+              className="mt-3 w-full px-3 py-2.5 rounded-2xl border border-[#D9E6E3] bg-white text-base focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30" />
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button type="button" onClick={pasteClipboard} className="pill-btn inline-flex items-center gap-1.5 px-4 py-2 border border-[#D9E6E3] text-sm hover:bg-[#EAF3F1]">
+                <ClipboardPaste size={15} /> Paste from clipboard
+              </button>
+              <span className="flex-1" />
+              <button type="button" onClick={review} disabled={!text.trim()} data-testid="paste-list-review"
+                className="pill-btn px-5 py-2 bg-[#0F766E] text-white text-sm hover:bg-[#115E59] disabled:opacity-40">Next: check items</button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="px-4 sm:px-6 py-3 flex flex-wrap items-center gap-2 border-b border-[#EAF3F1] text-sm">
+              <label className="inline-flex items-center gap-2">Section for all
+                <select value={section} onChange={(e) => setSection(e.target.value)} data-testid="paste-list-section"
+                  className={`px-2 py-1.5 rounded-lg border bg-white text-sm ${missingSection ? "border-[#B04A3A]" : "border-[#D9E6E3]"}`}>
+                  <option value="">{needSection ? "Choose…" : "As in the list / none"}</option>
+                  {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+                </select>
+              </label>
+              <span className="text-xs text-[#5B6F6B]">Items go to today's list. Check the yellow ones — the handwriting may have been read wrong.</span>
+            </div>
+            <ul className="flex-1 overflow-y-auto divide-y divide-[#EAF3F1]" data-testid="paste-list-rows">
+              {rows.map((r) => {
+                const warn = !r.match && (r.check || !r.suggestion || searchKey(r.suggestion.name) !== searchKey(r.name));
+                return (
+                  <li key={r.key} className={`px-4 sm:px-6 py-2.5 ${!r.include ? "opacity-50" : warn ? "bg-[#FFF8E6]" : ""}`} data-testid={`paste-row-${r.key}`}>
+                    <div className="flex items-start gap-2.5">
+                      <input type="checkbox" checked={r.include} onChange={(e) => set(r.key, { include: e.target.checked })} aria-label="Add this item"
+                        className="mt-2 w-5 h-5 accent-[#0F766E] shrink-0" />
+                      <div className="flex-1 min-w-0 grid gap-1.5 sm:grid-cols-[minmax(0,1fr)_7rem_9rem]">
+                        <input value={r.match ? r.match.name : r.name} onChange={(e) => set(r.key, { name: e.target.value, match: null, suggestion: null })}
+                          aria-label="Item name" className={`${field} font-medium`} data-testid={`paste-name-${r.key}`} />
+                        <input value={r.qty} onChange={(e) => set(r.key, { qty: e.target.value })} placeholder="Qty left" aria-label="Quantity left" className={field} />
+                        <select value={r.section || ""} onChange={(e) => set(r.key, { section: e.target.value || null })} aria-label="Section"
+                          className={`${field} ${needSection && !r.section && !section && r.include ? "border-[#B04A3A]" : ""}`}>
+                          <option value="">{section ? `${CATEGORIES.find((c) => c.id === section)?.label} (all)` : "Section…"}</option>
+                          {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+                        </select>
+                      </div>
+                      <button type="button" onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))} aria-label="Remove" className="mt-1 p-1.5 rounded-full text-[#B04A3A] hover:bg-[#F7E9E4] shrink-0"><Trash2 size={15} /></button>
+                    </div>
+                    <div className="ml-7 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                      {r.match && <span className="inline-flex items-center gap-1 text-[#115E59]"><Check size={12} /> In your medicine list{r.match.company ? ` · ${r.match.company}` : ""}</span>}
+                      {!r.match && r.suggestion && searchKey(r.suggestion.name) !== searchKey(r.name) && (
+                        <span className="inline-flex flex-wrap items-center gap-1.5 text-[#7A5A10]">
+                          Did you mean
+                          <button type="button" onClick={() => set(r.key, { match: r.suggestion })} data-testid={`paste-use-${r.key}`}
+                            className="px-2 py-0.5 rounded-full bg-[#0F766E] text-white font-medium">{r.suggestion.name}</button>?
+                        </span>
+                      )}
+                      {!r.match && r.suggestion && searchKey(r.suggestion.name) === searchKey(r.name) && (
+                        <button type="button" onClick={() => set(r.key, { match: r.suggestion })} className="text-[#115E59] underline">Link to {r.suggestion.name}</button>
+                      )}
+                      {!r.match && !r.suggestion && <span className="text-[#7A5A10]">New medicine (not in your list yet)</span>}
+                      {r.check && <span className="inline-flex items-center gap-1 text-[#B04A3A]"><AlertTriangle size={12} /> Not read clearly — please check</span>}
+                      {r.company && !r.match && <span className="text-[#5B6F6B]">Company: {r.company}</span>}
+                      {r.dup && <span className="text-[#B04A3A]">Already on today's list</span>}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="px-4 sm:px-6 py-3 border-t border-[#EAF3F1] flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => setRows(null)} disabled={!!adding} className="pill-btn px-4 py-2 border border-[#D9E6E3] text-sm hover:bg-[#EAF3F1]">Back</button>
+              <span className="flex-1 text-xs text-[#5B6F6B]">{adding ? `Adding ${adding.done} of ${adding.total}…` : `${chosen.length} ticked`}</span>
+              <button type="button" onClick={add} disabled={!chosen.length || !!adding} data-testid="paste-list-add"
+                className="pill-btn px-5 py-2 bg-[#0F766E] text-white text-sm hover:bg-[#115E59] disabled:opacity-40">
+                {adding ? "Adding…" : `Add ${chosen.length} item${chosen.length === 1 ? "" : "s"}`}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
