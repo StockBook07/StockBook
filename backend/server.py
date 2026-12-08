@@ -3074,7 +3074,7 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
     doc["photo"] = None
     _set_log_suppliers(conn, doc["id"], supplier_ids)
     doc["category"] = conn.execute("SELECT category FROM logs WHERE id = ?", (doc["id"],)).fetchone()["category"]
-    code = re.sub(r"\s", "", payload.barcode or "")[:64]
+    code = barcode_key(payload.barcode or "")
     if code:
         conn.execute("INSERT OR REPLACE INTO barcodes (code, medicine_id, medicine_name, created_at) VALUES (?, ?, ?, ?)",
                      (code, medicine_id, name, doc["created_at"]))
@@ -4303,9 +4303,36 @@ def reports(date_from: Optional[str] = None, date_to: Optional[str] = None,
 
 
 # ---------- Barcodes ----------
-@api_router.get("/barcodes/{code}")
+def barcode_key(raw: str) -> str:
+    """The part of a scanned code that names the product, so every batch of a medicine matches.
+    New Indian packs carry a QR / DataMatrix code (GS1) with batch, expiry and sometimes a serial number in it;
+    only the product number (GTIN) stays the same, so that is what is remembered. A plain box barcode
+    (EAN-13) and the same product inside a QR code give the same key."""
+    s = (raw or "").strip()
+    s = re.sub(r"^\][A-Za-z][0-9A-Za-z]", "", s)  # scanner prefix like ]d2 / ]Q3 / ]C1
+    gtin = None
+    m = re.search(r"/01/(\d{14})(?=[/?#]|$)", s)  # GS1 web link: .../01/08901234567890/10/BATCH
+    if m:
+        gtin = m.group(1)
+    else:
+        m = re.match(r"\(01\)\s*(\d{14})", s)  # printed form: (01)08901234567890(17)270331(10)AB12
+        if m:
+            gtin = m.group(1)
+        elif re.match(r"01\d{14}", s) and len(s) > 16:  # raw element string: 0108901234567890 17270331 10AB12
+            gtin = s[2:16]
+    if gtin:
+        return gtin[1:] if gtin.startswith("0") else gtin  # GTIN-14 "089…" = the EAN-13 "89…" on the box
+    if re.fullmatch(r"0\d{13}", s):
+        return s[1:]
+    return re.sub(r"\s", "", s)[:300]
+
+
+@api_router.get("/barcodes/{code:path}")
 def find_barcode(code: str, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
-    found = conn.execute("SELECT code, medicine_id, medicine_name FROM barcodes WHERE code = ?", (code.strip(),)).fetchone()
+    """code:path - a QR code can be a web address with slashes in it."""
+    key = barcode_key(code)
+    found = conn.execute("SELECT code, medicine_id, medicine_name FROM barcodes WHERE code IN (?, ?, ?) ORDER BY code = ? DESC LIMIT 1",
+                         (key, code.strip(), re.sub(r"\s", "", code)[:64], key)).fetchone()
     if not found:
         raise HTTPException(status_code=404, detail="New barcode: type the medicine name once and it will be remembered")
     return dict(found)
