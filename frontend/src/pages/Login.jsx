@@ -46,7 +46,7 @@ export default function Login() {
         <div className="absolute -right-24 -bottom-24 w-96 h-96 rounded-full bg-white/5 anim-float-slow" />
         <div className="absolute -left-16 top-1/3 w-64 h-64 rounded-full bg-[#2DBBA8]/20 blur-2xl anim-float" />
         <div className="relative z-10 h-full flex flex-col justify-between gap-10 p-12 xl:p-14 text-white">
-          <Logo size={52} light sub="Pharmacy shortbook" />
+          <Logo size={52} light />
           <div className="max-w-lg">
             <h1 className="font-serif text-4xl xl:text-5xl leading-[1.1]">Never miss a medicine your patients need.</h1>
             <p className="mt-4 text-base text-white/80 max-w-md">Note what's running low, order from the right supplier, and keep returns, expiry and the H1 register in one calm place.</p>
@@ -63,7 +63,7 @@ export default function Login() {
       {/* Right: sign in */}
       <div className="relative flex flex-col items-center justify-center px-5 py-10 sm:px-6 med-pattern-light">
         <div className="w-full max-w-md">
-          <div className="lg:hidden mb-8 flex justify-center"><Logo size={48} sub="Pharmacy shortbook" /></div>
+          <div className="lg:hidden mb-8 flex justify-center"><Logo size={48} /></div>
           <FestivalBanner className="mb-5" />
           <div className="anim-rise bg-white rounded-3xl border border-[#D9E6E3] shadow-[0_10px_40px_-12px_rgba(15,118,110,0.18)] p-6 sm:p-8">
           <div className="mb-7">
