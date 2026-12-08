@@ -81,7 +81,7 @@ export default function ShlokaCard({ variant = "card", className = "" }) {
     return (
       <button type="button" onClick={toggle} data-testid="shloka-card"
         className={`w-full flex items-center gap-3 text-left rounded-2xl border border-[#D9E6E3] bg-gradient-to-r from-[#FFF7EC] via-white to-[#E3F4F0] px-4 py-2.5 ${className}`}>
-        <Lotus className="w-7 h-5 text-[#C9822B] shrink-0" />
+        <Lotus className="w-7 h-5 text-[#C9822B] shrink-0 anim-breathe" />
         <span className="min-w-0 flex-1">
           <span className="block text-[10px] uppercase tracking-[0.22em] text-[#9A6B1F]">Shloka of the day · Gita {s.ref}</span>
           <span className="block font-sanskrit text-[15px] text-[#3E4F4C] truncate">{s.sa[0]}</span>
@@ -93,10 +93,10 @@ export default function ShlokaCard({ variant = "card", className = "" }) {
 
   return (
     <figure data-testid="shloka-card"
-      className={`relative overflow-hidden rounded-3xl ${hero ? "bg-white/10 border border-white/20 backdrop-blur-sm" : "border border-[#EBDCC4] bg-gradient-to-br from-[#FFF7EC] via-white to-[#E3F4F0] shadow-[0_1px_2px_rgba(15,118,110,0.05)]"} px-5 py-4 sm:px-6 sm:py-5 ${className}`}>
+      className={`anim-rise relative overflow-hidden rounded-3xl ${hero ? "bg-white/10 border border-white/20 backdrop-blur-sm" : "border border-[#EBDCC4] bg-gradient-to-br from-[#FFF7EC] via-white to-[#E3F4F0] shadow-[0_1px_2px_rgba(15,118,110,0.05)]"} px-5 py-4 sm:px-6 sm:py-5 ${className}`}>
       <span aria-hidden="true" className={`absolute -top-6 right-3 font-quote text-[120px] leading-none select-none ${hero ? "text-white/10" : "text-[#C9822B]/10"}`}>”</span>
       <div className="relative flex items-center gap-1.5">
-        <Lotus className={`w-7 h-5 shrink-0 ${hero ? "text-[#FFD9A0]" : "text-[#C9822B]"}`} />
+        <Lotus className={`w-7 h-5 shrink-0 anim-breathe ${hero ? "text-[#FFD9A0]" : "text-[#C9822B]"}`} />
         <div className={`flex-1 min-w-0 text-[10px] sm:text-[11px] uppercase tracking-[0.22em] ${hero ? "text-[#FFE2B8]" : "text-[#9A6B1F]"}`}>Shloka of the day</div>
         <button type="button" onClick={() => setOffset((o) => o - 1)} aria-label="Previous shloka" data-testid="shloka-prev" className={`p-1.5 rounded-full ${btn}`}><ChevronLeft size={16} /></button>
         <button type="button" onClick={() => setOffset((o) => o + 1)} aria-label="Next shloka" data-testid="shloka-next" className={`p-1.5 rounded-full ${btn}`}><ChevronRight size={16} /></button>
@@ -107,11 +107,11 @@ export default function ShlokaCard({ variant = "card", className = "" }) {
         {!hero && <button type="button" onClick={toggle} aria-label="Fold" data-testid="shloka-fold" className={`p-1.5 rounded-full ${btn}`}><ChevronDown size={16} className="rotate-180" /></button>}
       </div>
       <blockquote className="relative mt-3">
-        <p className={`font-sanskrit text-lg sm:text-xl leading-relaxed ${ink}`} lang="sa" data-testid="shloka-sanskrit">
+        <p className={`anim-fade font-sanskrit text-lg sm:text-xl leading-relaxed ${ink}`} lang="sa" data-testid="shloka-sanskrit" key={s.ref}>
           {s.sa[0]}<br />{s.sa[1]}
         </p>
-        <p className={`mt-3 ${lang === "hi" ? "font-sanskrit text-base sm:text-lg" : "font-quote italic text-xl sm:text-[22px]"} leading-snug ${hero ? "text-white/90" : "text-[#3E4F4C]"}`}
-          lang={lang === "hi" ? "hi" : "en"} data-testid="shloka-meaning">
+        <p className={`anim-fade mt-3 ${lang === "hi" ? "font-sanskrit text-base sm:text-lg" : "font-quote italic text-xl sm:text-[22px]"} leading-snug ${hero ? "text-white/90" : "text-[#3E4F4C]"}`}
+          lang={lang === "hi" ? "hi" : "en"} data-testid="shloka-meaning" key={`${s.ref}-${lang}`}>
           “{meaning}”
         </p>
       </blockquote>

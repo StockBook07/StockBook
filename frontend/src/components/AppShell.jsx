@@ -154,7 +154,7 @@ export default function AppShell({ children }) {
         </header>
         <main className="flex-1 min-w-0">
           <FestivalBanner className="mx-3 sm:mx-4 md:mx-10 mt-4 max-w-5xl" />
-          {children}
+          <div className="page-enter">{children}</div>
         </main>
       </div>
     </div>

@@ -222,3 +222,64 @@ html.dark .kanban-card.is-ordered { background: #121B1A; }
 /* A row that scrolls sideways on phones without showing a scrollbar */
 .no-scrollbar { scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* ---------- Live effects: small, calm animations (off with Settings → Animations, or the phone's "reduce motion") ---------- */
+@keyframes sb-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes sb-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sb-pop { 0% { transform: scale(1); } 40% { transform: scale(1.28); } 100% { transform: scale(1); } }
+@keyframes sb-breathe { 0%, 100% { transform: scale(1); opacity: .9; } 50% { transform: scale(1.08); opacity: 1; } }
+@keyframes sb-float { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(14px, -18px); } }
+@keyframes sb-float-small { 0%, 100% { transform: translateY(0) rotate(0deg); } 50% { transform: translateY(-6px) rotate(-4deg); } }
+@keyframes sb-flicker { 0%, 100% { filter: brightness(1); } 45% { filter: brightness(1.25); } 55% { filter: brightness(.95); } }
+@keyframes sb-glint { 0% { transform: translateX(-120%) skewX(-20deg); } 60%, 100% { transform: translateX(320%) skewX(-20deg); } }
+@keyframes sb-shimmer { from { background-position: -400px 0; } to { background-position: 400px 0; } }
+@keyframes sb-drift { from { background-position: 0 0; } to { background-position: 440px 220px; } }
+@keyframes sb-confetti {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg); opacity: 1; }
+  100% { transform: translate3d(var(--dx), var(--dy), 0) rotate(var(--rot)); opacity: 0; }
+}
+
+/* Pages come in softly. "backwards" (not "both") so nothing is left transformed afterwards:
+   a leftover transform would upset dragging items between suppliers. */
+.page-enter { animation: sb-rise .38s cubic-bezier(.2, .7, .2, 1) backwards; }
+.anim-rise { animation: sb-rise .38s cubic-bezier(.2, .7, .2, 1) backwards; }
+.anim-fade { animation: sb-fade .3s ease-out backwards; }
+.kanban-column { animation: sb-rise .42s cubic-bezier(.2, .7, .2, 1) backwards; }
+.kanban-column:nth-child(2) { animation-delay: .05s; }
+.kanban-column:nth-child(3) { animation-delay: .1s; }
+.kanban-column:nth-child(4) { animation-delay: .15s; }
+.kanban-column:nth-child(n+5) { animation-delay: .2s; }
+
+/* Press feedback on buttons, a soft lift on cards (computers) */
+.pill-btn { transition: transform .18s ease, box-shadow .18s ease, background-color .18s ease; }
+.pill-btn:active { transform: scale(.96); }
+@media (hover: hover) {
+  .kanban-card { transition: box-shadow .2s ease, border-color .2s ease; }
+  .kanban-card:hover { box-shadow: 0 8px 22px -12px rgba(15, 118, 110, .35); }
+}
+
+/* Ticking an item: the box gives a small pop */
+.kanban-card input[type="checkbox"]:checked:focus { animation: sb-pop .32s ease-out; }
+
+.anim-breathe { animation: sb-breathe 4s ease-in-out infinite; transform-origin: center; }
+.anim-float { animation: sb-float 14s ease-in-out infinite; }
+.anim-float-slow { animation: sb-float 20s ease-in-out infinite reverse; }
+.anim-float-small { animation: sb-float-small 3.2s ease-in-out infinite; }
+.anim-flicker { animation: sb-flicker 2.4s ease-in-out infinite; }
+.anim-drift { animation: sb-drift 90s linear infinite; }
+.anim-glint { position: absolute; top: 0; bottom: 0; left: 0; width: 30%; pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .28), transparent); animation: sb-glint 6s ease-in-out 1s infinite; }
+
+/* Loading placeholders with a moving shine */
+.skeleton { border-radius: 14px; background: linear-gradient(90deg, var(--surface-alt, #EAF3F1) 0%, rgba(255, 255, 255, .55) 50%, var(--surface-alt, #EAF3F1) 100%);
+  background-size: 800px 100%; animation: sb-shimmer 1.4s linear infinite; }
+html.dark .skeleton, .dark .skeleton { background: linear-gradient(90deg, #1B2726 0%, #24302F 50%, #1B2726 100%); background-size: 800px 100%; }
+
+.confetti-piece { position: fixed; z-index: 9999; width: 9px; height: 14px; border-radius: 2px; pointer-events: none;
+  animation: sb-confetti var(--t, 1.4s) cubic-bezier(.15, .6, .35, 1) forwards; }
+
+/* Animations off */
+html.no-motion *, html.no-motion *::before, html.no-motion *::after { animation: none !important; transition-duration: 0s !important; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition-duration: 0s !important; }
+}

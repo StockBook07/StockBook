@@ -42,9 +42,9 @@ export default function Login() {
       {/* Left: brand panel (computers) */}
       <div className="relative hidden lg:block overflow-hidden">
         <div className="absolute inset-0 bg-gradient-to-br from-[#14998A] via-[#0F766E] to-[#0A4F49]" />
-        <div className="absolute inset-0 med-pattern" />
-        <div className="absolute -right-24 -bottom-24 w-96 h-96 rounded-full bg-white/5" />
-        <div className="absolute -left-16 top-1/3 w-64 h-64 rounded-full bg-[#2DBBA8]/20 blur-2xl" />
+        <div className="absolute inset-0 med-pattern anim-drift" />
+        <div className="absolute -right-24 -bottom-24 w-96 h-96 rounded-full bg-white/5 anim-float-slow" />
+        <div className="absolute -left-16 top-1/3 w-64 h-64 rounded-full bg-[#2DBBA8]/20 blur-2xl anim-float" />
         <div className="relative z-10 h-full flex flex-col justify-between gap-10 p-12 xl:p-14 text-white">
           <Logo size={52} light sub="Pharmacy shortbook" />
           <div className="max-w-lg">
@@ -65,7 +65,7 @@ export default function Login() {
         <div className="w-full max-w-md">
           <div className="lg:hidden mb-8 flex justify-center"><Logo size={48} sub="Pharmacy shortbook" /></div>
           <FestivalBanner className="mb-5" />
-          <div className="bg-white rounded-3xl border border-[#D9E6E3] shadow-[0_10px_40px_-12px_rgba(15,118,110,0.18)] p-6 sm:p-8">
+          <div className="anim-rise bg-white rounded-3xl border border-[#D9E6E3] shadow-[0_10px_40px_-12px_rgba(15,118,110,0.18)] p-6 sm:p-8">
           <div className="mb-7">
             <div className="hidden lg:flex mb-5"><LogoMark size={44} /></div>
             <h2 className="font-serif text-3xl text-[#1A2E2C]">Welcome back</h2>

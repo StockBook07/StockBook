@@ -3,8 +3,10 @@ import ReactDOM from "react-dom/client";
 import "@/index.css";
 import App from "@/App";
 import { applyTheme } from "@/lib/theme";
+import { applyMotion } from "@/lib/motion";
 
 applyTheme(); // light / dark / same as the phone, before the first screen
+applyMotion(); // live effects on/off (Settings)
 
 const root = ReactDOM.createRoot(document.getElementById("root"));
 // Installable app (PWA): the service worker only works on https:// or localhost

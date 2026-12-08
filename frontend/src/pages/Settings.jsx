@@ -21,6 +21,7 @@ import { byName } from "../lib/sort";
 import TallySendCard from "../components/TallySendCard";
 import DeskCard from "../components/DeskCard";
 import DailyContentCard from "../components/DailyContentCard";
+import MotionCard from "../components/MotionCard";
 
 // Every supplier with its sections, to check and change them in one place
 function SuppliersBySection({ suppliers, onChange }) {
@@ -918,6 +919,7 @@ export default function Settings() {
 
         {/* Shloka of the day, health tip, festivals, line under messages */}
         <DailyContentCard />
+        <MotionCard />
 
         {/* Daily board + alerts */}
         <SettingsSection id="board-settings" keywords="daily list board carry forward reminder alert time morning hide ordered items" title="Daily list & alerts" icon={CalendarClock}
