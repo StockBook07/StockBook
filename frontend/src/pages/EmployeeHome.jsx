@@ -7,6 +7,7 @@ import { useLiveRefresh } from "../lib/live";
 import { useFeatures } from "../lib/features";
 import PhotoViewer from "../components/PhotoViewer";
 import ShlokaCard from "../components/ShlokaCard";
+import { PasteListButton } from "../components/PasteListDialog";
 import ScanVoice from "../components/ScanVoice";
 import { newClientId, enqueue, flush, pending, isNetworkError, blobToDataUrl } from "../lib/offlineQueue";
 import { api, formatApiError } from "../lib/api";
@@ -328,6 +329,7 @@ export default function EmployeeHome() {
           <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B]">Today · {new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</div>
           <h1 className="font-serif text-4xl md:text-5xl mt-2 text-[#1A2E2C] leading-none">Note a medicine that's running low</h1>
           <p className="mt-3 text-[#5B6F6B]">Type it in the right section, pick it from the list, then enter what's left on the shelf.</p>
+          <div className="mt-3"><PasteListButton onAdded={loadLogs} needSection /></div>
         </div>
         <ShlokaCard className="mb-5 md:max-w-3xl" />
 
