@@ -254,28 +254,51 @@ export default function ReturnsPage() {
       .sort((a, b) => (a[2] || 9999) - (b[2] || 9999) || (a[0] === NO_SUPPLIER) - (b[0] === NO_SUPPLIER) || a[0].localeCompare(b[0]));
   }, [items, isAdmin, tab]);
 
-  // "Find an item" (like Ctrl+F): which list is it in?
+  // "Find an item" (like Ctrl+F): which list is it in? Looks everywhere: the lists, Returned (admin) and Unsorted items
   const [findQ, setFindQ] = useState("");
+  const [findAll, setFindAll] = useState({ pending: null, returned: [], pool: [] });
+  const findFetched = useRef(0);
+  const fetchFindAll = useCallback(async (force = false) => {
+    if (!force && Date.now() - findFetched.current < 15000) return;
+    findFetched.current = Date.now();
+    const [pending, returned, pool] = await Promise.all([
+      api.get("/returns", { params: { status: "pending" } }).then((r) => r.data).catch(() => null),
+      isAdmin ? api.get("/returns", { params: { status: "returned", days: 365 } }).then((r) => r.data).catch(() => []) : Promise.resolve([]),
+      api.get("/returns/pool").then((r) => r.data).catch(() => []),
+    ]);
+    setFindAll({ pending, returned, pool });
+  }, [isAdmin]);
+  useEffect(() => { if (findQ.trim()) fetchFindAll(); }, [findQ, fetchFindAll]);
+  const titleOf = useCallback((r) => (isAdmin ? r.supplier_name || NO_SUPPLIER : `List ${r.list_no || "?"}`), [isAdmin]);
   const found = useMemo(() => {
     if (!findQ.trim()) return [];
-    const out = [];
-    groups.forEach(([title, list, listNo]) => list.forEach((r) => {
-      if (smartMatch(r.medicine_name || "", findQ) || smartMatch(r.company || "", findQ)) out.push({ r, title, listNo });
-    }));
-    return out;
-  }, [groups, findQ]);
-  const showRow = (id) => {
+    const hit = (r) => smartMatch(r.medicine_name || "", findQ) || smartMatch(r.company || "", findQ);
+    const pending = findAll.pending || (tab === "pending" ? items : []);
+    return [
+      ...pending.filter(hit).map((r) => ({ r, where: "pending", title: titleOf(r), listNo: r.list_no || null })),
+      ...findAll.pool.filter(hit).map((r) => ({ r, where: "pool", title: isAdmin ? r.supplier_name || "" : "", listNo: null })),
+      ...findAll.returned.filter(hit).map((r) => ({ r, where: "returned", title: r.supplier_name || NO_SUPPLIER, listNo: null })),
+    ];
+  }, [findQ, findAll, items, tab, isAdmin, titleOf]);
+  const [jumpTo, setJumpTo] = useState(null); // row to scroll to once its view / tab has loaded
+  const showRow = ({ r, where }) => {
     setFindQ("");
-    setTimeout(() => {
-      const el = document.querySelector(`[data-testid="return-row-${id}"]`);
-      if (!el) return;
-      el.scrollIntoView({ behavior: "smooth", block: "center" });
-      el.classList.add("bg-[#FFF6D6]");
-      setTimeout(() => el.classList.remove("bg-[#FFF6D6]"), 2500);
-    }, 80);
+    if (where === "pool") changeView("unsorted");
+    else { changeView("lists"); setTab(where); }
+    setJumpTo({ id: r.id, where, tries: 0 });
   };
-
-
+  useEffect(() => {
+    if (!jumpTo) return undefined;
+    const t = setTimeout(() => {
+      const el = document.querySelector(jumpTo.where === "pool" ? `[data-testid="pool-item-${jumpTo.id}"]` : `[data-testid="return-row-${jumpTo.id}"]`);
+      if (!el) { setJumpTo(jumpTo.tries < 25 ? { ...jumpTo, tries: jumpTo.tries + 1 } : null); return; }
+      setJumpTo(null);
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.classList.add("!bg-[#FFF6D6]");
+      setTimeout(() => el.classList.remove("!bg-[#FFF6D6]"), 2500);
+    }, jumpTo.tries ? 120 : 80);
+    return () => clearTimeout(t);
+  }, [jumpTo, items, loading]);
 
   const setStatus = async (ids, status, message, undoStatus) => {
     try {
@@ -394,26 +417,27 @@ export default function ReturnsPage() {
         </p>
 
         {/* Find an item: at the top, so it's seen without scrolling past the form */}
-        {view !== "unsorted" && !loading && items.length > 0 && (
+        {(
           <div className="relative mt-4 sm:max-w-md">
             <Search size={17} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#9AA09B] pointer-events-none" />
             <input value={findQ} onChange={(e) => setFindQ(e.target.value)} data-testid="returns-find"
               onKeyDown={(e) => { if (e.key === "Escape") setFindQ(""); }}
-              placeholder={tab === "pending" ? "Find an item in the lists…" : "Find a returned item…"}
+              onFocus={() => fetchFindAll()}
+              placeholder={isAdmin ? "Find an item (lists, unsorted, returned)…" : "Find an item in the lists…"}
               className="w-full pl-11 pr-10 py-3 rounded-full bg-white border border-[#C9C3BA] text-base focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
             {findQ && <button type="button" onClick={() => setFindQ("")} aria-label="Clear" className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full text-[#6B726C] hover:bg-[#F2EFEB]"><X size={15} /></button>}
           </div>
         )}
-        {view !== "unsorted" && findQ.trim() && !loading && (
+        {findQ.trim() && (
           <div className="mt-3 bg-white rounded-2xl border border-[#E5E1DB] overflow-hidden" data-testid="returns-find-results">
             <div className="px-4 py-2 text-xs uppercase tracking-wider text-[#6B726C] bg-[#F9F8F6] border-b border-[#E5E1DB]">
-              {found.length ? `Found in the lists (${found.length})` : "Not in any list"}
+              {found.length ? `Found (${found.length})` : "Not in any list"}
             </div>
             {found.length === 0 && <p className="px-4 py-4 text-sm text-[#6B726C]">No item matches “{findQ.trim()}”.</p>}
             <ul className="divide-y divide-[#E5E1DB]">
-              {found.map(({ r, title, listNo }) => (
-                <li key={r.id}>
-                  <button type="button" onClick={() => showRow(r.id)} data-testid={`returns-found-${r.id}`}
+              {found.slice(0, 60).map((f) => { const { r, title, listNo, where } = f; return (
+                <li key={`${where}-${r.id}`}>
+                  <button type="button" onClick={() => showRow(f)} data-testid={`returns-found-${r.id}`}
                     className="w-full text-left flex items-start gap-3 px-4 py-2.5 hover:bg-[#F9F8F6]">
                     <div className="min-w-0 flex-1">
                       <div className="font-medium text-[#2C312E] [overflow-wrap:anywhere]">{r.medicine_name}</div>
@@ -422,12 +446,15 @@ export default function ReturnsPage() {
                       </div>
                     </div>
                     <div className="shrink-0 max-w-[45%] text-right text-xs leading-snug">
-                      {listNo && <div className="font-semibold text-[#4A5D4E]">List {listNo}</div>}
-                      {(isAdmin || !listNo) && <div className="text-[#2C312E] [overflow-wrap:anywhere]">{title === NO_SUPPLIER ? "No supplier yet" : title}</div>}
+                      {where === "pending" && listNo && <div className="font-semibold text-[#4A5D4E]">List {listNo}</div>}
+                      {where === "pool" && <div className="font-semibold text-[#9A6B1F]">Unsorted items</div>}
+                      {where === "returned" && <div className="font-semibold text-[#6B726C]">Returned{r.returned_at ? ` · ${new Date(r.returned_at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : ""}</div>}
+                      {where === "pending" && (isAdmin || !listNo) && <div className="text-[#2C312E] [overflow-wrap:anywhere]">{title === NO_SUPPLIER ? "No supplier yet" : title}</div>}
+                      {where !== "pending" && isAdmin && title && <div className="text-[#2C312E] [overflow-wrap:anywhere]">{title === NO_SUPPLIER ? "No supplier" : title}</div>}
                     </div>
                   </button>
                 </li>
-              ))}
+              ); })}
             </ul>
           </div>
         )}
