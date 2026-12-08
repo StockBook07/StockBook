@@ -17,8 +17,8 @@ function Thumb({ file }) {
       .then((r) => { if (!off) { u = URL.createObjectURL(r.data); setUrl(u); } }).catch(() => {});
     return () => { off = true; if (u) URL.revokeObjectURL(u); };
   }, [file]);
-  return url ? <img src={url} alt="" className="w-14 h-14 rounded-lg object-cover bg-[#F2EFEB] shrink-0" />
-    : <div className="w-14 h-14 rounded-lg bg-[#F2EFEB] shrink-0 flex items-center justify-center text-[#9AA09B]"><ImageOff size={16} /></div>;
+  return url ? <img src={url} alt="" className="w-14 h-14 rounded-lg object-cover bg-[#EAF3F1] shrink-0" />
+    : <div className="w-14 h-14 rounded-lg bg-[#EAF3F1] shrink-0 flex items-center justify-center text-[#8BA09B]"><ImageOff size={16} /></div>;
 }
 
 /** Settings > Storage: every medicine photo on the server, to delete the ones not needed. */
@@ -45,23 +45,23 @@ export default function PhotosManager({ onChanged }) {
     finally { setBusy(false); }
   };
 
-  if (!photos) return <p className="mt-2 text-sm text-[#6B726C]">Loading photos…</p>;
-  if (!photos.length) return <p className="mt-2 text-sm text-[#6B726C]" data-testid="photos-empty">No photos on the server.</p>;
+  if (!photos) return <p className="mt-2 text-sm text-[#5B6F6B]">Loading photos…</p>;
+  if (!photos.length) return <p className="mt-2 text-sm text-[#5B6F6B]" data-testid="photos-empty">No photos on the server.</p>;
   const allTicked = ticked.size === photos.length;
   const unused = photos.filter((p) => p.where !== "list").map((p) => p.file);
 
   return (
-    <div className="mt-2 rounded-xl border border-[#E5E1DB] bg-[#F9F8F6]" data-testid="photos-manager">
-      <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-[#E5E1DB] text-sm">
+    <div className="mt-2 rounded-xl border border-[#D9E6E3] bg-[#F5FAF9]" data-testid="photos-manager">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-[#D9E6E3] text-sm">
         <label className="inline-flex items-center gap-2 cursor-pointer">
           <input type="checkbox" checked={allTicked} onChange={() => setTicked(allTicked ? new Set() : new Set(photos.map((p) => p.file)))}
-            className="w-[18px] h-[18px] accent-[#4A5D4E]" data-testid="photos-tick-all" />
+            className="w-[18px] h-[18px] accent-[#0F766E]" data-testid="photos-tick-all" />
           {photos.length} photo{photos.length === 1 ? "" : "s"} · {kb(total)}
         </label>
         <div className="flex-1" />
         {unused.length > 0 && (
           <button type="button" disabled={busy} onClick={() => del(unused)} data-testid="photos-delete-unused"
-            className="pill-btn px-3 py-1.5 text-xs border border-[#E5E1DB] bg-white disabled:opacity-50">
+            className="pill-btn px-3 py-1.5 text-xs border border-[#D9E6E3] bg-white disabled:opacity-50">
             Delete unused ({unused.length})
           </button>
         )}
@@ -72,19 +72,19 @@ export default function PhotosManager({ onChanged }) {
           </button>
         )}
       </div>
-      <ul className="divide-y divide-[#E5E1DB] max-h-[28rem] overflow-y-auto">
+      <ul className="divide-y divide-[#D9E6E3] max-h-[28rem] overflow-y-auto">
         {photos.map((p) => (
           <li key={p.file} className="flex items-center gap-3 px-3 py-2" data-testid={`photo-row-${p.file}`}>
             <input type="checkbox" checked={ticked.has(p.file)} aria-label="Tick"
               onChange={() => setTicked((s) => { const n = new Set(s); if (n.has(p.file)) n.delete(p.file); else n.add(p.file); return n; })}
-              className="w-[18px] h-[18px] shrink-0 accent-[#4A5D4E]" />
+              className="w-[18px] h-[18px] shrink-0 accent-[#0F766E]" />
             <Thumb file={p.file} />
             <div className="min-w-0 flex-1 text-sm">
-              <div className="font-medium text-[#2C312E] [overflow-wrap:anywhere]">{p.medicine_name || "Photo"}</div>
-              <div className="text-xs text-[#6B726C]">
+              <div className="font-medium text-[#1A2E2C] [overflow-wrap:anywhere]">{p.medicine_name || "Photo"}</div>
+              <div className="text-xs text-[#5B6F6B]">
                 {day(p.noted_at || p.at)}{p.added_by_name ? ` · by ${p.added_by_name}` : ""} · {kb(p.size)}
               </div>
-              <div className={`text-xs ${p.where === "list" ? "text-[#4A5D4E]" : "text-[#9A6B1F]"}`}>{WHERE[p.where]}</div>
+              <div className={`text-xs ${p.where === "list" ? "text-[#0F766E]" : "text-[#9A6B1F]"}`}>{WHERE[p.where]}</div>
             </div>
             <button type="button" disabled={busy} onClick={() => del([p.file])} title="Delete photo" aria-label="Delete photo"
               data-testid={`photo-delete-${p.file}`} className="p-2 rounded-full text-[#B04A3A] hover:bg-white disabled:opacity-50 shrink-0">

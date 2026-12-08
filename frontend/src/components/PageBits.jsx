@@ -2,31 +2,31 @@ import React from "react";
 import { saveDownload } from "../lib/device";
 
 // Small shared pieces for the pharmacy pages (customers, H1 register, expiry, reports)
-export const input = "w-full h-11 px-3 rounded-xl border border-[#E5E1DB] bg-white text-sm text-[#2C312E] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30";
-export const primaryBtn = "pill-btn inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#4A5D4E] text-white text-sm disabled:opacity-50";
-export const lightBtn = "pill-btn inline-flex items-center justify-center gap-1.5 px-3 py-1.5 border border-[#E5E1DB] bg-white text-xs text-[#2C312E] disabled:opacity-50";
+export const input = "w-full h-11 px-3 rounded-xl border border-[#D9E6E3] bg-white text-sm text-[#1A2E2C] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30";
+export const primaryBtn = "pill-btn inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#0F766E] text-white text-sm disabled:opacity-50";
+export const lightBtn = "pill-btn inline-flex items-center justify-center gap-1.5 px-3 py-1.5 border border-[#D9E6E3] bg-white text-xs text-[#1A2E2C] disabled:opacity-50";
 
 export function PageHeader({ kicker, title, children }) {
   return (
     <div className="mb-6">
-      {kicker && <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">{kicker}</div>}
-      <h1 className="font-serif text-4xl md:text-5xl mt-2 text-[#2C312E] leading-none">{title}</h1>
-      {children && <p className="mt-3 text-[#6B726C] max-w-3xl">{children}</p>}
+      {kicker && <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B]">{kicker}</div>}
+      <h1 className="font-serif text-4xl md:text-5xl mt-2 text-[#1A2E2C] leading-none">{title}</h1>
+      {children && <p className="mt-3 text-[#5B6F6B] max-w-3xl">{children}</p>}
     </div>
   );
 }
 
 export function Card({ children, className = "", ...rest }) {
-  return <section className={`bg-white rounded-2xl border border-[#E5E1DB] p-4 md:p-5 ${className}`} {...rest}>{children}</section>;
+  return <section className={`bg-white rounded-2xl border border-[#D9E6E3] p-4 md:p-5 ${className}`} {...rest}>{children}</section>;
 }
 
 export function Tabs({ tabs, value, onChange }) {
   return (
-    <div className="inline-flex flex-wrap gap-1 mb-5 p-1 rounded-2xl bg-[#F2EFEB]" role="tablist">
+    <div className="inline-flex flex-wrap gap-1 mb-5 p-1 rounded-2xl bg-[#EAF3F1]" role="tablist">
       {tabs.map((t) => (
         <button key={t.id} type="button" role="tab" aria-selected={value === t.id} onClick={() => onChange(t.id)}
           data-testid={`tab-${t.id}`}
-          className={`px-4 py-2 rounded-xl text-sm ${value === t.id ? "bg-[#4A5D4E] text-white" : "text-[#2C312E]"}`}>
+          className={`px-4 py-2 rounded-xl text-sm ${value === t.id ? "bg-[#0F766E] text-white" : "text-[#1A2E2C]"}`}>
           {t.label}{t.count ? <span className="ml-1.5 text-xs opacity-80">{t.count}</span> : null}
         </button>
       ))}
@@ -37,7 +37,7 @@ export function Tabs({ tabs, value, onChange }) {
 export function Field({ label, children, className = "" }) {
   return (
     <label className={`block ${className}`}>
-      <span className="block text-xs text-[#6B726C] mb-1">{label}</span>
+      <span className="block text-xs text-[#5B6F6B] mb-1">{label}</span>
       {children}
     </label>
   );

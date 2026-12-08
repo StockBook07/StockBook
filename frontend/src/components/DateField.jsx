@@ -14,9 +14,9 @@ export function niceDate(v) {
  */
 export default function DateField({ value, onChange, testid, className = "", small = false, placeholder = "Pick a date" }) {
   return (
-    <label className={`relative inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-[#E5E1DB] bg-white text-[#2C312E] cursor-pointer
-      focus-within:ring-2 focus-within:ring-[#4A5D4E]/40 ${small ? "px-3 py-1.5 text-sm" : "px-4 py-2.5 text-sm"} ${className}`}>
-      <Calendar size={small ? 14 : 16} className="text-[#6B726C] shrink-0" />
+    <label className={`relative inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-[#D9E6E3] bg-white text-[#1A2E2C] cursor-pointer
+      focus-within:ring-2 focus-within:ring-[#0F766E]/40 ${small ? "px-3 py-1.5 text-sm" : "px-4 py-2.5 text-sm"} ${className}`}>
+      <Calendar size={small ? 14 : 16} className="text-[#5B6F6B] shrink-0" />
       <span data-testid={testid ? `${testid}-text` : undefined}>{niceDate(value) || placeholder}</span>
       <input
         type="date"

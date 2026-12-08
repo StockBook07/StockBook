@@ -70,22 +70,22 @@ export default function HealthAlertsCard() {
 
   const issues = st.last?.issues || [];
   const checks = st.last?.checks || [];
-  const input = "w-full px-3 py-2 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30";
+  const input = "w-full px-3 py-2 rounded-xl bg-white border border-[#D9E6E3] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30";
 
   return (
     <SettingsSection id="health-card" keywords="health alert security threat email login attack check" title="Health & alerts" icon={issues.length ? ShieldAlert : ShieldCheck}
       desc={issues.length ? <span className="text-[#B04A3A] font-medium">{issues.length} problem{issues.length === 1 ? "" : "s"} found — open to see what to do</span>
         : <>{st.auto ? "Automatic check every 6 hours" : "Automatic check is off"}{st.last?.checked_at ? ` · all fine, checked ${when(st.last.checked_at)}` : ""}</>}>
-      <p className="text-sm text-[#6B726C]">
+      <p className="text-sm text-[#5B6F6B]">
         Stockbook checks the website, the phone app, the server, the data and the backups, and emails you before trouble,
         so you can download a backup in time.
       </p>
 
       {/* Automatic check on / off */}
-      <div className="mt-4 rounded-2xl border border-[#E5E1DB] p-4 flex flex-wrap items-start justify-between gap-3" data-testid="health-auto">
+      <div className="mt-4 rounded-2xl border border-[#D9E6E3] p-4 flex flex-wrap items-start justify-between gap-3" data-testid="health-auto">
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-semibold text-[#2C312E]">Automatic health check</div>
-          <div className="text-xs text-[#6B726C] mt-0.5">
+          <div className="text-sm font-semibold text-[#1A2E2C]">Automatic health check</div>
+          <div className="text-xs text-[#5B6F6B] mt-0.5">
             {st.auto ? <>Full check every 6 hours — 12 AM, 6 AM, 12 PM and 6 PM{st.next_full ? <> · next <b>{when(st.next_full)}</b></> : null}.
               Threats (password guessing, a new admin login, lost data, server errors) are checked every 15 minutes and emailed right away.</>
               : "Off — nothing is checked or emailed by itself. Turn it on, or tap Check now."}
@@ -93,21 +93,21 @@ export default function HealthAlertsCard() {
         </div>
         <button type="button" role="switch" aria-checked={st.auto} onClick={() => setAuto(!st.auto)} disabled={!!busy}
           data-testid="health-auto-switch" title={st.auto ? "Turn off" : "Turn on"}
-          className={`relative shrink-0 w-12 h-7 rounded-full transition-colors disabled:opacity-60 ${st.auto ? "bg-[#4A5D4E]" : "bg-[#C9C4BC]"}`}>
+          className={`relative shrink-0 w-12 h-7 rounded-full transition-colors disabled:opacity-60 ${st.auto ? "bg-[#0F766E]" : "bg-[#B9CCC8]"}`}>
           <span className={`absolute top-0.5 left-0.5 w-6 h-6 rounded-full bg-white shadow transition-transform ${st.auto ? "translate-x-5" : ""}`} />
           <span className="sr-only">{st.auto ? "On" : "Off"}</span>
         </button>
       </div>
 
       {/* What was found */}
-      <div className="mt-4 rounded-2xl border border-[#E5E1DB] bg-[#F9F8F6] p-4">
+      <div className="mt-4 rounded-2xl border border-[#D9E6E3] bg-[#F5FAF9] p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="text-sm text-[#2C312E] font-medium" data-testid="health-summary">
+          <div className="text-sm text-[#1A2E2C] font-medium" data-testid="health-summary">
             {!st.last?.checked_at ? "Not checked yet" : issues.length ? `${issues.length} problem${issues.length === 1 ? "" : "s"} found` : "Everything looks fine"}
-            {st.last?.checked_at && <span className="text-xs text-[#6B726C] font-normal"> · checked {when(st.last.checked_at)}</span>}
+            {st.last?.checked_at && <span className="text-xs text-[#5B6F6B] font-normal"> · checked {when(st.last.checked_at)}</span>}
           </div>
           <button onClick={checkNow} disabled={!!busy} data-testid="health-check-now"
-            className="pill-btn inline-flex items-center gap-1.5 px-4 py-1.5 border border-[#E5E1DB] bg-white text-xs disabled:opacity-50">
+            className="pill-btn inline-flex items-center gap-1.5 px-4 py-1.5 border border-[#D9E6E3] bg-white text-xs disabled:opacity-50">
             <RefreshCw size={13} className={busy === "check" ? "animate-spin" : ""} /> Check now
           </button>
         </div>
@@ -115,11 +115,11 @@ export default function HealthAlertsCard() {
           <div className="mt-3 space-y-2">
             {issues.map((i) => (
               <div key={i.key} className={`rounded-xl border p-3 text-sm ${i.level === "critical" ? "border-[#E8B9AE] bg-[#FBEDE9]" : "border-[#EAD9B0] bg-[#FBF5E6]"}`} data-testid={`health-issue-${i.key}`}>
-                <div className="font-semibold text-[#2C312E] flex items-center gap-1.5">
+                <div className="font-semibold text-[#1A2E2C] flex items-center gap-1.5">
                   <AlertTriangle size={14} className={i.level === "critical" ? "text-[#B04A3A]" : "text-[#A07A1E]"} /> {i.title}
                 </div>
-                <div className="text-[#4D544F] mt-0.5">{i.detail}</div>
-                <div className="text-[#2C312E] mt-1"><b>What to do:</b> {i.action}</div>
+                <div className="text-[#41524F] mt-0.5">{i.detail}</div>
+                <div className="text-[#1A2E2C] mt-1"><b>What to do:</b> {i.action}</div>
               </div>
             ))}
           </div>
@@ -127,13 +127,13 @@ export default function HealthAlertsCard() {
         {checks.length > 0 && (
           <div className="mt-3 flex flex-wrap gap-1.5">
             {checks.map((c) => (
-              <span key={c.name} className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] border ${c.ok ? "bg-white border-[#E5E1DB] text-[#3D4D40]" : "bg-[#FBEDE9] border-[#E8B9AE] text-[#B04A3A]"}`}>
+              <span key={c.name} className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] border ${c.ok ? "bg-white border-[#D9E6E3] text-[#115E59]" : "bg-[#FBEDE9] border-[#E8B9AE] text-[#B04A3A]"}`}>
                 {c.ok ? <Check size={11} /> : <AlertTriangle size={11} />} {c.name}
               </span>
             ))}
           </div>
         )}
-        <div className="text-xs text-[#6B726C] mt-3">
+        <div className="text-xs text-[#5B6F6B] mt-3">
           Checks: the website (page and app answering), phone app updates, free disk space, server memory, daily backups and the
           Gmail backup (and whether you downloaded one to your own computer this week), database damage, the https certificate,
           password-guessing attacks, server errors, new admin logins or admin password changes, and large amounts of data disappearing.
@@ -143,20 +143,20 @@ export default function HealthAlertsCard() {
       {/* Where emails go */}
       <form onSubmit={save} className="mt-4 grid gap-3 sm:grid-cols-2" data-testid="alert-email-form">
         <label className="sm:col-span-2 text-sm">
-          <span className="text-xs uppercase tracking-wider text-[#6B726C]">Send alerts to (your email)</span>
+          <span className="text-xs uppercase tracking-wider text-[#5B6F6B]">Send alerts to (your email)</span>
           <input type="email" value={form.alert_email} onChange={set("alert_email")} placeholder="you@gmail.com" data-testid="alert-email" className={`${input} mt-1`} />
         </label>
         <label className="text-sm">
-          <span className="text-xs uppercase tracking-wider text-[#6B726C]">Gmail account that sends them</span>
+          <span className="text-xs uppercase tracking-wider text-[#5B6F6B]">Gmail account that sends them</span>
           <input type="email" value={form.smtp_user} onChange={set("smtp_user")} placeholder="shop.account@gmail.com" autoComplete="off" data-testid="smtp-user" className={`${input} mt-1`} />
         </label>
         <label className="text-sm">
-          <span className="text-xs uppercase tracking-wider text-[#6B726C]">Its app password (16 letters)</span>
+          <span className="text-xs uppercase tracking-wider text-[#5B6F6B]">Its app password (16 letters)</span>
           <PasswordInput value={form.smtp_password} onChange={(v) => setForm((f) => ({ ...f, smtp_password: v }))} testid="smtp-password" className={input} wrapClassName="mt-1"
             reveal={st.password_saved ? () => api.get("/gmail-account/password", { params: { which: "alerts" } }).then((r) => r.data.password) : undefined}
             placeholder={st.password_saved ? "Saved — leave empty to keep it" : "abcd efgh ijkl mnop"} />
         </label>
-        <details className="sm:col-span-2 text-xs text-[#6B726C]">
+        <details className="sm:col-span-2 text-xs text-[#5B6F6B]">
           <summary className="cursor-pointer">Not Gmail? Mail server settings</summary>
           <div className="mt-2 grid grid-cols-[1fr_6rem] gap-2">
             <input value={form.smtp_host} onChange={set("smtp_host")} placeholder="smtp.gmail.com" className={input} data-testid="smtp-host" />
@@ -164,19 +164,19 @@ export default function HealthAlertsCard() {
           </div>
         </details>
         <div className="sm:col-span-2 flex flex-wrap items-center gap-2">
-          <button type="submit" disabled={!!busy} data-testid="alert-save" className="pill-btn px-5 py-2 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">
+          <button type="submit" disabled={!!busy} data-testid="alert-save" className="pill-btn px-5 py-2 bg-[#0F766E] text-white text-sm disabled:opacity-50">
             {busy === "save" ? "Saving…" : "Save"}
           </button>
           <button type="button" onClick={test} disabled={!!busy || !st.email_ready} data-testid="alert-test"
-            className="pill-btn inline-flex items-center gap-1.5 px-5 py-2 border border-[#E5E1DB] text-sm disabled:opacity-40">
+            className="pill-btn inline-flex items-center gap-1.5 px-5 py-2 border border-[#D9E6E3] text-sm disabled:opacity-40">
             <Mail size={14} /> {busy === "test" ? "Sending…" : "Send test email"}
           </button>
-          {st.email_ready && !st.email_error && st.email_at && <span className="text-xs text-[#3D4D40]">✓ last email sent {when(st.email_at)}</span>}
+          {st.email_ready && !st.email_error && st.email_at && <span className="text-xs text-[#115E59]">✓ last email sent {when(st.email_at)}</span>}
         </div>
         {st.email_error && <div className="sm:col-span-2 text-xs text-[#B04A3A]" data-testid="alert-error">Email failed — {st.email_error}</div>}
         {!st.email_ready && <div className="sm:col-span-2 text-xs text-[#B04A3A]">No alert email set yet — problems only show here until you add one.</div>}
       </form>
-      <p className="text-xs text-[#6B726C] mt-3">
+      <p className="text-xs text-[#5B6F6B] mt-3">
         App password for Gmail: open <b>myaccount.google.com</b> → Security → turn on <b>2-Step Verification</b> → search <b>App passwords</b> → make one named
         "Stockbook" → copy the 16 letters here (or set it once in Team accounts → Gmail app password). Your normal Gmail password will not work. Tap the eye to see the saved one.
       </p>

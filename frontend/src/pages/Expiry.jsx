@@ -7,7 +7,7 @@ import { Undo2, Check, EyeOff, Plus, Download, AlertTriangle } from "lucide-reac
 import { rangeIds } from "../lib/range";
 import { PageHeader, Card, Field, input, primaryBtn, lightBtn, shortDate, todayStr, downloadCsv, money } from "../components/PageBits";
 
-const box = "h-4 w-4 accent-[#4A5D4E] cursor-pointer align-middle";
+const box = "h-4 w-4 accent-[#0F766E] cursor-pointer align-middle";
 const monthYear = (s) => {
   try { return new Date(s + "T00:00:00").toLocaleDateString(undefined, { month: "short", year: "numeric" }); } catch { return s; }
 };
@@ -109,7 +109,7 @@ export default function Expiry() {
         </PageHeader>
         {data && !data.have_batches && (
           <Card className="mb-5 border-[#E8C9C1] bg-[#FBF1EE]" data-testid="expiry-no-data">
-            <div className="flex gap-3 text-sm text-[#2C312E]">
+            <div className="flex gap-3 text-sm text-[#1A2E2C]">
               <AlertTriangle size={18} className="text-[#B04A3A] shrink-0 mt-0.5" />
               <div>
                 No batch and expiry details have come from Tally yet. In <b>Settings → Tally</b> press <b>Read all old bills</b> once
@@ -119,10 +119,10 @@ export default function Expiry() {
           </Card>
         )}
         <div className="flex flex-wrap items-center gap-2 mb-4">
-          <span className="text-sm text-[#6B726C]">Expiring within</span>
+          <span className="text-sm text-[#5B6F6B]">Expiring within</span>
           {[1, 2, 3, 6, 12].map((m) => (
             <button key={m} type="button" onClick={() => setMonths(m)} data-testid={`expiry-months-${m}`}
-              className={`pill-btn px-3 py-1.5 text-xs border ${months === m ? "bg-[#4A5D4E] text-white border-[#4A5D4E]" : "bg-white border-[#E5E1DB]"}`}>
+              className={`pill-btn px-3 py-1.5 text-xs border ${months === m ? "bg-[#0F766E] text-white border-[#0F766E]" : "bg-white border-[#D9E6E3]"}`}>
               {m} month{m > 1 ? "s" : ""}
             </button>
           ))}
@@ -131,7 +131,7 @@ export default function Expiry() {
         </div>
         {showAdd && <Card className="mb-4"><AddBatch onSaved={load} /></Card>}
         {data && (
-          <p className="mb-3 text-sm text-[#6B726C]" data-testid="expiry-summary">
+          <p className="mb-3 text-sm text-[#5B6F6B]" data-testid="expiry-summary">
             {items.length} batch{items.length === 1 ? "" : "es"}{expired.length > 0 && <>, <b className="text-[#B04A3A]">{expired.length} already expired</b></>}
             {value(items) > 0 && <> · worth about {money(value(items))} at purchase rate</>}
             {data.have_stock ? <> · shelf stock from Tally{data.stock_updated && <> ({shortDate(data.stock_updated)})</>}</>
@@ -139,17 +139,17 @@ export default function Expiry() {
           </p>
         )}
         {chosen.length > 0 && (
-          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl border border-[#E5E1DB] bg-[#F9F8F6] px-4 py-2.5" data-testid="expiry-bar">
-            <span className="text-sm text-[#2C312E] mr-2">{chosen.length} selected</span>
+          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl border border-[#D9E6E3] bg-[#F5FAF9] px-4 py-2.5" data-testid="expiry-bar">
+            <span className="text-sm text-[#1A2E2C] mr-2">{chosen.length} selected</span>
             <button type="button" disabled={busy} className={lightBtn} onClick={toReturns} data-testid="expiry-to-returns"><Undo2 size={13} /> Put on return list</button>
             <button type="button" disabled={busy} className={lightBtn} onClick={() => doMark("sold", "Marked as sold")} data-testid="expiry-sold"><Check size={13} /> Sold / not on shelf</button>
             <button type="button" disabled={busy} className={lightBtn} onClick={() => doMark("ignore", "Hidden")}><EyeOff size={13} /> Hide</button>
           </div>
         )}
         {items.length > 0 && (
-          <div className="overflow-x-auto bg-white rounded-2xl border border-[#E5E1DB]">
+          <div className="overflow-x-auto bg-white rounded-2xl border border-[#D9E6E3]">
             <table className="w-full text-sm" data-testid="expiry-table">
-              <thead className="text-left text-xs text-[#6B726C] border-b border-[#E5E1DB]">
+              <thead className="text-left text-xs text-[#5B6F6B] border-b border-[#D9E6E3]">
                 <tr>
                   <th className="px-3 py-2 w-8"><input type="checkbox" className={box} checked={all} aria-label="Select all"
                     onChange={() => setTicked(all ? new Set() : new Set(ids))} data-testid="expiry-all" /></th>
@@ -161,23 +161,23 @@ export default function Expiry() {
                   <th className="px-3 py-2 font-medium">Bought</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E5E1DB]">
+              <tbody className="divide-y divide-[#D9E6E3]">
                 {items.map((x) => (
-                  <tr key={x.key} className={ticked.has(x.key) ? "bg-[#F4F7F4]" : ""} data-testid="expiry-row">
+                  <tr key={x.key} className={ticked.has(x.key) ? "bg-[#F1F8F7]" : ""} data-testid="expiry-row">
                     <td className="px-3 py-2"><input type="checkbox" className={box} checked={ticked.has(x.key)} onChange={(e) => toggle(x.key, e.nativeEvent)} /></td>
-                    <td className="px-3 py-2 font-medium text-[#2C312E]">{x.item}</td>
+                    <td className="px-3 py-2 font-medium text-[#1A2E2C]">{x.item}</td>
                     <td className="px-3 py-2">{x.batch}</td>
                     <td className={`px-3 py-2 whitespace-nowrap ${x.expired ? "text-[#B04A3A] font-semibold" : ""}`}>{monthYear(x.expiry)}{x.expired && " (expired)"}</td>
                     <td className="px-3 py-2 tabular-nums">{x.qty != null ? `${+x.qty.toFixed(2)} ${x.unit}` : x.bought_qty ? `bought ${x.bought_qty} ${x.unit}` : ""}</td>
                     <td className="px-3 py-2">{x.supplier}</td>
-                    <td className="px-3 py-2 whitespace-nowrap text-[#6B726C]">{shortDate(x.bought_on)}</td>
+                    <td className="px-3 py-2 whitespace-nowrap text-[#5B6F6B]">{shortDate(x.bought_on)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
-        {data && items.length === 0 && data.have_batches && <p className="text-sm text-[#6B726C]">Nothing expiring in the next {months} month{months > 1 ? "s" : ""}. 👍</p>}
+        {data && items.length === 0 && data.have_batches && <p className="text-sm text-[#5B6F6B]">Nothing expiring in the next {months} month{months > 1 ? "s" : ""}. 👍</p>}
       </div>
     </AppShell>
   );

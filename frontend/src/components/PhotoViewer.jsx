@@ -61,7 +61,7 @@ export default function PhotoViewer({ log, onClose, canDelete = false, onDeleted
           </div>
         </div>
         {error ? (
-          <div className="bg-white rounded-2xl p-10 text-center text-[#6B726C]">Couldn't load the photo.</div>
+          <div className="bg-white rounded-2xl p-10 text-center text-[#5B6F6B]">Couldn't load the photo.</div>
         ) : url ? (
           <img src={url} alt={log.medicine_name} className="w-full max-h-[80vh] object-contain rounded-2xl bg-black" data-testid="photo-viewer-img" />
         ) : (

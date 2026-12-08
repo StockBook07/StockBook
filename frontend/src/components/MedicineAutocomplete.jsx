@@ -151,7 +151,7 @@ export default function MedicineAutocomplete({
         onFocus={() => { picked.current = null; if (value) setOpen(suggestions.length > 0); }} // back in the box (Esc/Backspace): Enter picks again
         onKeyDown={handleKey}
         placeholder={placeholder}
-        className={`w-full bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40 focus:border-[#4A5D4E] ${
+        className={`w-full bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40 focus:border-[#0F766E] ${
           compact ? "px-4 py-2.5 text-[15px] rounded-xl" : "px-5 py-4 text-lg rounded-2xl"
         }`}
         autoComplete="off"
@@ -164,24 +164,24 @@ export default function MedicineAutocomplete({
             const el = e.currentTarget;
             if (shown < suggestions.length && el.scrollTop + el.clientHeight > el.scrollHeight - 300) setShown((n) => n + 60);
           }}
-          className="absolute z-20 left-0 right-0 mt-2 max-h-80 overflow-y-auto rounded-2xl bg-white border border-[#E5E1DB] shadow-[0_10px_30px_rgba(74,93,78,0.12)]"
+          className="absolute z-20 left-0 right-0 mt-2 max-h-80 overflow-y-auto rounded-2xl bg-white border border-[#D9E6E3] shadow-[0_10px_30px_rgba(74,93,78,0.12)]"
         >
           {suggestions.slice(0, Math.max(shown, highlight + 10)).map((s, i) => (
             <li
               key={s.id}
               data-testid={`suggestion-${s.id}`}
-              className={`px-5 py-3 cursor-pointer flex items-baseline justify-between gap-4 border-b border-[#F2EFEB] last:border-b-0 ${
-                i === highlight ? "bg-[#F2EFEB]" : "hover:bg-[#F9F8F6]"
+              className={`px-5 py-3 cursor-pointer flex items-baseline justify-between gap-4 border-b border-[#EAF3F1] last:border-b-0 ${
+                i === highlight ? "bg-[#EAF3F1]" : "hover:bg-[#F5FAF9]"
               }`}
               onMouseDown={(e) => { e.preventDefault(); pick(s); }}
               onMouseEnter={() => setHighlight(i)}
             >
               <div className="min-w-0">
-                <div className="font-medium text-[#2C312E]">{s.name}</div>
-                {s.company && <div className="text-xs text-[#6B726C] mt-0.5">{s.company}</div>}
+                <div className="font-medium text-[#1A2E2C]">{s.name}</div>
+                {s.company && <div className="text-xs text-[#5B6F6B] mt-0.5">{s.company}</div>}
               </div>
               {(s.pack || s.last_mrp) && (
-                <div className="shrink-0 text-right text-xs text-[#4A5D4E] leading-tight" data-testid={`suggestion-memory-${s.id}`}>
+                <div className="shrink-0 text-right text-xs text-[#0F766E] leading-tight" data-testid={`suggestion-memory-${s.id}`}>
                   {s.pack && <div>Pack {s.pack}</div>}
                   {s.last_mrp && <div className="font-medium">MRP {s.last_mrp}</div>}
                 </div>

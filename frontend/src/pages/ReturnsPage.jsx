@@ -24,7 +24,7 @@ const emptyForm = { supplier_name: "", medicine_id: null, medicine_name: "", com
 function withPack({ pack, ...f }) {
   return { ...f, quantity: joinQty(f.quantity, pack) };
 }
-const packCls = "w-full px-3 py-2 rounded-lg bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40";
+const packCls = "w-full px-3 py-2 rounded-lg bg-white border border-[#D9E6E3] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40";
 
 /** "2*15" → 2, "2pc" → 2, "2 strip" → 2; no number typed counts as 1. */
 function qtyCount(q) {
@@ -72,7 +72,7 @@ function GroupAddRow({ supplier, listNo, onAdded, onClose }) {
   const [k, setK] = useState(0);
   const [saving, setSaving] = useState(false);
   const rowRef = useRef(null);
-  const cls = "w-full px-3 py-2 rounded-lg bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40";
+  const cls = "w-full px-3 py-2 rounded-lg bg-white border border-[#D9E6E3] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40";
   const submit = async (e) => {
     e.preventDefault();
     if (!f.medicine_name.trim()) { toast.error("Type the item name"); return; }
@@ -91,7 +91,7 @@ function GroupAddRow({ supplier, listNo, onAdded, onClose }) {
     finally { setSaving(false); }
   };
   return (
-    <form ref={rowRef} onSubmit={submit} onKeyDown={tallyKeys({ onSubmit: (f) => f.requestSubmit() })} className="grid gap-2 grid-cols-6 md:grid-cols-12 items-center px-4 py-2.5 bg-[#F9F8F6] border-t border-[#E5E1DB]" data-testid={`return-group-form-${supplier}`}>
+    <form ref={rowRef} onSubmit={submit} onKeyDown={tallyKeys({ onSubmit: (f) => f.requestSubmit() })} className="grid gap-2 grid-cols-6 md:grid-cols-12 items-center px-4 py-2.5 bg-[#F5FAF9] border-t border-[#D9E6E3]" data-testid={`return-group-form-${supplier}`}>
       <QtyInput kind="return" autoFocus data-step="1" enterKeyHint="next" value={f.quantity} onChange={(v) => setF((x) => ({ ...x, quantity: v }))} placeholder="QTY" aria-label="QTY"
         wrapClassName="col-span-2 md:col-span-1 order-1" className={cls} testid={`return-group-qty-${supplier}`} />
       <input value={f.pack} inputMode="numeric" data-step="4" enterKeyHint="next" onChange={(e) => setF((x) => ({ ...x, pack: e.target.value }))} placeholder="Packing" aria-label="Packing"
@@ -107,16 +107,16 @@ function GroupAddRow({ supplier, listNo, onAdded, onClose }) {
         className={`${cls} col-span-3 md:col-span-2 order-5`} data-testid={`return-group-mrp-${supplier}`} />
       <div className="col-span-6 md:col-span-2 order-6 flex gap-2">
         <button type="submit" disabled={saving} data-testid={`return-group-add-${supplier}`}
-          className="flex-1 pill-btn inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-[#4A5D4E] text-white text-xs disabled:opacity-60">
+          className="flex-1 pill-btn inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-[#0F766E] text-white text-xs disabled:opacity-60">
           <Plus size={14} /> {saving ? "Adding…" : "Add"}</button>
-        <button type="button" onClick={onClose} title="Done" className="pill-btn px-3 py-2 border border-[#E5E1DB] bg-white text-xs">Done</button>
+        <button type="button" onClick={onClose} title="Done" className="pill-btn px-3 py-2 border border-[#D9E6E3] bg-white text-xs">Done</button>
       </div>
     </form>
   );
 }
 
 
-const inputCls = "w-full px-4 py-2.5 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40";
+const inputCls = "w-full px-4 py-2.5 rounded-xl bg-white border border-[#D9E6E3] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40";
 /** The "add an item" form. Its own component: typing here doesn't redraw all the lists (smooth on phones). */
 function ReturnAddForm({ isAdmin, suppliers, onAdded }) {
   const [form, setForm] = useState(emptyForm);
@@ -155,52 +155,52 @@ function ReturnAddForm({ isAdmin, suppliers, onAdded }) {
     finally { setSaving(false); }
   };
   return (
-    <form ref={formRef} onSubmit={add} onKeyDown={tallyKeys({ onSubmit: (f) => f.requestSubmit() })} className="mt-4 bg-white rounded-2xl border border-[#E5E1DB] p-3 sm:p-4" data-testid="return-form" data-main-input>
+    <form ref={formRef} onSubmit={add} onKeyDown={tallyKeys({ onSubmit: (f) => f.requestSubmit() })} className="mt-4 bg-white rounded-2xl border border-[#D9E6E3] p-3 sm:p-4" data-testid="return-form" data-main-input>
       {!isAdmin && (
-        <label className="mb-3 inline-flex items-center gap-2 text-sm text-[#2C312E] cursor-pointer select-none" data-testid="return-new-list">
-          <input type="checkbox" checked={newList} onChange={(e) => setNewList(e.target.checked)} className="w-[18px] h-[18px] accent-[#4A5D4E]" />
+        <label className="mb-3 inline-flex items-center gap-2 text-sm text-[#1A2E2C] cursor-pointer select-none" data-testid="return-new-list">
+          <input type="checkbox" checked={newList} onChange={(e) => setNewList(e.target.checked)} className="w-[18px] h-[18px] accent-[#0F766E]" />
           Start a new list with this item
         </label>
       )}
       <div className="grid gap-3 md:grid-cols-12">
         {isAdmin && (
           <div className="md:col-span-4">
-            <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Supplier</label>
+            <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">Supplier</label>
             <SupplierNameInput value={form.supplier_name} onChange={(v) => setForm((f) => ({ ...f, supplier_name: v }))}
               suppliers={suppliers} placeholder="Party name (empty = usual supplier)" testid="return-supplier" step="1" />
           </div>
         )}
         <div className={`grid grid-cols-3 sm:grid-cols-5 gap-3 ${isAdmin ? "md:col-span-8" : "md:col-span-12"}`}>
           <div>
-            <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">QTY</label>
+            <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">QTY</label>
             <QtyInput kind="return" testid="return-qty" data-step="2" enterKeyHint="next" value={form.quantity} onChange={(v) => setForm((f) => ({ ...f, quantity: v }))}
               placeholder="e.g. 2" className={inputCls} />
           </div>
           <div className="col-span-2">
-            <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Item name</label>
+            <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">Item name</label>
             <MedicineAutocomplete key={formKey} step="3" enterKeyHint="next" returns value={form.medicine_name}
               onChange={(v) => setForm((f) => ({ ...f, medicine_name: v, medicine_id: null }))}
               onSelect={pickMedicine} testid="return-item" placeholder="Type the medicine…" compact />
           </div>
           <div className="col-span-3 sm:col-span-2">
-            <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Company</label>
+            <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">Company</label>
             <CompanyInput testid="return-company" data-step="4" enterKeyHint="next" value={form.company} onChange={(v) => setForm((f) => ({ ...f, company: v }))}
               placeholder="e.g. Cipla" className={inputCls} />
           </div>
         </div>
         <div className="md:col-span-4">
-          <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Packing</label>
+          <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">Packing</label>
           <input data-testid="return-pack" data-step="5" enterKeyHint="next" value={form.pack} inputMode="numeric" onChange={(e) => setForm((f) => ({ ...f, pack: e.target.value }))}
             placeholder="e.g. 15" className={inputCls} />
         </div>
         <div className="md:col-span-4">
-          <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">MRP</label>
+          <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">MRP</label>
           <input data-testid="return-mrp" data-step="6" enterKeyHint="go" value={form.mrp} inputMode="decimal" onChange={(e) => setForm((f) => ({ ...f, mrp: e.target.value }))}
             placeholder="e.g. 120.00" className={inputCls} />
         </div>
         <div className="md:col-span-4 flex items-end">
           <button type="submit" disabled={saving} data-testid="return-add"
-            className="w-full pill-btn inline-flex items-center justify-center gap-2 px-5 py-3 bg-[#4A5D4E] text-white text-sm disabled:opacity-60">
+            className="w-full pill-btn inline-flex items-center justify-center gap-2 px-5 py-3 bg-[#0F766E] text-white text-sm disabled:opacity-60">
             <Plus size={16} /> {saving ? "Adding…" : "Add to return list"}
           </button>
         </div>
@@ -409,9 +409,9 @@ export default function ReturnsPage() {
   return (
     <AppShell>
       <div className={`px-3 sm:px-4 md:px-10 pt-5 md:pt-7 pb-72 ${view === "unsorted" && isAdmin ? "max-w-6xl" : "max-w-4xl"}`}>
-        <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Returns</div>
-        <h1 className="font-serif text-3xl md:text-4xl mt-1 text-[#2C312E]">Item Return List</h1>
-        <p className="mt-2 text-[#6B726C] text-sm">
+        <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B]">Returns</div>
+        <h1 className="font-serif text-3xl md:text-4xl mt-1 text-[#1A2E2C]">Item Return List</h1>
+        <p className="mt-2 text-[#5B6F6B] text-sm">
           {isAdmin ? "Items to give back to a party, listed under each supplier. Each item is saved in the Medicine Database with its MRP and packing."
             : "Note items that have to go back: item name, quantity, packing and MRP. Your items stay on your list; the admin picks the party."}
         </p>
@@ -419,38 +419,38 @@ export default function ReturnsPage() {
         {/* Find an item: at the top, so it's seen without scrolling past the form */}
         {(
           <div className="relative mt-4 sm:max-w-md">
-            <Search size={17} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#9AA09B] pointer-events-none" />
+            <Search size={17} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#8BA09B] pointer-events-none" />
             <input value={findQ} onChange={(e) => setFindQ(e.target.value)} data-testid="returns-find"
               onKeyDown={(e) => { if (e.key === "Escape") setFindQ(""); }}
               onFocus={() => fetchFindAll()}
               placeholder={isAdmin ? "Find an item (lists, unsorted, returned)…" : "Find an item in the lists…"}
-              className="w-full pl-11 pr-10 py-3 rounded-full bg-white border border-[#C9C3BA] text-base focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
-            {findQ && <button type="button" onClick={() => setFindQ("")} aria-label="Clear" className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full text-[#6B726C] hover:bg-[#F2EFEB]"><X size={15} /></button>}
+              className="w-full pl-11 pr-10 py-3 rounded-full bg-white border border-[#B7CBC7] text-base focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40" />
+            {findQ && <button type="button" onClick={() => setFindQ("")} aria-label="Clear" className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full text-[#5B6F6B] hover:bg-[#EAF3F1]"><X size={15} /></button>}
           </div>
         )}
         {findQ.trim() && (
-          <div className="mt-3 bg-white rounded-2xl border border-[#E5E1DB] overflow-hidden" data-testid="returns-find-results">
-            <div className="px-4 py-2 text-xs uppercase tracking-wider text-[#6B726C] bg-[#F9F8F6] border-b border-[#E5E1DB]">
+          <div className="mt-3 bg-white rounded-2xl border border-[#D9E6E3] overflow-hidden" data-testid="returns-find-results">
+            <div className="px-4 py-2 text-xs uppercase tracking-wider text-[#5B6F6B] bg-[#F5FAF9] border-b border-[#D9E6E3]">
               {found.length ? `Found (${found.length})` : "Not in any list"}
             </div>
-            {found.length === 0 && <p className="px-4 py-4 text-sm text-[#6B726C]">No item matches “{findQ.trim()}”.</p>}
-            <ul className="divide-y divide-[#E5E1DB]">
+            {found.length === 0 && <p className="px-4 py-4 text-sm text-[#5B6F6B]">No item matches “{findQ.trim()}”.</p>}
+            <ul className="divide-y divide-[#D9E6E3]">
               {found.slice(0, 60).map((f) => { const { r, title, listNo, where } = f; return (
                 <li key={`${where}-${r.id}`}>
                   <button type="button" onClick={() => showRow(f)} data-testid={`returns-found-${r.id}`}
-                    className="w-full text-left flex items-start gap-3 px-4 py-2.5 hover:bg-[#F9F8F6]">
+                    className="w-full text-left flex items-start gap-3 px-4 py-2.5 hover:bg-[#F5FAF9]">
                     <div className="min-w-0 flex-1">
-                      <div className="font-medium text-[#2C312E] [overflow-wrap:anywhere]">{r.medicine_name}</div>
-                      <div className="text-xs text-[#6B726C] mt-0.5">
+                      <div className="font-medium text-[#1A2E2C] [overflow-wrap:anywhere]">{r.medicine_name}</div>
+                      <div className="text-xs text-[#5B6F6B] mt-0.5">
                         {r.quantity || "—"}{r.mrp ? ` · MRP ${r.mrp}` : ""}{r.created_at ? ` · ${new Date(r.created_at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : ""}{r.added_by_name ? ` · by ${r.added_by_name}` : ""}
                       </div>
                     </div>
                     <div className="shrink-0 max-w-[45%] text-right text-xs leading-snug">
-                      {where === "pending" && listNo && <div className="font-semibold text-[#4A5D4E]">List {listNo}</div>}
+                      {where === "pending" && listNo && <div className="font-semibold text-[#0F766E]">List {listNo}</div>}
                       {where === "pool" && <div className="font-semibold text-[#9A6B1F]">Unsorted items</div>}
-                      {where === "returned" && <div className="font-semibold text-[#6B726C]">Returned{r.returned_at ? ` · ${new Date(r.returned_at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : ""}</div>}
-                      {where === "pending" && (isAdmin || !listNo) && <div className="text-[#2C312E] [overflow-wrap:anywhere]">{title === NO_SUPPLIER ? "No supplier yet" : title}</div>}
-                      {where !== "pending" && isAdmin && title && <div className="text-[#2C312E] [overflow-wrap:anywhere]">{title === NO_SUPPLIER ? "No supplier" : title}</div>}
+                      {where === "returned" && <div className="font-semibold text-[#5B6F6B]">Returned{r.returned_at ? ` · ${new Date(r.returned_at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : ""}</div>}
+                      {where === "pending" && (isAdmin || !listNo) && <div className="text-[#1A2E2C] [overflow-wrap:anywhere]">{title === NO_SUPPLIER ? "No supplier yet" : title}</div>}
+                      {where !== "pending" && isAdmin && title && <div className="text-[#1A2E2C] [overflow-wrap:anywhere]">{title === NO_SUPPLIER ? "No supplier" : title}</div>}
                     </div>
                   </button>
                 </li>
@@ -463,7 +463,7 @@ export default function ReturnsPage() {
         <div className="flex flex-wrap gap-2 mt-4" role="tablist" data-testid="returns-view">
           {[["lists", "Supplier lists"], ["unsorted", `Unsorted items${poolCount ? ` (${poolCount})` : ""}`]].map(([k, label]) => (
             <button key={k} role="tab" aria-selected={view === k} data-testid={`returns-view-${k}`} onClick={() => changeView(k)}
-              className={`pill-btn px-4 py-2 text-sm border ${view === k ? "bg-[#4A5D4E] text-white border-[#4A5D4E]" : "bg-white border-[#E5E1DB] text-[#2C312E] hover:bg-[#F2EFEB]"}`}>
+              className={`pill-btn px-4 py-2 text-sm border ${view === k ? "bg-[#0F766E] text-white border-[#0F766E]" : "bg-white border-[#D9E6E3] text-[#1A2E2C] hover:bg-[#EAF3F1]"}`}>
               {label}
             </button>
           ))}
@@ -483,74 +483,74 @@ export default function ReturnsPage() {
         <div className="flex gap-2 mt-5 mb-3" role="tablist">
           {(isAdmin ? [["pending", "To return"], ["returned", "Returned"]] : [["pending", "To return"]]).map(([k, label]) => (
             <button key={k} role="tab" aria-selected={tab === k} data-testid={`returns-tab-${k}`} onClick={() => setTab(k)}
-              className={`pill-btn px-4 py-2 text-sm border ${tab === k ? "bg-[#2C312E] text-white border-[#2C312E]" : "bg-white border-[#E5E1DB] text-[#2C312E] hover:bg-[#F2EFEB]"}`}>
+              className={`pill-btn px-4 py-2 text-sm border ${tab === k ? "bg-[#1A2E2C] text-white border-[#1A2E2C]" : "bg-white border-[#D9E6E3] text-[#1A2E2C] hover:bg-[#EAF3F1]"}`}>
               {label}{tab === k && !loading ? ` (${items.length})` : ""}
             </button>
           ))}
         </div>
 
         {loading ? (
-          <div className="text-[#6B726C] font-serif text-2xl py-16 text-center">Loading…</div>
+          <div className="text-[#5B6F6B] font-serif text-2xl py-16 text-center">Loading…</div>
         ) : groups.length === 0 ? (
-          <div className="text-center text-[#6B726C] py-16">
+          <div className="text-center text-[#5B6F6B] py-16">
             <PackageOpen size={22} className="mx-auto mb-2 opacity-70" />
             {tab === "pending" ? "Nothing to return." : "Nothing returned in the last 60 days."}
           </div>
         ) : (
           <div className="space-y-3">
             {groups.map(([supplier, list, listNo, gkey]) => (
-              <section key={gkey} className="bg-white rounded-2xl border border-[#E5E1DB]" data-testid={`return-group-${supplier}`}>
-                <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-t-2xl bg-[#F2EFEB] border-b border-[#E5E1DB]">
+              <section key={gkey} className="bg-white rounded-2xl border border-[#D9E6E3]" data-testid={`return-group-${supplier}`}>
+                <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-t-2xl bg-[#EAF3F1] border-b border-[#D9E6E3]">
                   <div className="min-w-0">
                     {isAdmin && (
-                      <div className="text-[10px] uppercase tracking-[0.25em] text-[#6B726C]">
-                        {listNo ? <span className="font-semibold text-[#4A5D4E]" data-testid={`return-listno-${supplier}`}>List {listNo}</span> : "Supplier"}
+                      <div className="text-[10px] uppercase tracking-[0.25em] text-[#5B6F6B]">
+                        {listNo ? <span className="font-semibold text-[#0F766E]" data-testid={`return-listno-${supplier}`}>List {listNo}</span> : "Supplier"}
                       </div>
                     )}
-                    <h2 className={`${isAdmin ? "font-serif text-lg sm:text-xl" : "text-base sm:text-lg font-semibold tabular-nums [font-family:Manrope,sans-serif]"} text-[#2C312E] break-words`}>
+                    <h2 className={`${isAdmin ? "font-serif text-lg sm:text-xl" : "text-base sm:text-lg font-semibold tabular-nums [font-family:Manrope,sans-serif]"} text-[#1A2E2C] break-words`}>
                       {supplier}
                       {isAdmin && tab === "pending" && supplier !== NO_SUPPLIER && (
                         <button onClick={() => setMoving({ from: supplier, ids: list.map((r) => r.id), name: supplier })}
                           title="Change the supplier of this list" data-testid={`return-move-${supplier}`}
-                          className="ml-1.5 p-1.5 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-white align-middle"><Pencil size={14} /></button>
+                          className="ml-1.5 p-1.5 rounded-full text-[#5B6F6B] hover:text-[#1A2E2C] hover:bg-white align-middle"><Pencil size={14} /></button>
                       )}
                       {isAdmin && tab === "pending" && supplier === NO_SUPPLIER && (
                         <button onClick={() => setMoving({ from: supplier, ids: list.map((r) => r.id), name: "", assign: true })}
                           data-testid={`return-assign-${listNo}`}
-                          className="ml-2 pill-btn inline-flex items-center gap-1 px-3 py-1 text-xs bg-[#4A5D4E] text-white align-middle [font-family:Manrope,sans-serif]">
+                          className="ml-2 pill-btn inline-flex items-center gap-1 px-3 py-1 text-xs bg-[#0F766E] text-white align-middle [font-family:Manrope,sans-serif]">
                           Choose supplier</button>
                       )}
                     </h2>
                   </div>
                   <div className="flex flex-wrap items-center justify-end gap-1">
-                    <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-white text-[11px] font-medium text-[#4A5D4E] border border-[#E5E1DB]">{list.length}</span>
+                    <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-white text-[11px] font-medium text-[#0F766E] border border-[#D9E6E3]">{list.length}</span>
                     {isAdmin && (<>
                     <button onClick={() => copyList(supplier, list)} title="Copy this list" data-testid={`return-copy-${supplier}`}
-                      className="p-2 rounded-full text-[#6B726C] hover:bg-white hover:text-[#2C312E]"><Copy size={15} /></button>
+                      className="p-2 rounded-full text-[#5B6F6B] hover:bg-white hover:text-[#1A2E2C]"><Copy size={15} /></button>
                     <button onClick={() => sendList(supplier, list)} title="Send this list on WhatsApp" data-testid={`return-whatsapp-${supplier}`}
                       className="p-2 rounded-full text-[#1F8F4E] hover:bg-white"><MessageCircle size={15} /></button>
                     <button onClick={() => printList(supplier, list)} title="Print this list" data-testid={`return-print-${supplier}`}
-                      className="p-2 rounded-full text-[#6B726C] hover:bg-white hover:text-[#2C312E]"><Printer size={15} /></button>
+                      className="p-2 rounded-full text-[#5B6F6B] hover:bg-white hover:text-[#1A2E2C]"><Printer size={15} /></button>
                     <button onClick={() => exportList(supplier, list, "pdf")} title="Export this list as PDF (small file)" data-testid={`return-pdf-${supplier}`}
                       className="px-2 py-1 rounded-full text-[11px] font-bold text-[#B23A2E] hover:bg-white inline-flex items-center gap-0.5"><FileText size={13} />PDF</button>
                     <button onClick={() => exportList(supplier, list, "docx")} title="Export this list to Word" data-testid={`return-word-${supplier}`}
                       className="px-2 py-1 rounded-full text-[11px] font-bold text-[#2B579A] hover:bg-white inline-flex items-center gap-0.5"><FileText size={13} />Word</button>
                     <button onClick={() => deleteList(supplier, list)} title="Delete this whole list" data-testid={`return-delete-list-${supplier}`}
-                      className="p-2 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><Trash2 size={15} /></button>
+                      className="p-2 rounded-full text-[#5B6F6B] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><Trash2 size={15} /></button>
                     {tab === "pending" ? (
                       <button onClick={() => setStatus(list.map((r) => r.id), "returned", `${supplier}: marked as returned`, "pending")}
                         data-testid={`return-done-${supplier}`} title="All given back to this party"
-                        className="pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs bg-[#4A5D4E] text-white"><Check size={13} /> Returned</button>
+                        className="pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs bg-[#0F766E] text-white"><Check size={13} /> Returned</button>
                     ) : (
                       <button onClick={() => setStatus(list.map((r) => r.id), "pending", `${supplier}: back on the list`, "returned")}
-                        className="pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#E5E1DB] bg-white"><Undo2 size={13} /> Put back</button>
+                        className="pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#D9E6E3] bg-white"><Undo2 size={13} /> Put back</button>
                     )}
                     </>)}
                   </div>
                 </header>
                 <table className="w-full text-sm">
-                  <thead className="text-left text-[11px] uppercase tracking-wider text-[#6B726C]">
-                    <tr className="border-b border-[#E5E1DB]">
+                  <thead className="text-left text-[11px] uppercase tracking-wider text-[#5B6F6B]">
+                    <tr className="border-b border-[#D9E6E3]">
                       <th className="px-4 py-1.5 w-[22%]">Quantity</th>
                       <th className="px-2 py-1.5">Item name</th>
                       <th className="px-2 py-1.5 text-right w-[20%]">MRP</th>
@@ -559,33 +559,33 @@ export default function ReturnsPage() {
                   </thead>
                   <tbody>
                     {byDay(list).flatMap(([day, rows]) => [
-                      <tr key={`day-${day}`} className="border-b border-[#E5E1DB]/60" data-testid={`return-day-${day}`}>
-                        <td colSpan={4} className="px-4 pt-3 pb-1.5 text-xs font-semibold tracking-wide text-[#4A5D4E]">{dayLabel(day)}</td>
+                      <tr key={`day-${day}`} className="border-b border-[#D9E6E3]/60" data-testid={`return-day-${day}`}>
+                        <td colSpan={4} className="px-4 pt-3 pb-1.5 text-xs font-semibold tracking-wide text-[#0F766E]">{dayLabel(day)}</td>
                       </tr>,
                       ...rows.map((r) => (
-                      <tr key={r.id} className="border-b border-[#E5E1DB]/60 last:border-0 align-top" data-testid={`return-row-${r.id}`}
+                      <tr key={r.id} className="border-b border-[#D9E6E3]/60 last:border-0 align-top" data-testid={`return-row-${r.id}`}
                         onDoubleClick={tab === "pending" && canChange(r) ? editOnDoubleClick(() => { const [qty, pack] = splitQty(r.quantity); setEditing({ ...r, quantity: qty, pack }); }) : undefined}>
-                        <td className="px-4 py-2 text-[#2C312E] whitespace-nowrap">{r.quantity || "—"}</td>
+                        <td className="px-4 py-2 text-[#1A2E2C] whitespace-nowrap">{r.quantity || "—"}</td>
                         <td className="px-2 py-2">
-                          <div className="font-medium text-[#2C312E] [overflow-wrap:anywhere]">{r.medicine_name}</div>
-                          {r.company && <div className="text-xs text-[#6B726C] [overflow-wrap:anywhere]">{r.company}</div>}
-                          <div className="text-[11px] text-[#9AA09B]">
+                          <div className="font-medium text-[#1A2E2C] [overflow-wrap:anywhere]">{r.medicine_name}</div>
+                          {r.company && <div className="text-xs text-[#5B6F6B] [overflow-wrap:anywhere]">{r.company}</div>}
+                          <div className="text-[11px] text-[#8BA09B]">
                             by {r.added_by_name}{tab === "returned" && r.returned_at ? ` · returned ${new Date(r.returned_at).toLocaleDateString()}` : ""}
                           </div>
                         </td>
-                        <td className="px-2 py-2 text-right text-[#2C312E] whitespace-nowrap">
+                        <td className="px-2 py-2 text-right text-[#1A2E2C] whitespace-nowrap">
                           {r.mrp || "—"}
                           {mrpValue(r.mrp) > 0 && qtyCount(r.quantity) !== 1 && (
-                            <div className="text-[11px] text-[#9AA09B]">× {qtyCount(r.quantity)} = {money(lineAmount(r))}</div>
+                            <div className="text-[11px] text-[#8BA09B]">× {qtyCount(r.quantity)} = {money(lineAmount(r))}</div>
                           )}
                         </td>
                         <td className="pr-2 sm:pr-3 py-1.5 whitespace-nowrap text-right">
                           {tab === "pending" && canChange(r) && (
                             <>
                               <button onClick={() => { const [qty, pack] = splitQty(r.quantity); setEditing({ ...r, quantity: qty, pack }); }} title="Edit" data-testid={`return-edit-${r.id}`}
-                                className="p-1.5 rounded-full text-[#6B726C] hover:bg-[#F2EFEB]"><Pencil size={14} /></button>
+                                className="p-1.5 rounded-full text-[#5B6F6B] hover:bg-[#EAF3F1]"><Pencil size={14} /></button>
                               <button onClick={() => remove(r)} title="Remove" data-testid={`return-delete-${r.id}`}
-                                className="p-1.5 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><Trash2 size={14} /></button>
+                                className="p-1.5 rounded-full text-[#5B6F6B] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><Trash2 size={14} /></button>
                             </>
                           )}
                         </td>
@@ -600,14 +600,14 @@ export default function ReturnsPage() {
                       toast.success(`${data.medicine_name} added to ${isAdmin ? data.supplier_name || "the list" : `List ${data.list_no}`}`);
                     }} />
                 )}
-                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-b-2xl border-t border-[#E5E1DB] bg-[#F2EFEB]/50">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-b-2xl border-t border-[#D9E6E3] bg-[#EAF3F1]/50">
                   {tab === "pending" && addingTo !== gkey ? (
                     <button onClick={() => setAddingTo(gkey)} data-testid={`return-group-open-${supplier}`}
-                      className="pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#E5E1DB] bg-white text-[#2C312E] hover:bg-[#F2EFEB]">
+                      className="pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#D9E6E3] bg-white text-[#1A2E2C] hover:bg-[#EAF3F1]">
                       <Plus size={13} /> Add items</button>
                   ) : <span />}
-                  <div className="text-sm text-[#2C312E]" data-testid={`return-total-${supplier}`}>
-                    <span className="text-[11px] uppercase tracking-wider text-[#6B726C] mr-2">Total amount</span>
+                  <div className="text-sm text-[#1A2E2C]" data-testid={`return-total-${supplier}`}>
+                    <span className="text-[11px] uppercase tracking-wider text-[#5B6F6B] mr-2">Total amount</span>
                     <span className="font-semibold">₹{money(listTotal(list))}</span>
                   </div>
                 </div>
@@ -619,14 +619,14 @@ export default function ReturnsPage() {
       </div>
 
       {moving && (
-        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="return-move-dialog">
-          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#E5E1DB] max-w-md w-full p-6 sm:p-8 min-h-[22rem] sm:min-h-0"
+        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#1A2E2C]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="return-move-dialog">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#D9E6E3] max-w-md w-full p-6 sm:p-8 min-h-[22rem] sm:min-h-0"
             onKeyDown={(e) => { if (e.key === "Enter" && !e.defaultPrevented && e.target.tagName === "INPUT") { e.preventDefault(); moveList(); } }}>
             <div className="flex items-center justify-between">
-              <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">{moving.assign ? "Choose supplier" : "Change supplier"}</div>
-              <button onClick={() => setMoving(null)} className="p-2 rounded-full hover:bg-[#F2EFEB]"><X size={18} /></button>
+              <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B]">{moving.assign ? "Choose supplier" : "Change supplier"}</div>
+              <button onClick={() => setMoving(null)} className="p-2 rounded-full hover:bg-[#EAF3F1]"><X size={18} /></button>
             </div>
-            <p className="text-sm text-[#4D544F] mt-2">
+            <p className="text-sm text-[#41524F] mt-2">
               {moving.assign ? <>Which party do these {moving.ids.length} item{moving.ids.length === 1 ? "" : "s"} go back to?</>
                 : <>Move all {moving.ids.length} item{moving.ids.length === 1 ? "" : "s"} of <b>{moving.from}</b> to:</>}
             </p>
@@ -634,58 +634,58 @@ export default function ReturnsPage() {
               <SupplierNameInput value={moving.name} onChange={(v) => setMoving((m) => ({ ...m, name: v }))}
                 suppliers={suppliers} placeholder="Type or pick a supplier" testid="return-move-supplier" />
             </div>
-            <p className="text-xs text-[#6B726C] mt-2">
+            <p className="text-xs text-[#5B6F6B] mt-2">
               Pick from the list, or type a new party name. Saved in the Medicine Database with MRP and packing: new items get
               this supplier as <b>default supplier</b>; items that already have one get it under <b>Also available from</b>.
             </p>
             <div className="mt-6 flex justify-end gap-3">
-              <button onClick={() => setMoving(null)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
-              <button onClick={moveList} data-testid="return-move-save" data-save-shortcut className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#4A5D4E] text-white"><Check size={16} /> Save</button>
+              <button onClick={() => setMoving(null)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#D9E6E3]">Cancel</button>
+              <button onClick={moveList} data-testid="return-move-save" data-save-shortcut className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#0F766E] text-white"><Check size={16} /> Save</button>
             </div>
           </div>
         </div>
       )}
 
       {editing && (
-        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="return-edit-dialog">
-          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#E5E1DB] max-w-md w-full p-6 sm:p-8 max-h-[95vh] overflow-y-auto"
+        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#1A2E2C]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="return-edit-dialog">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#D9E6E3] max-w-md w-full p-6 sm:p-8 max-h-[95vh] overflow-y-auto"
             onKeyDown={(e) => { if (e.key === "Enter" && !e.defaultPrevented && e.target.tagName === "INPUT") { e.preventDefault(); saveEdit(); } }}>
             <div className="flex items-center justify-between">
-              <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Edit return item</div>
-              <button onClick={() => setEditing(null)} className="p-2 rounded-full hover:bg-[#F2EFEB]"><X size={18} /></button>
+              <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B]">Edit return item</div>
+              <button onClick={() => setEditing(null)} className="p-2 rounded-full hover:bg-[#EAF3F1]"><X size={18} /></button>
             </div>
             {isAdmin && (<>
-              <label className="block mt-4 text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Supplier</label>
+              <label className="block mt-4 text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">Supplier</label>
               <SupplierNameInput value={editing.supplier_name} onChange={(v) => setEditing((x) => ({ ...x, supplier_name: v }))}
                 suppliers={suppliers} placeholder="Party name" testid="return-edit-supplier" />
             </>)}
             <div className="grid grid-cols-3 gap-3 mt-4">
               <div>
-                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">QTY</label>
+                <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">QTY</label>
                 <QtyInput kind="return" value={editing.quantity} onChange={(v) => setEditing((x) => ({ ...x, quantity: v }))} className={inputCls} testid="return-edit-qty" />
               </div>
               <div className="col-span-2">
-                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Item name</label>
+                <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">Item name</label>
                 <MedicineAutocomplete value={editing.medicine_name} onChange={(v) => setEditing((x) => ({ ...x, medicine_name: v }))}
                   onSelect={(m) => setEditing((x) => ({ ...x, medicine_name: m.name, company: x.company || m.company || "" }))} testid="return-edit-item" compact />
               </div>
             </div>
-            <label className="block mt-4 text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Company</label>
+            <label className="block mt-4 text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">Company</label>
             <CompanyInput value={editing.company || ""} onChange={(v) => setEditing((x) => ({ ...x, company: v }))} placeholder="e.g. Cipla"
               className={inputCls} testid="return-edit-company" />
             <div className="grid grid-cols-2 gap-3 mt-4">
               <div>
-                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Packing</label>
+                <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">Packing</label>
                 <input value={editing.pack || ""} inputMode="numeric" onChange={(e) => setEditing((x) => ({ ...x, pack: e.target.value }))} className={inputCls} data-testid="return-edit-pack" />
               </div>
               <div>
-                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">MRP</label>
+                <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">MRP</label>
                 <input value={editing.mrp} inputMode="decimal" onChange={(e) => setEditing((x) => ({ ...x, mrp: e.target.value }))} className={inputCls} data-testid="return-edit-mrp" />
               </div>
             </div>
             <div className="mt-6 flex justify-end gap-3">
-              <button onClick={() => setEditing(null)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
-              <button onClick={saveEdit} data-testid="return-edit-save" data-save-shortcut className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#4A5D4E] text-white"><Check size={16} /> Save</button>
+              <button onClick={() => setEditing(null)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#D9E6E3]">Cancel</button>
+              <button onClick={saveEdit} data-testid="return-edit-save" data-save-shortcut className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#0F766E] text-white"><Check size={16} /> Save</button>
             </div>
           </div>
         </div>

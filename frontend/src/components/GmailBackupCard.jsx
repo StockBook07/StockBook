@@ -46,7 +46,7 @@ export default function GmailBackupCard() {
     } finally { setBusy(""); }
   };
 
-  const input = "w-full px-3 py-2 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/30";
+  const input = "w-full px-3 py-2 rounded-xl bg-white border border-[#D9E6E3] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30";
   const ready = st.user && st.password_saved;
 
   return (
@@ -56,34 +56,34 @@ export default function GmailBackupCard() {
       right={
         <label className="inline-flex items-center gap-2 text-xs sm:text-sm cursor-pointer select-none" data-testid="gbackup-toggle" title="Every 12 hours (12 AM & 12 PM)">
           <input type="checkbox" checked={st.on} disabled={!!busy} onChange={(e) => save(e.target.checked)}
-            className="w-[18px] h-[18px] accent-[#4A5D4E]" />
+            className="w-[18px] h-[18px] accent-[#0F766E]" />
           <span className="hidden sm:inline">12 AM &amp; 12 PM</span><span className="sm:hidden">On</span>
         </label>}>
-      <p className="text-sm text-[#6B726C]">
+      <p className="text-sm text-[#5B6F6B]">
         All data and medicine photos go into your Gmail, in the label <b>{st.label}</b>, as one <b>.zip</b> file.
         Every 12 hours — at 12:00 AM and 12:00 PM — the new backup replaces the old one; the old one goes to Gmail's Trash for 30 days, just in case.
       </p>
 
-      <div className="mt-4 rounded-2xl border border-[#E5E1DB] bg-[#F9F8F6] p-4 text-sm" data-testid="gbackup-status">
+      <div className="mt-4 rounded-2xl border border-[#D9E6E3] bg-[#F5FAF9] p-4 text-sm" data-testid="gbackup-status">
         {st.last_ok ? (
-          <div className="text-[#2C312E]">
+          <div className="text-[#1A2E2C]">
             ✓ Last backup <b>{when(st.last_ok)}</b>{st.size ? ` · ${mb(st.size)}` : ""}{!st.photos && " · without photos (too big for Gmail)"}
           </div>
         ) : (
-          <div className="text-[#6B726C]">No Gmail backup yet.</div>
+          <div className="text-[#5B6F6B]">No Gmail backup yet.</div>
         )}
-        {st.on && ready && <div className="text-xs text-[#6B726C] mt-1">Next: {new Date().getHours() < 12 ? "today at 12:00 PM" : "tonight at 12:00 AM"}{!st.last_ok && " (the first one goes as soon as you turn it on)"}.</div>}
+        {st.on && ready && <div className="text-xs text-[#5B6F6B] mt-1">Next: {new Date().getHours() < 12 ? "today at 12:00 PM" : "tonight at 12:00 AM"}{!st.last_ok && " (the first one goes as soon as you turn it on)"}.</div>}
         {st.error && <div className="text-xs text-[#B04A3A] mt-1" data-testid="gbackup-error">Last try failed — {st.error}</div>}
       </div>
 
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
         <label className="text-sm">
-          <span className="text-xs uppercase tracking-wider text-[#6B726C]">Gmail address</span>
+          <span className="text-xs uppercase tracking-wider text-[#5B6F6B]">Gmail address</span>
           <input type="email" value={user} onChange={(e) => setUser(e.target.value)} autoComplete="off" data-testid="gbackup-user"
             placeholder={st.user && !st.own_account ? `${st.user} (same as alerts)` : "you@gmail.com"} className={`${input} mt-1`} />
         </label>
         <label className="text-sm">
-          <span className="text-xs uppercase tracking-wider text-[#6B726C]">Its app password (16 letters)</span>
+          <span className="text-xs uppercase tracking-wider text-[#5B6F6B]">Its app password (16 letters)</span>
           <PasswordInput value={password} onChange={setPassword} testid="gbackup-password" className={input} wrapClassName="mt-1"
             reveal={st.password_saved ? () => api.get("/gmail-account/password").then((r) => r.data.password) : undefined}
             placeholder={st.password_saved ? "Saved — leave empty to keep it" : "abcd efgh ijkl mnop"} />
@@ -91,14 +91,14 @@ export default function GmailBackupCard() {
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
         <button onClick={() => save(true)} disabled={!!busy} data-testid="gbackup-save"
-          className="pill-btn px-5 py-2 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">{busy === "save" ? "Saving…" : "Save"}</button>
+          className="pill-btn px-5 py-2 bg-[#0F766E] text-white text-sm disabled:opacity-50">{busy === "save" ? "Saving…" : "Save"}</button>
         <button onClick={backupNow} disabled={!!busy || (!ready && !(user && password))} data-testid="gbackup-now"
-          className="pill-btn inline-flex items-center gap-1.5 px-5 py-2 border border-[#E5E1DB] text-sm disabled:opacity-40">
+          className="pill-btn inline-flex items-center gap-1.5 px-5 py-2 border border-[#D9E6E3] text-sm disabled:opacity-40">
           <Mail size={14} /> {busy === "now" ? "Backing up…" : "Back up now"}
         </button>
       </div>
 
-      <div className="text-xs text-[#6B726C] mt-4 space-y-1.5">
+      <div className="text-xs text-[#5B6F6B] mt-4 space-y-1.5">
         <p>
           <b>App password:</b> open <b>myaccount.google.com</b> → Security → turn on <b>2-Step Verification</b> → search <b>App passwords</b> →
           make one named "Stockbook" → copy the 16 letters here. You can also set it once in <b>Team accounts → Gmail app password</b>; it is then used here and for the alert emails.

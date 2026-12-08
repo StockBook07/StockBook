@@ -22,7 +22,7 @@ export default function DeskCard({ suppliers }) {
     <SettingsSection id="desk-card" title="Desk (shop phone for visiting suppliers)" icon={Store}
       keywords="desk supplier visiting local notebook shortage list lock phone can bring tick"
       desc="Visiting suppliers see today's shortage list on the shop phone and tick what they can bring — like the notebook.">
-      <ol className="mt-4 text-sm text-[#2C312E] space-y-1.5 list-decimal pl-5">
+      <ol className="mt-4 text-sm text-[#1A2E2C] space-y-1.5 list-decimal pl-5">
         <li>In <b>Team accounts</b>, make a new login with the role <b>Desk</b>, and log in with it on the shop phone.</li>
         <li>When a supplier comes, tap their name, press <b>Lock</b> (top right) and give them the phone.</li>
         <li>They see only the medicines still to order and tick what they can bring — no supplier names, nothing to delete or change, no going back.</li>
@@ -30,15 +30,15 @@ export default function DeskCard({ suppliers }) {
         <li>Their ticks show on Today's Board as <b>Can bring</b>. You decide whom to order from.</li>
       </ol>
 
-      <div className="mt-5 text-xs uppercase tracking-wider text-[#6B726C]">Visiting suppliers (shown first on the Desk)</div>
-      {list && list.length === 0 && <p className="mt-2 text-sm text-[#6B726C]">None yet. Every supplier can still be found by name on the Desk.</p>}
+      <div className="mt-5 text-xs uppercase tracking-wider text-[#5B6F6B]">Visiting suppliers (shown first on the Desk)</div>
+      {list && list.length === 0 && <p className="mt-2 text-sm text-[#5B6F6B]">None yet. Every supplier can still be found by name on the Desk.</p>}
       {list && list.length > 0 && (
-        <ul className="mt-2 divide-y divide-[#E5E1DB] rounded-xl border border-[#E5E1DB] bg-white" data-testid="desk-visiting">
+        <ul className="mt-2 divide-y divide-[#D9E6E3] rounded-xl border border-[#D9E6E3] bg-white" data-testid="desk-visiting">
           {list.map((x) => (
             <li key={x.id} className="flex items-center gap-3 px-3 py-2.5">
               <span className="flex-1 min-w-0 font-medium [overflow-wrap:anywhere]">{x.name}</span>
               <button type="button" title="Remove from the Desk's first list" onClick={() => run(() => api.delete(`/desk/visiting/${x.id}`))}
-                className="p-2 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><Trash2 size={15} /></button>
+                className="p-2 rounded-full text-[#5B6F6B] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><Trash2 size={15} /></button>
             </li>
           ))}
         </ul>

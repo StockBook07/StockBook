@@ -5,6 +5,8 @@
   "dependencies": {
     "@fontsource/cormorant-garamond": "^5.3.0",
     "@fontsource/manrope": "^5.3.0",
+    "@fontsource/plus-jakarta-sans": "^5.3.1",
+    "@fontsource/tiro-devanagari-sanskrit": "^5.3.1",
     "@hello-pangea/dnd": "16.6.0",
     "ajv": "^8",
     "axios": "1.18.0",

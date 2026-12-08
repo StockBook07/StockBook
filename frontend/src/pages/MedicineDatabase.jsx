@@ -362,40 +362,40 @@ export default function MedicineDatabase() {
       <div className="px-3 sm:px-4 md:px-10 py-6 md:py-8 max-w-6xl">
         <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 mb-8">
           <div>
-            <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Records</div>
-            <h1 className="font-serif text-4xl md:text-5xl mt-1 text-[#2C312E]">Medicine database</h1>
-            <p className="mt-2 text-[#6B726C] text-sm">The living library imported from Tally, plus anything added along the way.</p>
+            <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B]">Records</div>
+            <h1 className="font-serif text-4xl md:text-5xl mt-1 text-[#1A2E2C]">Medicine database</h1>
+            <p className="mt-2 text-[#5B6F6B] text-sm">The living library imported from Tally, plus anything added along the way.</p>
           </div>
           <div className="flex flex-wrap gap-3">
             <button
               data-testid="import-tally-btn"
               onClick={openTally}
-              className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#4A5D4E] bg-white text-sm text-[#4A5D4E] hover:bg-[#F2EFEB]"
+              className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#0F766E] bg-white text-sm text-[#0F766E] hover:bg-[#EAF3F1]"
             >
               <FileUp size={16} /> Import from Tally
             </button>
-            <label className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#E5E1DB] bg-white text-sm hover:bg-[#F2EFEB] cursor-pointer" data-testid="import-file-label">
+            <label className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#D9E6E3] bg-white text-sm hover:bg-[#EAF3F1] cursor-pointer" data-testid="import-file-label">
               <Upload size={16} /> Import CSV/Excel
               <input data-testid="import-file-input" type="file" accept=".csv,.xlsx,.xls" onChange={uploadFile} className="hidden" />
             </label>
             <button
               data-testid="import-paste-btn"
               onClick={() => setShowPaste(true)}
-              className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#E5E1DB] bg-white text-sm hover:bg-[#F2EFEB]"
+              className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#D9E6E3] bg-white text-sm hover:bg-[#EAF3F1]"
             >
               <ClipboardPaste size={16} /> Paste rows
             </button>
             <button
               data-testid="paste-salts-btn"
               onClick={() => setSaltPaste("")}
-              className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#E5E1DB] bg-white text-sm hover:bg-[#F2EFEB]"
+              className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#D9E6E3] bg-white text-sm hover:bg-[#EAF3F1]"
             >
               <ClipboardPaste size={16} /> Paste salts
             </button>
             <button
               data-testid="add-medicine-btn"
               onClick={openNew}
-              className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#4A5D4E] text-white text-sm hover:bg-[#3D4D40]"
+              className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#0F766E] text-white text-sm hover:bg-[#115E59]"
             >
               <Plus size={16} /> Add medicine
             </button>
@@ -403,73 +403,73 @@ export default function MedicineDatabase() {
         </div>
 
         <div className="relative max-w-md mb-6">
-          <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#6B726C]" />
+          <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#5B6F6B]" />
           <input
             data-testid="search-medicines"
             data-main-input
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Search by medicine or company…"
-            className="w-full pl-11 pr-4 py-3 rounded-full bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
+            className="w-full pl-11 pr-4 py-3 rounded-full bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40"
           />
         </div>
 
         <div className="flex flex-wrap items-center gap-2 mb-4" data-testid="medicine-filter">
           {[["all", "All", counts?.total], ["unassigned", "Unassigned", counts?.unassigned], ["assigned", "With supplier", counts?.assigned]].map(([k, label, n]) => (
             <button key={k} data-testid={`filter-${k}`} onClick={() => setShow(k)}
-              className={`pill-btn px-4 py-1.5 text-sm border ${show === k ? "bg-[#4A5D4E] text-white border-[#4A5D4E]" : "bg-white border-[#E5E1DB] text-[#2C312E] hover:bg-[#F2EFEB]"}`}>
+              className={`pill-btn px-4 py-1.5 text-sm border ${show === k ? "bg-[#0F766E] text-white border-[#0F766E]" : "bg-white border-[#D9E6E3] text-[#1A2E2C] hover:bg-[#EAF3F1]"}`}>
               {label}{n != null && <span className="ml-1 opacity-75">({n.toLocaleString()})</span>}
             </button>
           ))}
           <button data-testid="find-duplicates-btn" onClick={() => loadDupes()}
-            className="pill-btn inline-flex items-center gap-1.5 px-4 py-1.5 text-sm border border-[#E5E1DB] bg-white text-[#2C312E] hover:bg-[#F2EFEB]">
+            className="pill-btn inline-flex items-center gap-1.5 px-4 py-1.5 text-sm border border-[#D9E6E3] bg-white text-[#1A2E2C] hover:bg-[#EAF3F1]">
             <Copy size={13} /> Find duplicates
           </button>
           <button data-testid="recently-deleted-btn" onClick={openDeleted}
-            className="pill-btn inline-flex items-center gap-1.5 px-4 py-1.5 text-sm border border-dashed border-[#C9C3BA] bg-white text-[#6B726C] hover:bg-[#F2EFEB]">
+            className="pill-btn inline-flex items-center gap-1.5 px-4 py-1.5 text-sm border border-dashed border-[#B7CBC7] bg-white text-[#5B6F6B] hover:bg-[#EAF3F1]">
             <Trash2 size={13} /> Recently deleted
           </button>
-          <span className="text-xs text-[#6B726C] ml-1 hidden md:inline">
+          <span className="text-xs text-[#5B6F6B] ml-1 hidden md:inline">
             Tip: click a row to select it, Ctrl+click to add more, Shift+click for a range, Ctrl+A for all.
           </span>
         </div>
 
         {(allLoadedSelected || allMatching) && total > medicines.length && (
-          <div className="mb-3 rounded-xl bg-[#F2EFEB] px-4 py-2 text-sm text-[#2C312E]" data-testid="select-all-banner">
+          <div className="mb-3 rounded-xl bg-[#EAF3F1] px-4 py-2 text-sm text-[#1A2E2C]" data-testid="select-all-banner">
             {allMatching ? (
               <>All <b>{total.toLocaleString()}</b> matching medicines are selected.{" "}
-                <button className="underline text-[#4A5D4E]" onClick={clearSelection}>Clear selection</button></>
+                <button className="underline text-[#0F766E]" onClick={clearSelection}>Clear selection</button></>
             ) : (
               <>All <b>{medicines.length.toLocaleString()}</b> shown are selected.{" "}
-                <button data-testid="select-all-matching" className="underline text-[#4A5D4E] font-medium" onClick={() => setAllMatching(true)}>
+                <button data-testid="select-all-matching" className="underline text-[#0F766E] font-medium" onClick={() => setAllMatching(true)}>
                   Select all {total.toLocaleString()} matching medicines</button></>
             )}
           </div>
         )}
 
-        <div className="bg-white rounded-2xl border border-[#E5E1DB] overflow-hidden">
+        <div className="bg-white rounded-2xl border border-[#D9E6E3] overflow-hidden">
           <table className="w-full table-fixed md:table-auto">
-            <thead className="bg-[#F2EFEB] text-left">
+            <thead className="bg-[#EAF3F1] text-left">
               <tr>
                 <th className="pl-3 md:pl-4 pr-1 py-3 w-9 md:w-8">
                   <input type="checkbox" data-testid="select-all" aria-label="Select all"
                     checked={allMatching || allLoadedSelected} onChange={toggleAll}
-                    className="w-4 h-4 accent-[#4A5D4E] cursor-pointer" />
+                    className="w-4 h-4 accent-[#0F766E] cursor-pointer" />
                 </th>
-                <th className="px-2 md:px-6 py-3 text-xs uppercase tracking-wider text-[#6B726C] font-medium">Medicine</th>
-                <th className="hidden md:table-cell px-6 py-3 text-xs uppercase tracking-wider text-[#6B726C] font-medium">Company</th>
-                <th className="hidden lg:table-cell px-3 py-3 text-xs uppercase tracking-wider text-[#6B726C] font-medium">Packing</th>
-                <th className="hidden lg:table-cell px-3 py-3 text-xs uppercase tracking-wider text-[#6B726C] font-medium text-right">MRP</th>
-                <th className="px-2 md:px-6 py-3 text-xs uppercase tracking-wider text-[#6B726C] font-medium">
+                <th className="px-2 md:px-6 py-3 text-xs uppercase tracking-wider text-[#5B6F6B] font-medium">Medicine</th>
+                <th className="hidden md:table-cell px-6 py-3 text-xs uppercase tracking-wider text-[#5B6F6B] font-medium">Company</th>
+                <th className="hidden lg:table-cell px-3 py-3 text-xs uppercase tracking-wider text-[#5B6F6B] font-medium">Packing</th>
+                <th className="hidden lg:table-cell px-3 py-3 text-xs uppercase tracking-wider text-[#5B6F6B] font-medium text-right">MRP</th>
+                <th className="px-2 md:px-6 py-3 text-xs uppercase tracking-wider text-[#5B6F6B] font-medium">
                   <span className="md:hidden">Supplier</span><span className="hidden md:inline">Default supplier</span></th>
                 <th className="w-12 md:w-auto px-1 md:px-6 py-3"></th>
               </tr>
             </thead>
             <tbody data-testid="medicines-table">
               {loading ? (
-                <tr><td colSpan={7} className="px-6 py-10 text-center text-[#6B726C]">Loading…</td></tr>
+                <tr><td colSpan={7} className="px-6 py-10 text-center text-[#5B6F6B]">Loading…</td></tr>
               ) : medicines.length === 0 ? (
-                <tr><td colSpan={7} className="px-6 py-14 text-center text-[#6B726C]">
+                <tr><td colSpan={7} className="px-6 py-14 text-center text-[#5B6F6B]">
                   {q || show !== "all" ? "Nothing matches." : "No medicines yet. Import from Tally or add one manually."}
                 </td></tr>
               ) : (
@@ -480,46 +480,46 @@ export default function MedicineDatabase() {
                     onClick={(e) => clickRow(e, i, m.id)}
                     onDoubleClick={editOnDoubleClick(() => openEdit(m))}
                     onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }}
-                    className={`border-t border-[#E5E1DB] cursor-default select-none ${isSel ? "bg-[#E8EEE9]" : "hover:bg-[#F9F8F6]"}`}>
+                    className={`border-t border-[#D9E6E3] cursor-default select-none ${isSel ? "bg-[#E4F1EE]" : "hover:bg-[#F5FAF9]"}`}>
                     <td className="pl-3 md:pl-4 pr-1 py-3">
                       <input type="checkbox" checked={isSel} aria-label={`Select ${m.name}`} data-testid={`select-${m.id}`}
                         onChange={() => {}} onClick={(e) => { e.stopPropagation(); pick(e, i, m.id, true); }}
-                        className="w-4 h-4 accent-[#4A5D4E] cursor-pointer" />
+                        className="w-4 h-4 accent-[#0F766E] cursor-pointer" />
                     </td>
-                    <td className="px-2 md:px-6 py-3 text-[#2C312E] font-medium break-words text-sm md:text-base">
+                    <td className="px-2 md:px-6 py-3 text-[#1A2E2C] font-medium break-words text-sm md:text-base">
                       {m.name}
-                      {m.company && <div className="md:hidden text-xs font-normal text-[#6B726C] mt-0.5">{m.company}</div>}
+                      {m.company && <div className="md:hidden text-xs font-normal text-[#5B6F6B] mt-0.5">{m.company}</div>}
                       {(m.salt || m.h1) && (
-                        <div className="text-xs font-normal text-[#4A5D4E] mt-0.5">
+                        <div className="text-xs font-normal text-[#0F766E] mt-0.5">
                           {m.salt}{m.h1 ? <span className="ml-1 px-1.5 rounded bg-[#FBF1EE] text-[#B04A3A] text-[10px] font-semibold">H1</span> : null}
                         </div>
                       )}
                       {(m.pack || m.mrp) && (
-                        <div className="lg:hidden text-xs font-normal text-[#6B726C] mt-0.5" data-testid={`pack-mrp-${m.id}`}>
+                        <div className="lg:hidden text-xs font-normal text-[#5B6F6B] mt-0.5" data-testid={`pack-mrp-${m.id}`}>
                           {[m.pack && `Packing ${m.pack}`, m.mrp && `MRP ₹${m.mrp}`].filter(Boolean).join(" · ")}
                         </div>
                       )}
                     </td>
-                    <td className="hidden md:table-cell px-6 py-3 text-[#6B726C]">{m.company || "—"}</td>
-                    <td className="hidden lg:table-cell px-3 py-3 text-[#2C312E] whitespace-nowrap">{m.pack || "—"}</td>
-                    <td className="hidden lg:table-cell px-3 py-3 text-[#2C312E] whitespace-nowrap text-right tabular-nums">
+                    <td className="hidden md:table-cell px-6 py-3 text-[#5B6F6B]">{m.company || "—"}</td>
+                    <td className="hidden lg:table-cell px-3 py-3 text-[#1A2E2C] whitespace-nowrap">{m.pack || "—"}</td>
+                    <td className="hidden lg:table-cell px-3 py-3 text-[#1A2E2C] whitespace-nowrap text-right tabular-nums">
                       {m.mrp ? `₹${m.mrp}` : "—"}
-                      {m.mrp_count > 1 && <div className="text-[10px] text-[#6B726C]">{m.mrp_count - 1} old MRP{m.mrp_count > 2 ? "s" : ""}</div>}
+                      {m.mrp_count > 1 && <div className="text-[10px] text-[#5B6F6B]">{m.mrp_count - 1} old MRP{m.mrp_count > 2 ? "s" : ""}</div>}
                     </td>
-                    <td className="px-2 md:px-6 py-3 text-[#2C312E] break-words text-sm md:text-base">
+                    <td className="px-2 md:px-6 py-3 text-[#1A2E2C] break-words text-sm md:text-base">
                       {m.default_supplier_name || <span className="text-[#B04A3A]">Unassigned</span>}
                       {m.other_suppliers?.length > 0 && (
-                        <div className="text-xs text-[#6B726C] mt-0.5" data-testid={`other-suppliers-${m.id}`}>
+                        <div className="text-xs text-[#5B6F6B] mt-0.5" data-testid={`other-suppliers-${m.id}`}>
                           Also from: {m.other_suppliers.join(", ")}
                         </div>
                       )}
                     </td>
                     <td className="px-1 md:px-6 py-3 text-right">
                       <div className="flex flex-col md:flex-row md:justify-end items-end md:items-center">
-                      <button data-testid={`edit-medicine-${m.id}`} onClick={() => openEdit(m)} className="p-2 rounded-full text-[#6B726C] hover:bg-[#F2EFEB]">
+                      <button data-testid={`edit-medicine-${m.id}`} onClick={() => openEdit(m)} className="p-2 rounded-full text-[#5B6F6B] hover:bg-[#EAF3F1]">
                         <Pencil size={14} />
                       </button>
-                      <button data-testid={`delete-medicine-${m.id}`} onClick={() => remove(m.id)} className="p-2 rounded-full text-[#6B726C] hover:bg-[#F7E9E4] hover:text-[#B04A3A]">
+                      <button data-testid={`delete-medicine-${m.id}`} onClick={() => remove(m.id)} className="p-2 rounded-full text-[#5B6F6B] hover:bg-[#F7E9E4] hover:text-[#B04A3A]">
                         <Trash2 size={14} />
                       </button>
                       </div>
@@ -532,11 +532,11 @@ export default function MedicineDatabase() {
           </table>
         </div>
         {!loading && medicines.length > 0 && (
-          <div className="mt-3 flex items-center justify-between text-sm text-[#6B726C]" data-testid="medicine-count">
+          <div className="mt-3 flex items-center justify-between text-sm text-[#5B6F6B]" data-testid="medicine-count">
             <span>Showing {medicines.length.toLocaleString()} of {total.toLocaleString()}</span>
             {medicines.length < total && (
               <button data-testid="load-more" onClick={loadMore} disabled={loadingMore}
-                className="pill-btn px-5 py-2 border border-[#E5E1DB] bg-white text-[#2C312E] hover:bg-[#F2EFEB] disabled:opacity-50">
+                className="pill-btn px-5 py-2 border border-[#D9E6E3] bg-white text-[#1A2E2C] hover:bg-[#EAF3F1] disabled:opacity-50">
                 {loadingMore ? "Loading…" : `Show ${Math.min(PAGE, total - medicines.length).toLocaleString()} more`}
               </button>
             )}
@@ -546,93 +546,93 @@ export default function MedicineDatabase() {
       </div>
 
       {selectedCount > 0 && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-2rem)] max-w-3xl bg-white border border-[#E5E1DB] shadow-lg rounded-2xl px-4 py-3 flex flex-wrap items-center gap-3" data-testid="bulk-bar">
-          <span className="inline-flex items-center gap-2 text-sm font-medium text-[#2C312E]">
-            <CheckSquare size={16} className="text-[#4A5D4E]" /> {selectedCount.toLocaleString()} selected
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-2rem)] max-w-3xl bg-white border border-[#D9E6E3] shadow-lg rounded-2xl px-4 py-3 flex flex-wrap items-center gap-3" data-testid="bulk-bar">
+          <span className="inline-flex items-center gap-2 text-sm font-medium text-[#1A2E2C]">
+            <CheckSquare size={16} className="text-[#0F766E]" /> {selectedCount.toLocaleString()} selected
           </span>
           <div className="flex items-center gap-2 ml-auto flex-wrap">
             <SupplierPicker suppliers={suppliers} value={bulkSupplier === "none" ? "" : bulkSupplier}
               onChange={(id) => setBulkSupplier(id || "")} placeholder="Set supplier…" testid="bulk-supplier-select"
               className="w-56 max-w-full" />
             <button type="button" data-testid="bulk-unassign" onClick={() => setBulkSupplier("none")}
-              className={`pill-btn px-3 py-2 text-xs border ${bulkSupplier === "none" ? "border-[#B04A3A] text-[#B04A3A] bg-[#FBEFEC]" : "border-[#E5E1DB] text-[#6B726C] bg-white"}`}>
+              className={`pill-btn px-3 py-2 text-xs border ${bulkSupplier === "none" ? "border-[#B04A3A] text-[#B04A3A] bg-[#FBEFEC]" : "border-[#D9E6E3] text-[#5B6F6B] bg-white"}`}>
               Make unassigned</button>
             {bulkSupplier !== "" && (
-              <button data-testid="bulk-supplier-apply" onClick={bulkSetSupplier} className="pill-btn px-4 py-2 text-sm bg-[#4A5D4E] text-white">Apply</button>
+              <button data-testid="bulk-supplier-apply" onClick={bulkSetSupplier} className="pill-btn px-4 py-2 text-sm bg-[#0F766E] text-white">Apply</button>
             )}
             <button data-testid="bulk-delete" onClick={bulkDelete}
               className="pill-btn inline-flex items-center gap-1.5 px-4 py-2 text-sm bg-[#B04A3A] text-white hover:bg-[#963E30]">
               <Trash2 size={14} /> Delete
             </button>
-            <button data-testid="bulk-clear" onClick={clearSelection} className="p-2 rounded-full hover:bg-[#F2EFEB]" aria-label="Clear selection"><X size={16} /></button>
+            <button data-testid="bulk-clear" onClick={clearSelection} className="p-2 rounded-full hover:bg-[#EAF3F1]" aria-label="Clear selection"><X size={16} /></button>
           </div>
         </div>
       )}
 
       {showTally && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-4 overflow-y-auto py-8">
-          <div className="bg-white rounded-3xl border border-[#E5E1DB] max-w-lg w-full p-8" data-testid="tally-dialog">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#1A2E2C]/40 backdrop-blur-sm px-4 overflow-y-auto py-8">
+          <div className="bg-white rounded-3xl border border-[#D9E6E3] max-w-lg w-full p-8" data-testid="tally-dialog">
             <div className="flex items-center justify-between mb-4">
               <div>
-                <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Tally Prime</div>
-                <h3 className="font-serif text-3xl mt-1 text-[#2C312E]">Import purchase bills</h3>
+                <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B]">Tally Prime</div>
+                <h3 className="font-serif text-3xl mt-1 text-[#1A2E2C]">Import purchase bills</h3>
               </div>
-              <button type="button" onClick={() => setShowTally(false)} className="p-2 rounded-full hover:bg-[#F2EFEB]"><X size={18} /></button>
+              <button type="button" onClick={() => setShowTally(false)} className="p-2 rounded-full hover:bg-[#EAF3F1]"><X size={18} /></button>
             </div>
 
             {!tallyResult ? (
               <>
-                <p className="text-sm text-[#6B726C]">
+                <p className="text-sm text-[#5B6F6B]">
                   The app reads your purchase bills and learns which item comes from which party (supplier).
                   An item bought from several parties is linked to all of them.
                 </p>
-                <div className="mt-4 rounded-2xl bg-[#F9F8F6] border border-[#E5E1DB] p-4 text-sm text-[#2C312E]">
+                <div className="mt-4 rounded-2xl bg-[#F5FAF9] border border-[#D9E6E3] p-4 text-sm text-[#1A2E2C]">
                   <div className="font-medium mb-2">Easiest: pen drive</div>
-                  <ol className="list-decimal pl-5 space-y-1 text-[#4A4F4B]">
+                  <ol className="list-decimal pl-5 space-y-1 text-[#3E4F4C]">
                     <li>Keep the <b>Tally-Export</b> folder (from the app's download) on a pen drive</li>
                     <li>On the Tally computer, with Tally open: double-click <b>Export-From-Tally.bat</b></li>
                     <li>Choose the <b>Stockbook-Tally-….zip</b> file it saved on the pen drive below</li>
                   </ol>
-                  <div className="text-xs text-[#6B726C] mt-1">
+                  <div className="text-xs text-[#5B6F6B] mt-1">
                     One-time in Tally: F1 → Settings → Connectivity → Client/Server configuration → "TallyPrime acts as: Both", Port 9000.
                   </div>
                   <details className="mt-3">
-                    <summary className="cursor-pointer text-[#4A5D4E] font-medium">Or export by hand from Tally</summary>
-                    <ol className="list-decimal pl-5 space-y-1 text-[#4A4F4B] mt-2">
+                    <summary className="cursor-pointer text-[#0F766E] font-medium">Or export by hand from Tally</summary>
+                    <ol className="list-decimal pl-5 space-y-1 text-[#3E4F4C] mt-2">
                       <li>In <b>Gateway of Tally</b>, press <b>Alt+E</b> (Export) → <b>Transactions</b></li>
                       <li>Voucher type: <b>Purchase</b> (or All Vouchers)</li>
                       <li>Period: choose the From – To dates (for example the whole year)</li>
                       <li><b>File Format</b>: <b>XML (Data Interchange)</b>, and note the folder it saves to</li>
                       <li>Press <b>Send</b>, then choose that <b>.xml</b> file below</li>
                     </ol>
-                    <div className="text-xs text-[#6B726C] mt-2">A Day Book XML export works too: only purchase bills are read, sales and other vouchers are skipped.</div>
+                    <div className="text-xs text-[#5B6F6B] mt-2">A Day Book XML export works too: only purchase bills are read, sales and other vouchers are skipped.</div>
                   </details>
                 </div>
 
                 <label className="mt-5 block">
-                  <span className="block text-xs uppercase tracking-wider text-[#6B726C] mb-2">File from Tally (.zip or .xml)</span>
+                  <span className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-2">File from Tally (.zip or .xml)</span>
                   <input
                     data-testid="tally-file-input"
                     type="file"
                     accept=".zip,.xml"
                     onChange={(e) => setTallyFile(e.target.files?.[0] || null)}
-                    className="block w-full text-sm file:mr-3 file:px-4 file:py-2 file:rounded-full file:border-0 file:bg-[#F2EFEB] file:text-[#2C312E]"
+                    className="block w-full text-sm file:mr-3 file:px-4 file:py-2 file:rounded-full file:border-0 file:bg-[#EAF3F1] file:text-[#1A2E2C]"
                   />
                 </label>
-                <label className="mt-4 flex items-start gap-2 text-sm text-[#4A4F4B]">
+                <label className="mt-4 flex items-start gap-2 text-sm text-[#3E4F4C]">
                   <input type="checkbox" className="mt-1" checked={tallyUpdateDefaults} onChange={(e) => setTallyUpdateDefaults(e.target.checked)} />
                   <span>
                     Also change existing default suppliers to the party with the most bills.
-                    <span className="block text-xs text-[#6B726C]">Leave unticked to keep the defaults you already set. New items always get the most-used party.</span>
+                    <span className="block text-xs text-[#5B6F6B]">Leave unticked to keep the defaults you already set. New items always get the most-used party.</span>
                   </span>
                 </label>
                 <div className="mt-6 flex justify-end gap-3">
-                  <button onClick={() => setShowTally(false)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
+                  <button onClick={() => setShowTally(false)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#D9E6E3]">Cancel</button>
                   <button
                     data-testid="tally-import-submit"
                     disabled={!tallyFile || tallyBusy}
                     onClick={submitTally}
-                    className="pill-btn px-6 py-2.5 bg-[#4A5D4E] text-white disabled:opacity-40"
+                    className="pill-btn px-6 py-2.5 bg-[#0F766E] text-white disabled:opacity-40"
                   >
                     {tallyBusy ? "Reading bills…" : "Import"}
                   </button>
@@ -640,20 +640,20 @@ export default function MedicineDatabase() {
               </>
             ) : (
               <div data-testid="tally-result">
-                <div className="text-[#2C312E] font-medium">Import complete ✓</div>
-                <ul className="mt-3 space-y-1.5 text-sm text-[#4A4F4B]">
+                <div className="text-[#1A2E2C] font-medium">Import complete ✓</div>
+                <ul className="mt-3 space-y-1.5 text-sm text-[#3E4F4C]">
                   <li>Purchase bills read: <b>{tallyResult.bills_found}</b>
-                    {tallyResult.bills_already_imported > 0 && <span className="text-[#6B726C]"> ({tallyResult.bills_already_imported} were already imported earlier, skipped)</span>}
+                    {tallyResult.bills_already_imported > 0 && <span className="text-[#5B6F6B]"> ({tallyResult.bills_already_imported} were already imported earlier, skipped)</span>}
                   </li>
                   <li>New suppliers (parties) added: <b>{tallyResult.new_suppliers}</b></li>
                   <li>New items added: <b>{tallyResult.new_medicines}</b>
-                    {tallyResult.stock_items_found > 0 && <span className="text-[#6B726C]"> (Tally has {tallyResult.stock_items_found} stock items)</span>}
+                    {tallyResult.stock_items_found > 0 && <span className="text-[#5B6F6B]"> (Tally has {tallyResult.stock_items_found} stock items)</span>}
                   </li>
                   <li>New item–supplier links: <b>{tallyResult.links}</b></li>
                   <li>Default suppliers set: <b>{tallyResult.defaults_set}</b></li>
                 </ul>
                 <div className="mt-6 flex justify-end">
-                  <button onClick={() => setShowTally(false)} className="pill-btn px-6 py-2.5 bg-[#4A5D4E] text-white">Done</button>
+                  <button onClick={() => setShowTally(false)} className="pill-btn px-6 py-2.5 bg-[#0F766E] text-white">Done</button>
                 </div>
               </div>
             )}
@@ -662,87 +662,87 @@ export default function MedicineDatabase() {
       )}
 
       {showForm && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-4">
-          <form onSubmit={submit} className="bg-white rounded-3xl border border-[#E5E1DB] max-w-md w-full p-6 sm:p-8 max-h-[92vh] overflow-y-auto">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#1A2E2C]/40 backdrop-blur-sm px-4">
+          <form onSubmit={submit} className="bg-white rounded-3xl border border-[#D9E6E3] max-w-md w-full p-6 sm:p-8 max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-6">
               <div>
-                <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Medicine</div>
-                <h3 className="font-serif text-3xl mt-1 text-[#2C312E]">{editing ? "Edit" : "New"}</h3>
+                <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B]">Medicine</div>
+                <h3 className="font-serif text-3xl mt-1 text-[#1A2E2C]">{editing ? "Edit" : "New"}</h3>
               </div>
-              <button type="button" onClick={() => setShowForm(false)} className="p-2 rounded-full hover:bg-[#F2EFEB]"><X size={18} /></button>
+              <button type="button" onClick={() => setShowForm(false)} className="p-2 rounded-full hover:bg-[#EAF3F1]"><X size={18} /></button>
             </div>
             <div className="space-y-4">
               <div>
-                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-2">Name</label>
+                <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-2">Name</label>
                 <input data-testid="medicine-name-input" required value={form.name} onChange={(e) => setForm({ ...form, name: capFirst(e.target.value) })}
-                  className="w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
+                  className="w-full px-4 py-3 rounded-xl bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40" />
               </div>
               <div>
-                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-2">Company</label>
+                <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-2">Company</label>
                 <CompanyInput testid="medicine-company-input" value={form.company} onChange={(v) => setForm({ ...form, company: v })}
-                  placeholder="" className="w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
+                  placeholder="" className="w-full px-4 py-3 rounded-xl bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40" />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-2">Packing</label>
+                  <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-2">Packing</label>
                   <input data-testid="medicine-pack-input" value={form.pack} onChange={(e) => setForm({ ...form, pack: e.target.value })}
-                    placeholder="e.g. 15" className="w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
+                    placeholder="e.g. 15" className="w-full px-4 py-3 rounded-xl bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40" />
                 </div>
                 <div>
-                  <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-2">MRP (₹)</label>
+                  <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-2">MRP (₹)</label>
                   <input data-testid="medicine-mrp-input" value={form.mrp} inputMode="decimal" onChange={(e) => setForm({ ...form, mrp: e.target.value })}
-                    placeholder="e.g. 268.12" className="w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
+                    placeholder="e.g. 268.12" className="w-full px-4 py-3 rounded-xl bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40" />
                 </div>
-                <p className="col-span-2 -mt-1 text-xs text-[#6B726C]">A new MRP becomes the current one; the old MRP is kept below.</p>
+                <p className="col-span-2 -mt-1 text-xs text-[#5B6F6B]">A new MRP becomes the current one; the old MRP is kept below.</p>
               </div>
               <div>
-                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-2">Salt (for substitutes)</label>
+                <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-2">Salt (for substitutes)</label>
                 <input data-testid="medicine-salt-input" value={form.salt} onChange={(e) => setForm({ ...form, salt: e.target.value })}
-                  placeholder="e.g. Paracetamol 650" className="w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
-                <label className="mt-2 inline-flex items-center gap-2 text-sm text-[#2C312E]">
-                  <input type="checkbox" checked={form.h1} onChange={(e) => setForm({ ...form, h1: e.target.checked })} className="h-4 w-4 accent-[#4A5D4E]" data-testid="medicine-h1-input" />
+                  placeholder="e.g. Paracetamol 650" className="w-full px-4 py-3 rounded-xl bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40" />
+                <label className="mt-2 inline-flex items-center gap-2 text-sm text-[#1A2E2C]">
+                  <input type="checkbox" checked={form.h1} onChange={(e) => setForm({ ...form, h1: e.target.checked })} className="h-4 w-4 accent-[#0F766E]" data-testid="medicine-h1-input" />
                   Schedule H1 medicine (sales go in the H1 register)
                 </label>
               </div>
               {mrps.length > 0 && (
                 <div data-testid="medicine-mrp-history">
-                  <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-2">MRP history</label>
-                  <ul className="rounded-xl border border-[#E5E1DB] divide-y divide-[#E5E1DB] text-sm">
+                  <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-2">MRP history</label>
+                  <ul className="rounded-xl border border-[#D9E6E3] divide-y divide-[#D9E6E3] text-sm">
                     {mrps.map((h, i) => (
                       <li key={h.id} className="flex items-center justify-between gap-2 px-3 py-2">
-                        <span className={i === 0 ? "font-semibold text-[#2C312E]" : "text-[#6B726C]"}>
-                          ₹{h.mrp}{i === 0 && <span className="ml-2 text-[10px] uppercase tracking-wider text-[#4A5D4E]">current</span>}
+                        <span className={i === 0 ? "font-semibold text-[#1A2E2C]" : "text-[#5B6F6B]"}>
+                          ₹{h.mrp}{i === 0 && <span className="ml-2 text-[10px] uppercase tracking-wider text-[#0F766E]">current</span>}
                         </span>
-                        <span className="text-xs text-[#6B726C] ml-auto">
+                        <span className="text-xs text-[#5B6F6B] ml-auto">
                           {new Date(h.set_at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
                           {h.source ? ` · ${h.source}` : ""}
                         </span>
                         <button type="button" onClick={() => removeMrp(h)} title="Remove this MRP" data-testid={`remove-mrp-${h.id}`}
-                          className="p-1 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><X size={13} /></button>
+                          className="p-1 rounded-full text-[#5B6F6B] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><X size={13} /></button>
                       </li>
                     ))}
                   </ul>
                 </div>
               )}
               <div>
-                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-2">Default supplier</label>
+                <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-2">Default supplier</label>
                 <SupplierPicker suppliers={suppliers} value={form.default_supplier_id}
                   onChange={setDefault}
                   placeholder="Search supplier… (empty = Unassigned)" emptyLabel="— Unassigned —" testid="medicine-supplier-select" />
               </div>
               <div data-testid="medicine-also-from">
-                <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-2">Also available from</label>
+                <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-2">Also available from</label>
                 {form.other_supplier_ids.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 mb-2">
                     {form.other_supplier_ids.map((id) => (
-                      <span key={id} className="inline-flex items-center gap-1 pl-3 pr-1 py-1 rounded-full bg-[#F2EFEB] text-xs text-[#2C312E]" data-testid={`also-from-${id}`}>
+                      <span key={id} className="inline-flex items-center gap-1 pl-3 pr-1 py-1 rounded-full bg-[#EAF3F1] text-xs text-[#1A2E2C]" data-testid={`also-from-${id}`}>
                         {supName(id)}
                         <button type="button" title="Remove" data-testid={`remove-also-from-${id}`}
                           onClick={() => setForm((f) => ({ ...f, other_supplier_ids: f.other_supplier_ids.filter((x) => x !== id) }))}
-                          className="p-0.5 rounded-full hover:bg-white text-[#6B726C] hover:text-[#B04A3A]"><X size={12} /></button>
+                          className="p-0.5 rounded-full hover:bg-white text-[#5B6F6B] hover:text-[#B04A3A]"><X size={12} /></button>
                         <button type="button" title="Make default" data-testid={`make-default-${id}`}
                           onClick={() => setDefault(id)}
-                          className="px-1.5 rounded-full hover:bg-white text-[10px] text-[#4A5D4E] underline">default</button>
+                          className="px-1.5 rounded-full hover:bg-white text-[10px] text-[#0F766E] underline">default</button>
                       </span>
                     ))}
                   </div>
@@ -754,43 +754,43 @@ export default function MedicineDatabase() {
               </div>
             </div>
             <div className="mt-8 flex justify-end gap-3">
-              <button type="button" onClick={() => setShowForm(false)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
-              <button data-testid="save-medicine-btn" data-save-shortcut type="submit" className="pill-btn px-6 py-2.5 bg-[#4A5D4E] text-white">Save</button>
+              <button type="button" onClick={() => setShowForm(false)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#D9E6E3]">Cancel</button>
+              <button data-testid="save-medicine-btn" data-save-shortcut type="submit" className="pill-btn px-6 py-2.5 bg-[#0F766E] text-white">Save</button>
             </div>
           </form>
         </div>
       )}
 
       {dupes && (
-        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="duplicates-dialog">
-          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#E5E1DB] max-w-2xl w-full flex flex-col max-h-[95vh]">
-            <div className="p-5 sm:p-7 pb-3 border-b border-[#E5E1DB]">
+        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#1A2E2C]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="duplicates-dialog">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#D9E6E3] max-w-2xl w-full flex flex-col max-h-[95vh]">
+            <div className="p-5 sm:p-7 pb-3 border-b border-[#D9E6E3]">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Medicines</div>
-                  <h3 className="font-serif text-3xl mt-1 text-[#2C312E]">Duplicates</h3>
+                  <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B]">Medicines</div>
+                  <h3 className="font-serif text-3xl mt-1 text-[#1A2E2C]">Duplicates</h3>
                 </div>
-                <button onClick={() => setDupes(null)} className="p-2 rounded-full hover:bg-[#F2EFEB]"><X size={18} /></button>
+                <button onClick={() => setDupes(null)} className="p-2 rounded-full hover:bg-[#EAF3F1]"><X size={18} /></button>
               </div>
-              <p className="text-sm text-[#6B726C] mt-1">
+              <p className="text-sm text-[#5B6F6B] mt-1">
                 {dupes.total.toLocaleString()} group{dupes.total === 1 ? "" : "s"} of names that differ only in spaces, dashes or brackets, or by TAB / CAP (those are unticked: check them first).
                 Pick the one to <b>keep</b>; the others are merged into it (suppliers, board items and barcodes move over).
               </p>
             </div>
             <div className="flex-1 overflow-y-auto p-4 sm:p-6 pt-0 sm:pt-0 space-y-3">
               {dupes.groups.length > 0 && (
-                <label className="sticky top-0 z-10 -mx-4 sm:-mx-6 px-4 sm:px-6 py-3 bg-white border-b border-[#E5E1DB] flex items-center gap-2.5 text-sm font-medium text-[#2C312E] cursor-pointer" data-testid="dup-select-all-row">
-                  <input type="checkbox" checked={allDupsOn} onChange={(e) => selectAllDups(e.target.checked)} data-testid="dup-select-all" className="w-4 h-4 accent-[#4A5D4E]" />
+                <label className="sticky top-0 z-10 -mx-4 sm:-mx-6 px-4 sm:px-6 py-3 bg-white border-b border-[#D9E6E3] flex items-center gap-2.5 text-sm font-medium text-[#1A2E2C] cursor-pointer" data-testid="dup-select-all-row">
+                  <input type="checkbox" checked={allDupsOn} onChange={(e) => selectAllDups(e.target.checked)} data-testid="dup-select-all" className="w-4 h-4 accent-[#0F766E]" />
                   Select all
-                  <span className="text-xs font-normal text-[#6B726C]">({dupes.groups.length.toLocaleString()} groups shown{dupes.total > dupes.groups.length ? ` of ${dupes.total.toLocaleString()}` : ""})</span>
+                  <span className="text-xs font-normal text-[#5B6F6B]">({dupes.groups.length.toLocaleString()} groups shown{dupes.total > dupes.groups.length ? ` of ${dupes.total.toLocaleString()}` : ""})</span>
                 </label>
               )}
-              {dupes.groups.length === 0 && <div className="text-sm text-[#6B726C] py-10 text-center">No duplicates found.</div>}
+              {dupes.groups.length === 0 && <div className="text-sm text-[#5B6F6B] py-10 text-center">No duplicates found.</div>}
               {dupes.groups.map((g) => {
                 const c = dupChoice[g.key] || {};
                 return (
-                  <div key={g.key} className={`rounded-2xl border p-3 ${c.off ? "border-[#E5E1DB] bg-[#F9F8F6]" : "border-[#C9D3CB]"}`} data-testid={`dup-group-${g.key}`}>
-                    <label className="flex items-center gap-2 text-xs text-[#6B726C] mb-2 cursor-pointer">
+                  <div key={g.key} className={`rounded-2xl border p-3 ${c.off ? "border-[#D9E6E3] bg-[#F5FAF9]" : "border-[#BBD6D0]"}`} data-testid={`dup-group-${g.key}`}>
+                    <label className="flex items-center gap-2 text-xs text-[#5B6F6B] mb-2 cursor-pointer">
                       <input type="checkbox" checked={!c.off} onChange={() => setChoice(g.key, { off: !c.off })} data-testid={`dup-on-${g.key}`} />
                       Merge this group
                       {g.different_companies && (
@@ -805,22 +805,22 @@ export default function MedicineDatabase() {
                         const keep = c.keep === m.id;
                         const merging = !c.off && !keep && !c.skip?.has(m.id);
                         return (
-                          <li key={m.id} className={`flex items-start gap-2.5 rounded-xl px-3 py-2 ${keep ? "bg-[#E7EEE8]" : "bg-white border border-[#E5E1DB]"}`}>
+                          <li key={m.id} className={`flex items-start gap-2.5 rounded-xl px-3 py-2 ${keep ? "bg-[#E3F1EF]" : "bg-white border border-[#D9E6E3]"}`}>
                             <input type="radio" name={`keep-${g.key}`} checked={keep} onChange={() => setChoice(g.key, { keep: m.id })}
-                              className="mt-1 accent-[#4A5D4E]" data-testid={`dup-keep-${m.id}`} title="Keep this one" />
+                              className="mt-1 accent-[#0F766E]" data-testid={`dup-keep-${m.id}`} title="Keep this one" />
                             <div className="min-w-0 flex-1">
-                              <div className={`text-sm font-medium [overflow-wrap:anywhere] ${merging ? "text-[#8A908B] line-through decoration-[#C9C3BA]" : "text-[#2C312E]"}`}>{m.name}</div>
-                              <div className="text-[11px] text-[#6B726C] mt-0.5">
+                              <div className={`text-sm font-medium [overflow-wrap:anywhere] ${merging ? "text-[#7E928E] line-through decoration-[#B7CBC7]" : "text-[#1A2E2C]"}`}>{m.name}</div>
+                              <div className="text-[11px] text-[#5B6F6B] mt-0.5">
                                 {[m.company, m.default_supplier_name ? `Supplier: ${m.default_supplier_name}` : "No supplier",
                                   m.other_suppliers?.length ? `also ${m.other_suppliers.join(", ")}` : "",
                                   m.bills ? `${m.bills} bills` : "", m.entries ? `${m.entries} board items` : ""].filter(Boolean).join(" · ")}
                               </div>
                             </div>
                             {keep ? (
-                              <span className="text-[10px] uppercase tracking-wider font-semibold text-[#3D4D40] mt-1">Keep</span>
+                              <span className="text-[10px] uppercase tracking-wider font-semibold text-[#115E59] mt-1">Keep</span>
                             ) : !c.off && (
                               <button type="button" onClick={() => toggleSkip(g.key, m.id)} data-testid={`dup-skip-${m.id}`}
-                                className="text-[11px] text-[#4A5D4E] underline mt-0.5 shrink-0">
+                                className="text-[11px] text-[#0F766E] underline mt-0.5 shrink-0">
                                 {c.skip?.has(m.id) ? "Merge it" : "Not a duplicate"}
                               </button>
                             )}
@@ -832,19 +832,19 @@ export default function MedicineDatabase() {
                 );
               })}
               {dupes.groups.length < dupes.total && (
-                <button onClick={() => loadDupes(true)} disabled={dupBusy} className="w-full pill-btn px-4 py-2.5 border border-[#E5E1DB] text-sm disabled:opacity-50">
+                <button onClick={() => loadDupes(true)} disabled={dupBusy} className="w-full pill-btn px-4 py-2.5 border border-[#D9E6E3] text-sm disabled:opacity-50">
                   {dupBusy ? "Loading…" : `Show more (${(dupes.total - dupes.groups.length).toLocaleString()} more groups)`}
                 </button>
               )}
             </div>
-            <div className="p-4 sm:p-5 border-t border-[#E5E1DB] flex items-center justify-between gap-3">
-              <span className="text-xs text-[#6B726C]">
+            <div className="p-4 sm:p-5 border-t border-[#D9E6E3] flex items-center justify-between gap-3">
+              <span className="text-xs text-[#5B6F6B]">
                 {(() => { const p = dupPlan(); const n = p.reduce((t, x) => t + x.merge_ids.length, 0); return `${n} to merge in ${p.length} group${p.length === 1 ? "" : "s"}`; })()}
               </span>
               <div className="flex gap-2">
-                <button onClick={() => setDupes(null)} data-esc-close className="pill-btn px-4 py-2.5 border border-[#E5E1DB] text-sm">Close</button>
+                <button onClick={() => setDupes(null)} data-esc-close className="pill-btn px-4 py-2.5 border border-[#D9E6E3] text-sm">Close</button>
                 <button onClick={mergeDupes} disabled={dupBusy || dupPlan().length === 0} data-testid="merge-duplicates-btn"
-                  className="pill-btn px-5 py-2.5 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">Merge selected</button>
+                  className="pill-btn px-5 py-2.5 bg-[#0F766E] text-white text-sm disabled:opacity-50">Merge selected</button>
               </div>
             </div>
           </div>
@@ -852,31 +852,31 @@ export default function MedicineDatabase() {
       )}
 
       {deletedList && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-4" data-testid="deleted-dialog">
-          <div className="bg-white rounded-3xl border border-[#E5E1DB] max-w-lg w-full p-6 sm:p-8 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#1A2E2C]/40 backdrop-blur-sm px-4" data-testid="deleted-dialog">
+          <div className="bg-white rounded-3xl border border-[#D9E6E3] max-w-lg w-full p-6 sm:p-8 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-2">
               <div>
-                <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Medicines</div>
-                <h3 className="font-serif text-3xl mt-1 text-[#2C312E]">Recently deleted</h3>
+                <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B]">Medicines</div>
+                <h3 className="font-serif text-3xl mt-1 text-[#1A2E2C]">Recently deleted</h3>
               </div>
-              <button onClick={() => setDeletedList(null)} data-esc-close className="p-2 rounded-full hover:bg-[#F2EFEB]"><X size={18} /></button>
+              <button onClick={() => setDeletedList(null)} data-esc-close className="p-2 rounded-full hover:bg-[#EAF3F1]"><X size={18} /></button>
             </div>
-            <p className="text-sm text-[#6B726C] mb-4">These stay deleted: Tally sync won't add them back. Bring one back if it was deleted by mistake.</p>
-            {deletedList.batches.length === 0 && <div className="text-sm text-[#6B726C] py-6 text-center">Nothing deleted.</div>}
+            <p className="text-sm text-[#5B6F6B] mb-4">These stay deleted: Tally sync won't add them back. Bring one back if it was deleted by mistake.</p>
+            {deletedList.batches.length === 0 && <div className="text-sm text-[#5B6F6B] py-6 text-center">Nothing deleted.</div>}
             <ul className="space-y-2">
               {deletedList.batches.map((b) => (
-                <li key={b.batch} className="flex items-start justify-between gap-3 rounded-xl border border-[#E5E1DB] px-4 py-3" data-testid={`deleted-${b.batch}`}>
+                <li key={b.batch} className="flex items-start justify-between gap-3 rounded-xl border border-[#D9E6E3] px-4 py-3" data-testid={`deleted-${b.batch}`}>
                   <div className="min-w-0">
-                    <div className="text-sm font-medium text-[#2C312E]">
+                    <div className="text-sm font-medium text-[#1A2E2C]">
                       {b.count} medicine{b.count === 1 ? "" : "s"}{b.merged ? " merged" : ""}
-                      <span className="font-normal text-xs text-[#6B726C] ml-2">{new Date(b.deleted_at).toLocaleString()}</span>
+                      <span className="font-normal text-xs text-[#5B6F6B] ml-2">{new Date(b.deleted_at).toLocaleString()}</span>
                     </div>
-                    <div className="text-xs text-[#6B726C] mt-0.5 [overflow-wrap:anywhere]">
+                    <div className="text-xs text-[#5B6F6B] mt-0.5 [overflow-wrap:anywhere]">
                       {b.names.slice(0, 5).join(", ")}{b.count > 5 ? ` and ${b.count - 5} more` : ""}
                     </div>
                   </div>
                   <button onClick={() => undoDelete(b.batch)} data-testid={`bring-back-${b.batch}`}
-                    className="pill-btn shrink-0 px-3 py-1.5 text-xs bg-[#4A5D4E] text-white">Bring back</button>
+                    className="pill-btn shrink-0 px-3 py-1.5 text-xs bg-[#0F766E] text-white">Bring back</button>
                 </li>
               ))}
             </ul>
@@ -885,25 +885,25 @@ export default function MedicineDatabase() {
       )}
 
       {saltPaste !== null && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-4">
-          <div className="bg-white rounded-3xl border border-[#E5E1DB] max-w-2xl w-full p-8">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#1A2E2C]/40 backdrop-blur-sm px-4">
+          <div className="bg-white rounded-3xl border border-[#D9E6E3] max-w-2xl w-full p-8">
             <div className="flex items-center justify-between mb-2">
               <div>
-                <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Substitutes</div>
-                <h3 className="font-serif text-3xl mt-1 text-[#2C312E]">Paste salts</h3>
+                <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B]">Substitutes</div>
+                <h3 className="font-serif text-3xl mt-1 text-[#1A2E2C]">Paste salts</h3>
               </div>
-              <button onClick={() => setSaltPaste(null)} className="p-2 rounded-full hover:bg-[#F2EFEB]"><X size={18} /></button>
+              <button onClick={() => setSaltPaste(null)} className="p-2 rounded-full hover:bg-[#EAF3F1]"><X size={18} /></button>
             </div>
-            <p className="text-sm text-[#6B726C] mb-4">
+            <p className="text-sm text-[#5B6F6B] mb-4">
               One medicine per line: the name, then its salt — copied from two Excel columns, or separated by <span className="font-mono">;</span>.
               Add a third column <span className="font-mono">H1</span> for Schedule H1 medicines. Medicines with the same salt then show as substitutes.
             </p>
             <textarea data-testid="salt-paste-textarea" value={saltPaste} onChange={(e) => setSaltPaste(e.target.value)} rows={10}
               placeholder={"Dolo 650 ; Paracetamol 650\nCalpol 650 ; Paracetamol 650\nAzithral 500 ; Azithromycin 500 ; H1"}
-              className="w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] font-mono text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
+              className="w-full px-4 py-3 rounded-xl bg-white border border-[#D9E6E3] font-mono text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40" />
             <div className="mt-6 flex justify-end gap-3">
-              <button onClick={() => setSaltPaste(null)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
-              <button data-testid="salt-paste-save" className="pill-btn px-6 py-2.5 bg-[#4A5D4E] text-white" onClick={async () => {
+              <button onClick={() => setSaltPaste(null)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#D9E6E3]">Cancel</button>
+              <button data-testid="salt-paste-save" className="pill-btn px-6 py-2.5 bg-[#0F766E] text-white" onClick={async () => {
                 try {
                   const { data } = await api.post("/medicines-salt/paste", { text: saltPaste });
                   toast.success(`Salt saved for ${data.updated} medicine${data.updated === 1 ? "" : "s"}` +
@@ -917,27 +917,27 @@ export default function MedicineDatabase() {
       )}
 
       {showPaste && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-4">
-          <div className="bg-white rounded-3xl border border-[#E5E1DB] max-w-2xl w-full p-8">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#1A2E2C]/40 backdrop-blur-sm px-4">
+          <div className="bg-white rounded-3xl border border-[#D9E6E3] max-w-2xl w-full p-8">
             <div className="flex items-center justify-between mb-2">
               <div>
-                <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Import</div>
-                <h3 className="font-serif text-3xl mt-1 text-[#2C312E]">Paste rows</h3>
+                <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B]">Import</div>
+                <h3 className="font-serif text-3xl mt-1 text-[#1A2E2C]">Paste rows</h3>
               </div>
-              <button onClick={() => setShowPaste(false)} className="p-2 rounded-full hover:bg-[#F2EFEB]"><X size={18} /></button>
+              <button onClick={() => setShowPaste(false)} className="p-2 rounded-full hover:bg-[#EAF3F1]"><X size={18} /></button>
             </div>
-            <p className="text-sm text-[#6B726C] mb-4">Comma-separated: <span className="font-mono">medicine_name, company, supplier</span> (one per line).</p>
+            <p className="text-sm text-[#5B6F6B] mb-4">Comma-separated: <span className="font-mono">medicine_name, company, supplier</span> (one per line).</p>
             <textarea
               data-testid="paste-textarea"
               value={pasteText}
               onChange={(e) => setPasteText(e.target.value)}
               rows={10}
               placeholder={"Paracetamol 500, Cipla, Cipla Distributors\nAmoxicillin, GSK, MedPlus"}
-              className="w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] font-mono text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
+              className="w-full px-4 py-3 rounded-xl bg-white border border-[#D9E6E3] font-mono text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40"
             />
             <div className="mt-6 flex justify-end gap-3">
-              <button onClick={() => setShowPaste(false)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
-              <button data-testid="paste-import-btn" onClick={submitPaste} className="pill-btn px-6 py-2.5 bg-[#4A5D4E] text-white">Import</button>
+              <button onClick={() => setShowPaste(false)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#D9E6E3]">Cancel</button>
+              <button data-testid="paste-import-btn" onClick={submitPaste} className="pill-btn px-6 py-2.5 bg-[#0F766E] text-white">Import</button>
             </div>
           </div>
         </div>

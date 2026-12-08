@@ -44,7 +44,7 @@ export default function UpdateAppButton() {
 
   return (
     <button onClick={run} disabled={!!busy} data-testid="update-app"
-      className="w-full flex items-center gap-3 px-4 py-3 rounded-full text-left text-[#2C312E] hover:bg-[#E5E1DB] disabled:opacity-70">
+      className="w-full flex items-center gap-3 px-4 py-3 rounded-full text-left text-[#1A2E2C] hover:bg-[#D9E6E3] disabled:opacity-70">
       <RefreshCw size={18} className={busy ? "animate-spin" : ""} />
       <span className="text-sm">{busy || "Update app"}</span>
     </button>

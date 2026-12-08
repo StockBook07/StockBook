@@ -13,13 +13,13 @@ export default function ThemeSwitch({ className = "" }) {
   const [choice] = useTheme();
   return (
     <div role="radiogroup" aria-label="Light or dark mode" data-testid="theme-switch"
-      className={`inline-flex items-center gap-0.5 p-0.5 rounded-full border border-[#E5E1DB] bg-white ${className}`}>
+      className={`inline-flex items-center gap-0.5 p-0.5 rounded-full border border-[#D9E6E3] bg-white ${className}`}>
       {CHOICES.map(({ id, icon: Icon, label }) => {
         const on = choice === id;
         return (
           <button key={id} type="button" role="radio" aria-checked={on} title={label} aria-label={label}
             data-testid={`theme-${id}`} onClick={() => setThemeChoice(id)}
-            className={`p-1.5 sm:p-2 rounded-full transition-colors ${on ? "bg-[#4A5D4E] text-white" : "text-[#6B726C] hover:bg-[#F2EFEB]"}`}>
+            className={`p-1.5 sm:p-2 rounded-full transition-colors ${on ? "bg-[#0F766E] text-white" : "text-[#5B6F6B] hover:bg-[#EAF3F1]"}`}>
             <Icon size={15} strokeWidth={2} />
           </button>
         );

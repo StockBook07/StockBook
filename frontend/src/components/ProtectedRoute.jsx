@@ -6,8 +6,8 @@ export default function ProtectedRoute({ children, requireAdmin = false, allowDe
   const { user, loading } = useAuth();
   if (loading || user === null) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F9F8F6]">
-        <div className="text-[#6B726C] font-serif text-2xl">Loading…</div>
+      <div className="min-h-screen flex items-center justify-center bg-[#F5FAF9]">
+        <div className="text-[#5B6F6B] font-serif text-2xl">Loading…</div>
       </div>
     );
   }

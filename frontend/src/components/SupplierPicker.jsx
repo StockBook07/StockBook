@@ -70,8 +70,8 @@ export default function SupplierPicker({ suppliers, value, onChange, placeholder
 
   return (
     <div ref={box} className={`relative scroll-mt-24 ${className}`} data-testid={testid}>
-      <div className="flex items-center gap-2 px-3 py-2 rounded-xl border border-[#E5E1DB] bg-white focus-within:ring-2 focus-within:ring-[#4A5D4E]/30">
-        <Search size={15} strokeWidth={1.75} className="text-[#9AA09B] shrink-0" />
+      <div className="flex items-center gap-2 px-3 py-2 rounded-xl border border-[#D9E6E3] bg-white focus-within:ring-2 focus-within:ring-[#0F766E]/30">
+        <Search size={15} strokeWidth={1.75} className="text-[#8BA09B] shrink-0" />
         <input
           value={open ? q : selected?.name || ""}
           onChange={(e) => { setQ(e.target.value); setOpen(true); }}
@@ -83,33 +83,33 @@ export default function SupplierPicker({ suppliers, value, onChange, placeholder
           onKeyDown={onKey}
           autoFocus={autoFocus}
           placeholder={selected ? selected.name : placeholder}
-          className="flex-1 min-w-0 bg-transparent text-sm text-[#2C312E] placeholder:text-[#9AA09B] focus:outline-none"
+          className="flex-1 min-w-0 bg-transparent text-sm text-[#1A2E2C] placeholder:text-[#8BA09B] focus:outline-none"
           data-testid={testid ? `${testid}-input` : undefined}
         />
         {selected && !open ? (
-          <button type="button" onClick={() => pick(null)} title="Clear" className="text-[#9AA09B] hover:text-[#2C312E]"><X size={15} strokeWidth={1.75} /></button>
+          <button type="button" onClick={() => pick(null)} title="Clear" className="text-[#8BA09B] hover:text-[#1A2E2C]"><X size={15} strokeWidth={1.75} /></button>
         ) : (
-          <ChevronDown size={16} strokeWidth={1.75} className="text-[#9AA09B] shrink-0" />
+          <ChevronDown size={16} strokeWidth={1.75} className="text-[#8BA09B] shrink-0" />
         )}
       </div>
       {open && pos && createPortal(
         <ul ref={listRef} style={{ position: "fixed", left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxH }}
-          className="z-[60] overflow-auto overscroll-contain rounded-xl border border-[#E5E1DB] bg-white shadow-lg py-1 text-sm"
+          className="z-[60] overflow-auto overscroll-contain rounded-xl border border-[#D9E6E3] bg-white shadow-lg py-1 text-sm"
           data-testid={testid ? `${testid}-list` : undefined}>
           {emptyLabel && !q.trim() && (
             <li onMouseDown={(e) => { e.preventDefault(); onChange(""); setQ(""); setOpen(false); }}
-              className="px-3 py-2.5 md:py-2 cursor-pointer text-[#6B726C] italic border-b border-[#F2EFEB]">{emptyLabel}</li>
+              className="px-3 py-2.5 md:py-2 cursor-pointer text-[#5B6F6B] italic border-b border-[#EAF3F1]">{emptyLabel}</li>
           )}
-          {matches.length === 0 && <li className="px-3 py-2 text-[#6B726C]">No supplier found</li>}
+          {matches.length === 0 && <li className="px-3 py-2 text-[#5B6F6B]">No supplier found</li>}
           {matches.map((s, i) => (
             <li key={s.id}
               onMouseDown={(e) => { e.preventDefault(); pick(s); }}
               onMouseEnter={() => setHi(i)}
-              className={`px-3 py-2.5 md:py-2 cursor-pointer break-words ${i === hi ? "bg-[#EEF3EE]" : ""} ${s.id === value ? "font-medium text-[#3D4D40]" : "text-[#2C312E]"}`}>
+              className={`px-3 py-2.5 md:py-2 cursor-pointer break-words ${i === hi ? "bg-[#E9F4F2]" : ""} ${s.id === value ? "font-medium text-[#115E59]" : "text-[#1A2E2C]"}`}>
               {s.name}
             </li>
           ))}
-          {matches.length === 60 && <li className="px-3 py-1.5 text-xs text-[#6B726C]">Type more letters to find others…</li>}
+          {matches.length === 60 && <li className="px-3 py-1.5 text-xs text-[#5B6F6B]">Type more letters to find others…</li>}
         </ul>,
         document.body
       )}

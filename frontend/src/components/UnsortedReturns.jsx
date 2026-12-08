@@ -19,7 +19,7 @@ import { editOnDoubleClick } from "../lib/dblclick";
 
 const UNSORTED = "unsorted";
 const emptyForm = { medicine_id: null, medicine_name: "", company: "", quantity: "", pack: "", mrp: "" };
-const inputCls = "w-full px-3 py-2.5 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40";
+const inputCls = "w-full px-3 py-2.5 rounded-xl bg-white border border-[#D9E6E3] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40";
 const supplierOf = (i) => i.supplier_name || "";
 const bucketId = (name) => `b:${name}`;
 
@@ -213,7 +213,7 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
 
   const editRow = (
     editing && (
-      <div className="grid grid-cols-6 sm:grid-cols-12 gap-2 p-3 bg-[#F9F8F6]" data-testid="pool-edit"
+      <div className="grid grid-cols-6 sm:grid-cols-12 gap-2 p-3 bg-[#F5FAF9]" data-testid="pool-edit"
         onKeyDown={(e) => { if (e.key === "Enter" && !e.defaultPrevented && e.target.tagName === "INPUT") { e.preventDefault(); saveEdit(); } }}>
         <QtyInput kind="return" value={editing.quantity} onChange={(v) => setEditing((x) => ({ ...x, quantity: v }))} placeholder="QTY" wrapClassName="col-span-2 sm:col-span-2" className={inputCls} aria-label="QTY" testid="pool-edit-qty" />
         <input value={editing.medicine_name} onChange={(e) => setEditing((x) => ({ ...x, medicine_name: capFirst(e.target.value) }))} placeholder="Item name" className={`${inputCls} col-span-4 sm:col-span-4`} aria-label="Item name" />
@@ -221,8 +221,8 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
         <input value={editing.pack} onChange={(e) => setEditing((x) => ({ ...x, pack: e.target.value }))} placeholder="Packing" className={`${inputCls} col-span-3 sm:col-span-2`} aria-label="Packing" />
         <input value={editing.mrp} onChange={(e) => setEditing((x) => ({ ...x, mrp: e.target.value }))} placeholder="MRP" inputMode="decimal" className={`${inputCls} col-span-3 sm:col-span-2`} aria-label="MRP" />
         <div className="col-span-6 sm:col-span-12 flex gap-2">
-          <button type="button" onClick={saveEdit} data-testid="pool-edit-save" data-save-shortcut className="pill-btn px-4 py-1.5 bg-[#4A5D4E] text-white text-sm">Save</button>
-          <button type="button" onClick={() => setEditing(null)} data-esc-close className="pill-btn px-4 py-1.5 border border-[#E5E1DB] bg-white text-sm">Cancel</button>
+          <button type="button" onClick={saveEdit} data-testid="pool-edit-save" data-save-shortcut className="pill-btn px-4 py-1.5 bg-[#0F766E] text-white text-sm">Save</button>
+          <button type="button" onClick={() => setEditing(null)} data-esc-close className="pill-btn px-4 py-1.5 border border-[#D9E6E3] bg-white text-sm">Cancel</button>
         </div>
       </div>
     )
@@ -231,7 +231,7 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
   const itemRow = (i, index, inBucket) => {
     const body = (prov, snap) => (
       <li ref={prov?.innerRef} {...(prov?.draggableProps || {})}
-        className={`bg-white ${snap?.isDragging ? "shadow-lg rounded-xl ring-2 ring-[#4A5D4E]/40" : ""}`} data-testid={`pool-item-${i.id}`}>
+        className={`bg-white ${snap?.isDragging ? "shadow-lg rounded-xl ring-2 ring-[#0F766E]/40" : ""}`} data-testid={`pool-item-${i.id}`}>
         {editing?.id === i.id ? editRow : (
           <div className="flex items-start gap-2 px-3 py-2.5"
             onDoubleClick={inBucket ? undefined : editOnDoubleClick(() => { const [qty, pack] = splitQty(i.quantity); setEditing({ ...i, quantity: qty, pack }); })}>
@@ -240,14 +240,14 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
             )}
             {isAdmin && !inBucket && (
               <input type="checkbox" checked={selected.has(i.id)} onChange={(e) => toggle(i.id, e)} aria-label={`Tick ${i.medicine_name}`}
-                className="mt-0.5 w-[18px] h-[18px] shrink-0 accent-[#4A5D4E]" data-testid={`pool-tick-${i.id}`} />
+                className="mt-0.5 w-[18px] h-[18px] shrink-0 accent-[#0F766E]" data-testid={`pool-tick-${i.id}`} />
             )}
             <div className="min-w-0 flex-1">
-              <div className="text-sm font-medium text-[#2C312E] break-words">{i.medicine_name}</div>
-              <div className="text-xs text-[#6B726C]">{details(i) || "No quantity / MRP"}{i.added_by_name ? ` · by ${i.added_by_name}` : ""}</div>
+              <div className="text-sm font-medium text-[#1A2E2C] break-words">{i.medicine_name}</div>
+              <div className="text-xs text-[#5B6F6B]">{details(i) || "No quantity / MRP"}{i.added_by_name ? ` · by ${i.added_by_name}` : ""}</div>
               {isAdmin && !inBucket && i.suggested_name && (
                 <button type="button" onClick={() => assign([i.id], i.suggested_name)} data-testid={`pool-suggest-${i.id}`}
-                  title="Put it under this supplier" className="mt-1 inline-flex items-center gap-1 text-xs text-[#4A5D4E] hover:underline">
+                  title="Put it under this supplier" className="mt-1 inline-flex items-center gap-1 text-xs text-[#0F766E] hover:underline">
                   Usual: <b>{i.suggested_name}</b> <ArrowRight size={12} />
                 </button>
               )}
@@ -255,12 +255,12 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
             <div className="flex shrink-0">
               {inBucket ? (
                 <button type="button" onClick={() => assign([i.id], "")} title="Back to unsorted" data-testid={`pool-unsort-${i.id}`}
-                  className="p-1.5 rounded-full text-[#6B726C] hover:bg-[#F2EFEB]"><X size={14} /></button>
+                  className="p-1.5 rounded-full text-[#5B6F6B] hover:bg-[#EAF3F1]"><X size={14} /></button>
               ) : (<>
                 <button type="button" onClick={() => { const [qty, pack] = splitQty(i.quantity); setEditing({ ...i, quantity: qty, pack }); }} title="Edit"
-                  data-testid={`pool-edit-${i.id}`} className="p-1.5 rounded-full text-[#6B726C] hover:bg-[#F2EFEB]"><Pencil size={14} /></button>
+                  data-testid={`pool-edit-${i.id}`} className="p-1.5 rounded-full text-[#5B6F6B] hover:bg-[#EAF3F1]"><Pencil size={14} /></button>
                 <button type="button" onClick={() => remove([i.id])} title="Delete" data-testid={`pool-delete-${i.id}`}
-                  className="p-1.5 rounded-full text-[#6B726C] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><Trash2 size={14} /></button>
+                  className="p-1.5 rounded-full text-[#5B6F6B] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><Trash2 size={14} /></button>
               </>)}
             </div>
           </div>
@@ -276,8 +276,8 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
   const list = (droppableId, rows, inBucket, empty) => {
     const inner = (prov, snap) => (
       <ul ref={prov?.innerRef} {...(prov?.droppableProps || {})}
-        className={`divide-y divide-[#EFECE7] min-h-[52px] rounded-b-2xl ${snap?.isDraggingOver ? "bg-[#EEF2EC]" : ""}`}>
-        {rows.length === 0 && <li className="px-3 py-3 text-xs text-[#6B726C]">{empty}</li>}
+        className={`divide-y divide-[#E5EFED] min-h-[52px] rounded-b-2xl ${snap?.isDraggingOver ? "bg-[#E8F3F0]" : ""}`}>
+        {rows.length === 0 && <li className="px-3 py-3 text-xs text-[#5B6F6B]">{empty}</li>}
         {rows.map((i, n) => itemRow(i, n, inBucket))}
         {prov?.placeholder}
       </ul>
@@ -287,42 +287,42 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
   };
 
   const unsortedCard = (
-    <section className="bg-white rounded-2xl border border-[#E5E1DB]" data-testid="pool-unsorted">
-      <header className="px-3 sm:px-4 py-2.5 rounded-t-2xl bg-[#F2EFEB] border-b border-[#E5E1DB]">
+    <section className="bg-white rounded-2xl border border-[#D9E6E3]" data-testid="pool-unsorted">
+      <header className="px-3 sm:px-4 py-2.5 rounded-t-2xl bg-[#EAF3F1] border-b border-[#D9E6E3]">
         <div className="flex flex-wrap items-center gap-2">
           {isAdmin && shown.length > 0 && (
             <input type="checkbox" checked={allShownTicked} aria-label="Tick all" data-testid="pool-tick-all"
-              onChange={() => setSelected(allShownTicked ? new Set() : new Set(shown.map((i) => i.id)))} className="w-[18px] h-[18px] accent-[#4A5D4E]" />
+              onChange={() => setSelected(allShownTicked ? new Set() : new Set(shown.map((i) => i.id)))} className="w-[18px] h-[18px] accent-[#0F766E]" />
           )}
-          <h2 className="font-serif text-lg text-[#2C312E]">{isAdmin ? "Not sorted yet" : "Unsorted items"}</h2>
-          <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-white text-[11px] font-medium text-[#4A5D4E] border border-[#E5E1DB]" data-testid="pool-unsorted-count">
+          <h2 className="font-serif text-lg text-[#1A2E2C]">{isAdmin ? "Not sorted yet" : "Unsorted items"}</h2>
+          <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-white text-[11px] font-medium text-[#0F766E] border border-[#D9E6E3]" data-testid="pool-unsorted-count">
             {isAdmin ? unsorted.length : items.length}
           </span>
           {isAdmin && suggestedCount > 0 && (
             <button type="button" onClick={useSuggestions} data-testid="pool-use-suggestions"
-              className="ml-auto pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs bg-white border border-[#E5E1DB] text-[#2C312E] hover:bg-[#F9F8F6]">
+              className="ml-auto pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs bg-white border border-[#D9E6E3] text-[#1A2E2C] hover:bg-[#F5FAF9]">
               <Wand2 size={13} /> Put {suggestedCount} under their usual supplier
             </button>
           )}
         </div>
         {(isAdmin ? unsorted.length : items.length) > 8 && (
           <div className="relative mt-2">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#6B726C]" />
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#5B6F6B]" />
             <input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find an item…" data-testid="pool-find"
-              className="w-full pl-8 pr-3 py-2 rounded-full bg-white border border-[#E5E1DB] text-sm focus:outline-none" />
+              className="w-full pl-8 pr-3 py-2 rounded-full bg-white border border-[#D9E6E3] text-sm focus:outline-none" />
           </div>
         )}
         {isAdmin && selected.size > 0 && (
           <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="pool-move-bar">
-            <span className="text-xs text-[#2C312E]"><b>{selected.size}</b> ticked →</span>
+            <span className="text-xs text-[#1A2E2C]"><b>{selected.size}</b> ticked →</span>
             <div className="flex-1 min-w-[180px]">
               <SupplierNameInput value={moveTo} onChange={setMoveTo} suppliers={suppliers} placeholder="Supplier name" testid="pool-move-supplier"
                 inputRef={moveBox} onEnter={moveTicked} />
             </div>
             <button type="button" onClick={() => moveTicked()} data-testid="pool-move"
-              className="pill-btn px-4 py-2 bg-[#4A5D4E] text-white text-sm">Move to supplier</button>
+              className="pill-btn px-4 py-2 bg-[#0F766E] text-white text-sm">Move to supplier</button>
             <button type="button" onClick={() => remove(Array.from(selected))} data-testid="pool-delete-ticked"
-              className="pill-btn px-3 py-2 border border-[#E5E1DB] bg-white text-sm text-[#B04A3A]">Delete</button>
+              className="pill-btn px-3 py-2 border border-[#D9E6E3] bg-white text-sm text-[#B04A3A]">Delete</button>
           </div>
         )}
       </header>
@@ -335,21 +335,21 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
     <div data-testid="pool">
       {/* Title row: Save on the right (admin) */}
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <p className="text-sm text-[#6B726C] max-w-xl flex-1 min-w-[220px]">
+        <p className="text-sm text-[#5B6F6B] max-w-xl flex-1 min-w-[220px]">
           {isAdmin
             ? "Items whose supplier isn't known yet. Drag each item to a supplier (or tick items → Move to supplier). Nothing is saved in the return lists or the Medicine Database until you press Save."
             : "Note every item to return, even if you don't know the supplier. The admin sorts them later."}
         </p>
         {isAdmin && (
           <button type="button" onClick={save} disabled={!sorted || busy} data-testid="pool-save" data-save-shortcut
-            className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#4A5D4E] text-white text-sm font-medium disabled:opacity-40 shadow-sm">
+            className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#0F766E] text-white text-sm font-medium disabled:opacity-40 shadow-sm">
             <Save size={16} /> Save{sorted ? ` (${sorted})` : ""}
           </button>
         )}
       </div>
 
       {/* Add items: one by one, or paste a whole list */}
-      <form ref={poolFormRef} onSubmit={add} onKeyDown={tallyKeys({ onSubmit: (f) => f.requestSubmit() })} className="mt-3 bg-white rounded-2xl border border-[#E5E1DB] p-3 sm:p-4" data-testid="pool-form" data-main-input>
+      <form ref={poolFormRef} onSubmit={add} onKeyDown={tallyKeys({ onSubmit: (f) => f.requestSubmit() })} className="mt-3 bg-white rounded-2xl border border-[#D9E6E3] p-3 sm:p-4" data-testid="pool-form" data-main-input>
         <div className="grid gap-2 grid-cols-6 sm:grid-cols-12">
           <QtyInput kind="return" data-step="1" enterKeyHint="next" value={form.quantity} onChange={(v) => setForm((f) => ({ ...f, quantity: v }))} placeholder="QTY" aria-label="QTY"
             testid="pool-qty" wrapClassName="col-span-2 sm:col-span-2" className={inputCls} />
@@ -366,24 +366,24 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
         </div>
         <div className="mt-2 flex flex-wrap gap-2">
           <button type="submit" disabled={adding} data-testid="pool-add"
-            className="pill-btn inline-flex items-center gap-2 px-5 py-2 bg-[#4A5D4E] text-white text-sm disabled:opacity-60">
+            className="pill-btn inline-flex items-center gap-2 px-5 py-2 bg-[#0F766E] text-white text-sm disabled:opacity-60">
             <Plus size={15} /> {adding ? "Adding…" : "Add item"}
           </button>
           <button type="button" onClick={() => setPasteOpen((o) => !o)} data-testid="pool-paste-open"
-            className="pill-btn inline-flex items-center gap-2 px-4 py-2 border border-[#E5E1DB] bg-white text-sm text-[#2C312E]">
+            className="pill-btn inline-flex items-center gap-2 px-4 py-2 border border-[#D9E6E3] bg-white text-sm text-[#1A2E2C]">
             <ClipboardPaste size={15} /> Paste a list
           </button>
         </div>
         {pasteOpen && (
           <div className="mt-3" data-testid="pool-paste">
-            <div className="text-xs text-[#6B726C] mb-1.5">
+            <div className="text-xs text-[#5B6F6B] mb-1.5">
               One item per line: <b>Name, QTY, Packing, MRP</b> (only the name is needed). Copying rows from Excel works too. No limit.
             </div>
             <textarea value={pasteText} onChange={(e) => setPasteText(e.target.value)} rows={8} data-testid="pool-paste-text"
               placeholder={"DOLO 650, 2, 15, 33.50\nBERBERIS VULGARIS Q, 1, , 95\nPAN 40"}
-              className="w-full text-sm bg-white rounded-xl border border-[#E5E1DB] p-3 focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
+              className="w-full text-sm bg-white rounded-xl border border-[#D9E6E3] p-3 focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40" />
             <button type="button" onClick={paste} disabled={busy || !pasteText.trim()} data-testid="pool-paste-add"
-              className="mt-2 pill-btn px-5 py-2 bg-[#4A5D4E] text-white text-sm disabled:opacity-50">
+              className="mt-2 pill-btn px-5 py-2 bg-[#0F766E] text-white text-sm disabled:opacity-50">
               Add {pasteText.split("\n").filter((l) => l.trim()).length || ""} items
             </button>
           </div>
@@ -391,34 +391,34 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
       </form>
 
       {loading ? (
-        <div className="text-[#6B726C] font-serif text-2xl py-16 text-center">Loading…</div>
+        <div className="text-[#5B6F6B] font-serif text-2xl py-16 text-center">Loading…</div>
       ) : !isAdmin ? (
         <div className="mt-4">{items.length === 0 ? (
-          <div className="text-center text-[#6B726C] py-12"><PackageOpen size={22} className="mx-auto mb-2 opacity-70" />No unsorted items.</div>
+          <div className="text-center text-[#5B6F6B] py-12"><PackageOpen size={22} className="mx-auto mb-2 opacity-70" />No unsorted items.</div>
         ) : unsortedCard}</div>
       ) : (
         <DragDropContext onDragStart={() => { dragging.current = true; }} onDragEnd={(r) => { dragging.current = false; onDragEnd(r); }}>
           <div className="mt-4 grid gap-4 lg:grid-cols-2 items-start">
             {unsortedCard}
             <div className="space-y-3" data-testid="pool-buckets">
-              <div className="bg-white rounded-2xl border border-dashed border-[#C9C4BC] p-3">
-                <div className="text-xs uppercase tracking-wider text-[#6B726C] mb-1.5">Sorted under suppliers (not saved yet)</div>
+              <div className="bg-white rounded-2xl border border-dashed border-[#B9CCC8] p-3">
+                <div className="text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">Sorted under suppliers (not saved yet)</div>
                 <div className="flex gap-2">
                   <div className="flex-1">
                     <SupplierNameInput value={newBox} onChange={setNewBox} suppliers={suppliers} placeholder="Add a supplier box to drag items into" testid="pool-new-box" />
                   </div>
-                  <button type="button" onClick={addBox} data-testid="pool-add-box" className="pill-btn px-4 py-2 border border-[#E5E1DB] bg-white text-sm">Add</button>
+                  <button type="button" onClick={addBox} data-testid="pool-add-box" className="pill-btn px-4 py-2 border border-[#D9E6E3] bg-white text-sm">Add</button>
                 </div>
               </div>
               {buckets.map((b) => (
-                <section key={b.name} className="bg-white rounded-2xl border border-[#E5E1DB]" data-testid={`pool-bucket-${b.name}`}>
-                  <header className="flex items-center gap-2 px-3 sm:px-4 py-2 rounded-t-2xl bg-[#F2EFEB] border-b border-[#E5E1DB]">
-                    <h3 className="font-serif text-base sm:text-lg text-[#2C312E] break-words flex-1 min-w-0">{b.name}</h3>
+                <section key={b.name} className="bg-white rounded-2xl border border-[#D9E6E3]" data-testid={`pool-bucket-${b.name}`}>
+                  <header className="flex items-center gap-2 px-3 sm:px-4 py-2 rounded-t-2xl bg-[#EAF3F1] border-b border-[#D9E6E3]">
+                    <h3 className="font-serif text-base sm:text-lg text-[#1A2E2C] break-words flex-1 min-w-0">{b.name}</h3>
                     {b.isNew && <span className="text-[10px] uppercase tracking-wider text-[#8A5A1E] bg-[#F6EBDD] rounded-full px-2 py-0.5">New supplier</span>}
-                    <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-white text-[11px] font-medium text-[#4A5D4E] border border-[#E5E1DB]">{b.items.length}</span>
+                    <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-white text-[11px] font-medium text-[#0F766E] border border-[#D9E6E3]">{b.items.length}</span>
                     {b.items.length === 0 && (
                       <button type="button" onClick={() => setBoxes((x) => x.filter((n) => n !== b.name))} title="Remove this box"
-                        className="p-1 rounded-full text-[#6B726C] hover:bg-white"><X size={14} /></button>
+                        className="p-1 rounded-full text-[#5B6F6B] hover:bg-white"><X size={14} /></button>
                     )}
                   </header>
                   {list(bucketId(b.name), b.items, true, "Drag items here")}

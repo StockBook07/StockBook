@@ -31,10 +31,10 @@ export default function SupplierMultiPicker({ suppliers, onDone, onCancel, testi
     }
   };
   return (
-    <div className={`rounded-xl border border-[#E5E1DB] bg-white ${className}`} data-testid={testid}
+    <div className={`rounded-xl border border-[#D9E6E3] bg-white ${className}`} data-testid={testid}
       onMouseDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()}>
-      <div className="flex items-center gap-2 px-3 py-2 border-b border-[#E5E1DB]">
-        <Search size={15} strokeWidth={1.75} className="text-[#9AA09B] shrink-0" />
+      <div className="flex items-center gap-2 px-3 py-2 border-b border-[#D9E6E3]">
+        <Search size={15} strokeWidth={1.75} className="text-[#8BA09B] shrink-0" />
         <input
           autoFocus
           value={q}
@@ -42,18 +42,18 @@ export default function SupplierMultiPicker({ suppliers, onDone, onCancel, testi
           onKeyDown={onKey}
           placeholder="Search supplier…"
           data-testid={testid && `${testid}-search`}
-          className="flex-1 min-w-0 bg-transparent text-sm text-[#2C312E] placeholder:text-[#9AA09B] focus:outline-none"
+          className="flex-1 min-w-0 bg-transparent text-sm text-[#1A2E2C] placeholder:text-[#8BA09B] focus:outline-none"
         />
       </div>
       <ul ref={listRef} className="relative max-h-52 overflow-y-auto py-1">
-        {matches.length === 0 && <li className="px-3 py-2 text-xs text-[#6B726C]">No supplier found</li>}
+        {matches.length === 0 && <li className="px-3 py-2 text-xs text-[#5B6F6B]">No supplier found</li>}
         {matches.map((s, i) => {
           const on = picked.includes(s.id);
           return (
             <li key={s.id}>
               <button type="button" onClick={() => toggle(s.id)} data-testid={testid && `${testid}-opt-${s.id}`}
-                className={`w-full flex items-center gap-2 px-3 py-2 text-left text-sm ${on ? "bg-[#E7EEE8]" : i === hi ? "bg-[#F2EFEB]" : "hover:bg-[#F2EFEB]"} ${i === hi ? "ring-1 ring-inset ring-[#4A5D4E]/40" : ""}`}>
-                <span className={`w-4 h-4 shrink-0 rounded border flex items-center justify-center ${on ? "bg-[#4A5D4E] border-[#4A5D4E] text-white" : "border-[#C9C3BA]"}`}>
+                className={`w-full flex items-center gap-2 px-3 py-2 text-left text-sm ${on ? "bg-[#E3F1EF]" : i === hi ? "bg-[#EAF3F1]" : "hover:bg-[#EAF3F1]"} ${i === hi ? "ring-1 ring-inset ring-[#0F766E]/40" : ""}`}>
+                <span className={`w-4 h-4 shrink-0 rounded border flex items-center justify-center ${on ? "bg-[#0F766E] border-[#0F766E] text-white" : "border-[#B7CBC7]"}`}>
                   {on && <Check size={11} />}
                 </span>
                 <span className="truncate">{s.name}</span>
@@ -62,10 +62,10 @@ export default function SupplierMultiPicker({ suppliers, onDone, onCancel, testi
           );
         })}
       </ul>
-      <div className="flex items-center justify-end gap-2 px-3 py-2 border-t border-[#E5E1DB]">
-        <button type="button" onClick={onCancel} className="pill-btn px-3 py-1.5 text-xs border border-[#E5E1DB]">Cancel</button>
+      <div className="flex items-center justify-end gap-2 px-3 py-2 border-t border-[#D9E6E3]">
+        <button type="button" onClick={onCancel} className="pill-btn px-3 py-1.5 text-xs border border-[#D9E6E3]">Cancel</button>
         <button type="button" disabled={!picked.length} onClick={() => onDone(picked)} data-testid={testid && `${testid}-done`}
-          className="pill-btn px-3 py-1.5 text-xs bg-[#4A5D4E] text-white disabled:opacity-40">
+          className="pill-btn px-3 py-1.5 text-xs bg-[#0F766E] text-white disabled:opacity-40">
           Add to {picked.length || ""} supplier{picked.length === 1 ? "" : "s"}
         </button>
       </div>

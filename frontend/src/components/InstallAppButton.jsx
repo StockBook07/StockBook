@@ -43,7 +43,7 @@ export default function InstallAppButton() {
       <button
         data-testid="install-app-btn"
         onClick={install}
-        className="pill-btn inline-flex items-center gap-2 px-4 py-2 bg-[#4A5D4E] text-white text-sm hover:bg-[#3D4D40]"
+        className="pill-btn inline-flex items-center gap-2 px-4 py-2 bg-[#0F766E] text-white text-sm hover:bg-[#115E59]"
       >
         <Download size={16} /> <span>Install app</span>
       </button>
@@ -51,14 +51,14 @@ export default function InstallAppButton() {
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40" onClick={() => setShowIOSHelp(false)}>
           <div className="bg-white w-full max-w-md rounded-t-3xl p-6" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
-              <h3 className="font-serif text-2xl text-[#2C312E]">Install on iPhone</h3>
-              <button onClick={() => setShowIOSHelp(false)} className="p-2 rounded-full hover:bg-[#F2EFEB]"><X size={18} /></button>
+              <h3 className="font-serif text-2xl text-[#1A2E2C]">Install on iPhone</h3>
+              <button onClick={() => setShowIOSHelp(false)} className="p-2 rounded-full hover:bg-[#EAF3F1]"><X size={18} /></button>
             </div>
-            <ol className="mt-4 space-y-3 text-[#2C312E]">
+            <ol className="mt-4 space-y-3 text-[#1A2E2C]">
               <li className="flex items-center gap-2">1. Tap the <Share size={18} className="inline text-[#2F6FED]" /> <b>Share</b> button in Safari</li>
               <li>2. Choose <b>Add to Home Screen</b>, then <b>Add</b></li>
             </ol>
-            <p className="mt-4 text-sm text-[#6B726C]">Stockbook will then open from its icon, full screen, like any other app.</p>
+            <p className="mt-4 text-sm text-[#5B6F6B]">Stockbook will then open from its icon, full screen, like any other app.</p>
           </div>
         </div>
       )}

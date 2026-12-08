@@ -17,24 +17,24 @@ function LostSales() {
     ...items.map((x) => [x.name, x.times, x.days, x.ordered, x.company, x.supplier, x.stock ?? "", x.last])]);
   return (
     <>
-      <p className="mb-4 text-sm text-[#6B726C] max-w-3xl">
+      <p className="mb-4 text-sm text-[#5B6F6B] max-w-3xl">
         Every medicine your staff noted as running out or asked for. The ones at the top run out again and again — keep more of them
         on the shelf so customers don't go to another shop.
       </p>
       <div className="flex flex-wrap items-center gap-2 mb-4">
         {[7, 30, 90, 365].map((d) => (
           <button key={d} type="button" onClick={() => setDays(d)} data-testid={`lost-days-${d}`}
-            className={`pill-btn px-3 py-1.5 text-xs border ${days === d ? "bg-[#4A5D4E] text-white border-[#4A5D4E]" : "bg-white border-[#E5E1DB]"}`}>
+            className={`pill-btn px-3 py-1.5 text-xs border ${days === d ? "bg-[#0F766E] text-white border-[#0F766E]" : "bg-white border-[#D9E6E3]"}`}>
             {d === 365 ? "1 year" : `${d} days`}
           </button>
         ))}
         <button type="button" className={`${lightBtn} ml-auto`} onClick={csv} disabled={!items.length}><Download size={13} /> Excel (CSV)</button>
       </div>
-      {data && <p className="mb-3 text-sm text-[#2C312E]">{data.total} items noted since {shortDate(data.since)} · {items.length} different medicines</p>}
+      {data && <p className="mb-3 text-sm text-[#1A2E2C]">{data.total} items noted since {shortDate(data.since)} · {items.length} different medicines</p>}
       {items.length > 0 && (
-        <div className="overflow-x-auto bg-white rounded-2xl border border-[#E5E1DB]">
+        <div className="overflow-x-auto bg-white rounded-2xl border border-[#D9E6E3]">
           <table className="w-full text-sm" data-testid="lost-table">
-            <thead className="text-left text-xs text-[#6B726C] border-b border-[#E5E1DB]">
+            <thead className="text-left text-xs text-[#5B6F6B] border-b border-[#D9E6E3]">
               <tr>
                 <th className="px-3 py-2 font-medium">Medicine</th>
                 <th className="px-3 py-2 font-medium text-right">Times noted</th>
@@ -44,17 +44,17 @@ function LostSales() {
                 <th className="px-3 py-2 font-medium">Last noted</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#E5E1DB]">
+            <tbody className="divide-y divide-[#D9E6E3]">
               {items.map((x) => (
                 <tr key={(x.medicine_id || "") + x.name} data-testid="lost-row">
-                  <td className="px-3 py-2"><span className="font-medium text-[#2C312E]">{x.name}</span>{x.company && <span className="text-xs text-[#6B726C]"> · {x.company}</span>}</td>
-                  <td className="px-3 py-2 text-right tabular-nums"><b>{x.times}</b>{x.days !== x.times && <span className="text-xs text-[#6B726C]"> ({x.days} days)</span>}</td>
+                  <td className="px-3 py-2"><span className="font-medium text-[#1A2E2C]">{x.name}</span>{x.company && <span className="text-xs text-[#5B6F6B]"> · {x.company}</span>}</td>
+                  <td className="px-3 py-2 text-right tabular-nums"><b>{x.times}</b>{x.days !== x.times && <span className="text-xs text-[#5B6F6B]"> ({x.days} days)</span>}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{x.ordered}</td>
                   <td className="px-3 py-2">{x.supplier}</td>
                   <td className={`px-3 py-2 text-right tabular-nums ${x.stock != null && x.stock <= 0 ? "text-[#B04A3A] font-semibold" : ""}`}>
                     {x.stock != null ? `${+Number(x.stock).toFixed(2)} ${x.unit}` : ""}
                   </td>
-                  <td className="px-3 py-2 whitespace-nowrap text-[#6B726C]">{shortDate(x.last)}</td>
+                  <td className="px-3 py-2 whitespace-nowrap text-[#5B6F6B]">{shortDate(x.last)}</td>
                 </tr>
               ))}
             </tbody>
@@ -82,13 +82,13 @@ function CreditForm({ s, onDone }) {
   };
   const flip = (id) => setIds((t) => { const n = new Set(t); n.has(id) ? n.delete(id) : n.add(id); return n; });
   return (
-    <div className="mt-3 border-t border-[#E5E1DB] pt-3">
-      <ul className="text-sm divide-y divide-[#F2EFEB]">
+    <div className="mt-3 border-t border-[#D9E6E3] pt-3">
+      <ul className="text-sm divide-y divide-[#EAF3F1]">
         {s.credit_pending.map((x) => (
           <li key={x.id} className="flex items-center gap-2 py-1.5">
-            <input type="checkbox" className="h-4 w-4 accent-[#4A5D4E]" checked={ids.has(x.id)} onChange={() => flip(x.id)} />
-            <span className="text-[#2C312E]">{x.medicine_name}</span>
-            <span className="text-xs text-[#6B726C]">{x.quantity}{x.mrp && ` · MRP ${x.mrp}`} · returned {shortDate(x.returned_at)}</span>
+            <input type="checkbox" className="h-4 w-4 accent-[#0F766E]" checked={ids.has(x.id)} onChange={() => flip(x.id)} />
+            <span className="text-[#1A2E2C]">{x.medicine_name}</span>
+            <span className="text-xs text-[#5B6F6B]">{x.quantity}{x.mrp && ` · MRP ${x.mrp}`} · returned {shortDate(x.returned_at)}</span>
           </li>
         ))}
       </ul>
@@ -114,15 +114,15 @@ function Suppliers() {
   const totalCredit = rows.reduce((s, x) => s + x.credit_value, 0);
   return (
     <>
-      <p className="mb-4 text-sm text-[#6B726C] max-w-3xl">
+      <p className="mb-4 text-sm text-[#5B6F6B] max-w-3xl">
         How much you owe each supplier (from Tally) and the items you returned whose credit note hasn't come yet. When a credit note arrives,
         open the supplier and tick what it covers.
       </p>
       {data && (
-        <p className="mb-3 text-sm text-[#2C312E]" data-testid="suppliers-summary">
-          {totalDue > 0 && <>Total owed: <b>{money(totalDue)}</b>{data.dues_updated && <span className="text-[#6B726C]"> (Tally, {shortDate(data.dues_updated)})</span>} · </>}
+        <p className="mb-3 text-sm text-[#1A2E2C]" data-testid="suppliers-summary">
+          {totalDue > 0 && <>Total owed: <b>{money(totalDue)}</b>{data.dues_updated && <span className="text-[#5B6F6B]"> (Tally, {shortDate(data.dues_updated)})</span>} · </>}
           Credit notes pending: <b>{money(totalCredit)}</b> at MRP
-          {!data.dues_updated && <span className="block text-xs text-[#6B726C] mt-1">Supplier balances come with the next Tally sync (the Tally computer needs the newest upload script).</span>}
+          {!data.dues_updated && <span className="block text-xs text-[#5B6F6B] mt-1">Supplier balances come with the next Tally sync (the Tally computer needs the newest upload script).</span>}
         </p>
       )}
       <div className="grid gap-3">
@@ -131,7 +131,7 @@ function Suppliers() {
             <button type="button" className="w-full flex items-center gap-3 text-left" onClick={() => setOpen(open === s.supplier_id ? null : s.supplier_id)}
               disabled={!s.credit_pending.length}>
               {s.credit_pending.length ? (open === s.supplier_id ? <ChevronDown size={16} /> : <ChevronRight size={16} />) : <span className="w-4" />}
-              <span className="font-medium text-[#2C312E]">{s.name}</span>
+              <span className="font-medium text-[#1A2E2C]">{s.name}</span>
               <span className="ml-auto text-sm text-right">
                 {s.due != null && <span className="block">Owe <b>{money(s.due)}</b></span>}
                 {s.credit_pending.length > 0 && <span className="block text-xs text-[#B04A3A]">{s.credit_pending.length} returned item{s.credit_pending.length > 1 ? "s" : ""} waiting for credit · {money(s.credit_value)}</span>}
@@ -140,7 +140,7 @@ function Suppliers() {
             {open === s.supplier_id && <CreditForm s={s} onDone={() => { setOpen(null); load(); }} />}
           </Card>
         ))}
-        {data && rows.length === 0 && <p className="text-sm text-[#6B726C]">Nothing owed and no credit notes waiting.</p>}
+        {data && rows.length === 0 && <p className="text-sm text-[#5B6F6B]">Nothing owed and no credit notes waiting.</p>}
       </div>
     </>
   );

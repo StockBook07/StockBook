@@ -1340,6 +1340,16 @@
   resolved "https://registry.yarnpkg.com/@fontsource/manrope/-/manrope-5.3.0.tgz#31a08e9299e654f9d8f33af80d467cceff295861"
   integrity sha512-obJ1Dv3+uCA6HlHgW8u4BGYxJR9In2HW7gjJhlflEvkrj1X1iSEwu0fToL+JYGC/FEKFfIz1sBuPduvcL2gIAA==
 
+"@fontsource/plus-jakarta-sans@^5.3.1":
+  version "5.3.1"
+  resolved "https://registry.yarnpkg.com/@fontsource/plus-jakarta-sans/-/plus-jakarta-sans-5.3.1.tgz#489f19f05f64a8bfe070c518cb3535e2d77b483c"
+  integrity sha512-69CJHuzGRXTqjLASkPMomwWcv/DBC34jMnQulLyag+2hjfFtcCg8MwRcCgquIVRPx99AZq3rqvKBDOu8a/WCaQ==
+
+"@fontsource/tiro-devanagari-sanskrit@^5.3.1":
+  version "5.3.1"
+  resolved "https://registry.yarnpkg.com/@fontsource/tiro-devanagari-sanskrit/-/tiro-devanagari-sanskrit-5.3.1.tgz#958307d8ce332c5faf67e9ca8cb07e3ceaf113dc"
+  integrity sha512-3a4YJZmwk1WMqd043+QK049mT3OMMn/iZAPRcOuEkj7LYQdd7gdd0W6DxOqYemZM8glwEsroslkXp+ky+wq+sw==
+
 "@hello-pangea/dnd@16.6.0":
   version "16.6.0"
   resolved "https://registry.yarnpkg.com/@hello-pangea/dnd/-/dnd-16.6.0.tgz#7509639c7bd13f55e537b65a9dcfcd54e7c99ac7"

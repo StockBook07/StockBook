@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ShlokaCard from "../components/ShlokaCard";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
 import { ArrowLeft, Check, Lock, LockOpen, LogOut, Search, X } from "lucide-react";
@@ -9,7 +10,6 @@ const KEY = "sb-desk"; // { id, name, locked } — survives a reload, so a locke
 const readState = () => { try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch { return null; } };
 const saveState = (v) => { try { if (v) localStorage.setItem(KEY, JSON.stringify(v)); else localStorage.removeItem(KEY); } catch { /* private mode */ } };
 const app = () => window.StockbookAndroid;
-const QUOTE = "“Every tick helps someone get well sooner.”";
 const shortDay = () => new Date().toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
 const today = () => new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
 
@@ -36,16 +36,16 @@ function Choose({ onPick }) {
     return () => { delete window.stockbookBack; };
   }, []);
   const found = useMemo(() => (q.trim() && data ? data.all.filter((s) => smartMatch(s.name, q)).slice(0, 40) : []), [q, data]);
-  const big = "w-full text-left px-5 py-4 rounded-2xl bg-white border-2 border-[#E5E1DB] text-xl font-semibold text-[#2C312E] active:bg-[#F2EFEB] [overflow-wrap:anywhere]";
+  const big = "w-full text-left px-5 py-4 rounded-2xl bg-white border-2 border-[#D9E6E3] text-xl font-semibold text-[#1A2E2C] active:bg-[#EAF3F1] [overflow-wrap:anywhere]";
   return (
-    <div className="min-h-screen bg-[#F9F8F6] text-[#2C312E]">
+    <div className="min-h-screen bg-[#F5FAF9] text-[#1A2E2C]">
       <div className="max-w-2xl mx-auto px-4 py-6" data-testid="desk-choose">
         <div className="flex items-center gap-3">
           <div className="flex-1 min-w-0">
-            <div className="text-sm uppercase tracking-[0.25em] text-[#6B726C]">{today()}</div>
+            <div className="text-sm uppercase tracking-[0.25em] text-[#5B6F6B]">{today()}</div>
             <h1 className="font-serif text-4xl mt-1">Which supplier is here?</h1>
           </div>
-          <button type="button" onClick={logout} title="Log out" className="shrink-0 p-3 rounded-full text-[#6B726C] hover:bg-[#F2EFEB]" data-testid="desk-logout">
+          <button type="button" onClick={logout} title="Log out" className="shrink-0 p-3 rounded-full text-[#5B6F6B] hover:bg-[#EAF3F1]" data-testid="desk-logout">
             <LogOut size={20} />
           </button>
         </div>
@@ -55,16 +55,16 @@ function Choose({ onPick }) {
           </div>
         )}
         <div className="relative mt-6">
-          <Search size={20} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#9AA09B]" />
+          <Search size={20} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#8BA09B]" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={data?.visiting.length ? "Someone else? Type the name…" : "Type the supplier's name…"}
-            data-testid="desk-search" className="w-full pl-12 pr-4 py-3.5 rounded-2xl bg-white border border-[#E5E1DB] text-lg focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
+            data-testid="desk-search" className="w-full pl-12 pr-4 py-3.5 rounded-2xl bg-white border border-[#D9E6E3] text-lg focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40" />
         </div>
         {found.length > 0 && (
           <div className="mt-3 grid gap-2">
             {found.map((s) => <button key={s.id} type="button" className={big} onClick={() => onPick(s)}>{s.name}</button>)}
           </div>
         )}
-        {q.trim() && data && found.length === 0 && <p className="mt-4 text-lg text-[#6B726C]">No supplier found.</p>}
+        {q.trim() && data && found.length === 0 && <p className="mt-4 text-lg text-[#5B6F6B]">No supplier found.</p>}
       </div>
     </div>
   );
@@ -120,52 +120,52 @@ function SupplierList({ sel, onBack, setLocked }) {
   const shown = useMemo(() => (items || []).filter((x) => !q.trim() || smartMatch(x.name, q) || smartMatch(x.company, q)), [items, q]);
 
   return (
-    <div className="min-h-screen bg-[#F9F8F6] text-[#2C312E]">
+    <div className="min-h-screen bg-[#F5FAF9] text-[#1A2E2C]">
       <div className="max-w-3xl mx-auto px-4 pb-28" data-testid="desk-list">
-        <div className="sticky top-0 z-10 bg-[#F9F8F6] pt-3 pb-3">
+        <div className="sticky top-0 z-10 bg-[#F5FAF9] pt-3 pb-3">
           <div className="flex items-center gap-2 h-11">
             {!locked && (
-              <button type="button" onClick={onBack} title="Back to suppliers" className="shrink-0 p-2 -ml-2 rounded-full hover:bg-[#F2EFEB]" data-testid="desk-back">
+              <button type="button" onClick={onBack} title="Back to suppliers" className="shrink-0 p-2 -ml-2 rounded-full hover:bg-[#EAF3F1]" data-testid="desk-back">
                 <ArrowLeft size={22} />
               </button>
             )}
-            <div className="flex-1 text-sm text-[#9AA09B]">{shortDay()}</div>
+            <div className="flex-1 text-sm text-[#8BA09B]">{shortDay()}</div>
             {locked ? (
               <button type="button" onClick={() => setUnlocking(true)} title="Unlock" data-testid="desk-unlock"
-                className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#E5E1DB] text-[#6B726C] text-sm">
+                className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#D9E6E3] text-[#5B6F6B] text-sm">
                 <Lock size={15} /> Locked
               </button>
             ) : (
               <button type="button" onClick={lock} data-testid="desk-lock"
-                className="shrink-0 pill-btn inline-flex items-center gap-1.5 px-4 py-2 bg-[#2C312E] text-white text-base font-medium">
+                className="shrink-0 pill-btn inline-flex items-center gap-1.5 px-4 py-2 bg-[#1A2E2C] text-white text-base font-medium">
                 <Lock size={16} /> Lock
               </button>
             )}
           </div>
           <h1 className="mt-1 font-sans text-2xl font-semibold leading-snug [overflow-wrap:anywhere]">{sel.name}</h1>
-          <p className="mt-1.5 font-serif italic text-lg text-[#8A918B]" data-testid="desk-quote">{QUOTE}</p>
+          <ShlokaCard variant="compact" className="mt-2" />
           <div className="relative mt-4">
-            <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#9AA09B]" />
+            <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#8BA09B]" />
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a medicine…" data-testid="desk-find"
-              className="w-full pl-11 pr-11 py-3 rounded-xl bg-white border border-[#E5E1DB] text-base focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40" />
-            {q && <button type="button" onClick={() => setQ("")} className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-[#6B726C]" aria-label="Clear"><X size={18} /></button>}
+              className="w-full pl-11 pr-11 py-3 rounded-xl bg-white border border-[#D9E6E3] text-base focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40" />
+            {q && <button type="button" onClick={() => setQ("")} className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-[#5B6F6B]" aria-label="Clear"><X size={18} /></button>}
           </div>
         </div>
-        {items === null && <div className="py-16 text-center text-xl text-[#6B726C]">Loading…</div>}
-        {items && shown.length === 0 && <div className="py-16 text-center text-xl text-[#6B726C]">{items.length ? "No medicine found" : "Nothing needed right now."}</div>}
+        {items === null && <div className="py-16 text-center text-xl text-[#5B6F6B]">Loading…</div>}
+        {items && shown.length === 0 && <div className="py-16 text-center text-xl text-[#5B6F6B]">{items.length ? "No medicine found" : "Nothing needed right now."}</div>}
         <ul className="space-y-2.5">
           {shown.map((it) => (
             <li key={it.id}>
               <button type="button" onClick={() => toggle(it)} data-testid={`desk-item-${it.id}`} role="checkbox" aria-checked={it.mine}
-                className={`w-full text-left flex items-center gap-4 px-4 py-4 rounded-2xl border-2 transition-colors ${it.mine ? "bg-[#E7EEE8] border-[#4A5D4E]" : "bg-white border-[#E5E1DB]"}`}>
-                <span aria-hidden="true" className={`shrink-0 w-9 h-9 rounded-lg border-2 flex items-center justify-center transition-colors ${it.mine ? "bg-[#4A5D4E] border-[#4A5D4E] text-white" : "bg-white border-[#9AA09B]"}`}>
+                className={`w-full text-left flex items-center gap-4 px-4 py-4 rounded-2xl border-2 transition-colors ${it.mine ? "bg-[#E3F1EF] border-[#0F766E]" : "bg-white border-[#D9E6E3]"}`}>
+                <span aria-hidden="true" className={`shrink-0 w-9 h-9 rounded-lg border-2 flex items-center justify-center transition-colors ${it.mine ? "bg-[#0F766E] border-[#0F766E] text-white" : "bg-white border-[#8BA09B]"}`}>
                   {it.mine && <Check size={24} strokeWidth={3} />}
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="text-xl font-semibold leading-snug [overflow-wrap:anywhere]">{it.name}</div>
                   {(it.company || it.required) && (
-                    <div className="mt-1 text-base text-[#6B726C]">
-                      {it.company}{it.company && it.required ? " · " : ""}{it.required && <span>Required: <b className="text-[#2C312E]">{it.required}</b></span>}
+                    <div className="mt-1 text-base text-[#5B6F6B]">
+                      {it.company}{it.company && it.required ? " · " : ""}{it.required && <span>Required: <b className="text-[#1A2E2C]">{it.required}</b></span>}
                     </div>
                   )}
                 </div>
@@ -201,21 +201,21 @@ function Unlock({ onCancel, onDone }) {
     finally { setBusy(false); }
   };
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#2C312E]/40 backdrop-blur-sm px-4" role="dialog">
-      <form onSubmit={submit} className="bg-white rounded-3xl border border-[#E5E1DB] max-w-sm w-full p-7" data-testid="desk-unlock-dialog">
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#1A2E2C]/40 backdrop-blur-sm px-4" role="dialog">
+      <form onSubmit={submit} className="bg-white rounded-3xl border border-[#D9E6E3] max-w-sm w-full p-7" data-testid="desk-unlock-dialog">
         <h2 className="font-serif text-3xl">Unlock</h2>
-        <p className="mt-1 text-[#6B726C]">Only the shop can unlock this screen.</p>
+        <p className="mt-1 text-[#5B6F6B]">Only the shop can unlock this screen.</p>
         {phoneLock && (
-          <button type="button" onClick={phoneUnlock} className="mt-5 w-full pill-btn inline-flex items-center justify-center gap-2 px-5 py-3 bg-[#4A5D4E] text-white text-lg" data-testid="desk-phone-lock">
+          <button type="button" onClick={phoneUnlock} className="mt-5 w-full pill-btn inline-flex items-center justify-center gap-2 px-5 py-3 bg-[#0F766E] text-white text-lg" data-testid="desk-phone-lock">
             <LockOpen size={18} /> Use the phone's lock
           </button>
         )}
         <input ref={box} value={password} onChange={(e) => setPassword(e.target.value)} type="password" placeholder="Desk password" autoComplete="current-password"
-          className="mt-4 w-full px-4 py-3 rounded-xl border border-[#E5E1DB] text-lg" data-testid="desk-unlock-password" />
+          className="mt-4 w-full px-4 py-3 rounded-xl border border-[#D9E6E3] text-lg" data-testid="desk-unlock-password" />
         {error && <p className="mt-2 text-sm font-medium text-[#B04A3A]" data-testid="desk-unlock-error">{error}</p>}
         <div className="mt-6 flex justify-end gap-3">
-          <button type="button" onClick={onCancel} data-esc-close className="pill-btn px-5 py-2.5 border border-[#E5E1DB]">Cancel</button>
-          <button type="submit" disabled={busy || !password} className="pill-btn px-6 py-2.5 bg-[#4A5D4E] text-white disabled:opacity-50">Unlock</button>
+          <button type="button" onClick={onCancel} data-esc-close className="pill-btn px-5 py-2.5 border border-[#D9E6E3]">Cancel</button>
+          <button type="submit" disabled={busy || !password} className="pill-btn px-6 py-2.5 bg-[#0F766E] text-white disabled:opacity-50">Unlock</button>
         </div>
       </form>
     </div>

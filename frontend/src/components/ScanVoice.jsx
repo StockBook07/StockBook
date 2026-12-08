@@ -37,7 +37,7 @@ function BrowserScanner({ onCode, onClose }) {
     <div className="fixed inset-0 z-50 bg-black/80 flex flex-col items-center justify-center p-4" data-testid="barcode-scanner">
       <video ref={videoRef} className="w-full max-w-md rounded-2xl bg-black" playsInline muted />
       <div className="text-white text-sm mt-3">Point the camera at the barcode on the pack</div>
-      <button onClick={onClose} className="mt-4 pill-btn inline-flex items-center gap-2 px-5 py-2 bg-white text-[#2C312E]"><X size={16} /> Cancel</button>
+      <button onClick={onClose} className="mt-4 pill-btn inline-flex items-center gap-2 px-5 py-2 bg-white text-[#1A2E2C]"><X size={16} /> Cancel</button>
     </div>
   );
 }
@@ -74,13 +74,13 @@ export default function ScanVoice({ onText, onCode, size = 16, testid = "" }) {
       {onText && canVoice() && (
         <button type="button" data-testid={`voice-btn${testid}`} onClick={speak} onContextMenu={toggleLang}
           title={`Speak the medicine name (${lang === "hi-IN" ? "Hindi" : "English"}). Long-press / right-click to switch language.`}
-          className={`p-2 rounded-full border border-[#E5E1DB] bg-white hover:bg-[#F2EFEB] ${listening ? "text-[#B04A3A] animate-pulse" : "text-[#4A5D4E]"}`}>
+          className={`p-2 rounded-full border border-[#D9E6E3] bg-white hover:bg-[#EAF3F1] ${listening ? "text-[#B04A3A] animate-pulse" : "text-[#0F766E]"}`}>
           <Mic size={size} />
         </button>
       )}
       {onCode && canScan() && (
         <button type="button" data-testid={`scan-btn${testid}`} onClick={scan} title="Scan the barcode on the pack"
-          className="p-2 rounded-full border border-[#E5E1DB] bg-white text-[#4A5D4E] hover:bg-[#F2EFEB]">
+          className="p-2 rounded-full border border-[#D9E6E3] bg-white text-[#0F766E] hover:bg-[#EAF3F1]">
           <ScanBarcode size={size} />
         </button>
       )}

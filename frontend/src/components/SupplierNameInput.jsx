@@ -52,14 +52,14 @@ export default function SupplierNameInput({ value, onChange, suppliers, placehol
           else if (e.key === "Escape" && open) { e.preventDefault(); setOpen(false); } // first Esc only closes the list
         }}
         placeholder={placeholder}
-        className="w-full px-4 py-2.5 rounded-xl bg-white border border-[#E5E1DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40"
+        className="w-full px-4 py-2.5 rounded-xl bg-white border border-[#D9E6E3] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40"
       />
       {open && matches.length > 0 && !(matches.length === 1 && matches[0].name === value) && (
-        <ul ref={listRef} className="absolute z-30 left-0 right-0 mt-1 max-h-60 overflow-y-auto rounded-xl border border-[#E5E1DB] bg-white shadow-lg py-1">
+        <ul ref={listRef} className="absolute z-30 left-0 right-0 mt-1 max-h-60 overflow-y-auto rounded-xl border border-[#D9E6E3] bg-white shadow-lg py-1">
           {matches.map((s, i) => (
             <li key={s.id}>
               <button type="button" tabIndex={-1} onMouseDown={(e) => e.preventDefault()} onClick={() => { onChange(s.name); setOpen(false); }}
-                className={`w-full text-left px-4 py-2 text-sm ${i === hi ? "bg-[#F2EFEB]" : "hover:bg-[#F2EFEB]"}`}>{s.name}</button>
+                className={`w-full text-left px-4 py-2 text-sm ${i === hi ? "bg-[#EAF3F1]" : "hover:bg-[#EAF3F1]"}`}>{s.name}</button>
             </li>
           ))}
         </ul>

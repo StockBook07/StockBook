@@ -3,7 +3,9 @@ import { useAuth } from "../context/AuthContext";
 import { useNavigate, Navigate } from "react-router-dom";
 import { formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { Eye, EyeOff } from "lucide-react";
+import { Eye, EyeOff, ShieldCheck, Pill, HeartPulse } from "lucide-react";
+import Logo, { LogoMark } from "../components/Logo";
+import ShlokaCard from "../components/ShlokaCard";
 
 
 export default function Login() {
@@ -35,36 +37,41 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-screen grid lg:grid-cols-2 bg-[#F9F8F6]">
-      {/* Left visual */}
-      <div className="relative hidden lg:block">
-        <div className="absolute inset-0 bg-[#3D4D40]" />
-        <div className="absolute inset-0 bg-gradient-to-br from-[#2C312E]/70 via-[#4A5D4E]/50 to-transparent" />
-        <div className="relative z-10 h-full flex flex-col justify-between p-14 text-white">
-          <div>
-            <div className="text-xs uppercase tracking-[0.35em] opacity-80">Pharmacy · Est. Today</div>
-            <h1 className="font-serif text-6xl mt-2 leading-none">Stockbook</h1>
+    <div className="min-h-screen grid lg:grid-cols-2 bg-[#F5FAF9]">
+      {/* Left: brand panel (computers) */}
+      <div className="relative hidden lg:block overflow-hidden">
+        <div className="absolute inset-0 bg-gradient-to-br from-[#14998A] via-[#0F766E] to-[#0A4F49]" />
+        <div className="absolute inset-0 med-pattern" />
+        <div className="absolute -right-24 -bottom-24 w-96 h-96 rounded-full bg-white/5" />
+        <div className="absolute -left-16 top-1/3 w-64 h-64 rounded-full bg-[#2DBBA8]/20 blur-2xl" />
+        <div className="relative z-10 h-full flex flex-col justify-between gap-10 p-12 xl:p-14 text-white">
+          <Logo size={52} light sub="Pharmacy shortbook" />
+          <div className="max-w-lg">
+            <h1 className="font-serif text-4xl xl:text-5xl leading-[1.1]">Never miss a medicine your patients need.</h1>
+            <p className="mt-4 text-base text-white/80 max-w-md">Note what's running low, order from the right supplier, and keep returns, expiry and the H1 register in one calm place.</p>
+            <div className="mt-6 flex flex-wrap gap-2 text-sm">
+              {[[Pill, "Daily shortlist"], [HeartPulse, "Patient care first"], [ShieldCheck, "Private to your shop"]].map(([Icon, t]) => (
+                <span key={t} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 border border-white/15"><Icon size={14} /> {t}</span>
+              ))}
+            </div>
           </div>
-          <div className="max-w-md">
-            <p className="font-serif text-3xl leading-tight">
-              A quiet ledger for what's running low, and where each medicine goes next.
-            </p>
-            <p className="mt-5 text-sm opacity-80">Suppliers, employees and daily notes — organised without the noise.</p>
-          </div>
+          <ShlokaCard variant="hero" className="max-w-lg" />
         </div>
       </div>
 
-      {/* Right form */}
-      <div className="flex items-center justify-center px-6 py-14">
+      {/* Right: sign in */}
+      <div className="relative flex flex-col items-center justify-center px-5 py-10 sm:px-6 med-pattern-light">
         <div className="w-full max-w-md">
-          <div className="mb-10">
-            <div className="text-xs uppercase tracking-[0.25em] text-[#6B726C]">Sign in</div>
-            <h2 className="font-serif text-4xl mt-2 text-[#2C312E]">Open the ledger</h2>
-            <p className="mt-3 text-[#6B726C] text-sm">Enter your credentials to continue.</p>
+          <div className="lg:hidden mb-8 flex justify-center"><Logo size={48} sub="Pharmacy shortbook" /></div>
+          <div className="bg-white rounded-3xl border border-[#D9E6E3] shadow-[0_10px_40px_-12px_rgba(15,118,110,0.18)] p-6 sm:p-8">
+          <div className="mb-7">
+            <div className="hidden lg:flex mb-5"><LogoMark size={44} /></div>
+            <h2 className="font-serif text-3xl text-[#1A2E2C]">Welcome back</h2>
+            <p className="mt-2 text-[#5B6F6B] text-sm">Sign in to open your shop's Stockbook.</p>
           </div>
           <form onSubmit={handleSubmit} className="space-y-5" data-testid="login-form">
             <div>
-              <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-2">Username</label>
+              <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-2">Username</label>
               <input
                 data-testid="login-email"
                 type="text"
@@ -74,12 +81,12 @@ export default function Login() {
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 required
-                className="w-full px-4 py-3 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40 focus:border-[#4A5D4E]"
+                className="w-full px-4 py-3 rounded-xl bg-[#F5FAF9] border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40 focus:border-[#0F766E]"
                 placeholder="e.g. ravi"
               />
             </div>
             <div>
-              <label className="block text-xs uppercase tracking-wider text-[#6B726C] mb-2">Password</label>
+              <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-2">Password</label>
               <div className="relative">
                 <input
                   data-testid="login-password"
@@ -88,14 +95,14 @@ export default function Login() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
-                  className="w-full px-4 py-3 pr-12 rounded-xl bg-white border border-[#E5E1DB] focus:outline-none focus:ring-2 focus:ring-[#4A5D4E]/40 focus:border-[#4A5D4E]"
+                  className="w-full px-4 py-3 pr-12 rounded-xl bg-[#F5FAF9] border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40 focus:border-[#0F766E]"
                   placeholder="••••••••"
                 />
                 <button
                   type="button"
                   data-testid="toggle-password"
                   onClick={() => setShowPw((v) => !v)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#6B726C] hover:text-[#2C312E]"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#5B6F6B] hover:text-[#1A2E2C]"
                 >
                   {showPw ? <EyeOff size={18} /> : <Eye size={18} />}
                 </button>
@@ -110,18 +117,20 @@ export default function Login() {
               data-testid="login-submit"
               type="submit"
               disabled={submitting}
-              className="pill-btn w-full px-6 py-3 bg-[#4A5D4E] text-white hover:bg-[#3D4D40] disabled:opacity-50 transition-colors"
+              className="pill-btn w-full px-6 py-3.5 font-semibold bg-gradient-to-r from-[#14998A] to-[#0F766E] text-white shadow-[0_8px_20px_-8px_rgba(15,118,110,0.6)] hover:from-[#0F766E] hover:to-[#115E59] disabled:opacity-50 transition-colors"
             >
               {submitting ? "Signing in…" : "Sign in"}
             </button>
           </form>
-          <p className="mt-10 text-xs text-[#6B726C]">
+          </div>
+          <p className="mt-6 text-xs text-center text-[#5B6F6B]">
             Only the admin can create employee accounts. Ask them to invite you.
           </p>
           {typeof window !== "undefined" && window.StockbookAndroid && typeof window.StockbookAndroid.changeServer === "function" && (
             <button type="button" onClick={() => window.StockbookAndroid.changeServer()} data-testid="change-server"
-              className="mt-3 text-xs text-[#6B726C] underline">Change server address</button>
+              className="mt-3 block mx-auto text-xs text-[#5B6F6B] underline">Change server address</button>
           )}
+          <ShlokaCard className="mt-8 lg:hidden" />
         </div>
       </div>
     </div>

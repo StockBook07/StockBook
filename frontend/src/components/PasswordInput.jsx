@@ -27,7 +27,7 @@ export default function PasswordInput({ value, onChange, placeholder, className 
         className={`${className} pr-11`} />
       <button type="button" onClick={toggle} disabled={busy} data-testid={testid ? `${testid}-eye` : undefined}
         title={show ? "Hide password" : "Show password"} aria-label={show ? "Hide password" : "Show password"}
-        className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 rounded-full text-[#6B726C] hover:text-[#2C312E] hover:bg-[#F2EFEB] disabled:opacity-50">
+        className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 rounded-full text-[#5B6F6B] hover:text-[#1A2E2C] hover:bg-[#EAF3F1] disabled:opacity-50">
         {show ? <EyeOff size={16} strokeWidth={1.75} /> : <Eye size={16} strokeWidth={1.75} />}
       </button>
     </div>
