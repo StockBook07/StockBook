@@ -1,16 +1,20 @@
 import React, { useState } from "react";
-import { ChevronLeft, ChevronRight, ChevronDown, Share2 } from "lucide-react";
-import { SHLOKAS, shlokaIndexFor } from "../lib/shlokas";
+import { ChevronLeft, ChevronRight, ChevronDown, Share2, ImageDown, Bell, BellOff, HeartPulse } from "lucide-react";
+import { toast } from "sonner";
+import { shlokaFor, tipFor } from "../lib/shlokas";
 import { whatsappUrl, openExternal } from "../lib/device";
+import { useDaily } from "../lib/daily";
+import { dailyImage, shareImage } from "../lib/shareImage";
+import { morningAvailable, morningOn, setMorningOn, MORNING_HOUR } from "../lib/morning";
 
 const OPEN_KEY = "stockbook-shloka-open";
 const LANG_KEY = "stockbook-shloka-lang";
 const read = (k, d) => { try { return localStorage.getItem(k) || d; } catch { return d; } };
 const write = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
 
-const shareText = (s) => `${s.sa.join("\n")}\n\n${s.en}\n${s.hi}\n\n— Bhagavad Gita ${s.ref}`;
+const shareText = (s, t, shop) => `${s.sa.join("\n")}\n\n“${s.en}”\n“${s.hi}”\n— Bhagavad Gita ${s.ref}\n\n♥ Health tip: ${t.en}\n${t.hi}` + (shop ? `\n\n— ${shop}` : "");
 
-function Lotus({ className = "" }) {
+export function Lotus({ className = "" }) {
   return (
     <svg viewBox="0 0 64 40" className={className} aria-hidden="true">
       <g fill="currentColor">
@@ -25,18 +29,36 @@ function Lotus({ className = "" }) {
 }
 
 /**
- * "Shloka of the day" from the Bhagavad Gita, as a quote card.
+ * "Shloka of the day" from the Bhagavad Gita + "Health tip of the day", as a quote card.
  * variant: "card" (pages; can be folded to one line), "hero" (white text on the teal login panel),
  * "compact" (one short line, e.g. on the supplier desk).
  */
 export default function ShlokaCard({ variant = "card", className = "" }) {
+  const daily = useDaily();
   const [offset, setOffset] = useState(0);
   const [open, setOpen] = useState(() => read(OPEN_KEY, "1") === "1");
   const [lang, setLang] = useState(() => read(LANG_KEY, "en"));
-  const s = SHLOKAS[shlokaIndexFor(new Date(), offset)];
+  const [bell, setBell] = useState(morningOn);
+  const [making, setMaking] = useState(false);
+  const now = new Date();
+  const s = shlokaFor(now, offset);
+  const t = tipFor(now, offset);
   const meaning = lang === "hi" ? s.hi : s.en;
   const setL = (l) => { setLang(l); write(LANG_KEY, l); };
   const toggle = () => { setOpen((o) => { write(OPEN_KEY, o ? "0" : "1"); return !o; }); };
+  const toggleBell = () => {
+    const on = !bell; setBell(on); setMorningOn(on);
+    toast.success(on ? `Morning shloka on this phone: every day at ${MORNING_HOUR}:00 AM` : "Morning shloka off on this phone");
+  };
+  const picture = async () => {
+    setMaking(true);
+    try {
+      const blob = await dailyImage({ shloka: s, tip: t, lang, shopName: daily.shop_name });
+      const how = await shareImage(blob, `shloka-${s.ref.replace(".", "-")}.png`, `Bhagavad Gita ${s.ref}`);
+      if (how === "saved") toast.success("Picture saved — share it on WhatsApp status");
+    } catch { toast.error("Couldn't make the picture"); }
+    finally { setMaking(false); }
+  };
 
   if (variant === "compact") {
     return (
@@ -55,13 +77,6 @@ export default function ShlokaCard({ variant = "card", className = "" }) {
   const soft = hero ? "text-white/75" : "text-[#5B6F6B]";
   const btn = hero ? "text-white/80 hover:bg-white/10" : "text-[#5B6F6B] hover:bg-white";
 
-  const nav = (
-    <div className="flex items-center gap-0.5 shrink-0">
-      <button type="button" onClick={() => setOffset((o) => o - 1)} aria-label="Previous shloka" data-testid="shloka-prev" className={`p-1.5 rounded-full ${btn}`}><ChevronLeft size={16} /></button>
-      <button type="button" onClick={() => setOffset((o) => o + 1)} aria-label="Next shloka" data-testid="shloka-next" className={`p-1.5 rounded-full ${btn}`}><ChevronRight size={16} /></button>
-    </div>
-  );
-
   if (!hero && !open) {
     return (
       <button type="button" onClick={toggle} data-testid="shloka-card"
@@ -79,37 +94,56 @@ export default function ShlokaCard({ variant = "card", className = "" }) {
   return (
     <figure data-testid="shloka-card"
       className={`relative overflow-hidden rounded-3xl ${hero ? "bg-white/10 border border-white/20 backdrop-blur-sm" : "border border-[#EBDCC4] bg-gradient-to-br from-[#FFF7EC] via-white to-[#E3F4F0] shadow-[0_1px_2px_rgba(15,118,110,0.05)]"} px-5 py-4 sm:px-6 sm:py-5 ${className}`}>
-      {/* big soft quote mark */}
       <span aria-hidden="true" className={`absolute -top-6 right-3 font-quote text-[120px] leading-none select-none ${hero ? "text-white/10" : "text-[#C9822B]/10"}`}>”</span>
-      <div className="relative flex items-center gap-2">
+      <div className="relative flex items-center gap-1.5">
         <Lotus className={`w-7 h-5 shrink-0 ${hero ? "text-[#FFD9A0]" : "text-[#C9822B]"}`} />
         <div className={`flex-1 min-w-0 text-[10px] sm:text-[11px] uppercase tracking-[0.22em] ${hero ? "text-[#FFE2B8]" : "text-[#9A6B1F]"}`}>Shloka of the day</div>
-        {nav}
+        <button type="button" onClick={() => setOffset((o) => o - 1)} aria-label="Previous shloka" data-testid="shloka-prev" className={`p-1.5 rounded-full ${btn}`}><ChevronLeft size={16} /></button>
+        <button type="button" onClick={() => setOffset((o) => o + 1)} aria-label="Next shloka" data-testid="shloka-next" className={`p-1.5 rounded-full ${btn}`}><ChevronRight size={16} /></button>
+        {!hero && morningAvailable() && (
+          <button type="button" onClick={toggleBell} aria-label={bell ? "Turn off the morning shloka" : "Turn on the morning shloka"} title={`Morning shloka at ${MORNING_HOUR}:00 AM`}
+            data-testid="shloka-bell" className={`p-1.5 rounded-full ${btn} ${bell ? "!text-[#C9822B]" : ""}`}>{bell ? <Bell size={16} /> : <BellOff size={16} />}</button>
+        )}
         {!hero && <button type="button" onClick={toggle} aria-label="Fold" data-testid="shloka-fold" className={`p-1.5 rounded-full ${btn}`}><ChevronDown size={16} className="rotate-180" /></button>}
       </div>
       <blockquote className="relative mt-3">
         <p className={`font-sanskrit text-lg sm:text-xl leading-relaxed ${ink}`} lang="sa" data-testid="shloka-sanskrit">
           {s.sa[0]}<br />{s.sa[1]}
         </p>
-        <p className={`mt-3 font-quote italic text-xl sm:text-[22px] leading-snug ${hero ? "text-white/90" : "text-[#3E4F4C]"} ${lang === "hi" ? "font-sanskrit not-italic text-base sm:text-lg" : ""}`}
+        <p className={`mt-3 ${lang === "hi" ? "font-sanskrit text-base sm:text-lg" : "font-quote italic text-xl sm:text-[22px]"} leading-snug ${hero ? "text-white/90" : "text-[#3E4F4C]"}`}
           lang={lang === "hi" ? "hi" : "en"} data-testid="shloka-meaning">
           “{meaning}”
         </p>
       </blockquote>
-      <figcaption className="relative mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+      <figcaption className="relative mt-3 flex flex-wrap items-center gap-x-2 gap-y-2">
         <span className={`text-sm font-medium ${soft}`}>— Bhagavad Gita {s.ref}</span>
         <span className="flex-1" />
         <span className={`inline-flex rounded-full p-0.5 text-xs ${hero ? "bg-white/10" : "bg-[#EAF3F1]"}`} role="group" aria-label="Meaning in">
           {[["en", "English"], ["hi", "हिंदी"]].map(([k, label]) => (
             <button key={k} type="button" onClick={() => setL(k)} aria-pressed={lang === k} data-testid={`shloka-lang-${k}`}
-              className={`px-2.5 py-1 rounded-full ${lang === k ? (hero ? "bg-white text-[#0F766E]" : "bg-white text-[#0F766E] shadow-sm") : soft}`}>{label}</button>
+              className={`px-2.5 py-1 rounded-full ${lang === k ? "bg-white text-[#0F766E] shadow-sm" : soft}`}>{label}</button>
           ))}
         </span>
-        <button type="button" onClick={() => openExternal(whatsappUrl("", shareText(s)))} data-testid="shloka-share"
-          aria-label="Share on WhatsApp" className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs ${hero ? "text-white/85 hover:bg-white/10" : "text-[#0F766E] hover:bg-white"}`}>
-          <Share2 size={13} /> <span className="hidden sm:inline">Share</span>
-        </button>
       </figcaption>
+      {!hero && (
+        <div className="relative mt-4 pt-3 border-t border-[#EBDCC4]/70 flex items-start gap-2.5" data-testid="health-tip">
+          <span className="mt-0.5 w-7 h-7 rounded-full bg-[#E3F4F0] text-[#0F766E] flex items-center justify-center shrink-0"><HeartPulse size={15} /></span>
+          <div className="min-w-0 flex-1">
+            <div className="text-[10px] sm:text-[11px] uppercase tracking-[0.22em] text-[#0F766E]">Health tip of the day</div>
+            <p className={`mt-0.5 text-[15px] leading-snug text-[#1A2E2C] ${lang === "hi" ? "font-sanskrit" : ""}`} data-testid="health-tip-text">{lang === "hi" ? t.hi : t.en}</p>
+          </div>
+        </div>
+      )}
+      <div className="relative mt-3 flex flex-wrap items-center justify-end gap-1.5">
+        <button type="button" onClick={picture} disabled={making} data-testid="shloka-picture"
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium disabled:opacity-50 ${hero ? "bg-white/15 text-white hover:bg-white/25" : "bg-[#0F766E] text-white hover:bg-[#115E59]"}`}>
+          <ImageDown size={14} /> {making ? "Making…" : "Picture for status"}
+        </button>
+        <button type="button" onClick={() => openExternal(whatsappUrl("", shareText(s, t, daily.shop_name)))} data-testid="shloka-share" aria-label="Share on WhatsApp"
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs ${hero ? "text-white/85 hover:bg-white/10" : "text-[#0F766E] border border-[#D9E6E3] bg-white hover:bg-[#EAF3F1]"}`}>
+          <Share2 size={13} /> Share text
+        </button>
+      </div>
     </figure>
   );
 }

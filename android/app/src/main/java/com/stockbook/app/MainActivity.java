@@ -774,6 +774,39 @@ public class MainActivity extends Activity {
             });
         }
 
+        /** Morning shloka: the coming days' notes ([{date,title,text}]); "[]" turns it off. */
+        @JavascriptInterface
+        public void setMorningNotes(String notesJson, int hour, int minute) {
+            try {
+                MorningWorker.save(MainActivity.this, notesJson, hour, minute);
+            } catch (Exception ignored) {
+            }
+        }
+
+        /** Share a picture (shloka / festival greeting) to WhatsApp status or any app. */
+        @JavascriptInterface
+        public void shareImage(String base64, String filename, String text) {
+            try {
+                String safe = filename.replaceAll("[^A-Za-z0-9._-]", "_");
+                File out = new File(getCacheDir(), safe);
+                try (FileOutputStream fos = new FileOutputStream(out)) {
+                    fos.write(Base64.decode(base64, Base64.DEFAULT));
+                }
+                Uri uri = FileProvider.getUriForFile(MainActivity.this, "com.stockbook.app.files", out);
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType("image/png");
+                send.putExtra(Intent.EXTRA_STREAM, uri);
+                if (text != null && !text.isEmpty()) send.putExtra(Intent.EXTRA_TEXT, text);
+                send.setClipData(ClipData.newRawUri("", uri));
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                Intent chooser = Intent.createChooser(send, "Share picture");
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(chooser);
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "Couldn't share the picture: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        }
+
         /** Admins: keep checking for URGENT items every ~15 minutes, even when the app is closed. */
         @JavascriptInterface
         public void setBackgroundAlerts(boolean on) {

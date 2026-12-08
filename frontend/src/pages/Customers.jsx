@@ -6,6 +6,11 @@ import { toast } from "sonner";
 import { MessageCircle, Check, PackageCheck, X, Trash2, Pause, Play, Plus } from "lucide-react";
 import { useLiveRefresh } from "../lib/live";
 import { whatsappUrl, openExternal } from "../lib/device";
+import { withShloka, dailyNow } from "../lib/daily";
+import { shlokaLine } from "../lib/shlokas";
+
+// Customer message: + shop name and today's shloka line (if switched on in Settings)
+const signed = (text) => withShloka(dailyNow().shop_name ? `${text}\n— ${dailyNow().shop_name}` : text, shlokaLine());
 import { CATEGORIES } from "../lib/categories";
 import { askConfirm } from "../components/ConfirmDialog";
 import { PageHeader, Card, Tabs, Field, input, primaryBtn, lightBtn, shortDate, todayStr } from "../components/PageBits";
@@ -70,7 +75,7 @@ function Orders() {
   };
   const tell = (o) => {
     const text = `Namaste ${o.customer}, your medicine ${o.medicine_name}${o.quantity ? ` (${o.quantity})` : ""} has arrived. Please collect it from the shop.`;
-    openExternal(whatsappUrl(wa(o.phone), text));
+    openExternal(whatsappUrl(wa(o.phone), signed(text)));
     change(o, { told: true });
   };
   const remove = async (o) => {
@@ -171,7 +176,7 @@ function Refills() {
   };
   const remind = (x) => {
     const text = `Namaste ${x.customer}, your monthly medicines${x.medicines ? ` (${x.medicines})` : ""} are due. Shall we keep them ready for you?`;
-    openExternal(whatsappUrl(wa(x.phone), text));
+    openExternal(whatsappUrl(wa(x.phone), signed(text)));
     act(x, "reminded");
   };
   const remove = async (x) => {

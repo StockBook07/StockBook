@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Eye, EyeOff, ShieldCheck, Pill, HeartPulse } from "lucide-react";
 import Logo, { LogoMark } from "../components/Logo";
 import ShlokaCard from "../components/ShlokaCard";
+import FestivalBanner from "../components/FestivalBanner";
 
 
 export default function Login() {
@@ -63,6 +64,7 @@ export default function Login() {
       <div className="relative flex flex-col items-center justify-center px-5 py-10 sm:px-6 med-pattern-light">
         <div className="w-full max-w-md">
           <div className="lg:hidden mb-8 flex justify-center"><Logo size={48} sub="Pharmacy shortbook" /></div>
+          <FestivalBanner className="mb-5" />
           <div className="bg-white rounded-3xl border border-[#D9E6E3] shadow-[0_10px_40px_-12px_rgba(15,118,110,0.18)] p-6 sm:p-8">
           <div className="mb-7">
             <div className="hidden lg:flex mb-5"><LogoMark size={44} /></div>

@@ -11,6 +11,8 @@ import { confirmQtyMrp } from "../components/ConfirmDialog";
 import { joinQty, splitQty } from "../lib/returnsQty";
 import { useLiveRefresh } from "../lib/live";
 import { whatsappUrl, openExternal, saveDownload, printPdf } from "../lib/device";
+import { withShloka } from "../lib/daily";
+import { shlokaLine } from "../lib/shlokas";
 import { toast } from "sonner";
 import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X, FileText, Printer, Search } from "lucide-react";
 import { smartMatch } from "../lib/search";
@@ -63,7 +65,7 @@ function returnText(supplier, items) {
     lines.push("", `*${dayLabel(day)}*`);
     rows.forEach((r) => lines.push([r.quantity, r.medicine_name, r.mrp].filter((x) => String(x || "").trim()).join("  ")));
   });
-  return lines.join("\n");
+  return withShloka(lines.join("\n"), shlokaLine());
 }
 
 /** Small add-row at the bottom of a supplier's card: keeps adding to that party. */
