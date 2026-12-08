@@ -807,6 +807,30 @@ public class MainActivity extends Activity {
             }
         }
 
+        /** Share any file (e.g. the Features brochure PDF) through the phone's share screen. */
+        @JavascriptInterface
+        public void shareFile(String base64, String filename, String mime, String text) {
+            try {
+                String safe = filename.replaceAll("[^A-Za-z0-9._-]", "_");
+                File out = new File(getCacheDir(), safe);
+                try (FileOutputStream fos = new FileOutputStream(out)) {
+                    fos.write(Base64.decode(base64, Base64.DEFAULT));
+                }
+                Uri uri = FileProvider.getUriForFile(MainActivity.this, "com.stockbook.app.files", out);
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType(mime == null || mime.isEmpty() ? "application/octet-stream" : mime);
+                send.putExtra(Intent.EXTRA_STREAM, uri);
+                if (text != null && !text.isEmpty()) send.putExtra(Intent.EXTRA_TEXT, text);
+                send.setClipData(ClipData.newRawUri("", uri));
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                Intent chooser = Intent.createChooser(send, "Share");
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(chooser);
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "Couldn't share the file: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        }
+
         /** Admins: keep checking for URGENT items every ~15 minutes, even when the app is closed. */
         @JavascriptInterface
         public void setBackgroundAlerts(boolean on) {
