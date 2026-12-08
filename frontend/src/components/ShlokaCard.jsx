@@ -7,7 +7,7 @@ import { useDaily } from "../lib/daily";
 import { dailyImage, shareImage } from "../lib/shareImage";
 import { morningAvailable, morningOn, setMorningOn, MORNING_HOUR } from "../lib/morning";
 
-const OPEN_KEY = "stockbook-shloka-open";
+const OPEN_KEY = "stockbook-shloka-open-v2"; // starts folded to one line (work pages stay calm)
 const LANG_KEY = "stockbook-shloka-lang";
 const read = (k, d) => { try { return localStorage.getItem(k) || d; } catch { return d; } };
 const write = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } };
@@ -36,7 +36,7 @@ export function Lotus({ className = "" }) {
 export default function ShlokaCard({ variant = "card", className = "" }) {
   const daily = useDaily();
   const [offset, setOffset] = useState(0);
-  const [open, setOpen] = useState(() => read(OPEN_KEY, "1") === "1");
+  const [open, setOpen] = useState(() => read(OPEN_KEY, "0") === "1");
   const [lang, setLang] = useState(() => read(LANG_KEY, "en"));
   const [bell, setBell] = useState(morningOn);
   const [making, setMaking] = useState(false);
