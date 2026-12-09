@@ -53,6 +53,7 @@ const Customers = page(() => import("@/pages/Customers"));
 const H1Register = page(() => import("@/pages/H1Register"));
 const Expiry = page(() => import("@/pages/Expiry"));
 const ShopReports = page(() => import("@/pages/ShopReports"));
+const OwnerShops = page(() => import("@/pages/OwnerShops"));
 const DeskPage = page(() => import("@/pages/DeskPage"));
 const FeaturesPage = page(() => import("@/pages/FeaturesPage"));
 const PrivacyPage = page(() => import("@/pages/PrivacyPage"));
@@ -120,6 +121,7 @@ function App() {
           <Route path="/h1" element={<ProtectedRoute><H1Register /></ProtectedRoute>} />
           <Route path="/admin/expiry" element={<ProtectedRoute requireAdmin><Expiry /></ProtectedRoute>} />
           <Route path="/admin/reports" element={<ProtectedRoute requireAdmin><ShopReports /></ProtectedRoute>} />
+          <Route path="/admin/shops" element={<ProtectedRoute requireAdmin><OwnerShops /></ProtectedRoute>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         </Suspense>

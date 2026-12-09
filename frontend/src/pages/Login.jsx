@@ -1,39 +1,122 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useNavigate, Navigate, Link } from "react-router-dom";
-import { formatApiError } from "../lib/api";
+import { api, formatApiError } from "../lib/api";
 import { Eye, EyeOff, ShieldCheck, Pill, HeartPulse } from "lucide-react";
 import Logo, { LogoMark } from "../components/Logo";
 import ShlokaCard from "../components/ShlokaCard";
 import FestivalBanner from "../components/FestivalBanner";
 
 
+const INPUT = "w-full px-4 py-3 rounded-xl bg-[#F5FAF9] border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40 focus:border-[#0F766E]";
+const LABEL = "block text-xs uppercase tracking-wider text-[#5B6F6B] mb-2";
+const MAIN_BTN = "pill-btn w-full px-6 py-3.5 font-semibold bg-gradient-to-r from-[#14998A] to-[#0F766E] text-white shadow-[0_8px_20px_-8px_rgba(15,118,110,0.6)] hover:from-[#0F766E] hover:to-[#115E59] disabled:opacity-50 transition-colors";
+
+function Field({ label, testid, ...props }) {
+  return (
+    <div>
+      <label className={LABEL}>{label}</label>
+      <input data-testid={testid} className={INPUT} required {...props} />
+    </div>
+  );
+}
+
+function PasswordField({ label = "Password", testid, value, onChange, autoComplete = "current-password", placeholder = "••••••••" }) {
+  const [show, setShow] = useState(false);
+  return (
+    <div>
+      <label className={LABEL}>{label}</label>
+      <div className="relative">
+        <input data-testid={testid} type={show ? "text" : "password"} autoComplete={autoComplete} value={value}
+          onChange={onChange} required className={`${INPUT} pr-12`} placeholder={placeholder} />
+        <button type="button" data-testid={`${testid}-toggle`} onClick={() => setShow((v) => !v)} aria-label={show ? "Hide password" : "Show password"}
+          className="absolute right-3 top-1/2 -translate-y-1/2 text-[#5B6F6B] hover:text-[#1A2E2C]">
+          {show ? <EyeOff size={18} /> : <Eye size={18} />}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const TITLES = {
+  login: ["Welcome back", "Log in with your mobile number or email."],
+  signup: ["Create your shop's account", ""],
+  signupCode: ["Check your email", ""],
+  forgot: ["Forgot password", "We'll email you a code to set a new password."],
+  forgotCode: ["Set a new password", ""],
+};
+
 export default function Login() {
-  const { user, login } = useAuth();
+  const { user, login, accept } = useAuth();
   const navigate = useNavigate();
+  const [mode, setMode] = useState("login"); // login / signup / signupCode / forgot / forgotCode
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [shop, setShop] = useState({ shop_name: "", owner_name: "", mobile: "", email: "" });
+  const [code, setCode] = useState("");
+  const [sentTo, setSentTo] = useState("");
   const [error, setError] = useState("");
-  const [showPw, setShowPw] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [signup, setSignup] = useState({ open: false, trial_days: 30 });
+
+  useEffect(() => {
+    api.get("/auth/signup", { noRetry: true }).then(({ data }) => setSignup(data)).catch(() => {});
+  }, []);
 
   if (user && user.role) {
     return <Navigate to={user.role === "admin" ? "/admin" : user.role === "desk" ? "/desk" : "/employee"} replace />;
   }
 
-  const handleSubmit = async (e) => {
+  const go = (m) => { setMode(m); setError(""); setCode(""); };
+  const home = (data) => navigate(data.role === "admin" ? "/admin" : data.role === "desk" ? "/desk" : "/employee");
+
+  const run = async (e, job) => {
     e.preventDefault();
     setError("");
     setSubmitting(true);
     try {
-      const data = await login(username, password);
-      navigate(data.role === "admin" ? "/admin" : data.role === "desk" ? "/desk" : "/employee");
+      await job();
     } catch (err) {
       setError(formatApiError(err.response?.data?.detail) || err.message);
     } finally {
       setSubmitting(false);
     }
   };
+
+  const handleSubmit = (e) => run(e, async () => home(await login(username, password)));
+  const startSignup = (e) => run(e, async () => {
+    const { data } = await api.post("/auth/signup/start", { ...shop, password });
+    setSentTo(data.to);
+    go("signupCode");
+  });
+  const finishSignup = (e) => run(e, async () => {
+    const { data } = await api.post("/auth/signup/verify", { email: shop.email, code });
+    home(await accept(data));
+  });
+  const startForgot = (e) => run(e, async () => {
+    const { data } = await api.post("/auth/forgot/start", { login: username });
+    setSentTo(data.to);
+    setPassword("");
+    go("forgotCode");
+  });
+  const finishForgot = (e) => run(e, async () => {
+    const { data } = await api.post("/auth/forgot/verify", { login: username, code, password });
+    home(await accept(data));
+  });
+  const [title, subtitle] = TITLES[mode];
+  const setShopField = (k) => (e) => setShop((v) => ({ ...v, [k]: e.target.value }));
+  const errorBox = error && (
+    <div data-testid="login-error" className="text-sm text-[#B04A3A] bg-[#F7E9E4] border border-[#E9CCC2] rounded-lg px-4 py-3">
+      {error}
+    </div>
+  );
+  const codeField = (
+    <Field label="6-digit code from the email" testid="code-input" inputMode="numeric" autoComplete="one-time-code"
+      maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} placeholder="123456" />
+  );
+  const back = (m, text = "← Back to log in") => (
+    <button type="button" onClick={() => go(m)} className="text-sm text-[#5B6F6B] hover:text-[#1A2E2C]" data-testid={`back-${m}`}>{text}</button>
+  );
 
   return (
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-2 bg-[#F5FAF9]">
@@ -64,76 +147,99 @@ export default function Login() {
           <div className="lg:hidden mb-8 flex justify-center"><Logo size={48} /></div>
           <FestivalBanner className="mb-5" />
           <div className="anim-rise bg-white rounded-3xl border border-[#D9E6E3] shadow-[0_10px_40px_-12px_rgba(15,118,110,0.18)] p-5 sm:p-8">
-          <div className="mb-7">
+          <div className="mb-6">
             <div className="hidden lg:flex mb-5"><LogoMark size={44} /></div>
-            <h2 className="font-serif text-3xl text-[#1A2E2C]">Welcome back</h2>
-            <p className="mt-2 text-[#5B6F6B] text-sm">Sign in to open your shop's Stockbook.</p>
+            <h2 className="font-serif text-3xl text-[#1A2E2C]" data-testid="login-title">{title}</h2>
+            {subtitle && <p className="mt-2 text-[#5B6F6B] text-sm">{subtitle}</p>}
           </div>
+          {mode === "login" && (
           <form onSubmit={handleSubmit} className="space-y-5" data-testid="login-form">
-            <div>
-              <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-2">Username</label>
-              <input
-                data-testid="login-email"
-                type="text"
-                autoCapitalize="none"
-                autoCorrect="off"
-                autoComplete="username"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                required
-                className="w-full px-4 py-3 rounded-xl bg-[#F5FAF9] border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40 focus:border-[#0F766E]"
-                placeholder="e.g. ravi"
-              />
+            <Field label="Mobile number or email" testid="login-email" type="text" autoCapitalize="none" autoCorrect="off"
+              autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. 98765 43210" />
+            <PasswordField testid="login-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+            <div className="-mt-2 text-right">
+              <button type="button" onClick={() => go("forgot")} className="text-xs text-[#0F766E] font-medium" data-testid="forgot-link">Forgot password?</button>
             </div>
-            <div>
-              <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-2">Password</label>
-              <div className="relative">
-                <input
-                  data-testid="login-password"
-                  type={showPw ? "text" : "password"}
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  className="w-full px-4 py-3 pr-12 rounded-xl bg-[#F5FAF9] border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40 focus:border-[#0F766E]"
-                  placeholder="••••••••"
-                />
-                <button
-                  type="button"
-                  data-testid="toggle-password"
-                  onClick={() => setShowPw((v) => !v)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#5B6F6B] hover:text-[#1A2E2C]"
-                >
-                  {showPw ? <EyeOff size={18} /> : <Eye size={18} />}
+            {errorBox}
+            <button data-testid="login-submit" type="submit" disabled={submitting} className={MAIN_BTN}>
+              {submitting ? "Signing in…" : "Log in"}
+            </button>
+            {signup.open && (
+              <div className="pt-4 border-t border-[#E3EEEB] text-center">
+                <p className="text-sm text-[#5B6F6B]">New shop?</p>
+                <button type="button" onClick={() => go("signup")} data-testid="signup-link"
+                  className="pill-btn mt-2 w-full px-6 py-3 font-semibold border-2 border-[#0F766E] text-[#0F766E] hover:bg-[#E6F4F1]">
+                  Create account — {signup.trial_days} days free
                 </button>
               </div>
-            </div>
-            {error && (
-              <div data-testid="login-error" className="text-sm text-[#B04A3A] bg-[#F7E9E4] border border-[#E9CCC2] rounded-lg px-4 py-3">
-                {error}
-              </div>
             )}
-            <button
-              data-testid="login-submit"
-              type="submit"
-              disabled={submitting}
-              className="pill-btn w-full px-6 py-3.5 font-semibold bg-gradient-to-r from-[#14998A] to-[#0F766E] text-white shadow-[0_8px_20px_-8px_rgba(15,118,110,0.6)] hover:from-[#0F766E] hover:to-[#115E59] disabled:opacity-50 transition-colors"
-            >
-              {submitting ? "Signing in…" : "Sign in"}
-            </button>
           </form>
+          )}
+
+          {mode === "signup" && (
+          <form onSubmit={startSignup} className="space-y-4" data-testid="signup-form">
+            <Field label="Shop name" testid="signup-shop" value={shop.shop_name} onChange={setShopField("shop_name")} placeholder="e.g. Sharma Medical Store" />
+            <Field label="Your name" testid="signup-owner" autoComplete="name" value={shop.owner_name} onChange={setShopField("owner_name")} placeholder="e.g. Raj Sharma" />
+            <Field label="Mobile number" testid="signup-mobile" type="tel" inputMode="tel" autoComplete="tel" value={shop.mobile} onChange={setShopField("mobile")} placeholder="10-digit mobile number" />
+            <Field label="Email" testid="signup-email" type="email" autoCapitalize="none" autoComplete="email" value={shop.email} onChange={setShopField("email")} placeholder="We'll send a code here" />
+            <PasswordField label="Make a password" testid="signup-password" autoComplete="new-password" value={password}
+              onChange={(e) => setPassword(e.target.value)} placeholder="At least 6 letters or numbers" />
+            {errorBox}
+            <button data-testid="signup-submit" type="submit" disabled={submitting} className={MAIN_BTN}>
+              {submitting ? "Sending code…" : "Send code to my email"}
+            </button>
+            <p className="text-xs text-[#5B6F6B] text-center">Free for {signup.trial_days} days. You log in with your mobile number or email.</p>
+            <div className="text-center">{back("login")}</div>
+          </form>
+          )}
+
+          {mode === "signupCode" && (
+          <form onSubmit={finishSignup} className="space-y-5" data-testid="signup-code-form">
+            <p className="text-sm text-[#5B6F6B]">We sent a 6-digit code to <b className="text-[#1A2E2C]">{sentTo}</b>. It works for 15 minutes. Check Spam too.</p>
+            {codeField}
+            {errorBox}
+            <button data-testid="signup-verify" type="submit" disabled={submitting || code.length !== 6} className={MAIN_BTN}>
+              {submitting ? "Making your shop…" : "Create my shop"}
+            </button>
+            <div className="flex justify-between">{back("signup", "← Change details")}
+              <button type="button" onClick={startSignup} disabled={submitting} className="text-sm text-[#0F766E] font-medium" data-testid="signup-resend">Send again</button></div>
+          </form>
+          )}
+
+          {mode === "forgot" && (
+          <form onSubmit={startForgot} className="space-y-5" data-testid="forgot-form">
+            <Field label="Mobile number or email" testid="forgot-login" type="text" autoCapitalize="none" autoCorrect="off"
+              autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. 98765 43210" />
+            {errorBox}
+            <button data-testid="forgot-submit" type="submit" disabled={submitting} className={MAIN_BTN}>
+              {submitting ? "Sending code…" : "Email me a code"}
+            </button>
+            <p className="text-xs text-[#5B6F6B] text-center">Staff without an email: ask your shop owner to set a new password.</p>
+            <div className="text-center">{back("login")}</div>
+          </form>
+          )}
+
+          {mode === "forgotCode" && (
+          <form onSubmit={finishForgot} className="space-y-5" data-testid="forgot-code-form">
+            <p className="text-sm text-[#5B6F6B]">We sent a 6-digit code to <b className="text-[#1A2E2C]">{sentTo}</b>. Check Spam too.</p>
+            {codeField}
+            <PasswordField label="New password" testid="forgot-password" autoComplete="new-password" value={password}
+              onChange={(e) => setPassword(e.target.value)} placeholder="At least 6 letters or numbers" />
+            {errorBox}
+            <button data-testid="forgot-verify" type="submit" disabled={submitting || code.length !== 6} className={MAIN_BTN}>
+              {submitting ? "Saving…" : "Save password and log in"}
+            </button>
+            <div className="text-center">{back("login")}</div>
+          </form>
+          )}
           </div>
           <p className="mt-6 text-xs text-center text-[#5B6F6B]">
-            Only the admin can create employee accounts. Ask them to invite you.
+            Staff: your shop owner makes your login in Settings → Users.
           </p>
           <p className="mt-2 text-xs text-center">
             <Link to="/features" className="text-[#0F766E] font-medium" data-testid="login-features">See what Stockbook can do →</Link>
             <span className="mx-2 text-[#B7CBC7]">·</span><Link to="/privacy" className="text-[#5B6F6B]" data-testid="login-privacy">Your data is yours</Link>
           </p>
-          {typeof window !== "undefined" && window.StockbookAndroid && typeof window.StockbookAndroid.changeServer === "function" && (
-            <button type="button" onClick={() => window.StockbookAndroid.changeServer()} data-testid="change-server"
-              className="mt-3 block mx-auto text-xs text-[#5B6F6B] underline">Change server address</button>
-          )}
           <ShlokaCard className="mt-8 lg:hidden" />
         </div>
       </div>

@@ -146,10 +146,12 @@ def _drive_missing(path: Path) -> bool:
     return not Path(anchor).exists()
 
 
-def run_backup(db_path: Path, photos_dir: Path, data_dir: Path) -> dict:
+def run_backup(db_path: Path, photos_dir: Path, data_dir: Path, local: Optional[Path] = None) -> dict:
+    """local: where the copies go (another shop on the same server keeps its own in its own folder)."""
     now = datetime.now()
     name = f"stockbook-{now:%Y-%m-%d_%H%M%S}.db"
-    local = local_dir()
+    own_folder = local is not None
+    local = local or local_dir()
     local.mkdir(parents=True, exist_ok=True)
     dest = local / name
     src = sqlite3.connect(str(db_path))
@@ -165,7 +167,7 @@ def run_backup(db_path: Path, photos_dir: Path, data_dir: Path) -> dict:
     status = {"time": now.isoformat(timespec="seconds"), "file": name, "local_dir": str(local),
               "photos_copied": photos, "extra_dir": "", "extra_ok": None, "extra_error": ""}
     extra = extra_dir()
-    if extra and extra.resolve() != local.resolve():
+    if extra and not own_folder and extra.resolve() != local.resolve():
         status["extra_dir"] = str(extra)
         try:
             if _drive_missing(extra):

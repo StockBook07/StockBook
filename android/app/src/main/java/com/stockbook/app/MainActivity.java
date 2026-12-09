@@ -364,10 +364,13 @@ public class MainActivity extends Activity {
             box.addView(useHttp);
         }
 
-        Button change = new Button(this);
-        change.setText("Change server address");
-        change.setOnClickListener(v -> showSetup(null));
-        box.addView(change);
+        // Every shop uses the same Stockbook address, so this only shows on a phone set to another address
+        if (!DEFAULT_URL.equals(url)) {
+            Button change = new Button(this);
+            change.setText("Change server address");
+            change.setOnClickListener(v -> showSetup(null));
+            box.addView(change);
+        }
         setContentView(box);
     }
 

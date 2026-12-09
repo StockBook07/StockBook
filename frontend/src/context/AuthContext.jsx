@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback } fr
 import { api } from "../lib/api";
 import { setBackgroundAlerts } from "../lib/device";
 import { clearSavedCopies } from "../lib/savedCopy";
+import { refreshDaily } from "../lib/daily";
 
 const AuthContext = createContext(null);
 
@@ -35,14 +36,20 @@ export function AuthProvider({ children }) {
     return () => window.removeEventListener("stockbook-login-ended", ended);
   }, []);
 
-  const login = useCallback(async (username, password) => {
-    const { data } = await api.post("/auth/login", { username, password });
+  // A login reply from the server (log in, new shop, new password): this device is now logged in
+  const accept = useCallback(async (data) => {
     await clearSavedCopies(); // nothing saved from an earlier login shows for this one
     if (data.token) localStorage.setItem("access_token", data.token);
-    setUser({ id: data.id, username: data.username, name: data.name, role: data.role });
+    setUser({ id: data.id, username: data.username, name: data.name, role: data.role, shop: data.shop });
+    refreshDaily(true); // this shop's name and daily quote, not the last login's
     api.get("/auth/me").catch(() => {}); // keep a copy on the phone, so the app opens without internet too
     return data;
   }, []);
+
+  const login = useCallback(async (username, password) => {
+    const { data } = await api.post("/auth/login", { username, password });
+    return accept(data);
+  }, [accept]);
 
   const logout = useCallback(async () => {
     setBackgroundAlerts(false); // phone app: stop checking for urgent items
@@ -54,10 +61,11 @@ export function AuthProvider({ children }) {
     localStorage.removeItem("access_token");
     await clearSavedCopies();
     setUser(false);
+    refreshDaily(true);
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, refresh }}>
+    <AuthContext.Provider value={{ user, loading, login, accept, logout, refresh }}>
       {children}
     </AuthContext.Provider>
   );

@@ -12,6 +12,7 @@ import LanguageSwitch from "../components/LanguageSwitch";
 import TextSizeSwitch from "../components/TextSizeSwitch";
 import NotebookCard from "../components/NotebookCard";
 import StorageCard, { PhoneAppOnServer, PhotosCard } from "../components/StorageCard";
+import { OwnerShopsLink, ShopPlanCard } from "../components/ShopsCards";
 import { useAuth } from "../context/AuthContext";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
@@ -284,6 +285,8 @@ export default function Settings() {
     return () => clearTimeout(t);
   }, [findSetting]);
   const { user } = useAuth();
+  // The server's own settings (updates, disk, health alerts) are only for the server owner's shop
+  const owner = !user?.shop || !!user.shop.owner;
   const [suppliers, setSuppliers] = useState([]);
   const [supplierName, setSupplierName] = useState("");
   const [newDeals, setNewDeals] = useState([]);
@@ -689,6 +692,7 @@ export default function Settings() {
         )}
         <SettingsSearch.Provider value={findSetting}>
 
+        {owner ? <OwnerShopsLink /> : <ShopPlanCard shop={user?.shop} />}
         <FeaturesCard className="" />
 
         <SettingsGroup title="Shop & team" />
@@ -724,7 +728,7 @@ export default function Settings() {
                 <option value="admin">Admin</option>
                 <option value="desk">Desk (shop phone for visiting suppliers)</option>
               </select>
-              <input data-testid="new-user-email" type="text" autoCapitalize="none" required value={newUser.username} onChange={(e) => setNewUser({ ...newUser, username: e.target.value })} placeholder="Username (used to log in)" className="px-4 py-2.5 rounded-xl border border-[#D9E6E3] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30" />
+              <input data-testid="new-user-email" type="text" autoCapitalize="none" required value={newUser.username} onChange={(e) => setNewUser({ ...newUser, username: e.target.value })} placeholder="Mobile number (used to log in)" className="px-4 py-2.5 rounded-xl border border-[#D9E6E3] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30" />
               <PasswordInput testid="new-user-password" required value={newUser.password} onChange={(v) => setNewUser({ ...newUser, password: v })} placeholder="Password" className="w-full px-4 py-2.5 rounded-xl border border-[#D9E6E3] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30" />
             </div>
             <button data-testid="create-user-btn" type="submit" className="pill-btn mt-3 w-full sm:w-auto lg:w-full px-6 py-2.5 bg-[#0F766E] text-white text-sm">Create account</button>
@@ -853,7 +857,7 @@ export default function Settings() {
         <CompaniesCard />
 
         <SettingsGroup title="Daily work" />
-        <NotebookCard />
+        {owner && <NotebookCard />}
 
         {/* Mark as urgent: on/off for everyone (switch visible without opening the card) */}
         <SettingsSection id="urgent-settings" keywords="urgent red important" title="Mark as urgent" icon={AlertTriangle}
@@ -948,14 +952,14 @@ export default function Settings() {
             </li>
             <li>Open the downloaded <b>Stockbook.apk</b>. If the phone asks, allow "Install unknown apps" for Chrome / Files.</li>
             <li>Open Stockbook. The login page opens by itself — no address to type.</li>
-            <li>Log in with the username and password from <b>Team accounts</b> above.</li>
+            <li>Log in with the mobile number and password from <b>Team accounts</b> above.</li>
           </ol>
-          <PhoneAppOnServer />
-          {window.StockbookAndroid && typeof window.StockbookAndroid.changeServer === "function" && (
+          {owner && <PhoneAppOnServer />}
+          {owner && window.StockbookAndroid && typeof window.StockbookAndroid.changeServer === "function" && (
             <button type="button" onClick={() => window.StockbookAndroid.changeServer()}
               className="mt-2 text-xs text-[#5B6F6B] underline">Change this phone's server address</button>
           )}
-          {window.location.origin !== APP_SERVER && (
+          {owner && window.location.origin !== APP_SERVER && (
             <p className="mt-2 text-xs text-[#5B6F6B]" data-testid="server-address-note">
               The app opens <b className="break-all">{APP_SERVER}</b> by itself. To use this server instead, press the phone's
               Back button in the app → <b>Change server address</b> and type{" "}
@@ -979,7 +983,7 @@ export default function Settings() {
         </SettingsSection>
 
         {/* Update Stockbook */}
-        {version && (
+        {version && owner && (
           <SettingsSection id="update-card" keywords="update version new app upgrade latest automatic auto by itself" title="Update Stockbook" icon={Sparkles}
             desc={<>Version: <b data-testid="version-commit">{version.commit || "unknown"}</b>
               {version.date && <> · {version.date}</>}
@@ -1050,7 +1054,7 @@ export default function Settings() {
         )}
 
         <SettingsGroup title="Data & backup" />
-        <StorageCard />
+        {owner && <StorageCard />}
         <PhotosCard />
 
         {/* Backups */}
@@ -1101,7 +1105,7 @@ export default function Settings() {
         <GmailBackupCard />
 
         {/* Health checks + email alerts */}
-        <HealthAlertsCard />
+        {owner && <HealthAlertsCard />}
 
         {tally && <SettingsGroup title="Tally" />}
 
