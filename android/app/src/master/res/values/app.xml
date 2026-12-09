@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Stockbook Master: the server owner's app (all shops, updates, server). Same code, own name, icon and updates. -->
+<resources>
+    <string name="app_name">Stockbook Master</string>
+    <string name="start_path" translatable="false">/master</string>
+    <string name="apk_name" translatable="false">StockbookMaster.apk</string>
+    <string name="version_file" translatable="false">master-version.json</string>
+</resources>
