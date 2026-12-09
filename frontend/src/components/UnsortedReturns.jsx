@@ -123,7 +123,6 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
   const remove = async (ids) => {
-    if (ids.length > 1 && !window.confirm(`Delete ${ids.length} items?`)) return;
     try {
       const { data } = await api.post("/returns/pool/delete", { ids });
       setItems((p) => p.filter((i) => !ids.includes(i.id)));

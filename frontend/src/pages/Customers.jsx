@@ -11,7 +11,7 @@ import { withShloka, dailyNow } from "../lib/daily";
 // Customer message: + shop name and today's shloka line (if switched on in Settings)
 const signed = (text) => withShloka(dailyNow().shop_name ? `${text}\n— ${dailyNow().shop_name}` : text);
 import { CATEGORIES } from "../lib/categories";
-import { askConfirm } from "../components/ConfirmDialog";
+import { quickUndoToast } from "../lib/undo";
 import Sheet, { EmptyState } from "../components/Sheet";
 import { PageHeader, Card, Tabs, Field, input, primaryBtn, lightBtn, shortDate, todayStr } from "../components/PageBits";
 
@@ -80,8 +80,7 @@ function Orders() {
     change(o, { told: true });
   };
   const remove = async (o) => {
-    if (!(await askConfirm(`Delete the order of ${o.medicine_name} for ${o.customer}?`, { yes: "Delete" }))) return;
-    try { await api.delete(`/customer-orders/${o.id}`); load(); } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    try { const { data } = await api.delete(`/customer-orders/${o.id}`); load(); quickUndoToast("Order deleted", data.quick_undo, load); } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
   return (
     <>
@@ -188,8 +187,7 @@ function Refills() {
     act(x, "reminded");
   };
   const remove = async (x) => {
-    if (!(await askConfirm(`Delete the refill reminder for ${x.customer}?`, { yes: "Delete" }))) return;
-    try { await api.delete(`/refills/${x.id}`); load(); } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    try { const { data } = await api.delete(`/refills/${x.id}`); load(); quickUndoToast("Reminder deleted", data.quick_undo, load); } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
   const due = (items || []).filter((x) => x.active && x.next_due <= today);
   return (

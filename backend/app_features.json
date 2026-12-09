@@ -77,7 +77,8 @@
         { "title": "Supplier dues & credit notes", "text": "Keep track of what you owe and what is owed to you." },
         { "title": "Expiry alerts", "text": "See medicines that will expire soon, before it is too late to return them." },
         { "title": "Schedule H1 register", "text": "Every H1 sale recorded and ready to print for inspection." },
-        { "title": "Full history with undo", "text": "See who noted what and when. Made a mistake? Undo it." }
+        { "title": "Full history with undo", "text": "See who noted what and when. Made a mistake? Undo it." },
+        { "title": "Undo instead of \"Are you sure?\"", "text": "Delete straight away and tap Undo if it was a mistake: board, returns, customer orders, H1 and credit book.", "new": true }
       ]
     },
     {

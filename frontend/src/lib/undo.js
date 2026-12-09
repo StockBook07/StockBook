@@ -17,14 +17,14 @@ export function undoToast(message, token, after, opts = {}) {
       after?.();
     },
   };
-  toast.success(message, { duration: 8000, ...opts, ...(opts.action ? { cancel: undo } : { action: undo }) });
+  toast.success(message, { duration: 10000, ...opts, ...(opts.action ? { cancel: undo } : { action: undo }) });
 }
 
 /** After a delete: a message with "Undo" (for whoever deleted it, for a few minutes). */
 export function quickUndoToast(message, token, after) {
   if (!token) { toast.success(message); return; }
   toast.success(message, {
-    duration: 8000,
+    duration: 10000,
     action: {
       label: "Undo",
       onClick: async () => {

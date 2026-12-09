@@ -10,6 +10,7 @@ import { whatsappUrl, openExternal } from "../lib/device";
 import { dailyNow } from "../lib/daily";
 import { rupees } from "../lib/money";
 import { askConfirm } from "../components/ConfirmDialog";
+import { quickUndoToast } from "../lib/undo";
 import { useAuth } from "../context/AuthContext";
 
 const wa = (phone) => (phone && phone.length === 10 ? "91" + phone : phone || "");
@@ -79,8 +80,11 @@ function CustomerSheet({ id, onClose, onChanged }) {
     finally { setBusy(false); }
   };
   const removeEntry = async (en) => {
-    if (!(await askConfirm(`Delete this entry of ₹${rupees(en.amount)}?`, { yes: "Delete" }))) return;
-    try { done((await api.delete(`/credit/entries/${en.id}`)).data, "Entry deleted"); }
+    try {
+      const { data } = await api.delete(`/credit/entries/${en.id}`);
+      done(data);
+      quickUndoToast(`Entry of ₹${rupees(en.amount)} deleted`, data.quick_undo, async () => { try { setC((await api.get(`/credit/customers/${id}`)).data); } catch { /* */ } onChanged(); });
+    }
     catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
   const remind = async () => {
@@ -97,8 +101,9 @@ function CustomerSheet({ id, onClose, onChanged }) {
   };
   const removeCustomer = async () => {
     const owes = c.balance > 0 ? ` They still owe ₹${rupees(c.balance)}.` : "";
-    if (!(await askConfirm(`Remove ${c.name} and all their entries?${owes}`, { yes: "Remove" }))) return;
-    try { await api.delete(`/credit/customers/${id}`); toast.success(`${c.name} removed`); onChanged(); onClose(); }
+    // Ask only when money is still due; otherwise Undo is enough
+    if (owes && !(await askConfirm(`Remove ${c.name} and all their entries?${owes}`, { yes: "Remove" }))) return;
+    try { const { data } = await api.delete(`/credit/customers/${id}`); quickUndoToast(`${c.name} removed`, data.quick_undo, onChanged); onChanged(); onClose(); }
     catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
   const canDelete = (en) => isAdmin || (en.by_id === user?.id && Date.now() - new Date(en.created_at).getTime() < 15 * 60 * 1000);

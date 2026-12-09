@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Plus, Trash2, Download, Printer } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { useLiveRefresh } from "../lib/live";
-import { askConfirm } from "../components/ConfirmDialog";
+import { quickUndoToast } from "../lib/undo";
 import { PageHeader, Card, Field, input, primaryBtn, lightBtn, shortDate, todayStr, downloadCsv } from "../components/PageBits";
 
 const thisMonth = () => todayStr().slice(0, 7);
@@ -43,8 +43,7 @@ export default function H1Register() {
     finally { setBusy(false); }
   };
   const remove = async (x) => {
-    if (!(await askConfirm(`Delete the entry of ${x.medicine_name} for ${x.patient}?`, { yes: "Delete" }))) return;
-    try { await api.delete(`/h1/${x.id}`); load(); } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    try { const { data } = await api.delete(`/h1/${x.id}`); load(); quickUndoToast("Entry deleted", data.quick_undo, load); } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
   const head = ["Date", "Patient", "Address", "Doctor", "Medicine", "Quantity", "Batch", "Bill no."];
   const csv = () => downloadCsv(`H1-register-${month}.csv`, [head, ...(items || []).map((x) =>

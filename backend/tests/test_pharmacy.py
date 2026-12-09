@@ -295,3 +295,35 @@ def test_send_to_another_supplier_makes_it_the_default(tmp_path, monkeypatch):
         assert c.post(f"/api/undo/{r['undo']}", headers=a).status_code == 200
         m = [x for x in c.get("/api/medicines", headers=a).json() if x["id"] == med["id"]][0]
         assert m["default_supplier_name"] == "Kishoram"
+
+
+def test_deletes_can_be_undone(tmp_path, monkeypatch):
+    """Customer orders, refills, H1 entries and credit entries: delete with no "Are you sure?", Undo puts them back."""
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, e, _m = logins(c)
+        o = c.post("/api/customer-orders", json={"customer": "Sharma ji", "phone": "9876543210", "medicine_name": "Thyronorm 50", "quantity": "2", "category": "ethical"}, headers=e).json()
+        tok = c.delete(f"/api/customer-orders/{o['id']}", headers=e).json()["quick_undo"]
+        assert c.get("/api/customer-orders", headers=e).json() == []
+        assert c.post(f"/api/undo/quick/{tok}", headers=e).status_code == 200
+        assert [x["id"] for x in c.get("/api/customer-orders", headers=e).json()] == [o["id"]]
+
+        rf = c.post("/api/refills", json={"customer": "Gupta", "phone": "9999988888", "medicines": "Glycomet 500", "every_days": 30,
+                                          "next_due": date.today().isoformat()}, headers=e).json()
+        tok = c.delete(f"/api/refills/{rf['id']}", headers=e).json()["quick_undo"]
+        assert c.post(f"/api/undo/quick/{tok}", headers=e).status_code == 200
+        assert any(x["id"] == rf["id"] for x in c.get("/api/refills", headers=e).json())
+
+        h = c.post("/api/h1", json={"patient": "Ramesh", "medicine_name": "Azithral 500", "quantity": "1"}, headers=e).json()
+        tok = c.delete(f"/api/h1/{h['id']}", headers=a).json()["quick_undo"]
+        assert c.get("/api/h1", headers=a).json()["items"] == []
+        assert c.post(f"/api/undo/quick/{tok}", headers=a).status_code == 200
+        assert c.get("/api/h1", headers=a).json()["items"][0]["id"] == h["id"]
+
+        cu = c.post("/api/credit/customers", json={"name": "Verma"}, headers=e).json()
+        det = c.post("/api/credit/entries", json={"customer_id": cu["id"], "kind": "gave", "amount": 250}, headers=e).json()
+        eid = det["history"][0]["id"]
+        r = c.delete(f"/api/credit/entries/{eid}", headers=e).json()
+        assert r["balance"] == 0 and r["quick_undo"]
+        assert c.post(f"/api/undo/quick/{r['quick_undo']}", headers=e).status_code == 200
+        assert c.get(f"/api/credit/customers/{cu['id']}", headers=e).json()["balance"] == 250

@@ -22,6 +22,9 @@ from xml.sax.saxutils import escape
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
+# Deletes here can be undone (Undo button / Activity)
+UNDO_TABLES = ("customer_orders", "refills", "h1_register")
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS customer_orders (
     id TEXT PRIMARY KEY,
@@ -481,6 +484,7 @@ def make_router(d) -> APIRouter:
     r = APIRouter()
     get_db, user_dep, admin_dep = d["get_db"], d["get_current_user"], d["require_admin"]
     log, new_id, key = d["log_activity"], d["new_id"], d["search_key"]
+    quick_undo = d.get("quick_undo", lambda aid, user: None)
 
     def _row(x):
         return dict(x) if x is not None else None
@@ -572,8 +576,8 @@ def make_router(d) -> APIRouter:
     def delete_order(oid: str, user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db)):
         o = _order(conn, oid)
         conn.execute("DELETE FROM customer_orders WHERE id = ?", (oid,))
-        log(conn, user, "Deleted customer order", f"{o['medicine_name']} for {o['customer']}")
-        return {"ok": True}
+        aid = log(conn, user, "Deleted customer order", f"{o['medicine_name']} for {o['customer']}")
+        return {"ok": True, "quick_undo": quick_undo(aid, user)}
 
     # ----- Refill reminders -----
     def _refill(conn, rid):
@@ -646,8 +650,8 @@ def make_router(d) -> APIRouter:
     def delete_refill(rid: str, user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db)):
         x = _refill(conn, rid)
         conn.execute("DELETE FROM refills WHERE id = ?", (rid,))
-        log(conn, user, "Deleted refill reminder", x["customer"])
-        return {"ok": True}
+        aid = log(conn, user, "Deleted refill reminder", x["customer"])
+        return {"ok": True, "quick_undo": quick_undo(aid, user)}
 
     # ----- Expiry -----
     @r.get("/expiry")
@@ -761,8 +765,8 @@ def make_router(d) -> APIRouter:
         if not x:
             raise HTTPException(status_code=404, detail="Not found")
         conn.execute("DELETE FROM h1_register WHERE id = ?", (hid,))
-        log(conn, admin, "Deleted H1 register entry", f"{x['medicine_name']} for {x['patient']}")
-        return {"ok": True}
+        aid = log(conn, admin, "Deleted H1 register entry", f"{x['medicine_name']} for {x['patient']}")
+        return {"ok": True, "quick_undo": quick_undo(aid, admin)}
 
     # ----- Supplier dues and credit notes -----
     @r.get("/reports/suppliers")

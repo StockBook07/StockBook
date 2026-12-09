@@ -92,6 +92,7 @@ class EntryIn(BaseModel):
 def make_router(d) -> APIRouter:
     r = APIRouter()
     get_db, user_dep, log, new_id = d["get_db"], d["get_current_user"], d["log_activity"], d["new_id"]
+    quick_undo = d.get("quick_undo", lambda aid, user: None)
 
     def staff_dep(user: dict = Depends(user_dep)) -> dict:
         if user.get("role") not in ("admin", "employee"):
@@ -186,8 +187,8 @@ def make_router(d) -> APIRouter:
         bal = _out(_balances(conn, cid))["balance"]
         conn.execute("DELETE FROM credit_entries WHERE customer_id = ?", (cid,))
         conn.execute("DELETE FROM credit_customers WHERE id = ?", (cid,))
-        log(conn, user, "Credit book: removed customer", f"{c['name']}" + (f" (₹{money(bal)} was due)" if bal else ""))
-        return {"ok": True}
+        aid = log(conn, user, "Credit book: removed customer", f"{c['name']}" + (f" (₹{money(bal)} was due)" if bal else ""))
+        return {"ok": True, "quick_undo": quick_undo(aid, user)}
 
     @r.post("/credit/entries")
     def add_entry(p: EntryIn, user: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db)):
@@ -215,8 +216,8 @@ def make_router(d) -> APIRouter:
                 raise HTTPException(status_code=403, detail="Ask your admin to delete this entry")
         c = _customer(conn, e["customer_id"])
         conn.execute("DELETE FROM credit_entries WHERE id = ?", (eid,))
-        log(conn, user, "Credit book: deleted entry", f"₹{money(e['amount'])} — {c['name']}")
-        return _detail(conn, c["id"])
+        aid = log(conn, user, "Credit book: deleted entry", f"₹{money(e['amount'])} — {c['name']}")
+        return {**_detail(conn, c["id"]), "quick_undo": quick_undo(aid, user)}
 
     @r.post("/credit/customers/{cid}/reminded")
     def reminded(cid: str, _: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db)):

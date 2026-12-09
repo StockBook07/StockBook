@@ -6,7 +6,7 @@ import FindBox from "../components/FindBox";
 import { newClientId, enqueue, isNetworkError, blobToDataUrl, sendOrKeep, withPendingChanges } from "../lib/offlineQueue";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import { toast } from "sonner";
-import { Download, Copy, CopyPlus, Trash2, PackageOpen, Pencil, LayoutGrid, List, Plus, Check, Camera, MessageCircle, AlertTriangle, Pin, PinOff, Search, X, ImagePlus, Send, Link2, ChevronDown, ChevronUp, Forward, Eye, EyeOff } from "lucide-react";
+import { Download, Copy, CopyPlus, Trash2, PackageOpen, Pencil, LayoutGrid, List, Plus, Check, Camera, MessageCircle, AlertTriangle, Pin, PinOff, Search, X, ImagePlus, Send, Link2, ChevronDown, ChevronUp, Forward, Eye, EyeOff, MoreHorizontal } from "lucide-react";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
 import QtyInput from "../components/QtyInput";
 import DateField from "../components/DateField";
@@ -299,6 +299,7 @@ export default function AdminHome() {
   };
   // Edit dialog
   const [editing, setEditing] = useState(null); // { id, medicine_name, quantity }
+  const [moreOpen, setMoreOpen] = useState(false); // the "⋯" menu at the top
   // Card whose "add to another supplier" picker is open: "<logId>__<supplierId>"
   const [addingFor, setAddingFor] = useState(null);
   // Card whose "Send to" picker is open: "<logId>__<supplierId>"
@@ -645,13 +646,13 @@ export default function AdminHome() {
     }
   };
 
-  const bulkDelete = async (supplierId = null, message = "Delete all items for this day?") => {
-    if (!window.confirm(message)) return;
+  // No "Are you sure?": Undo puts everything back
+  const bulkDelete = async (supplierId = null) => {
     try {
       const params = { date };
       if (supplierId) params.supplier_id = supplierId;
       const { data } = await api.delete(`/logs`, { params });
-      undoToast(`${supplierId && supplierId !== UNASSIGNED ? "Removed" : "Deleted"} ${data.deleted} item${data.deleted === 1 ? "" : "s"}`, data.undo, () => load(true));
+      undoToast(`${supplierId && supplierId !== UNASSIGNED ? "Removed" : "Deleted"} ${data.deleted} item${data.deleted === 1 ? "" : "s"}`, data.undo, () => load(true), { duration: 15000 });
       load(true);
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
@@ -923,16 +924,28 @@ export default function AdminHome() {
               <Download size={16} /> <span className="sm:hidden">PDF</span><span className="hidden sm:inline">Download PDF</span>
             </button>
             {logs.length > 0 && <button
-              data-testid="delete-all-btn"
-              onClick={() => bulkDelete()}
-              disabled={logs.length === 0}
-              aria-label="Delete all" title="Delete all"
-              className="pill-btn inline-flex items-center gap-2 px-3 sm:px-5 py-2.5 border border-[#D9E6E3] bg-white text-sm text-[#B04A3A] hover:bg-[#F7E9E4] disabled:opacity-40"
+              data-testid="board-more-btn"
+              onClick={() => setMoreOpen((o) => !o)}
+              aria-label="More" title="More"
+              className={`pill-btn inline-flex items-center px-3 py-2.5 border border-[#D9E6E3] text-sm hover:bg-[#EAF3F1] ${moreOpen ? "bg-[#EAF3F1]" : "bg-white"}`}
             >
-              <Trash2 size={16} /> <span className="hidden sm:inline">Delete all</span>
+              <MoreHorizontal size={18} />
             </button>}
           </div>
         </div>
+        {moreOpen && logs.length > 0 && (
+          <>
+            <div className="fixed inset-0 z-30" onClick={() => setMoreOpen(false)} />
+            <div className="relative z-40 -mt-2 mb-4 md:-mt-6 flex md:justify-end">
+              <div className="w-full md:w-auto bg-white rounded-2xl border border-[#D9E6E3] shadow-lg p-1.5" data-testid="board-more-menu">
+                <button data-testid="delete-all-btn" onClick={() => { setMoreOpen(false); bulkDelete(); }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm text-[#B04A3A] hover:bg-[#F7E9E4] text-left">
+                  <Trash2 size={16} /> Delete this day's whole list ({logs.length})
+                </button>
+              </div>
+            </div>
+          </>
+        )}
         <div className="hidden md:block"><ShlokaCard className="md:-mt-3 md:mb-6 md:max-w-3xl" /></div>
 
         <AdminQuickAdd onSaved={() => load(true)} />
@@ -1209,12 +1222,7 @@ export default function AdminHome() {
                                 )}
                                 <button
                                   data-testid={`clear-column-${col.id}`}
-                                  onClick={() => bulkDelete(
-                                    col.id,
-                                    !isSup
-                                      ? `Delete all ${col.items.length} unassigned item(s)?`
-                                      : `Remove all ${col.items.length} item(s) from ${col.name}'s list? Items that are in no other supplier's list will be deleted.`
-                                  )}
+                                  onClick={() => bulkDelete(col.id)}
                                   disabled={col.items.length === 0}
                                   className={`${hb} hover:!text-[#B04A3A]`}
                                   title="Clear this column"

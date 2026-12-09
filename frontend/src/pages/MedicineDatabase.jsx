@@ -214,7 +214,8 @@ export default function MedicineDatabase() {
 
   const bulkDelete = async () => {
     if (!selectedCount) return;
-    if (!window.confirm(`Delete ${selectedCount} medicine${selectedCount === 1 ? "" : "s"} for good?\n\nTally sync won't add ${selectedCount === 1 ? "it" : "them"} back. If it was a mistake, press Undo, or bring ${selectedCount === 1 ? "it" : "them"} back later from "Recently deleted".`)) return;
+    // Undo + "Recently deleted" put them back, so only a very big delete asks first
+    if (selectedCount > 50 && !window.confirm(`Delete ${selectedCount} medicine${selectedCount === 1 ? "" : "s"} for good?\n\nTally sync won't add ${selectedCount === 1 ? "it" : "them"} back. If it was a mistake, press Undo, or bring ${selectedCount === 1 ? "it" : "them"} back later from "Recently deleted".`)) return;
     try {
       const { data } = await api.post("/medicines/bulk-delete", selectionBody());
       clearSelection();
@@ -298,7 +299,6 @@ export default function MedicineDatabase() {
   };
 
   const remove = async (id) => {
-    if (!window.confirm("Delete this medicine for good? Tally sync won't add it back (you can Undo).")) return;
     try {
       const { data } = await api.delete(`/medicines/${id}`);
       deletedToast(1, data.undo_token);
