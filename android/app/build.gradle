@@ -17,6 +17,20 @@ android {
         versionName System.getenv("STOCKBOOK_VERSION_NAME") ?: "1.0"
     }
 
+    // Two apps from the same code: Stockbook (for shops) and Stockbook Master (the server owner's app,
+    // opens /master). Each has its own name, icon and update files (res/values/app.xml in src/main, src/master).
+    flavorDimensions "app"
+    productFlavors {
+        shop {
+            dimension "app"
+            applicationId "com.stockbook.app"
+        }
+        master {
+            dimension "app"
+            applicationId "com.stockbook.master"
+        }
+    }
+
     signingConfigs {
         release {
             if (ks) {

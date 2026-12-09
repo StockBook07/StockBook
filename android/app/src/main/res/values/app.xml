@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Which app this is. Stockbook Master has its own copy in src/master/res/values/app.xml -->
+<resources>
+    <string name="app_name">Stockbook</string>
+    <!-- The page the app opens on the Stockbook server -->
+    <string name="start_path" translatable="false"></string>
+    <!-- Its own update files (on the server under /api/app/, and on the GitHub release) -->
+    <string name="apk_name" translatable="false">Stockbook.apk</string>
+    <string name="version_file" translatable="false">version.json</string>
+</resources>

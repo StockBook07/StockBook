@@ -69,10 +69,15 @@ final class AppUpdater {
         return server + "/api/app/";
     }
 
-    /** Where to get Stockbook.apk when it must be installed by hand. */
+    /** This app's own files: Stockbook.apk + version.json, or StockbookMaster.apk + master-version.json. */
+    private String apkName() { return activity.getString(R.string.apk_name); }
+    private String versionFile() { return activity.getString(R.string.version_file); }
+    private String appName() { return activity.getString(R.string.app_name); }
+
+    /** Where to get the app when it must be installed by hand. */
     private String apkLink() {
         String s = serverApp();
-        return s.isEmpty() ? RELEASE + "Stockbook.apk" : s + "Stockbook.apk";
+        return s.isEmpty() ? RELEASE + apkName() : s + apkName();
     }
 
     long installedCode() {
@@ -121,8 +126,8 @@ final class AppUpdater {
             for (String place : new String[]{serverApp(), RELEASE}) {
                 if (place.isEmpty()) continue;
                 try {
-                    info = new JSONObject(new String(fetch(place + "version.json", null), "UTF-8"));
-                    if (!info.has("apk")) info.put("apk", place + "Stockbook.apk");
+                    info = new JSONObject(new String(fetch(place + versionFile(), null), "UTF-8"));
+                    if (!info.has("apk")) info.put("apk", place + apkName());
                     break;
                 } catch (Exception ignored) {
                     info = null;
@@ -138,7 +143,7 @@ final class AppUpdater {
                 }
                 long code = got.optLong("versionCode", 0);
                 if (code <= installedCode()) {
-                    if (manual) toast("You have the newest Stockbook app (" + installedName() + ")");
+                    if (manual) toast("You have the newest " + appName() + " app (" + installedName() + ")");
                     return;
                 }
                 if (!manual && prefs().getLong("update_later_code", 0) == code
@@ -150,8 +155,8 @@ final class AppUpdater {
 
     private void ask(JSONObject info) {
         asking = new AlertDialog.Builder(activity)
-                .setTitle("Stockbook update")
-                .setMessage("A new version of the Stockbook app is ready (" + info.optString("versionName") + ").\n\n"
+                .setTitle(appName() + " update")
+                .setMessage("A new version of the " + appName() + " app is ready (" + info.optString("versionName") + ").\n\n"
                         + "It takes about a minute. Your login and all data stay as they are.")
                 .setPositiveButton("Update now", (d, w) -> download(info))
                 .setNegativeButton("Later", (d, w) -> prefs().edit()
@@ -169,13 +174,13 @@ final class AppUpdater {
             waitingForPermission = info;
             new AlertDialog.Builder(activity)
                     .setTitle("Allow app updates")
-                    .setMessage("One time only: on the next screen turn on \"Allow from this source\" for Stockbook, then come back.")
+                    .setMessage("One time only: on the next screen turn on \"Allow from this source\" for " + appName() + ", then come back.")
                     .setPositiveButton("OK", (d, w) -> {
                         try {
                             activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                                     Uri.parse("package:" + activity.getPackageName())));
                         } catch (Exception e) {
-                            toast("Open Settings > Apps > Stockbook > Install unknown apps, and allow it");
+                            toast("Open Settings > Apps > " + appName() + " > Install unknown apps, and allow it");
                         }
                     })
                     .setNegativeButton("Later", (d, w) -> waitingForPermission = null)
@@ -183,7 +188,7 @@ final class AppUpdater {
             return;
         }
         AlertDialog progress = new AlertDialog.Builder(activity)
-                .setTitle("Updating Stockbook")
+                .setTitle("Updating " + appName())
                 .setMessage("Downloading… 0%")
                 .setCancelable(false)
                 .show();
@@ -202,7 +207,7 @@ final class AppUpdater {
                 apk = new File(dir, "Stockbook-" + info.optLong("versionCode") + ".apk");
                 final File out = apk;
                 try (FileOutputStream fos = new FileOutputStream(out)) {
-                    fetch(info.optString("apk", RELEASE + "Stockbook.apk"), (data, n, done, total) -> {
+                    fetch(info.optString("apk", RELEASE + apkName()), (data, n, done, total) -> {
                         fos.write(data, 0, n);
                         if (total > 0) {
                             int pct = (int) (done * 100 / total);
@@ -240,8 +245,8 @@ final class AppUpdater {
             new AlertDialog.Builder(activity)
                     .setTitle("Install the new app once")
                     .setMessage("This update can't replace the old app by itself (one time only).\n\n"
-                            + "1. Uninstall Stockbook (long-press its icon > Uninstall).\n"
-                            + "2. Open the link that comes next and install Stockbook.apk.\n\n"
+                            + "1. Uninstall " + appName() + " (long-press its icon > Uninstall).\n"
+                            + "2. Open the link that comes next and install " + apkName() + ".\n\n"
                             + "After that, updates come by themselves. Your data is safe on the server; just log in again.")
                     .setPositiveButton("Open the link", (d, w) -> {
                         try {
@@ -253,7 +258,7 @@ final class AppUpdater {
                     .show();
             return;
         }
-        Uri uri = FileProvider.getUriForFile(activity, "com.stockbook.app.files", apk);
+        Uri uri = FileProvider.getUriForFile(activity, activity.getPackageName() + ".files", apk);
         Intent i = new Intent(Intent.ACTION_VIEW);
         i.setDataAndType(uri, "application/vnd.android.package-archive");
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);

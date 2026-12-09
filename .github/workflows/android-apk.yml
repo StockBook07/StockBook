@@ -38,19 +38,23 @@ jobs:
             echo "::error::No signing key secret (STOCKBOOK_KEYSTORE_B64) - built with a throwaway key and NOT published, because phones could not update to it by themselves"
           fi
 
-      - name: Build APK
+      - name: Build APK (Stockbook for shops, and Stockbook Master for the server owner)
         env:
           STOCKBOOK_KEYSTORE_PASSWORD: ${{ secrets.STOCKBOOK_KEYSTORE_PASSWORD }}
           STOCKBOOK_KEY_ALIAS: ${{ secrets.STOCKBOOK_KEY_ALIAS }}
           STOCKBOOK_VERSION_CODE: ${{ github.run_number }}
           STOCKBOOK_VERSION_NAME: 1.${{ github.run_number }}
         run: |
-          gradle -p android assembleRelease --no-daemon
-          cp android/app/build/outputs/apk/release/app-release.apk Stockbook.apk
-          # The app checks this file to update itself
-          printf '{"versionCode": %s, "versionName": "1.%s", "apk": "https://github.com/%s/releases/download/apk-latest/Stockbook.apk"}\n' \
-            "${{ github.run_number }}" "${{ github.run_number }}" "${{ github.repository }}" > version.json
-          cat version.json
+          gradle -p android assembleShopRelease assembleMasterRelease --no-daemon
+          cp android/app/build/outputs/apk/shop/release/app-shop-release.apk Stockbook.apk
+          cp android/app/build/outputs/apk/master/release/app-master-release.apk StockbookMaster.apk
+          # Each app checks its own file to update itself
+          REL="https://github.com/${{ github.repository }}/releases/download/apk-latest"
+          printf '{"versionCode": %s, "versionName": "1.%s", "apk": "%s/Stockbook.apk"}\n' \
+            "${{ github.run_number }}" "${{ github.run_number }}" "$REL" > version.json
+          printf '{"versionCode": %s, "versionName": "1.%s", "apk": "%s/StockbookMaster.apk"}\n' \
+            "${{ github.run_number }}" "${{ github.run_number }}" "$REL" > master-version.json
+          cat version.json master-version.json
 
       - uses: actions/upload-artifact@v4
         with:
@@ -58,15 +62,17 @@ jobs:
           path: |
             Stockbook.apk
             version.json
+            StockbookMaster.apk
+            master-version.json
 
       - name: Put the app on the apk-files branch (the Stockbook server copies it from there)
-        if: env.SIGNED == '1'
+        if: env.SIGNED == '1' && github.ref == 'refs/heads/main'
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # One commit only (pushed over the old one), so the repository doesn't grow with every app version.
           # The server reads this branch with its own access key, so it works while the repository is private.
-          mkdir apk-files && cp Stockbook.apk version.json apk-files/ && cd apk-files
+          mkdir apk-files && cp Stockbook.apk version.json StockbookMaster.apk master-version.json apk-files/ && cd apk-files
           git init -q -b apk-files
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -74,7 +80,7 @@ jobs:
           git push -q -f "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git" apk-files
 
       - name: Publish as the latest app download
-        if: env.SIGNED == '1'
+        if: env.SIGNED == '1' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-latest
@@ -82,14 +88,17 @@ jobs:
           make_latest: true
           body: |
             Download **Stockbook.apk** below and open it on the phone to install.
+            **StockbookMaster.apk** is the server owner's app (all shops, updates, server).
             Build ${{ github.run_number }} from ${{ github.sha }}.
             Phones with the app update themselves (they ask "Update now?").
           files: |
             Stockbook.apk
             version.json
+            StockbookMaster.apk
+            master-version.json
 
       - name: Tell the Stockbook server (it copies the new app at once, and phones offer it)
-        if: env.SIGNED == '1'
+        if: env.SIGNED == '1' && github.ref == 'refs/heads/main'
         env:
           SERVER: ${{ vars.STOCKBOOK_SERVER_URL || 'https://stockbook07.duckdns.org' }}
         run: curl -fsS -m 20 -X POST "$SERVER/api/system/new-version" || echo "::warning::Server not reached; it copies the app by itself within the hour"

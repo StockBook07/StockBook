@@ -180,7 +180,7 @@ public class MainActivity extends Activity {
         box.setBackgroundColor(Color.parseColor("#F5FAF9"));
 
         TextView title = new TextView(this);
-        title.setText("Stockbook");
+        title.setText(getString(R.string.app_name));
         title.setTextSize(34);
         title.setTypeface(Typeface.SERIF);
         title.setTextColor(Color.parseColor("#0F766E"));
@@ -321,7 +321,7 @@ public class MainActivity extends Activity {
         });
 
         setContentView(web);
-        web.loadUrl(url);
+        web.loadUrl(url + getString(R.string.start_path)); // Stockbook Master opens /master
     }
 
     private void showOffline(String url, String reason) {
@@ -461,7 +461,7 @@ public class MainActivity extends Activity {
         cameraUri = null;
         if (has(android.Manifest.permission.CAMERA)) try {
             File photo = new File(getCacheDir(), "photo-" + System.currentTimeMillis() + ".jpg");
-            cameraUri = FileProvider.getUriForFile(this, "com.stockbook.app.files", photo);
+            cameraUri = FileProvider.getUriForFile(this, getPackageName() + ".files", photo);
             Intent camera = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
             camera.putExtra(MediaStore.EXTRA_OUTPUT, cameraUri);
             camera.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -659,7 +659,7 @@ public class MainActivity extends Activity {
                 try (FileOutputStream fos = new FileOutputStream(out)) {
                     fos.write(Base64.decode(base64, Base64.DEFAULT));
                 }
-                Uri uri = FileProvider.getUriForFile(MainActivity.this, "com.stockbook.app.files", out);
+                Uri uri = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".files", out);
                 Intent view = new Intent(Intent.ACTION_VIEW);
                 view.setDataAndType(uri, mime);
                 view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -834,7 +834,7 @@ public class MainActivity extends Activity {
                 try (FileOutputStream fos = new FileOutputStream(out)) {
                     fos.write(Base64.decode(base64, Base64.DEFAULT));
                 }
-                Uri uri = FileProvider.getUriForFile(MainActivity.this, "com.stockbook.app.files", out);
+                Uri uri = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".files", out);
                 Intent send = new Intent(Intent.ACTION_SEND);
                 send.setType("image/png");
                 send.putExtra(Intent.EXTRA_STREAM, uri);
@@ -858,7 +858,7 @@ public class MainActivity extends Activity {
                 try (FileOutputStream fos = new FileOutputStream(out)) {
                     fos.write(Base64.decode(base64, Base64.DEFAULT));
                 }
-                Uri uri = FileProvider.getUriForFile(MainActivity.this, "com.stockbook.app.files", out);
+                Uri uri = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".files", out);
                 Intent send = new Intent(Intent.ACTION_SEND);
                 send.setType(mime == null || mime.isEmpty() ? "application/octet-stream" : mime);
                 send.putExtra(Intent.EXTRA_STREAM, uri);
