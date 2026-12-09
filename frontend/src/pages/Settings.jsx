@@ -9,6 +9,7 @@ import GmailAccountCard from "../components/GmailAccountCard";
 import PasswordInput from "../components/PasswordInput";
 import SettingsSection, { SettingsSearch, SettingsGroup } from "../components/SettingsSection";
 import LanguageSwitch from "../components/LanguageSwitch";
+import NotebookCard from "../components/NotebookCard";
 import StorageCard, { PhoneAppOnServer, PhotosCard } from "../components/StorageCard";
 import { useAuth } from "../context/AuthContext";
 import { api, formatApiError } from "../lib/api";
@@ -846,6 +847,7 @@ export default function Settings() {
         <CompaniesCard />
 
         <SettingsGroup title="Daily work" />
+        <NotebookCard />
 
         {/* Mark as urgent: on/off for everyone (switch visible without opening the card) */}
         <SettingsSection id="urgent-settings" keywords="urgent red important" title="Mark as urgent" icon={AlertTriangle}

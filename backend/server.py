@@ -64,6 +64,7 @@ import desk
 import rates
 import credit
 import soft_import
+import notebook
 from collections import deque
 
 JWT_ALGORITHM = "HS256"
@@ -6245,6 +6246,10 @@ api_router.include_router(rates.make_router({
 }))
 api_router.include_router(credit.make_router({
     "get_db": get_db, "get_current_user": get_current_user, "log_activity": log_activity, "new_id": new_id,
+}))
+api_router.include_router(notebook.make_router({
+    "get_db": get_db, "get_current_user": get_current_user, "require_admin": require_admin, "log_activity": log_activity,
+    "get_settings": _get_settings, "put_settings": _put_settings,
 }))
 app.include_router(api_router)
 

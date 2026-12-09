@@ -95,6 +95,7 @@ public class MainActivity extends Activity {
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
     private Uri cameraUri;
+    private boolean pickMultiple; // the page asked for several files (e.g. notebook pages)
     private PermissionRequest pendingWebPermission;
     private AppUpdater updater;
     private String unlockCallback;
@@ -278,6 +279,15 @@ public class MainActivity extends Activity {
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
                 fileCallback = callback;
+                pickMultiple = params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
+                boolean images = true;
+                for (String t : params.getAcceptTypes()) {
+                    if (t != null && !t.trim().isEmpty() && !t.trim().startsWith("image/")) images = false;
+                }
+                if (!images) { // e.g. an Excel or Tally file: any file, no camera
+                    openAnyFilePicker();
+                    return true;
+                }
                 // Taking a photo needs the camera permission (asked once)
                 if (!has(android.Manifest.permission.CAMERA)) {
                     requestPermissions(new String[]{android.Manifest.permission.CAMERA}, REQ_CAMERA_PHOTO);
@@ -423,10 +433,26 @@ public class MainActivity extends Activity {
     }
 
     // ---------- Photos: camera or gallery ----------
+    /** Excel / CSV / Tally files: the phone's file picker for any kind of file. */
+    private void openAnyFilePicker() {
+        Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+        pick.addCategory(Intent.CATEGORY_OPENABLE);
+        pick.setType("*/*");
+        pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, pickMultiple);
+        cameraUri = null;
+        try {
+            startActivityForResult(Intent.createChooser(pick, "Choose a file"), REQ_FILE);
+        } catch (ActivityNotFoundException e) {
+            if (fileCallback != null) fileCallback.onReceiveValue(null);
+            fileCallback = null;
+        }
+    }
+
     private void openPhotoPicker() {
         Intent gallery = new Intent(Intent.ACTION_GET_CONTENT);
         gallery.addCategory(Intent.CATEGORY_OPENABLE);
         gallery.setType("image/*");
+        gallery.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, pickMultiple); // several notebook pages at once
 
         List<Intent> extra = new ArrayList<>();
         cameraUri = null;
@@ -491,7 +517,11 @@ public class MainActivity extends Activity {
         if (requestCode != REQ_FILE || fileCallback == null) return;
         Uri[] result = null;
         if (resultCode == RESULT_OK) {
-            if (data != null && data.getData() != null) {
+            if (pickMultiple && data != null && data.getClipData() != null && data.getClipData().getItemCount() > 1) {
+                int n = data.getClipData().getItemCount();
+                result = new Uri[n];
+                for (int i = 0; i < n; i++) result[i] = data.getClipData().getItemAt(i).getUri();
+            } else if (data != null && data.getData() != null) {
                 result = new Uri[]{data.getData()};
             } else if (data != null && data.getClipData() != null && data.getClipData().getItemCount() > 0) {
                 result = new Uri[]{data.getClipData().getItemAt(0).getUri()};

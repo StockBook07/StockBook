@@ -82,3 +82,41 @@ def test_marg_busy_import(tmp_path, monkeypatch):
         assert r.status_code == 400 and "medicine name" in r.json()["detail"]
         assert _send(c, e, "x.csv", b"name\nA\n").status_code == 403
         assert any(x["action"] == "Imported a medicine file" for x in c.get("/api/activity", headers=a).json())
+
+
+def test_notebook_photo_to_list(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    import notebook
+    sent = []
+
+    def fake(key, model, data, mime):
+        sent.append((key, model, mime))
+        return ('```json\n{"items": [{"name": "Dolo 650", "qty": "2", "company": "", "section": "ethical", "unclear": false},'
+                '{"name": "Telvas AM", "qty": "nil", "company": "Aristo", "section": "ethical", "unclear": true},'
+                '{"name": "", "qty": "1"}]}\n```')
+    monkeypatch.setattr(notebook, "call_gemini", fake)
+    jpg = b"\xff\xd8\xff\xe0" + b"0" * 100
+    with TestClient(server.app) as c:
+        a, e, _m = logins(c)
+        assert c.get("/api/notebook/status", headers=e).json() == {"ready": False}
+        r = c.post("/api/notebook/read", files={"files": ("p.jpg", jpg, "image/jpeg")}, headers=e)
+        assert r.status_code == 400 and "Settings" in r.json()["detail"]
+
+        assert c.put("/api/notebook/settings", json={"key": "short"}, headers=a).status_code == 400
+        assert c.put("/api/notebook/settings", json={"key": "AIza" + "x" * 35}, headers=e).status_code == 403
+        st = c.put("/api/notebook/settings", json={"key": "AIza" + "x" * 31 + "WXYZ"}, headers=a).json()
+        assert st["has_key"] and st["key_end"] == "WXYZ" and "AIza" not in str(st)
+        assert c.get("/api/notebook/status", headers=e).json() == {"ready": True}
+
+        r = c.post("/api/notebook/read", files=[("files", ("p1.jpg", jpg, "image/jpeg")), ("files", ("p2.jpg", jpg, "image/jpeg"))], headers=e)
+        assert r.status_code == 200, r.text
+        assert r.json()["photos"] == 2 and r.json()["items"] == 4
+        assert r.json()["text"].split("\n")[:3] == ["Ethical:", "Dolo 650 - 2", "Telvas AM (Aristo) - nil (?)"]
+        assert sent[0][1] == notebook.DEFAULT_MODEL and sent[0][2] == "image/jpeg"
+        assert c.get("/api/notebook/settings", headers=a).json()["month_photos"] == 2
+
+        assert c.post("/api/notebook/read", files={"files": ("x.txt", b"hello", "text/plain")}, headers=e).status_code == 400
+        c.put("/api/notebook/settings", json={"model": "gemini-x"}, headers=a)
+        c.post("/api/notebook/read", files={"files": ("p.jpg", jpg, "image/jpeg")}, headers=a)
+        assert sent[-1][1] == "gemini-x"
+        assert not c.put("/api/notebook/settings", json={"remove_key": True}, headers=a).json()["has_key"]
