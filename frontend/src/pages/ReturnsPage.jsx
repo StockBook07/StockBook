@@ -19,6 +19,7 @@ import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X
 import { smartMatch } from "../lib/search";
 import CompanyInput from "../components/CompanyInput";
 import { editOnDoubleClick } from "../lib/dblclick";
+import { useFindParam } from "../lib/findParam";
 
 const NO_SUPPLIER = "No supplier";
 
@@ -259,6 +260,7 @@ export default function ReturnsPage() {
 
   // "Find an item" (like Ctrl+F): which list is it in? Looks everywhere: the lists, Returned (admin) and Unsorted items
   const [findQ, setFindQ] = useState("");
+  useFindParam(setFindQ); // opened from the one search box
   const [findAll, setFindAll] = useState({ pending: null, returned: [], pool: [] });
   const findFetched = useRef(0);
   const fetchFindAll = useCallback(async (force = false) => {

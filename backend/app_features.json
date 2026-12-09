@@ -19,6 +19,7 @@
       "items": [
         { "title": "Note an item in seconds", "text": "Type two letters and pick the medicine. Spelling mistakes are fine." },
         { "title": "Speak or scan", "text": "Say the medicine name, or scan the barcode on the strip." },
+        { "title": "One search for everything", "text": "Tap the search button at the top and type a medicine, supplier, customer or phone number. It finds it all and takes you there.", "new": true },
         { "title": "Speak in Hindi too", "text": "Say \"Dolo 650 do patta\" and the name and quantity fill in. Tap EN / हि next to the mic to switch.", "new": true },
         { "title": "Paste a whole list", "text": "Paste a list from WhatsApp or notes and add everything at once.", "new": true },
         { "title": "Notebook photo to list", "text": "Paid plans: take a photo of the notebook page. The items come up typed, ready to check and add.", "new": true },

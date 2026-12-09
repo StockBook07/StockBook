@@ -1,17 +1,20 @@
-import React, { startTransition, useEffect, useState } from "react";
+import React, { startTransition, useEffect, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
 
 /** A find box that stays smooth on big lists: the letters show at once, and the (heavy) list
  *  underneath is filtered as a background job that never holds up typing. */
 export default function FindBox({ value, onChange, placeholder, testid, className = "", inputClassName = "", onKeyDown, autoFocus }) {
   const [text, setText] = useState(value || "");
-  // Cleared from outside (e.g. after jumping to an item): empty the box too
-  useEffect(() => { if (!value) setText(""); }, [value]);
+  const box = useRef(null);
+  // Cleared or filled from outside (after jumping to an item, or from the one search box): show it too.
+  // Not while typing here, so a late background update never overwrites newer letters.
+  useEffect(() => { if (!value) setText(""); else if (document.activeElement !== box.current) setText(value); }, [value]);
   const set = (v) => { setText(v); startTransition(() => onChange(v)); };
   return (
     <div className={`relative ${className}`}>
       <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#8BA09B] pointer-events-none" />
       <input
+        ref={box}
         data-testid={testid}
         value={text}
         autoFocus={autoFocus}

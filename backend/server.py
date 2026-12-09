@@ -2149,6 +2149,52 @@ def pack_of(quantity: str) -> str:
     return m.group(1) if m else ""
 
 
+@api_router.get("/find")
+def find_everything(q: str = "", user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """One search box for the whole app: medicines, items noted in the last 2 weeks, suppliers,
+    credit-book customers, customer orders and return lists. Employees never see supplier info."""
+    out = {"medicines": [], "items": [], "suppliers": [], "customers": [], "orders": [], "returns": []}
+    if len(search_key(q)) < 2:
+        return out
+    admin = user.get("role") == "admin"
+    meds = suggest_medicines(q=q, returns=False, user=user, conn=conn)[:6]
+    if admin:
+        names = {r["id"]: r["name"] for r in _rows_in(conn, "SELECT id, name FROM suppliers WHERE id IN ({marks})",
+                                                       [m["default_supplier_id"] for m in meds if m.get("default_supplier_id")])} if meds else {}
+        for m in meds:
+            m["supplier"] = names.get(m.pop("default_supplier_id", None) or "", "")
+    out["medicines"] = meds
+    where, args = smart_match("medicine_name", q)
+    since = (datetime.now(timezone.utc) - timedelta(days=14)).strftime("%Y-%m-%d")
+    out["items"] = rows(conn.execute(
+        f"SELECT id, medicine_name, quantity, date, status, added_by_name FROM logs WHERE date >= ? AND {where} "
+        "ORDER BY date DESC, created_at DESC LIMIT 8", [since, *args]))
+    if admin:
+        w, a = smart_match("name", q)
+        out["suppliers"] = rows(conn.execute(f"SELECT id, name, phone FROM suppliers WHERE {w} ORDER BY name LIMIT 5", a))
+        w, a = smart_match("medicine_name || ' ' || supplier_name", q)
+        out["returns"] = rows(conn.execute(
+            f"SELECT id, medicine_name, quantity, supplier_name, status FROM returns WHERE status = 'pending' AND {w} "
+            "ORDER BY created_at DESC LIMIT 6", a))
+    else:
+        out["returns"] = rows(conn.execute(
+            f"SELECT id, medicine_name, quantity, status FROM returns WHERE status = 'pending' AND {where} "
+            "ORDER BY created_at DESC LIMIT 6", args))
+    if user.get("role") in ("admin", "employee"):
+        digits = "".join(ch for ch in q if ch.isdigit())
+        w, a = smart_match("name", q)
+        if len(digits) >= 4:
+            w, a = f"({w}) OR phone LIKE ?", [*a, f"%{digits}%"]
+        out["customers"] = rows(conn.execute(f"SELECT id, name, phone FROM credit_customers WHERE {w} ORDER BY name LIMIT 5", a))
+        w, a = smart_match("customer || ' ' || medicine_name", q)
+        if len(digits) >= 4:
+            w, a = f"({w}) OR phone LIKE ?", [*a, f"%{digits}%"]
+        out["orders"] = rows(conn.execute(
+            f"SELECT id, customer, medicine_name, status FROM customer_orders WHERE status IN ('waiting', 'arrived') AND ({w}) "
+            "ORDER BY created_at DESC LIMIT 5", a))
+    return out
+
+
 def _return_memory(conn: sqlite3.Connection, ids: List[str]) -> dict:
     """{medicine id: {"last_mrp": .., "pack": ..}} from the newest return items
     of each medicine (return lists and unsorted items)."""

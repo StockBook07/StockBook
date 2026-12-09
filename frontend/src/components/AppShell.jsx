@@ -1,6 +1,7 @@
 import React, { useEffect } from "react";
 import { NavLink, useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import GlobalSearch from "./GlobalSearch";
 import { LogOut, LayoutDashboard, PillBottle, Settings, Menu, History, ScrollText, X, Undo2, ClipboardList, Users, FileText, CalendarClock, BarChart3, Plus, LifeBuoy, Wallet } from "lucide-react";
 import { useState } from "react";
 import InstallAppButton from "./InstallAppButton";
@@ -159,6 +160,7 @@ export default function AppShell({ children }) {
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
+            {user?.role !== "desk" && <GlobalSearch />}
             <InstallAppButton />
             <button
               data-testid="logout-btn"
