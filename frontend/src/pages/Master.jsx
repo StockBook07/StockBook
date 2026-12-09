@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Crown, Store, Sparkles, Server, UserCog, LogOut, KeyRound, Smartphone, Mail, Download } from "lucide-react";
+import { Crown, Store, Sparkles, Server, UserCog, LogOut, KeyRound, Smartphone, Mail, Download, Monitor } from "lucide-react";
 import { api, formatApiError } from "../lib/api";
 import { MASTER_TOKEN } from "../lib/master";
 import PasswordInput from "../components/PasswordInput";
 import InstallAppButton from "../components/InstallAppButton";
+import MasterInstallButton, { canOfferDesktop } from "../components/MasterInstallButton";
 import UpdateCard from "../components/UpdateCard";
 import StorageCard, { PhoneAppOnServer } from "../components/StorageCard";
 import HealthAlertsCard from "../components/HealthAlertsCard";
@@ -133,6 +134,26 @@ function MasterPhoneApp() {
   );
 }
 
+/** The Master desktop app: Master installed on the computer, with its own window and crown icon. */
+function MasterDesktopApp() {
+  const standalone = window.matchMedia?.("(display-mode: standalone)").matches;
+  return (
+    <div className="bg-white rounded-2xl border border-[#E4E1F5] p-4 sm:p-5" data-testid="master-desktop-app">
+      <div className="font-semibold text-[#1E1A4D] flex items-center gap-2"><Monitor size={16} /> Master desktop app</div>
+      {standalone ? (
+        <p className="mt-1 text-sm text-[#5C5A7A]">You are in the Master app. It always has the newest version: nothing to update by hand.</p>
+      ) : canOfferDesktop() ? (
+        <>
+          <p className="mt-1 text-sm text-[#5C5A7A]">Put Master on this computer as its own program: purple crown icon, its own window, no browser bar. It always has the newest version.</p>
+          <div className="mt-3"><MasterInstallButton /></div>
+        </>
+      ) : (
+        <p className="mt-1 text-sm text-[#5C5A7A]">Open <b>{window.location.host}/master</b> on your computer (Chrome, Edge or Brave) and press <b>Install desktop app</b> at the top.</p>
+      )}
+    </div>
+  );
+}
+
 function AccountPanel({ me, onOut, onToken }) {
   const [f, setF] = useState({ old: "", next: "", again: "" });
   const [busy, setBusy] = useState(false);
@@ -155,11 +176,12 @@ function AccountPanel({ me, onOut, onToken }) {
         <div className="text-sm text-[#5C5A7A]">Logged in as</div>
         <div className="text-lg font-semibold text-[#1E1A4D]" data-testid="master-me">{me.name} <span className="text-sm font-normal text-[#5C5A7A]">({me.username})</span></div>
         <div className="mt-3 flex flex-wrap gap-2 items-center">
-          <InstallAppButton />
+          {!canOfferDesktop() && <InstallAppButton />}
           <button type="button" onClick={onOut} data-testid="master-logout"
             className="pill-btn inline-flex items-center gap-2 px-4 py-2 border border-[#D6D3EE] text-sm"><LogOut size={15} /> Log out</button>
         </div>
       </div>
+      <MasterDesktopApp />
       <MasterPhoneApp />
       <form onSubmit={change} className="bg-white rounded-2xl border border-[#E4E1F5] p-4 sm:p-5 space-y-3">
         <div className="font-semibold text-[#1E1A4D] flex items-center gap-2"><KeyRound size={16} /> Change Master password</div>
@@ -189,7 +211,10 @@ function MasterHome({ me, onOut, onToken }) {
       <header className="bg-[#2A2170] text-white">
         <div className="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
           <Brand small />
-          <span className="hidden sm:inline-flex items-center gap-1.5 text-sm text-[#D9D5FF]"><Crown size={15} className="text-[#F5C451]" /> {me.name}</span>
+          <div className="flex items-center gap-3">
+            <span className="hidden sm:inline-flex items-center gap-1.5 text-sm text-[#D9D5FF]"><Crown size={15} className="text-[#F5C451]" /> {me.name}</span>
+            <MasterInstallButton dark />
+          </div>
         </div>
         <nav className="hidden md:flex max-w-4xl mx-auto px-3 gap-1">
           {TABS.map((t) => (
