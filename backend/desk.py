@@ -9,6 +9,7 @@
   supplier never sees another supplier's ticks. The admin sees the ticks on the board ("Can bring").
 - The admin keeps a short list of visiting suppliers (Settings) so they are one tap away on the Desk.
 """
+import secrets
 import sqlite3
 from datetime import datetime, timezone
 
@@ -29,10 +30,20 @@ CREATE TABLE IF NOT EXISTS log_offers (
 );
 CREATE INDEX IF NOT EXISTS idx_log_offers_log ON log_offers(log_id);
 DROP TABLE IF EXISTS counter_suppliers;
+-- Supplier link: a secret web address for one supplier. They open it on their own phone (no login)
+-- and tick what they can bring, like on the Desk. A new link makes the old one stop working.
+CREATE TABLE IF NOT EXISTS supplier_links (
+    token TEXT PRIMARY KEY,
+    supplier_id TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    created_by TEXT NOT NULL DEFAULT '',
+    opened_at TEXT
+);
 """
 
 # A Desk login may only call these (everything else is refused in get_current_user)
 DESK_PATHS = ("/api/desk/", "/api/auth/")
+LINK_TRIES = "supplier-link"  # wrong link addresses count like wrong passwords (so links can't be guessed)
 
 
 def migrate(conn: sqlite3.Connection):
@@ -156,5 +167,81 @@ def make_router(d) -> APIRouter:
             raise HTTPException(status_code=403, detail="Wrong password")
         d["login_ok"](address, user["username"])
         return {"ok": True}
+
+    # ----- Supplier link: the supplier ticks on their own phone, no login -----
+    def _link_info(conn, sid: str) -> dict:
+        x = conn.execute("SELECT token, created_at, opened_at FROM supplier_links WHERE supplier_id = ?", (sid,)).fetchone()
+        return dict(x) if x else {"token": None, "created_at": None, "opened_at": None}
+
+    @r.get("/supplier-links/{supplier_id}")
+    def get_link(supplier_id: str, _: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+        _supplier(conn, supplier_id)
+        return _link_info(conn, supplier_id)
+
+    class LinkIn(BaseModel):
+        renew: bool = False
+
+    @r.post("/supplier-links/{supplier_id}")
+    def make_link(supplier_id: str, payload: LinkIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+        """Makes the supplier's link (or a new one: the old address then stops working)."""
+        s = _supplier(conn, supplier_id)
+        have = _link_info(conn, s["id"])
+        if have["token"] and not payload.renew:
+            return have
+        conn.execute("DELETE FROM supplier_links WHERE supplier_id = ?", (s["id"],))
+        conn.execute("INSERT INTO supplier_links (token, supplier_id, created_at, created_by) VALUES (?, ?, ?, ?)",
+                     (secrets.token_urlsafe(18), s["id"], _now(), admin["name"]))
+        log(conn, admin, "Supplier link: new link" if have["token"] else "Supplier link: made a link", s["name"])
+        return _link_info(conn, s["id"])
+
+    @r.delete("/supplier-links/{supplier_id}")
+    def stop_link(supplier_id: str, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+        s = _supplier(conn, supplier_id)
+        if conn.execute("DELETE FROM supplier_links WHERE supplier_id = ?", (s["id"],)).rowcount:
+            log(conn, admin, "Supplier link: turned off", s["name"])
+        return _link_info(conn, s["id"])
+
+    def _by_token(conn, token: str, request: Request) -> dict:
+        address = d["client_address"](request)
+        d["login_check"](address, LINK_TRIES)
+        x = conn.execute("SELECT s.id, s.name FROM supplier_links k JOIN suppliers s ON s.id = k.supplier_id WHERE k.token = ?",
+                         ((token or "")[:64],)).fetchone()
+        if not x:
+            d["login_failed"](address, LINK_TRIES)
+            raise HTTPException(status_code=404, detail="This link doesn't work any more. Ask the shop for a new one.")
+        return {"id": x["id"], "name": x["name"]}
+
+    @r.get("/link/{token}")
+    def link_items(token: str, request: Request, conn: sqlite3.Connection = Depends(get_db)):
+        """What the shop still needs today (name, company, quantity), this supplier's own list first.
+        Nothing about prices, other suppliers or who noted it."""
+        sup = _by_token(conn, token, request)
+        d["carry_forward"](conn)
+        conn.execute("UPDATE supplier_links SET opened_at = ? WHERE supplier_id = ?", (_now(), sup["id"]))
+        mine = {x["log_id"] for x in conn.execute("SELECT log_id FROM log_offers WHERE supplier_id = ?", (sup["id"],))}
+        listed = {x["log_id"] for x in conn.execute("SELECT log_id FROM log_suppliers WHERE supplier_id = ?", (sup["id"],))}
+        items = [{"id": x["id"], "name": x["medicine_name"], "company": x["company"] or "", "required": x["order_qty"] or "",
+                  "mine": x["id"] in mine, "your_list": x["id"] in listed}
+                 for x in conn.execute("SELECT id, medicine_name, company, order_qty FROM logs "
+                                       "WHERE date = ? AND ordered_supplier_id IS NULL", (d["today"](),))]
+        items.sort(key=lambda x: (not x["your_list"], d["natural_key"](x["name"])))
+        return {"shop": d["shop_name"](conn), "supplier": sup["name"], "date": d["today"](), "items": items}
+
+    class LinkOfferIn(BaseModel):
+        log_id: str
+        on: bool = True
+
+    @r.put("/link/{token}/offer")
+    def link_offer(token: str, payload: LinkOfferIn, request: Request, conn: sqlite3.Connection = Depends(get_db)):
+        sup = _by_token(conn, token, request)
+        if not conn.execute("SELECT 1 FROM logs WHERE id = ? AND date = ? AND ordered_supplier_id IS NULL",
+                            (payload.log_id, d["today"]())).fetchone():
+            raise HTTPException(status_code=404, detail="The shop doesn't need this item any more")
+        if payload.on:
+            conn.execute("INSERT OR IGNORE INTO log_offers (log_id, supplier_id, created_at) VALUES (?, ?, ?)",
+                         (payload.log_id, sup["id"], _now()))
+        else:
+            conn.execute("DELETE FROM log_offers WHERE log_id = ? AND supplier_id = ?", (payload.log_id, sup["id"]))
+        return {"ok": True, "mine": payload.on}
 
     return r
