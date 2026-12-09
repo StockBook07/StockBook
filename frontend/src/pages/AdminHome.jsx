@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import FindBox from "../components/FindBox";
-import { newClientId, enqueue, isNetworkError, blobToDataUrl } from "../lib/offlineQueue";
+import { newClientId, enqueue, isNetworkError, blobToDataUrl, sendOrKeep, withPendingChanges } from "../lib/offlineQueue";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import { toast } from "sonner";
 import { Download, Copy, CopyPlus, Trash2, PackageOpen, Pencil, LayoutGrid, List, Plus, Check, Camera, MessageCircle, AlertTriangle, Pin, PinOff, Search, X, ImagePlus, Send, Link2, ChevronDown, ChevronUp, Forward, Eye, EyeOff } from "lucide-react";
@@ -334,7 +334,7 @@ export default function AdminHome() {
         api.get("/board-settings").catch(() => ({ data: {} })),
       ]);
       setSuppliers(sRes.data);
-      setLogs(lRes.data);
+      setLogs(withPendingChanges(lRes.data));
       setPins(pRes.data.ids || []);
       setHideOrderedItems(!!bRes.data.hide_ordered_items);
     } catch (err) {
@@ -349,7 +349,7 @@ export default function AdminHome() {
 
   // New items noted by the team (see AppShell alerts): refresh today's board quietly
   useEffect(() => {
-    const onNew = () => { if (date === todayLocal()) api.get("/logs", { params: { date } }).then((r) => setLogs(r.data)).catch(() => {}); };
+    const onNew = () => { if (date === todayLocal()) api.get("/logs", { params: { date } }).then((r) => setLogs(withPendingChanges(r.data))).catch(() => {}); };
     window.addEventListener("stockbook-new-items", onNew);
     return () => window.removeEventListener("stockbook-new-items", onNew);
   }, [date]);
@@ -493,8 +493,8 @@ export default function AdminHome() {
     const target = log.ordered_supplier_id === sid ? null : sid;
     replaceLog({ ...log, ordered_supplier_id: target, ordered_supplier_name: target ? supplierName(target) : null });
     try {
-      const { data } = await api.put(`/logs/${log.id}/order`, { supplier_id: target });
-      replaceLog(data);
+      const data = await sendOrKeep("put", `/logs/${log.id}/order`, { supplier_id: target });
+      if (data) replaceLog(data);
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
       load(true);
@@ -523,9 +523,11 @@ export default function AdminHome() {
       return l;
     }));
     try {
-      const { data } = await api.post("/logs/order-bulk", { supplier_id: col.id, log_ids: [...ids], ordered });
-      const byId = new Map(data.logs.map((l) => [l.id, l]));
-      setLogs((prev) => prev.map((l) => byId.get(l.id) || l));
+      const data = await sendOrKeep("post", "/logs/order-bulk", { supplier_id: col.id, log_ids: [...ids], ordered });
+      if (data) {
+        const byId = new Map(data.logs.map((l) => [l.id, l]));
+        setLogs((prev) => prev.map((l) => byId.get(l.id) || l));
+      }
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
       load(true);
@@ -598,8 +600,8 @@ export default function AdminHome() {
     if ((log.order_qty || "") === value) return;
     replaceLog({ ...log, order_qty: value });
     try {
-      const { data } = await api.put(`/logs/${log.id}`, { order_qty: value });
-      replaceLog(data);
+      const data = await sendOrKeep("put", `/logs/${log.id}`, { order_qty: value });
+      if (data) replaceLog(data);
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
       load(true);
@@ -611,7 +613,8 @@ export default function AdminHome() {
     const label = CATEGORIES.find((c) => c.id === cat)?.label || "no section";
     replaceLog({ ...log, category: cat });
     try {
-      const { data } = await api.put(`/logs/${log.id}`, { category: cat });
+      const data = await sendOrKeep("put", `/logs/${log.id}`, { category: cat });
+      if (!data) return; // no internet: kept on this phone
       replaceLog(data);
       if ((data.category || "") !== (cat || "")) {
         const kept = CATEGORIES.find((c) => c.id === data.category)?.label;
@@ -625,12 +628,14 @@ export default function AdminHome() {
 
   const saveEdit = async () => {
     try {
-      const { data } = await api.put(`/logs/${editing.id}`, {
+      const change = {
         medicine_name: editing.medicine_name,
         quantity: editing.quantity,
         category: editing.category || "",
         order_qty: editing.order_qty || "",
-      });
+      };
+      const data = await sendOrKeep("put", `/logs/${editing.id}`, change);
+      if (!data) { setLogs((p) => p.map((l) => (l.id === editing.id ? { ...l, ...change } : l))); setEditing(null); return; }
       replaceLog(data);
       setEditing(null);
       undoToast("Updated", data.undo, () => load(true));
@@ -654,9 +659,9 @@ export default function AdminHome() {
 
   const removeLog = async (id) => {
     try {
-      const { data } = await api.delete(`/logs/${id}`);
+      const data = await sendOrKeep("delete", `/logs/${id}`);
       setLogs((p) => p.filter((l) => l.id !== id));
-      undoToast("Deleted", data.undo, () => load(true));
+      if (data) undoToast("Deleted", data.undo, () => load(true));
     } catch { toast.error("Failed"); }
   };
 

@@ -40,6 +40,7 @@ export function AuthProvider({ children }) {
     await clearSavedCopies(); // nothing saved from an earlier login shows for this one
     if (data.token) localStorage.setItem("access_token", data.token);
     setUser({ id: data.id, username: data.username, name: data.name, role: data.role });
+    api.get("/auth/me").catch(() => {}); // keep a copy on the phone, so the app opens without internet too
     return data;
   }, []);
 
