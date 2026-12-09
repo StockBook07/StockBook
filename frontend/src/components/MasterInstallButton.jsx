@@ -54,7 +54,7 @@ export default function MasterInstallButton({ dark = false }) {
       </button>
       {help && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setHelp(false)}>
-          <div className="bg-white w-full max-w-md rounded-3xl p-6 text-[#1E1A4D]" onClick={(e) => e.stopPropagation()} data-testid="master-install-help">
+          <div className="bg-white w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl p-6 text-[#1E1A4D]" onClick={(e) => e.stopPropagation()} data-testid="master-install-help">
             <div className="flex items-center justify-between">
               <h3 className="font-semibold text-xl">Install the desktop app</h3>
               <button type="button" onClick={() => setHelp(false)} className="p-2 rounded-full hover:bg-[#EEEBFA]"><X size={18} /></button>
@@ -72,6 +72,16 @@ export default function MasterInstallButton({ dark = false }) {
                 <li>No icon? Open the browser menu (<b>⋮</b>, <b>≡</b> or <b>…</b> at the top right), go to <b>Save and share</b> or <b>Apps</b>, and click <b>Install page as app</b> (or <b>Install Stockbook Master</b>).</li>
                 <li>Make sure you are on the <b>/master</b> page when you do this, so you get the Master app and not the shop app.</li>
               </ol>
+            )}
+            {!isFirefox() && !isMacSafari() && (
+              <div className="mt-4 rounded-2xl bg-[#FFF7E0] border border-[#F5D98A] p-3 text-sm" data-testid="master-install-shop-first">
+                <b>Shop app already on this computer?</b> (The address bar shows a small <b>open in app</b> box with an arrow.) The browser then won't install Master. Do this once:
+                <ol className="mt-2 space-y-1 list-decimal pl-5">
+                  <li>Remove the shop app: open it and click <b>Uninstall</b> at the top (don't tick "clear data").</li>
+                  <li>Come back to this page, reload it, and press <b>Install desktop app</b>.</li>
+                  <li>Then open <b>{window.location.host}</b> and install the shop app again. Both apps stay side by side.</li>
+                </ol>
+              </div>
             )}
             <p className="mt-4 text-sm text-[#5C5A7A]">Stockbook Master then opens from its purple crown icon, in its own window, like any other program. It always has the newest version: nothing to update by hand.</p>
           </div>
