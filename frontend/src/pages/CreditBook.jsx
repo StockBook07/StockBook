@@ -217,9 +217,9 @@ export default function CreditBook() {
         )}
 
         <div className="mt-5 flex items-center gap-2">
-          <label className="flex-1 flex items-center gap-2 px-4 py-2.5 rounded-full border border-[#D9E6E3] bg-white">
-            <Search size={16} className="text-[#5B6F6B]" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a customer…" className="flex-1 bg-transparent outline-none text-sm" data-testid="credit-search" />
+          <label className="flex-1 min-w-0 flex items-center gap-2 px-4 py-2.5 rounded-full border border-[#D9E6E3] bg-white">
+            <Search size={16} className="text-[#5B6F6B] shrink-0" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a customer…" className="flex-1 min-w-0 bg-transparent outline-none text-sm" data-testid="credit-search" />
             {q && <button type="button" onClick={() => setQ("")} aria-label="Clear"><X size={16} /></button>}
           </label>
           <button type="button" onClick={() => setAdding(true)} data-testid="credit-new"

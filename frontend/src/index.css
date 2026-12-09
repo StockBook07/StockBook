@@ -72,6 +72,7 @@ html.dark ::placeholder { color: #7D847E; }
 
 body {
     margin: 0;
+    overflow-x: hidden; /* phones: never scroll sideways, whatever the screen size or text size */
     font-family: 'Manrope', -apple-system, BlinkMacSystemFont, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -285,3 +286,7 @@ html.no-motion *, html.no-motion *::before, html.no-motion *::after { animation:
 
 /* Hindi: spaced-out capitals break Devanagari letters apart */
 html[lang="hi"] body * { letter-spacing: normal !important; }
+
+/* Phones with big text or small screens: boxes and long words shrink / wrap instead of pushing the page wider */
+input, select, textarea { min-width: 0; max-width: 100%; }
+img, video { max-width: 100%; }
