@@ -1,11 +1,12 @@
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
-import { MessageCircle, Phone, ChevronDown, ShieldCheck, Sparkles, Search } from "lucide-react";
+import { MessageCircle, Phone, ChevronDown, ShieldCheck, Sparkles, Search, GraduationCap } from "lucide-react";
 import AppShell from "../components/AppShell";
 import { useAuth } from "../context/AuthContext";
 import { useAppFeatures, contactPhone, contactWhatsapp } from "../lib/appFeatures";
 import { whatsappUrl, openExternal } from "../lib/device";
 import { PageHeader } from "../components/PageBits";
+import StaffGuide from "../components/StaffGuide";
 
 // Short answers in simple English. admin: true = only the admin sees it.
 const FAQ = [
@@ -37,6 +38,7 @@ export default function HelpPage() {
   const { data } = useAppFeatures();
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(-1);
+  const [guide, setGuide] = useState(false);
   const contact = data?.contact || "";
   const wa = contactWhatsapp(contact);
   const tel = contactPhone(contact);
@@ -71,6 +73,16 @@ export default function HelpPage() {
             </p>
           )}
         </section>
+
+        <button type="button" data-testid="help-show-guide" onClick={() => setGuide(true)}
+          className="w-full mb-4 flex items-center gap-3 text-left rounded-2xl bg-white border border-[#D9E6E3] px-4 py-3.5 hover:bg-[#F5FAF9]">
+          <span className="w-10 h-10 rounded-xl bg-[#E3F2EF] text-[#0F766E] flex items-center justify-center shrink-0"><GraduationCap size={20} /></span>
+          <span className="flex-1 min-w-0">
+            <span className="block font-medium text-[#1A2E2C]">{isAdmin ? "Staff guide" : "Quick guide"}</span>
+            <span className="block text-sm text-[#5B6F6B]">{isAdmin ? "The 4 screens new staff see on their first day. Show it to someone new." : "How to note items, speak them, and work without internet."}</span>
+          </span>
+        </button>
+        <StaffGuide open={guide} onClose={() => setGuide(false)} />
 
         <div className="relative mb-4">
           <Search size={17} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#8BA09B] pointer-events-none" />

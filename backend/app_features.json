@@ -116,6 +116,7 @@
         { "title": "Phone, tablet or computer", "text": "Android app, or install it on any phone in one tap. Light and dark themes." },
         { "title": "Fast on a computer", "text": "Tally-style keys: Enter moves forward, Esc goes back." },
         { "title": "Hindi if you like", "text": "Each phone can show the app in Hindi or English. Your staff choose what is easy for them.", "new": true },
+        { "title": "First-day guide for staff", "text": "New staff see 4 simple screens the first time they open the app. Show it again any time from Help.", "new": true },
         { "title": "Bigger letters", "text": "Each phone can pick small, normal, large or extra large text. Everything still fits the screen.", "new": true },
         { "title": "Works without internet", "text": "Lists open from the copy on the phone. Notes, ticks and deletes made offline are sent when the internet is back.", "new": true },
         { "title": "Daily quote & health tip", "text": "A good thought (or a Gita shloka, your choice) with a health tip and festival greetings for your WhatsApp status.", "new": true }
