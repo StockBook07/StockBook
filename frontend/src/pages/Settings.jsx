@@ -9,12 +9,13 @@ import GmailAccountCard from "../components/GmailAccountCard";
 import PasswordInput from "../components/PasswordInput";
 import SettingsSection, { SettingsSearch, SettingsGroup } from "../components/SettingsSection";
 import LanguageSwitch from "../components/LanguageSwitch";
+import TextSizeSwitch from "../components/TextSizeSwitch";
 import NotebookCard from "../components/NotebookCard";
 import StorageCard, { PhoneAppOnServer, PhotosCard } from "../components/StorageCard";
 import { useAuth } from "../context/AuthContext";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { AlertTriangle, Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square, Eye, EyeOff, Contact, MessageCircle, Pencil, Search, X, Users, Truck, Languages } from "lucide-react";
+import { AlertTriangle, Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square, Eye, EyeOff, Contact, MessageCircle, Pencil, Search, X, Users, Truck, Languages, Type } from "lucide-react";
 import { askNotificationPermission, notificationsSupported, notify, canPickContact, pickContact, whatsappUrl, openExternal, saveDownload } from "../lib/device";
 import { reloadToNewest } from "../lib/reload";
 import { CATEGORIES } from "../lib/categories";
@@ -36,7 +37,7 @@ function SuppliersBySection({ suppliers, onChange }) {
     && words.every((w) => s.name.toLowerCase().includes(w))).sort(byName);
   const chip = (id, label) => (
     <button key={id} type="button" onClick={() => setOnly(only === id ? "" : id)} data-testid={`deals-filter-${id || "all"}`}
-      className={`px-2.5 py-1 rounded-full border text-[11px] ${only === id ? "bg-[#1A2E2C] text-white border-[#1A2E2C]" : "bg-white border-[#D9E6E3] text-[#41524F]"}`}>
+      className={`px-2.5 py-1 rounded-full border text-[0.6875rem] ${only === id ? "bg-[#1A2E2C] text-white border-[#1A2E2C]" : "bg-white border-[#D9E6E3] text-[#41524F]"}`}>
       {label} ({id ? count(id) : suppliers.length})
     </button>
   );
@@ -147,7 +148,7 @@ function InstallMessage({ copy }) {
         <>
           <textarea value={text} onChange={(e) => setText(e.target.value)} rows={Math.max(8, text.split("\n").length + 3)} autoFocus
             data-testid="install-message-input"
-            className="mt-3 w-full text-[13px] leading-relaxed font-sans text-[#1A2E2C] bg-white rounded-xl border border-[#D9E6E3] p-3 focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40" />
+            className="mt-3 w-full text-[0.8125rem] leading-relaxed font-sans text-[#1A2E2C] bg-white rounded-xl border border-[#D9E6E3] p-3 focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40" />
           <div className="mt-2 flex flex-wrap gap-2">
             <button type="button" disabled={busy || !text.trim()} onClick={() => save(text)} data-testid="install-message-save"
               className="pill-btn inline-flex items-center gap-2 px-5 py-2 bg-[#0F766E] text-white text-sm disabled:opacity-50">Save</button>
@@ -164,7 +165,7 @@ function InstallMessage({ copy }) {
         </>
       ) : (
         <>
-          <pre className="mt-3 whitespace-pre-wrap [overflow-wrap:anywhere] text-[13px] leading-relaxed font-sans text-[#1A2E2C] bg-white rounded-xl border border-[#D9E6E3] p-3" data-testid="install-message-text">{msg}</pre>
+          <pre className="mt-3 whitespace-pre-wrap [overflow-wrap:anywhere] text-[0.8125rem] leading-relaxed font-sans text-[#1A2E2C] bg-white rounded-xl border border-[#D9E6E3] p-3" data-testid="install-message-text">{msg}</pre>
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" onClick={() => copy(msg, "Message")} data-testid="install-message-copy"
               className="pill-btn inline-flex items-center gap-2 px-5 py-2 bg-[#0F766E] text-white text-sm">
@@ -229,11 +230,11 @@ function UserRow({ u, isMe, onDelete, onChanged }) {
           </div>
         </div>
         <div className="text-sm min-w-[6.5rem]">
-          <div className="text-[11px] uppercase tracking-wider text-[#5B6F6B]">Username</div>
+          <div className="text-[0.6875rem] uppercase tracking-wider text-[#5B6F6B]">Username</div>
           <div className="text-[#1A2E2C] font-mono" data-testid={`username-${u.id}`}>{u.username}</div>
         </div>
         <div className="text-sm min-w-[7.5rem]">
-          <div className="text-[11px] uppercase tracking-wider text-[#5B6F6B]">Password</div>
+          <div className="text-[0.6875rem] uppercase tracking-wider text-[#5B6F6B]">Password</div>
           <div className="flex items-center gap-1.5">
             <span className="font-mono text-[#1A2E2C]" data-testid={`password-${u.id}`}>
               {shown === null ? "••••••••" : shown === "" ? <span className="font-sans text-xs text-[#5B6F6B]">Not saved — set a new one to see it</span> : shown}
@@ -692,6 +693,11 @@ export default function Settings() {
 
         <SettingsGroup title="Shop & team" />
 
+        <SettingsSection id="text-size-card" keywords="text size font big small bada chhota zoom letters read" title="Text size" icon={Type}
+          desc="Bigger or smaller letters, for this phone or computer only">
+          <div className="mt-3"><TextSizeSwitch /></div>
+          <p className="mt-2 text-xs text-[#5B6F6B]">Every screen grows or shrinks together and still fits the screen. Each phone keeps its own choice.</p>
+        </SettingsSection>
         {/* Team accounts */}
         <SettingsSection id="language-card" keywords="language hindi english bhasha भाषा हिन्दी" title="Language" icon={Languages}
           desc="English or हिन्दी, for this phone or computer only">
@@ -751,7 +757,7 @@ export default function Settings() {
                           <button type="button" onClick={() => setNameEdit(null)}
                             className="pill-btn px-4 py-1.5 text-xs border border-[#D9E6E3] bg-white">Cancel</button>
                         </div>
-                        <div className="text-[11px] text-[#5B6F6B] mt-1">The new name shows everywhere. Tally bills with the old name still go to this supplier.</div>
+                        <div className="text-[0.6875rem] text-[#5B6F6B] mt-1">The new name shows everywhere. Tally bills with the old name still go to this supplier.</div>
                       </div>
                     ) : (
                       <div className="flex items-start gap-2">
@@ -786,7 +792,7 @@ export default function Settings() {
                       </button>
                     </div>
                     <div className="mt-3">
-                      <div className="text-[11px] uppercase tracking-wider text-[#5B6F6B] mb-1">Deals in</div>
+                      <div className="text-[0.6875rem] uppercase tracking-wider text-[#5B6F6B] mb-1">Deals in</div>
                       <DealsInChips value={s.deals_in || []} onChange={(v) => saveDeals(s, v)} testid={`supplier-deals-${s.id}`} />
                     </div>
                   </div>
@@ -803,7 +809,7 @@ export default function Settings() {
                 </button>
               </form>
               <div className="mt-3">
-                <div className="text-[11px] uppercase tracking-wider text-[#5B6F6B] mb-1">Deals in <span className="normal-case tracking-normal">(tap one or more)</span></div>
+                <div className="text-[0.6875rem] uppercase tracking-wider text-[#5B6F6B] mb-1">Deals in <span className="normal-case tracking-normal">(tap one or more)</span></div>
                 <DealsInChips value={newDeals} onChange={setNewDeals} testid="new-supplier-deals" />
               </div>
             </div>

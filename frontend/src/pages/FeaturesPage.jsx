@@ -35,11 +35,11 @@ export default function FeaturesPage() {
             <LogoMark size={44} />
             <div className="leading-none">
               <span className="font-serif text-3xl sm:text-4xl">{data.name}</span>
-              {data.subtitle && <p className="mt-1.5 text-[11px] uppercase tracking-[0.25em] text-[#BFE5DF]">{data.subtitle}</p>}
+              {data.subtitle && <p className="mt-1.5 text-[0.6875rem] uppercase tracking-[0.25em] text-[#BFE5DF]">{data.subtitle}</p>}
             </div>
           </div>
           <h1 className="mt-6 text-2xl sm:text-4xl font-semibold leading-tight max-w-2xl">{data.tagline}</h1>
-          <p className="mt-3 text-[#D7F0EC] max-w-2xl text-[15px] sm:text-base leading-relaxed">{data.intro}</p>
+          <p className="mt-3 text-[#D7F0EC] max-w-2xl text-[0.9375rem] sm:text-base leading-relaxed">{data.intro}</p>
           <div className="mt-6 flex flex-wrap gap-2 print:hidden">
             <button type="button" onClick={() => run("dl", downloadBrochure)} data-testid="features-download"
               className="pill-btn inline-flex items-center gap-2 px-4 py-2.5 bg-white text-[#0F766E] text-sm font-semibold">
@@ -58,7 +58,7 @@ export default function FeaturesPage() {
           {data.highlights.map((h, i) => (
             <div key={h.title} className="anim-rise rounded-2xl bg-white border border-[#D9E6E3] p-5 shadow-sm" style={{ animationDelay: `${80 + i * 70}ms` }}>
               <div className="w-8 h-1.5 rounded-full bg-[#0F766E]" />
-              <h2 className="mt-3 font-semibold text-[17px]">{h.title}</h2>
+              <h2 className="mt-3 font-semibold text-[1.0625rem]">{h.title}</h2>
               <p className="mt-1 text-sm text-[#5B6F6B] leading-relaxed">{h.text}</p>
             </div>
           ))}
@@ -77,7 +77,7 @@ export default function FeaturesPage() {
                 <div className="flex items-center gap-3">
                   <span className="w-10 h-10 rounded-xl bg-[#EAF3F1] text-[#0F766E] grid place-items-center shrink-0"><Icon size={20} /></span>
                   <div>
-                    <h3 className="font-semibold text-[17px] leading-tight">{g.title}</h3>
+                    <h3 className="font-semibold text-[1.0625rem] leading-tight">{g.title}</h3>
                     {g.lead && <p className="text-xs text-[#5B6F6B] mt-0.5">{g.lead}</p>}
                   </div>
                 </div>
@@ -86,9 +86,9 @@ export default function FeaturesPage() {
                     <li key={it.title} className="flex gap-2.5">
                       <Check size={16} className="text-[#0F766E] mt-0.5 shrink-0" />
                       <div>
-                        <p className="text-[15px] font-medium leading-snug">
+                        <p className="text-[0.9375rem] font-medium leading-snug">
                           {it.title}
-                          {it.new && <span className="ml-2 align-middle text-[10px] font-bold tracking-wide text-[#B45309] bg-[#FEF3C7] rounded-full px-1.5 py-0.5">NEW</span>}
+                          {it.new && <span className="ml-2 align-middle text-[0.625rem] font-bold tracking-wide text-[#B45309] bg-[#FEF3C7] rounded-full px-1.5 py-0.5">NEW</span>}
                         </p>
                         <p className="text-sm text-[#5B6F6B] leading-relaxed">{it.text}</p>
                       </div>

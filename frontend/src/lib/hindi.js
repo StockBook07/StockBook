@@ -208,6 +208,8 @@ const HI = {
   "Paste list": "सूची पेस्ट करें",
   "Notebook photo": "कॉपी की फ़ोटो",
   "Notebook photo to list": "कॉपी की फ़ोटो से सूची",
+  "Text size": "अक्षरों का आकार",
+  "Bigger or smaller letters, for this phone or computer only": "बड़े या छोटे अक्षर, सिर्फ़ इस फ़ोन या कंप्यूटर पर",
   "Remove code": "कोड हटाएँ",
   "Plan code saved": "प्लान कोड सेव हो गया",
   "Plan code removed": "प्लान कोड हटा दिया",

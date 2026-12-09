@@ -58,7 +58,7 @@ export default function SupplierLinkPage() {
           {it.mine && <Check size={16} />}
         </span>
         <span className="flex-1 min-w-0">
-          <span className="block text-[17px] font-semibold text-[#1A2E2C] [overflow-wrap:anywhere]">{it.name}</span>
+          <span className="block text-[1.0625rem] font-semibold text-[#1A2E2C] [overflow-wrap:anywhere]">{it.name}</span>
           <span className="block text-sm text-[#5B6F6B]">{[it.company, it.required && `Need: ${it.required}`].filter(Boolean).join(" · ")}</span>
         </span>
         <span className={`text-xs font-medium ${it.mine ? "text-[#1F6B3B]" : "text-[#5B6F6B]"}`}>{it.mine ? "Can bring" : "Tap if you have it"}</span>
@@ -72,7 +72,7 @@ export default function SupplierLinkPage() {
         <div className="max-w-2xl mx-auto">
           <p className="text-xs uppercase tracking-[0.2em] text-white/80">For {data?.supplier || "…"}</p>
           <h1 className="mt-1 font-serif text-3xl leading-tight">{data?.shop || "Medicines we need"}</h1>
-          <p className="mt-2 text-white/90 text-[15px]">These medicines are needed today. Tap each one you can bring — the shop sees your ticks straight away.</p>
+          <p className="mt-2 text-white/90 text-[0.9375rem]">These medicines are needed today. Tap each one you can bring — the shop sees your ticks straight away.</p>
         </div>
       </header>
       <main className="max-w-2xl mx-auto px-4 py-5 pb-24">

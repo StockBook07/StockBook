@@ -295,7 +295,7 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
               onChange={() => setSelected(allShownTicked ? new Set() : new Set(shown.map((i) => i.id)))} className="w-[18px] h-[18px] accent-[#0F766E]" />
           )}
           <h2 className="font-serif text-lg text-[#1A2E2C]">{isAdmin ? "Not sorted yet" : "Unsorted items"}</h2>
-          <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-white text-[11px] font-medium text-[#0F766E] border border-[#D9E6E3]" data-testid="pool-unsorted-count">
+          <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-white text-[0.6875rem] font-medium text-[#0F766E] border border-[#D9E6E3]" data-testid="pool-unsorted-count">
             {isAdmin ? unsorted.length : items.length}
           </span>
           {isAdmin && suggestedCount > 0 && (
@@ -414,8 +414,8 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
                 <section key={b.name} className="bg-white rounded-2xl border border-[#D9E6E3]" data-testid={`pool-bucket-${b.name}`}>
                   <header className="flex items-center gap-2 px-3 sm:px-4 py-2 rounded-t-2xl bg-[#EAF3F1] border-b border-[#D9E6E3]">
                     <h3 className="font-serif text-base sm:text-lg text-[#1A2E2C] break-words flex-1 min-w-0">{b.name}</h3>
-                    {b.isNew && <span className="text-[10px] uppercase tracking-wider text-[#8A5A1E] bg-[#F6EBDD] rounded-full px-2 py-0.5">New supplier</span>}
-                    <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-white text-[11px] font-medium text-[#0F766E] border border-[#D9E6E3]">{b.items.length}</span>
+                    {b.isNew && <span className="text-[0.625rem] uppercase tracking-wider text-[#8A5A1E] bg-[#F6EBDD] rounded-full px-2 py-0.5">New supplier</span>}
+                    <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-white text-[0.6875rem] font-medium text-[#0F766E] border border-[#D9E6E3]">{b.items.length}</span>
                     {b.items.length === 0 && (
                       <button type="button" onClick={() => setBoxes((x) => x.filter((n) => n !== b.name))} title="Remove this box"
                         className="p-1 rounded-full text-[#5B6F6B] hover:bg-white"><X size={14} /></button>

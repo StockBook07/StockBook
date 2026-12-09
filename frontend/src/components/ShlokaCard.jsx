@@ -72,8 +72,8 @@ export default function ShlokaCard({ variant = "card", className = "" }) {
       <div className={`flex items-start gap-2 ${className}`} data-testid="shloka-compact">
         <Lotus className="w-6 h-4 mt-1.5 text-[#C9822B] shrink-0" />
         <div className="min-w-0">
-          <p className="font-sanskrit text-[15px] leading-snug text-[#3E4F4C]">{s.sa[0]}</p>
-          <p className="font-quote italic text-[17px] leading-snug text-[#5B6F6B]">“{s.en}” <span className="not-italic text-xs text-[#7E928E] font-sans">— Gita {s.ref}</span></p>
+          <p className="font-sanskrit text-[0.9375rem] leading-snug text-[#3E4F4C]">{s.sa[0]}</p>
+          <p className="font-quote italic text-[1.0625rem] leading-snug text-[#5B6F6B]">“{s.en}” <span className="not-italic text-xs text-[#7E928E] font-sans">— Gita {s.ref}</span></p>
         </div>
       </div>
     );
@@ -90,8 +90,8 @@ export default function ShlokaCard({ variant = "card", className = "" }) {
         className={`w-full flex items-center gap-3 text-left rounded-2xl border border-[#D9E6E3] bg-gradient-to-r from-[#FFF7EC] via-white to-[#E3F4F0] px-4 py-2.5 ${className}`}>
         <Lotus className="w-7 h-5 text-[#C9822B] shrink-0 anim-breathe" />
         <span className="min-w-0 flex-1">
-          <span className="block text-[10px] uppercase tracking-[0.22em] text-[#9A6B1F]">Shloka of the day · Gita {s.ref}</span>
-          <span className="block font-sanskrit text-[15px] text-[#3E4F4C] truncate">{s.sa[0]}</span>
+          <span className="block text-[0.625rem] uppercase tracking-[0.22em] text-[#9A6B1F]">Shloka of the day · Gita {s.ref}</span>
+          <span className="block font-sanskrit text-[0.9375rem] text-[#3E4F4C] truncate">{s.sa[0]}</span>
         </span>
         <ChevronDown size={16} className="text-[#5B6F6B] shrink-0" />
       </button>
@@ -104,7 +104,7 @@ export default function ShlokaCard({ variant = "card", className = "" }) {
       <span aria-hidden="true" className={`absolute -top-6 right-3 font-quote text-[120px] leading-none select-none ${hero ? "text-white/10" : "text-[#C9822B]/10"}`}>”</span>
       <div className="relative flex items-center gap-1.5">
         <Lotus className={`w-7 h-5 shrink-0 anim-breathe ${hero ? "text-[#FFD9A0]" : "text-[#C9822B]"}`} />
-        <div className={`flex-1 min-w-0 text-[10px] sm:text-[11px] uppercase tracking-[0.22em] ${hero ? "text-[#FFE2B8]" : "text-[#9A6B1F]"}`}>Shloka of the day</div>
+        <div className={`flex-1 min-w-0 text-[0.625rem] sm:text-[0.6875rem] uppercase tracking-[0.22em] ${hero ? "text-[#FFE2B8]" : "text-[#9A6B1F]"}`}>Shloka of the day</div>
         <button type="button" onClick={() => setOffset((o) => o - 1)} aria-label="Previous shloka" data-testid="shloka-prev" className={`p-1.5 rounded-full ${btn}`}><ChevronLeft size={16} /></button>
         <button type="button" onClick={() => setOffset((o) => o + 1)} aria-label="Next shloka" data-testid="shloka-next" className={`p-1.5 rounded-full ${btn}`}><ChevronRight size={16} /></button>
         {!hero && morningAvailable() && (
@@ -117,7 +117,7 @@ export default function ShlokaCard({ variant = "card", className = "" }) {
         <p className={`anim-fade font-sanskrit text-lg sm:text-xl leading-relaxed ${ink}`} lang="sa" data-testid="shloka-sanskrit" key={s.ref}>
           {s.sa[0]}<br />{s.sa[1]}
         </p>
-        <p className={`anim-fade mt-3 ${lang === "hi" ? "font-sanskrit text-base sm:text-lg" : "font-quote italic text-xl sm:text-[22px]"} leading-snug ${hero ? "text-white/90" : "text-[#3E4F4C]"}`}
+        <p className={`anim-fade mt-3 ${lang === "hi" ? "font-sanskrit text-base sm:text-lg" : "font-quote italic text-xl sm:text-[1.375rem]"} leading-snug ${hero ? "text-white/90" : "text-[#3E4F4C]"}`}
           lang={lang === "hi" ? "hi" : "en"} data-testid="shloka-meaning" key={`${s.ref}-${lang}`}>
           “{meaning}”
         </p>
@@ -136,8 +136,8 @@ export default function ShlokaCard({ variant = "card", className = "" }) {
         <div className="relative mt-4 pt-3 border-t border-[#EBDCC4]/70 flex items-start gap-2.5" data-testid="health-tip">
           <span className="mt-0.5 w-7 h-7 rounded-full bg-[#E3F4F0] text-[#0F766E] flex items-center justify-center shrink-0"><HeartPulse size={15} /></span>
           <div className="min-w-0 flex-1">
-            <div className="text-[10px] sm:text-[11px] uppercase tracking-[0.22em] text-[#0F766E]">Health tip of the day</div>
-            <p className={`mt-0.5 text-[15px] leading-snug text-[#1A2E2C] ${lang === "hi" ? "font-sanskrit" : ""}`} data-testid="health-tip-text">{lang === "hi" ? t.hi : t.en}</p>
+            <div className="text-[0.625rem] sm:text-[0.6875rem] uppercase tracking-[0.22em] text-[#0F766E]">Health tip of the day</div>
+            <p className={`mt-0.5 text-[0.9375rem] leading-snug text-[#1A2E2C] ${lang === "hi" ? "font-sanskrit" : ""}`} data-testid="health-tip-text">{lang === "hi" ? t.hi : t.en}</p>
           </div>
         </div>
       )}
@@ -174,7 +174,7 @@ function ThoughtCard({ variant, className, offset, setOffset, open, toggle, bell
   };
   if (variant === "compact") {
     return (
-      <p className={`font-quote italic text-[17px] leading-snug text-[#5B6F6B] ${className}`} data-testid="thought-compact">“{th.en}”</p>
+      <p className={`font-quote italic text-[1.0625rem] leading-snug text-[#5B6F6B] ${className}`} data-testid="thought-compact">“{th.en}”</p>
     );
   }
   const hero = variant === "hero";
@@ -185,8 +185,8 @@ function ThoughtCard({ variant, className, offset, setOffset, open, toggle, bell
         className={`w-full flex items-center gap-3 text-left rounded-2xl border border-[#D9E6E3] bg-gradient-to-r from-[#F1F8F6] via-white to-[#E3F4F0] px-4 py-2.5 ${className}`}>
         <Sprout className="w-5 h-5 text-[#0F766E] shrink-0" />
         <span className="min-w-0 flex-1">
-          <span className="block text-[10px] uppercase tracking-[0.22em] text-[#0F766E]">Thought of the day</span>
-          <span className="block text-[15px] text-[#3E4F4C] truncate">{th.en}</span>
+          <span className="block text-[0.625rem] uppercase tracking-[0.22em] text-[#0F766E]">Thought of the day</span>
+          <span className="block text-[0.9375rem] text-[#3E4F4C] truncate">{th.en}</span>
         </span>
         <ChevronDown size={16} className="text-[#5B6F6B] shrink-0" />
       </button>
@@ -197,7 +197,7 @@ function ThoughtCard({ variant, className, offset, setOffset, open, toggle, bell
       className={`anim-rise relative overflow-hidden rounded-3xl ${hero ? "bg-white/10 border border-white/20 backdrop-blur-sm" : "border border-[#D9E6E3] bg-gradient-to-br from-[#F1F8F6] via-white to-[#E3F4F0]"} px-5 py-4 sm:px-6 sm:py-5 ${className}`}>
       <div className="relative flex items-center gap-1.5">
         <Sprout className={`w-5 h-5 shrink-0 ${hero ? "text-[#BFF0E4]" : "text-[#0F766E]"}`} />
-        <div className={`flex-1 min-w-0 text-[10px] sm:text-[11px] uppercase tracking-[0.22em] ${hero ? "text-[#BFF0E4]" : "text-[#0F766E]"}`}>Thought of the day</div>
+        <div className={`flex-1 min-w-0 text-[0.625rem] sm:text-[0.6875rem] uppercase tracking-[0.22em] ${hero ? "text-[#BFF0E4]" : "text-[#0F766E]"}`}>Thought of the day</div>
         <button type="button" onClick={() => setOffset((o) => o - 1)} aria-label="Previous thought" data-testid="shloka-prev" className={`p-1.5 rounded-full ${btn}`}><ChevronLeft size={16} /></button>
         <button type="button" onClick={() => setOffset((o) => o + 1)} aria-label="Next thought" data-testid="shloka-next" className={`p-1.5 rounded-full ${btn}`}><ChevronRight size={16} /></button>
         {!hero && morningAvailable() && (
@@ -207,14 +207,14 @@ function ThoughtCard({ variant, className, offset, setOffset, open, toggle, bell
         {!hero && <button type="button" onClick={toggle} aria-label="Fold" data-testid="shloka-fold" className={`p-1.5 rounded-full ${btn}`}><ChevronDown size={16} className="rotate-180" /></button>}
       </div>
       <blockquote className="relative mt-3">
-        <p className={`anim-fade font-quote italic text-xl sm:text-[22px] leading-snug ${hero ? "text-white" : "text-[#1A2E2C]"}`} data-testid="thought-text" key={th.en}>“{th.en}”</p>
+        <p className={`anim-fade font-quote italic text-xl sm:text-[1.375rem] leading-snug ${hero ? "text-white" : "text-[#1A2E2C]"}`} data-testid="thought-text" key={th.en}>“{th.en}”</p>
       </blockquote>
       {!hero && (
         <div className="relative mt-4 pt-3 border-t border-[#D9E6E3] flex items-start gap-2.5" data-testid="health-tip">
           <span className="mt-0.5 w-7 h-7 rounded-full bg-[#E3F4F0] text-[#0F766E] flex items-center justify-center shrink-0"><HeartPulse size={15} /></span>
           <div className="min-w-0 flex-1">
-            <div className="text-[10px] sm:text-[11px] uppercase tracking-[0.22em] text-[#0F766E]">Health tip of the day</div>
-            <p className="mt-0.5 text-[15px] leading-snug text-[#1A2E2C]" data-testid="health-tip-text">{t.en}</p>
+            <div className="text-[0.625rem] sm:text-[0.6875rem] uppercase tracking-[0.22em] text-[#0F766E]">Health tip of the day</div>
+            <p className="mt-0.5 text-[0.9375rem] leading-snug text-[#1A2E2C]" data-testid="health-tip-text">{t.en}</p>
           </div>
         </div>
       )}

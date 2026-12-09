@@ -65,6 +65,6 @@ export function SettingsGroup({ title }) {
   const query = useContext(SettingsSearch).trim();
   if (query) return null;
   return (
-    <h2 className="mt-8 mb-1 px-1 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#5B6F6B]" data-testid="settings-group">{title}</h2>
+    <h2 className="mt-8 mb-1 px-1 text-[0.6875rem] font-semibold uppercase tracking-[0.22em] text-[#5B6F6B]" data-testid="settings-group">{title}</h2>
   );
 }

@@ -35,7 +35,7 @@ export default function TodayCard({ logs, pendingSuppliers, urgentOn, onShowUrge
   };
   return (
     <section aria-label="Today at a glance" data-testid="today-card" className={className}>
-      <div className="text-[11px] uppercase tracking-[0.22em] text-[#5B6F6B] mb-2">Today at a glance</div>
+      <div className="text-[0.6875rem] uppercase tracking-[0.22em] text-[#5B6F6B] mb-2">Today at a glance</div>
       <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-3 px-3 sm:mx-0 sm:px-0 sm:flex-wrap">
         {tiles.map((t) => {
           const body = (
@@ -45,7 +45,7 @@ export default function TodayCard({ logs, pendingSuppliers, urgentOn, onShowUrge
                 <t.icon size={17} className="opacity-70" />
               </div>
               <div className="mt-1.5 text-xs font-medium leading-tight whitespace-nowrap">{t.label}</div>
-              {t.sub && <div className="text-[11px] opacity-75 whitespace-nowrap">{t.sub}</div>}
+              {t.sub && <div className="text-[0.6875rem] opacity-75 whitespace-nowrap">{t.sub}</div>}
             </>
           );
           const cls = `shrink-0 min-w-[7.5rem] sm:min-w-[8.5rem] rounded-2xl border px-3.5 py-3 text-left transition-transform active:scale-[0.98] ${tone[t.tone]}`;

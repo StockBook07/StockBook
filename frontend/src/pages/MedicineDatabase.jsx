@@ -492,7 +492,7 @@ export default function MedicineDatabase() {
                       {m.company && <div className="md:hidden text-xs font-normal text-[#5B6F6B] mt-0.5">{m.company}</div>}
                       {(m.salt || m.h1) && (
                         <div className="text-xs font-normal text-[#0F766E] mt-0.5">
-                          {m.salt}{m.h1 ? <span className="ml-1 px-1.5 rounded bg-[#FBF1EE] text-[#B04A3A] text-[10px] font-semibold">H1</span> : null}
+                          {m.salt}{m.h1 ? <span className="ml-1 px-1.5 rounded bg-[#FBF1EE] text-[#B04A3A] text-[0.625rem] font-semibold">H1</span> : null}
                         </div>
                       )}
                       {(m.pack || m.mrp) && (
@@ -505,7 +505,7 @@ export default function MedicineDatabase() {
                     <td className="hidden lg:table-cell px-3 py-3 text-[#1A2E2C] whitespace-nowrap">{m.pack || "—"}</td>
                     <td className="hidden lg:table-cell px-3 py-3 text-[#1A2E2C] whitespace-nowrap text-right tabular-nums">
                       {m.mrp ? `₹${m.mrp}` : "—"}
-                      {m.mrp_count > 1 && <div className="text-[10px] text-[#5B6F6B]">{m.mrp_count - 1} old MRP{m.mrp_count > 2 ? "s" : ""}</div>}
+                      {m.mrp_count > 1 && <div className="text-[0.625rem] text-[#5B6F6B]">{m.mrp_count - 1} old MRP{m.mrp_count > 2 ? "s" : ""}</div>}
                     </td>
                     <td className="px-2 md:px-6 py-3 text-[#1A2E2C] break-words text-sm md:text-base">
                       {m.default_supplier_name || <span className="text-[#B04A3A]">Unassigned</span>}
@@ -712,7 +712,7 @@ export default function MedicineDatabase() {
                     {mrps.map((h, i) => (
                       <li key={h.id} className="flex items-center justify-between gap-2 px-3 py-2">
                         <span className={i === 0 ? "font-semibold text-[#1A2E2C]" : "text-[#5B6F6B]"}>
-                          ₹{h.mrp}{i === 0 && <span className="ml-2 text-[10px] uppercase tracking-wider text-[#0F766E]">current</span>}
+                          ₹{h.mrp}{i === 0 && <span className="ml-2 text-[0.625rem] uppercase tracking-wider text-[#0F766E]">current</span>}
                         </span>
                         <span className="text-xs text-[#5B6F6B] ml-auto">
                           {new Date(h.set_at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
@@ -743,7 +743,7 @@ export default function MedicineDatabase() {
                           className="p-0.5 rounded-full hover:bg-white text-[#5B6F6B] hover:text-[#B04A3A]"><X size={12} /></button>
                         <button type="button" title="Make default" data-testid={`make-default-${id}`}
                           onClick={() => setDefault(id)}
-                          className="px-1.5 rounded-full hover:bg-white text-[10px] text-[#0F766E] underline">default</button>
+                          className="px-1.5 rounded-full hover:bg-white text-[0.625rem] text-[#0F766E] underline">default</button>
                       </span>
                     ))}
                   </div>
@@ -811,17 +811,17 @@ export default function MedicineDatabase() {
                               className="mt-1 accent-[#0F766E]" data-testid={`dup-keep-${m.id}`} title="Keep this one" />
                             <div className="min-w-0 flex-1">
                               <div className={`text-sm font-medium [overflow-wrap:anywhere] ${merging ? "text-[#7E928E] line-through decoration-[#B7CBC7]" : "text-[#1A2E2C]"}`}>{m.name}</div>
-                              <div className="text-[11px] text-[#5B6F6B] mt-0.5">
+                              <div className="text-[0.6875rem] text-[#5B6F6B] mt-0.5">
                                 {[m.company, m.default_supplier_name ? `Supplier: ${m.default_supplier_name}` : "No supplier",
                                   m.other_suppliers?.length ? `also ${m.other_suppliers.join(", ")}` : "",
                                   m.bills ? `${m.bills} bills` : "", m.entries ? `${m.entries} board items` : ""].filter(Boolean).join(" · ")}
                               </div>
                             </div>
                             {keep ? (
-                              <span className="text-[10px] uppercase tracking-wider font-semibold text-[#115E59] mt-1">Keep</span>
+                              <span className="text-[0.625rem] uppercase tracking-wider font-semibold text-[#115E59] mt-1">Keep</span>
                             ) : !c.off && (
                               <button type="button" onClick={() => toggleSkip(g.key, m.id)} data-testid={`dup-skip-${m.id}`}
-                                className="text-[11px] text-[#0F766E] underline mt-0.5 shrink-0">
+                                className="text-[0.6875rem] text-[#0F766E] underline mt-0.5 shrink-0">
                                 {c.skip?.has(m.id) ? "Merge it" : "Not a duplicate"}
                               </button>
                             )}
