@@ -63,6 +63,7 @@ import pharmacy
 import desk
 import rates
 import credit
+import soft_import
 from collections import deque
 
 JWT_ALGORITHM = "HS256"
@@ -2296,6 +2297,10 @@ _NAME_HEADERS = {"name", "medicinename", "medicine", "item", "itemname", "distin
 _COMPANY_HEADERS = {"company", "companyname", "manufacturer", "mfg", "mfr", "brand"}
 _SUPPLIER_HEADERS = {"supplier", "suppliername", "defaultsupplier", "party", "partyname", "partyledger",
                      "partyledgername", "vendor", "distributor"}
+# Also the titles used by Marg / Busy reports
+_NAME_HEADERS |= soft_import.NAME_HEADERS
+_COMPANY_HEADERS |= soft_import.COMPANY_HEADERS
+_SUPPLIER_HEADERS |= soft_import.SUPPLIER_HEADERS
 
 
 def _norm_header(h) -> str:
@@ -2452,6 +2457,75 @@ def import_xlsx(file: UploadFile = File(...), _: dict = Depends(require_admin), 
     if best is None:
         raise HTTPException(status_code=400, detail="Couldn't find a medicine name column in any sheet. The first row should have titles like Name / Item, Company, Supplier.")
     return _import_rows(conn, _table_to_triples(*best))
+
+
+_TOTAL_ROW = re.compile(r"^\s*(grand\s*total|sub\s*total|total|totals|net\s*total)\b", re.I)
+IMPORT_FILE_LIMIT = 50 * 1024 * 1024
+
+
+def _save_file_rates(conn: sqlite3.Connection, admin: dict, rows: list) -> int:
+    """Rates from a purchase register (Marg / Busy): the newest one per supplier and medicine is kept,
+    like a rate typed by hand, unless a newer rate is already saved."""
+    newest = {}
+    for i, r in enumerate(rows):
+        name = clean_med_name(r["name"])
+        k = search_key(name)
+        if not k or _TOTAL_ROW.match(name):
+            continue
+        day = r["date"] or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        cur = newest.get((k, r["supplier"].lower()))
+        if cur is None or (day, i) >= (cur["date"], cur["i"]):
+            newest[(k, r["supplier"].lower())] = {**r, "name": name, "date": day, "i": i, "key": k}
+    keys, saved, now = MedicineKeys(conn), 0, datetime.now(timezone.utc).isoformat()
+    for (k, _s), r in list(newest.items())[:20000]:
+        sid = _get_or_create_supplier(conn, r["supplier"])
+        if not sid:
+            continue
+        old = conn.execute("SELECT MAX(date) FROM supplier_rates WHERE item_key = ? AND supplier_id = ?", (k, sid)).fetchone()[0]
+        if old and old > r["date"]:
+            continue
+        conn.execute("DELETE FROM supplier_rates WHERE item_key = ? AND supplier_id = ?", (k, sid))
+        conn.execute("INSERT INTO supplier_rates (id, medicine_id, medicine_name, item_key, supplier_id, rate, scheme, note, date,"
+                     " created_at, by_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     (new_id(), keys.get(r["name"]), r["name"], k, sid, r["rate"], r["scheme"], "From imported file",
+                      r["date"], now, admin.get("name") or ""))
+        saved += 1
+    return saved
+
+
+@api_router.post("/medicines/import/file")
+def import_file(file: UploadFile = File(...), admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Any item list: Excel (.xlsx / old .xls), CSV, or a Marg / Busy report (title rows on top are fine).
+    A purchase register with rates also fills the supplier rates."""
+    raw = file.file.read(IMPORT_FILE_LIMIT + 1)
+    if len(raw) > IMPORT_FILE_LIMIT:
+        raise HTTPException(status_code=400, detail="This file is too large (more than 50 MB).")
+    if not raw.strip():
+        raise HTTPException(status_code=400, detail="This file is empty.")
+    try:
+        sheets = soft_import.read_sheets(raw, file.filename or "")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    best, best_score = None, None
+    for rows in sheets:
+        found = soft_import.find_header(rows, _header_map)
+        if not found:
+            continue
+        at, cols = found
+        headers = list(rows[at])
+        data = [r for r in rows[at + 1:] if r and any(c is not None and str(c).strip() for c in r)]
+        data = [r for r in data if not (cols["name"] < len(r) and _TOTAL_ROW.match(_cell(r[cols["name"]])))]
+        score = (1 if "supplier" in cols else 0, len(data))
+        if best_score is None or score > best_score:
+            best, best_score = (headers, data, cols), score
+    if best is None:
+        raise HTTPException(status_code=400, detail="Couldn't find a medicine name column. The file should have a row of titles like Item Name, Company, Supplier.")
+    headers, data, cols = best
+    result = _import_rows(conn, _table_to_triples(headers, data))
+    result["rates_saved"] = _save_file_rates(conn, admin, soft_import.rate_rows(headers, data, cols))
+    log_activity(conn, admin, "Imported a medicine file", f"{file.filename or 'file'}: {result['added']} new, {result['updated']} updated"
+                 + (f", {result['rates_saved']} rates" if result["rates_saved"] else ""))
+    return result
 
 
 @api_router.post("/medicines/import/paste")

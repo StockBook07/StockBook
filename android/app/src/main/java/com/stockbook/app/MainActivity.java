@@ -234,6 +234,8 @@ public class MainActivity extends Activity {
     // ---------- The app itself ----------
     private void showWeb(String url) {
         web = new WebView(this);
+        // See-through until the first page is drawn, so the opening logo stays instead of a white flash
+        web.setBackgroundColor(Color.TRANSPARENT);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);          // keeps the login (until the password changes)
@@ -256,6 +258,13 @@ public class MainActivity extends Activity {
                 } catch (ActivityNotFoundException ignored) {
                 }
                 return true;
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String loaded) {
+                // The page is on screen: drop the opening logo behind it
+                int bg = Color.parseColor(phoneNight() ? "#0E1615" : "#F5FAF9");
+                getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(bg));
             }
 
             @Override

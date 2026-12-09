@@ -7,6 +7,7 @@ import InstallAppButton from "./InstallAppButton";
 import AdminAlerts from "./AdminAlerts";
 import UpdateAppButton from "./UpdateAppButton";
 import ThemeSwitch from "./ThemeSwitch";
+import LanguageSwitch from "./LanguageSwitch";
 import { useShortcuts } from "../lib/shortcuts";
 import { goBackOneStep } from "../lib/back";
 import Logo, { LogoMark } from "./Logo";
@@ -116,6 +117,10 @@ export default function AppShell({ children }) {
             <div className="flex items-center justify-between gap-2 px-1">
               <span className="text-xs text-[#5B6F6B]">Light / dark</span>
               <ThemeSwitch />
+            </div>
+            <div className="flex items-center justify-between gap-2 px-1">
+              <span className="text-xs text-[#5B6F6B]">Language</span>
+              <LanguageSwitch />
             </div>
             <div className="px-1 text-xs text-[#5B6F6B]" data-testid="menu-user">Signed in as <b className="text-[#1A2E2C]">{user?.name}</b> ({isAdmin ? "Admin" : "Team"})</div>
             {!isAdmin && <UpdateAppButton />}

@@ -282,3 +282,6 @@ html.no-motion *, html.no-motion *::before, html.no-motion *::after { animation:
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition-duration: 0s !important; }
 }
+
+/* Hindi: spaced-out capitals break Devanagari letters apart */
+html[lang="hi"] body * { letter-spacing: normal !important; }

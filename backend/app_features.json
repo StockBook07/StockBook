@@ -84,7 +84,8 @@
       "title": "Works with Tally",
       "lead": "No double typing.",
       "items": [
-        { "title": "Two-way Tally link", "text": "Stock, batches and expiry come in from Tally. New medicines and purchase orders go back." }
+        { "title": "Two-way Tally link", "text": "Stock, batches and expiry come in from Tally. New medicines and purchase orders go back." },
+        { "title": "Bring your list from Marg or Busy", "text": "Import items, suppliers and purchase rates from an Excel file made in Marg, Busy or any software.", "new": true }
       ]
     },
     {
@@ -110,6 +111,7 @@
         { "title": "Easy first-day setup", "text": "A short checklist gets a new shop ready in a few minutes.", "new": true },
         { "title": "Phone, tablet or computer", "text": "Android app, or install it on any phone in one tap. Light and dark themes." },
         { "title": "Fast on a computer", "text": "Tally-style keys: Enter moves forward, Esc goes back." },
+        { "title": "Hindi if you like", "text": "Each phone can show the app in Hindi or English. Your staff choose what is easy for them.", "new": true },
         { "title": "Daily quote & health tip", "text": "A good thought (or a Gita shloka, your choice) with a health tip and festival greetings for your WhatsApp status.", "new": true }
       ]
     }

@@ -3,7 +3,7 @@
     <style name="StockbookTheme" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:statusBarColor">#0F766E</item>
         <item name="android:navigationBarColor">#F5FAF9</item>
-        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:windowBackground">@drawable/splash</item>
         <item name="android:colorAccent">#0F766E</item>
     </style>
 </resources>
