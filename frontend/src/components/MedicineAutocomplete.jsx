@@ -78,7 +78,7 @@ export default function MedicineAutocomplete({
     let cancel = false;
     const t = setTimeout(async () => {
       try {
-        const { data } = await api.get(`/medicines/suggest`, { params: { q: value, ...(returns ? { returns: true } : {}) } });
+        const { data } = await api.get(`/medicines/suggest`, { params: { q: value, ...(returns ? { returns: true } : {}) }, timeout: 5000, noRetry: true });
         remember(key, data);
         if (!cancel) {
           setSuggestions(data);
@@ -114,7 +114,7 @@ export default function MedicineAutocomplete({
     let data = cached(key);
     if (!data) { const local = searchMedicines(typed); if (local && local.length) data = local; }
     if (!data) {
-      try { data = (await api.get(`/medicines/suggest`, { params: { q: typed, ...(returns ? { returns: true } : {}) } })).data; remember(key, data); }
+      try { data = (await api.get(`/medicines/suggest`, { params: { q: typed, ...(returns ? { returns: true } : {}) }, timeout: 5000, noRetry: true })).data; remember(key, data); }
       catch { data = []; }
     }
     if (data.length) pick(data[0]); else onEnter(typed);

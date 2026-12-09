@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { ClipboardPaste, X, Check, AlertTriangle, Trash2, ListPlus, Camera } from "lucide-react";
 import { toast } from "sonner";
 import { api, formatApiError } from "../lib/api";
+import { enqueue, isNetworkError } from "../lib/offlineQueue";
 import { CATEGORIES } from "../lib/categories";
 import { parsePastedList } from "../lib/pasteList";
 import { searchKey } from "../lib/search";
@@ -131,25 +132,31 @@ export default function PasteListDialog({ onClose, onAdded, needSection, initial
     if (missingSection) { toast.error("Choose a section for every item (or one for all)"); return; }
     const stamp = Date.now();
     setAdding({ done: 0, total: chosen.length });
-    let ok = 0; const failed = [];
+    let ok = 0; let kept = 0; const failed = [];
     for (const [i, r] of chosen.entries()) {
+      const body = {
+        medicine_id: r.match?.id || undefined,
+        medicine_name: (r.match?.name || r.name).trim(),
+        quantity: r.qty.trim(),
+        category: r.section || section || null,
+        company: r.company || undefined,
+        client_id: `paste-${stamp}-${i}`,
+      };
       try {
-        await api.post("/logs", {
-          medicine_id: r.match?.id || undefined,
-          medicine_name: (r.match?.name || r.name).trim(),
-          quantity: r.qty.trim(),
-          category: r.section || section || null,
-          company: r.company || undefined,
-          client_id: `paste-${stamp}-${i}`,
-        });
+        if (kept) throw Object.assign(new Error("offline"), { offline: true }); // already offline: keep the rest too
+        await api.post("/logs", body);
         ok += 1;
-      } catch (err) { failed.push(`${r.name}: ${formatApiError(err.response?.data?.detail)}`); }
+      } catch (err) {
+        if (err.offline || isNetworkError(err)) { enqueue(body); kept += 1; } // no internet: sent by itself later
+        else failed.push(`${r.name}: ${formatApiError(err.response?.data?.detail)}`);
+      }
       setAdding({ done: i + 1, total: chosen.length });
     }
     setAdding(null);
     window.dispatchEvent(new Event("stockbook-changed"));
     onAdded && onAdded();
     if (failed.length) toast.error(`Added ${ok}. Not added: ${failed.join("; ")}`);
+    else if (kept) { toast(`No internet — ${kept} item${kept === 1 ? "" : "s"} saved on this phone. They will be sent automatically.`, { duration: 6000 }); onClose(); }
     else { toast.success(`Added ${ok} item${ok === 1 ? "" : "s"} to today's list`); onClose(); }
   };
 

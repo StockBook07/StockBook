@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
 import { api } from "../lib/api";
 import { setBackgroundAlerts } from "../lib/device";
+import { clearSavedCopies } from "../lib/savedCopy";
 
 const AuthContext = createContext(null);
 
@@ -29,6 +30,7 @@ export function AuthProvider({ children }) {
 
   const login = useCallback(async (username, password) => {
     const { data } = await api.post("/auth/login", { username, password });
+    await clearSavedCopies(); // nothing saved from an earlier login shows for this one
     if (data.token) localStorage.setItem("access_token", data.token);
     setUser({ id: data.id, username: data.username, name: data.name, role: data.role });
     return data;
@@ -42,6 +44,7 @@ export function AuthProvider({ children }) {
       console.error("Logout request failed:", err);
     }
     localStorage.removeItem("access_token");
+    await clearSavedCopies();
     setUser(false);
   }, []);
 

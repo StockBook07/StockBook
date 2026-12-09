@@ -2,6 +2,7 @@ import React, { useEffect, useState, useMemo, useCallback, useRef } from "react"
 import { Link } from "react-router-dom";
 import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
+import { newClientId, enqueue, isNetworkError, blobToDataUrl } from "../lib/offlineQueue";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import { toast } from "sonner";
 import { Download, Copy, CopyPlus, Trash2, PackageOpen, Pencil, LayoutGrid, List, Plus, Check, Camera, MessageCircle, AlertTriangle, Pin, PinOff, Search, X, ImagePlus, Send, Link2, ChevronDown, ChevronUp, Forward, Eye, EyeOff } from "lucide-react";
@@ -107,6 +108,7 @@ function AdminQuickAdd({ onSaved }) {
   const submitAdd = async () => {
     if (saving) return;
     setSaving(true);
+    let body = null;
     try {
       const verdict = await checkAlreadyNoted({ medicineId: selected?.id, name: selected?.name || name.trim(), quantity, isAdmin: true });
       if (verdict === "cancel") return;
@@ -115,10 +117,12 @@ function AdminQuickAdd({ onSaved }) {
         setName(""); setSelected(null); setQuantity(""); closeQty(); onSaved();
         return;
       }
-      const { data } = await api.post("/logs", {
+      body = {
         medicine_id: selected?.id || null, medicine_name: selected?.name || name.trim(),
         quantity: quantity.trim(), category: quickCategory || null, urgent: urgentOn && urgent, company: company.trim() || null,
-      });
+        client_id: newClientId(),
+      };
+      const { data } = await api.post("/logs", body);
       if (photo) {
         try { await uploadLogPhoto(data.id, await shrinkPhoto(photo)); }
         catch { toast.error("Saved, but the photo didn't upload"); }
@@ -127,7 +131,17 @@ function AdminQuickAdd({ onSaved }) {
       setName(""); setSelected(null); setQuantity("");
       closeQty();
       onSaved();
-    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    } catch (err) {
+      if (body && isNetworkError(err)) {
+        // No internet: keep it on this phone; it is sent by itself when the internet is back
+        let photoData = null;
+        if (photo) { try { photoData = await blobToDataUrl(await shrinkPhoto(photo)); } catch { /* without photo */ } }
+        enqueue(body, photoData);
+        toast("No internet — saved on this phone. It will be sent automatically.", { duration: 6000 });
+        setName(""); setSelected(null); setQuantity("");
+        closeQty();
+      } else toast.error(formatApiError(err.response?.data?.detail));
+    }
     finally { setSaving(false); }
   };
 

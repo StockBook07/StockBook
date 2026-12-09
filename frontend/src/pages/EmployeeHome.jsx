@@ -10,7 +10,7 @@ import ShlokaCard from "../components/ShlokaCard";
 import { useQuickAdd } from "../lib/quickAdd";
 import { PasteListButton } from "../components/PasteListDialog";
 import ScanVoice from "../components/ScanVoice";
-import { newClientId, enqueue, flush, pending, isNetworkError, blobToDataUrl } from "../lib/offlineQueue";
+import { newClientId, enqueue, pending, isNetworkError, blobToDataUrl } from "../lib/offlineQueue";
 import { api, formatApiError } from "../lib/api";
 import { CATEGORIES, categoryById } from "../lib/categories";
 import { shrinkPhoto, uploadLogPhoto } from "../lib/photo";
@@ -184,20 +184,13 @@ export default function EmployeeHome() {
   useEffect(() => { loadLogs(); }, [loadLogs]);
   useLiveRefresh(loadLogs); // notes from other phones show within seconds
 
-  // Entries saved while offline: send them as soon as the internet is back
+  // Entries saved while offline: OfflineSync sends them when the internet is back; show them till then
   useEffect(() => {
     const refresh = () => setWaiting(pending());
-    const tryFlush = async () => {
-      if (!pending().length) return;
-      const sent = await flush();
-      refresh();
-      if (sent) { toast.success(`${sent} saved entr${sent === 1 ? "y" : "ies"} sent`); loadLogs(); }
-    };
-    tryFlush();
-    const t = setInterval(tryFlush, 20000);
-    window.addEventListener("online", tryFlush);
+    const sent = () => { refresh(); loadLogs(); };
     window.addEventListener("stockbook-queue", refresh);
-    return () => { clearInterval(t); window.removeEventListener("online", tryFlush); window.removeEventListener("stockbook-queue", refresh); };
+    window.addEventListener("stockbook-queue-sent", sent);
+    return () => { window.removeEventListener("stockbook-queue", refresh); window.removeEventListener("stockbook-queue-sent", sent); };
   }, [loadLogs]);
 
   const setPhotoFile = (file) => {

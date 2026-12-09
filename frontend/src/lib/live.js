@@ -57,6 +57,13 @@ const wake = () => {
 document.addEventListener("visibilitychange", wake);
 window.addEventListener("focus", wake);
 window.addEventListener("online", wake);
+// A screen opened from the copy saved on the phone (offline / slow internet): the moment the
+// internet answers again, every open screen fetches its lists fresh.
+window.addEventListener("stockbook-saved-copy", (e) => {
+  if (e.detail) return;
+  subscribers.forEach((s) => { s.seen = "saved-copy"; s.check(); });
+  wake();
+});
 
 /**
  * refresh(): fetch the screen's lists again. paused() (optional): return true while the user is in the
