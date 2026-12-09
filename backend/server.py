@@ -932,12 +932,67 @@ def require_admin(user: dict = Depends(get_current_user)) -> dict:
     return user
 
 
-def require_owner(user: dict = Depends(require_admin)) -> dict:
-    """The server's own settings (updates, disk, health alerts, all shops): only the admins of the
-    server owner's shop (shop 1). Other shops' admins manage only their own shop."""
+# ---------- Stockbook Master: the server owner's own login, apart from every shop ----------
+MASTER_DAYS = 180  # Master asks for its password again after this many days
+
+
+def create_master_token(master: dict) -> str:
+    payload = {"sub": str(master["id"]), "type": "master", "tv": master.get("token_version") or 0,
+               "exp": datetime.now(timezone.utc) + timedelta(days=MASTER_DAYS)}
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+
+def _master_of(request: Request) -> Optional[dict]:
+    """The Master login of this request (X-Master-Token header), or None. Never a shop login."""
+    token = request.headers.get("X-Master-Token")
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        if payload.get("type") != "master":
+            return None
+        m = shops.get_master(int(payload["sub"]))
+    except (jwt.InvalidTokenError, KeyError, TypeError, ValueError):
+        return None
+    if not m or (payload.get("tv") or 0) != (m.get("token_version") or 0):
+        return None
+    return {"id": f"master-{m['id']}", "username": m["username"], "name": m["name"] or "Stockbook Master", "role": "master"}
+
+
+def require_master(request: Request) -> dict:
+    m = _master_of(request)
+    if not m:
+        raise HTTPException(status_code=401, detail="Please log in to Stockbook Master")
+    return m
+
+
+def require_owner(request: Request, conn: sqlite3.Connection = Depends(get_db)) -> dict:
+    """The server's own settings (updates, disk, health alerts, all shops). Once Stockbook Master is
+    set up: only Master. Before that: the admins of the server owner's shop (shop 1).
+    Other shops' admins manage only their own shop."""
+    m = _master_of(request)
+    if m:
+        return m
+    if shops.has_master():
+        raise HTTPException(status_code=403, detail="This is managed in Stockbook Master")
+    user = get_current_user(request, conn)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Admin only")
     if shops.current() != shops.MAIN:
         raise HTTPException(status_code=403, detail="Only Stockbook can change this")
     return user
+
+
+def is_owner(request: Request, user: Optional[dict] = None) -> bool:
+    """Has the server owner's powers: Master, or (until Master is set up) an admin of shop 1."""
+    if _master_of(request):
+        return True
+    return (not shops.has_master() and shops.current() == shops.MAIN and bool(user) and user.get("role") == "admin")
+
+
+def _admin_or_master(request: Request, conn: sqlite3.Connection = Depends(get_db)) -> dict:
+    """A shop's admin, or Master (Master works on shop 1's settings, e.g. the photo-reading key)."""
+    return _master_of(request) or require_admin(get_current_user(request, conn))
 
 
 # ---------- Models ----------
@@ -1160,7 +1215,10 @@ def _login_reply(user: dict, response: Response) -> dict:
 def _shop_info(user: dict) -> dict:
     sid = shops.current()
     s = shops.get(sid) or {}
-    info = {"id": sid, "name": s.get("name") or "", "owner": sid == shops.MAIN and user.get("role") == "admin"}
+    main_admin = sid == shops.MAIN and user.get("role") == "admin"
+    info = {"id": sid, "name": s.get("name") or "", "owner": main_admin and not shops.has_master()}
+    if main_admin:
+        info["master"] = shops.has_master()  # set up already: the owner's shop shows no server settings
     if sid != shops.MAIN:
         info["status"] = s.get("status")
         info["days_left"] = shops.days_left(s) if s else None
@@ -1487,6 +1545,149 @@ def owner_change_shop(sid: int, p: ShopChange, admin: dict = Depends(require_own
         raise HTTPException(status_code=400, detail="Unknown change")
     log_activity(conn, admin, "Shop changed", f"{s['name']}: {what}")
     return {**shops.get(sid, fresh=True), "days_left": shops.days_left(shops.get(sid)), "problem": shops.problem(sid)}
+
+
+# ---------- Stockbook Master: login and set-up ----------
+class MasterSetupIn(BaseModel):
+    username: str
+    name: str = ""
+    password: str
+
+
+class MasterLoginIn(BaseModel):
+    username: str
+    password: str
+
+
+class MasterPasswordIn(BaseModel):
+    old_password: str
+    new_password: str
+
+
+def _master_reply(m: dict) -> dict:
+    return {"token": create_master_token(m), "username": m["username"], "name": m["name"] or "Stockbook Master"}
+
+
+@api_router.get("/master/setup")
+def master_setup_state():
+    return {"exists": shops.has_master()}
+
+
+@api_router.post("/master/setup")
+def master_setup(p: MasterSetupIn, request: Request, conn: sqlite3.Connection = Depends(get_db)):
+    """Made once, by an admin of the owner's shop (shop 1). From then on the server and all shops
+    are managed only from Stockbook Master."""
+    user = get_current_user(request, conn)
+    if shops.current() != shops.MAIN or user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only the server owner can set up Stockbook Master")
+    if shops.has_master():
+        raise HTTPException(status_code=400, detail="Stockbook Master is already set up")
+    username = p.username.strip()
+    if not re.fullmatch(r"[A-Za-z0-9._@+-]{3,60}", username):
+        raise HTTPException(status_code=400, detail="Choose a login name of 3 or more letters or numbers, without spaces")
+    if len(p.password) < 8:
+        raise HTTPException(status_code=400, detail="The Master password needs at least 8 letters or numbers")
+    if any(verify_password(p.password, r["password_hash"]) for r in conn.execute(
+            "SELECT password_hash FROM users WHERE id = ?", (user["id"],))):
+        raise HTTPException(status_code=400, detail="Use a different password from your shop login")
+    try:
+        mid = shops.add_master(username, p.name.strip()[:60] or "Stockbook Master", hash_password(p.password))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    log_activity(conn, user, "Set up Stockbook Master", f"Login: {username}")
+    return _master_reply(shops.get_master(mid))
+
+
+@api_router.post("/master/login")
+def master_login(p: MasterLoginIn, request: Request):
+    address = _client_address(request)
+    key = "master:" + p.username.strip()
+    _login_check(address, key)
+    m = shops.master_by_username(p.username)
+    if not m or not verify_password(p.password, m["password_hash"]):
+        _login_failed(address, key)
+        raise HTTPException(status_code=401, detail="Wrong login name or password")
+    _login_ok(address, key)
+    return _master_reply(m)
+
+
+@api_router.get("/master/me")
+def master_me(m: dict = Depends(require_master)):
+    return m
+
+
+@api_router.put("/master/password")
+def master_password(p: MasterPasswordIn, request: Request, m: dict = Depends(require_master)):
+    mid = int(m["id"].split("-", 1)[1])
+    row_ = shops.get_master(mid)
+    address = _client_address(request)
+    key = "master:" + m["username"]
+    _login_check(address, key)
+    if not verify_password(p.old_password, row_["password_hash"]):
+        _login_failed(address, key)
+        raise HTTPException(status_code=400, detail="The old password is wrong")
+    if len(p.new_password) < 8:
+        raise HTTPException(status_code=400, detail="The new password needs at least 8 letters or numbers")
+    shops.set_master_password(mid, hash_password(p.new_password))
+    return _master_reply(shops.get_master(mid))  # this device stays logged in; others are signed out
+
+
+class MasterForgotIn(BaseModel):
+    code: str
+    password: str
+
+
+def _master_email() -> str:
+    """Master's forgotten-password code goes to the first health-alert email (set in Master)."""
+    with shops.use(shops.MAIN), open_db() as conn:
+        st = _get_settings(conn, ["alert_email"])
+    first = shops.clean_email((st["alert_email"] or "").replace(";", ",").split(",")[0])
+    if not first or not shops.has_master():
+        raise HTTPException(status_code=400, detail="No email is saved for Stockbook Master. Ask for help on WhatsApp.")
+    return first
+
+
+@api_router.post("/master/forgot/start")
+def master_forgot_start(request: Request):
+    email = _master_email()
+    _code_limit(request)
+    try:
+        code = shops.new_code(email, "master", {})
+    except ValueError as e:
+        raise HTTPException(status_code=429, detail=str(e))
+    _send_code(email, f"Your Stockbook Master code: {code}",
+               f"Your code to set a new Stockbook Master password is:\n\n    {code}\n\n"
+               f"It works for {shops.CODE_MINUTES} minutes. If you didn't ask for this, someone may be trying to "
+               f"get into Stockbook Master: your password stays the same.\n\n— Stockbook")
+    return {"sent": True, "to": _mask_email(email)}
+
+
+@api_router.post("/master/forgot/verify")
+def master_forgot_verify(p: MasterForgotIn):
+    if len(p.password) < 8:
+        raise HTTPException(status_code=400, detail="The Master password needs at least 8 letters or numbers")
+    email = _master_email()
+    try:
+        shops.check_code(email, "master", p.code)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    with shops.accounts() as c:
+        r = c.execute("SELECT id FROM masters ORDER BY id LIMIT 1").fetchone()
+    shops.set_master_password(r["id"], hash_password(p.password))
+    return _master_reply(shops.get_master(r["id"]))
+
+
+@api_router.get("/master/shops/{sid}/backup")
+def master_shop_backup(sid: int, _: dict = Depends(require_master)):
+    """Download one shop's full backup (.zip), even when the shop is paused."""
+    s = shops.get(sid, fresh=True)
+    if not s or not shops.db_path(sid).exists():
+        raise HTTPException(status_code=404, detail="Shop not found")
+    data = _full_backup_zip(shop_id=sid)
+    safe = re.sub(r"[^A-Za-z0-9]+", "-", s["name"]).strip("-")[:40] or f"shop-{sid}"
+    name = f"stockbook-{safe}-{datetime.now():%Y-%m-%d_%H%M}.zip"
+    return Response(content=data, media_type="application/zip",
+                    headers={"Content-Disposition": f"attachment; filename={name}"})
 
 
 # ---------- Users (Admin) ----------
@@ -5518,18 +5719,20 @@ def _tally_push_sync(raw: bytes, key: Optional[str], company: str = "", no_alter
 
 # ---------- Update Stockbook from Settings ----------
 @api_router.get("/system/version")
-def system_version(check: bool = False, user: dict = Depends(get_current_user)):
+def system_version(request: Request, check: bool = False, conn: sqlite3.Connection = Depends(get_db)):
+    user = _master_of(request) or get_current_user(request, conn)
+    owner = is_owner(request, user)
     info = updater.current_version()
     if check and info["commit"]:
         latest = updater.latest_commit()
         info["latest"] = latest
         info["update_available"] = bool(latest) and latest != info["commit"]
     info["update"] = dict(updater.status)
-    if user["role"] == "admin":
+    if owner:
         info["access"] = updater.access_info()
-        with open_db() as conn:
-            info["auto_update"] = _auto_update_on(conn)
-    if user["role"] != "admin":  # employees: only what the "Update app" button needs
+        with shops.use(shops.MAIN), open_db() as c:
+            info["auto_update"] = _auto_update_on(c)
+    else:  # shops (employees, other shops' admins): only what the "Update app" button needs
         info = {k: info[k] for k in ("commit", "can_update", "latest", "update_available", "update") if k in info}
     return info
 
@@ -5789,10 +5992,11 @@ def _auto_update_loop(stop: threading.Event):
 
 
 @api_router.post("/system/update")
-def system_update(user: dict = Depends(get_current_user)):
-    """Admin: any time. Employee: only when GitHub has a newer version, so the app can't be
-    restarted for nothing in the middle of work."""
-    if user["role"] != "admin":
+def system_update(request: Request, conn: sqlite3.Connection = Depends(get_db)):
+    """The server owner (Master): any time. Everyone else: only when GitHub has a newer version, so
+    the app can't be restarted for nothing in the middle of work."""
+    user = _master_of(request) or get_current_user(request, conn)
+    if not is_owner(request, user):
         ok, reason = updater.can_update()
         if not ok:
             raise HTTPException(status_code=400, detail=reason)
@@ -5803,8 +6007,7 @@ def system_update(user: dict = Depends(get_current_user)):
     err = updater.start(_backup_all)
     if err:
         raise HTTPException(status_code=400, detail=err)
-    with open_db() as conn:
-        log_activity(conn, user, "Started a Stockbook update", updater.current_version().get("commit", ""))
+    log_activity(conn, user, "Started a Stockbook update", updater.current_version().get("commit", ""))
     return {"started": True}
 
 
@@ -6010,11 +6213,14 @@ async def tally_push(request: Request):
         _tally_push_pool, _tally_push_sync, raw, request.headers.get("X-Stockbook-Key"), company, no_alter)
 
 
-def _full_backup_zip(photos: bool = True) -> bytes:
-    """A zip with the whole database (consistent copy) and all medicine photos."""
+def _full_backup_zip(photos: bool = True, shop_id: Optional[int] = None) -> bytes:
+    """A zip with the whole database (consistent copy) and all medicine photos.
+    shop_id: that shop's files, even when it is paused (Stockbook Master)."""
+    db_file = shops.db_path(shop_id) if shop_id else shop_db()
+    photo_dir = shops.photos_dir(shop_id) if shop_id else shop_photos()
     with tempfile.TemporaryDirectory() as tmp:
         db_copy = Path(tmp) / "stockbook.db"
-        src = sqlite3.connect(str(shop_db()))
+        src = sqlite3.connect(str(db_file))
         dst = sqlite3.connect(str(db_copy))
         with dst:
             src.backup(dst)
@@ -6023,8 +6229,8 @@ def _full_backup_zip(photos: bool = True) -> bytes:
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(db_copy, "stockbook.db")
-            if photos and shop_photos().is_dir():
-                for f in shop_photos().iterdir():
+            if photos and photo_dir.is_dir():
+                for f in photo_dir.iterdir():
                     if f.is_file():
                         z.write(f, f"photos/{f.name}")
         return buf.getvalue()
@@ -6655,6 +6861,8 @@ def _stamp() -> str:
 def _shop_of_request(request: Request) -> int:
     """Which shop a request is for: a Tally / backup key or a supplier link names its shop ("5.xxxx"),
     otherwise the login does (the shop number is inside it). Nothing = the owner's shop."""
+    if request.headers.get("X-Master-Token"):
+        return shops.MAIN  # Stockbook Master works on the server and on shop 1's settings
     sid = shops.shop_of_tag(request.headers.get("X-Stockbook-Key"))
     if sid is None and request.url.path.startswith("/api/link/"):
         sid = shops.shop_of_tag(request.url.path[len("/api/link/"):])
@@ -6770,7 +6978,7 @@ api_router.include_router(credit.make_router({
     "quick_undo": lambda aid, user: _quick_undo_token(aid, user),
 }))
 api_router.include_router(notebook.make_router({
-    "get_db": get_db, "get_current_user": get_current_user, "require_admin": require_admin, "log_activity": log_activity,
+    "get_db": get_db, "get_current_user": get_current_user, "require_admin": _admin_or_master, "log_activity": log_activity,
     "get_settings": _get_settings, "put_settings": _put_settings,
     "client_address": _client_address, "login_check": _login_check, "login_failed": _login_failed,
 }))

@@ -13,6 +13,7 @@ accounts.db (in DATA_DIR) is shared by all shops and holds only:
   logins  — every login name (mobile number, email or username) -> its shop and user, so a person
             logs in with just their mobile number or email, without choosing a shop
   codes   — email codes for sign-up and forgotten passwords (only a hash of the code is kept)
+  masters — the Stockbook Master login (the server owner's own login, apart from every shop)
 """
 import contextvars
 import hashlib
@@ -70,6 +71,14 @@ CREATE TABLE IF NOT EXISTS codes (
     created REAL NOT NULL,
     PRIMARY KEY (email, purpose)
 );
+CREATE TABLE IF NOT EXISTS masters (
+    id INTEGER PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    name TEXT NOT NULL DEFAULT '',
+    password_hash TEXT NOT NULL,
+    token_version INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -83,6 +92,7 @@ def configure(data_dir: Path, main_name: str = "My shop"):
             conn.execute("INSERT INTO shops (id, name, status, created_at) VALUES (?, ?, 'active', ?)",
                          (MAIN, main_name or "My shop", _now()))
     _cache.clear()
+    _has_master["at"] = 0.0
 
 
 def _now() -> str:
@@ -360,3 +370,48 @@ def check_code(email: str, purpose: str, code: str) -> dict:
             conn.execute("DELETE FROM codes WHERE email = ? AND purpose = ?", (email, purpose))
             return json.loads(r["data"] or "{}")
     raise ValueError(wrong)
+
+
+# ---------- Stockbook Master (the server owner's own login) ----------
+_has_master = {"at": 0.0, "value": False}
+
+
+def has_master() -> bool:
+    """True once Stockbook Master is set up: from then on, server settings and all shops are managed
+    only from Master, not from any shop's login (not even the owner's own shop)."""
+    now = time.time()
+    if now - _has_master["at"] > CACHE_SECONDS:
+        with accounts() as conn:
+            _has_master["value"] = conn.execute("SELECT 1 FROM masters LIMIT 1").fetchone() is not None
+        _has_master["at"] = now
+    return _has_master["value"]
+
+
+def get_master(master_id: int) -> Optional[dict]:
+    with accounts() as conn:
+        r = conn.execute("SELECT * FROM masters WHERE id = ?", (int(master_id),)).fetchone()
+    return dict(r) if r else None
+
+
+def master_by_username(username: str) -> Optional[dict]:
+    with accounts() as conn:
+        r = conn.execute("SELECT * FROM masters WHERE username = ?", ((username or "").strip(),)).fetchone()
+    return dict(r) if r else None
+
+
+def add_master(username: str, name: str, password_hash: str) -> int:
+    """Only one Master login, made once (see server.py master_setup)."""
+    with _lock, accounts() as conn:
+        if conn.execute("SELECT 1 FROM masters LIMIT 1").fetchone():
+            raise ValueError("Stockbook Master is already set up")
+        mid = conn.execute("INSERT INTO masters (username, name, password_hash, created_at) VALUES (?, ?, ?, ?)",
+                           (username.strip(), name.strip(), password_hash, _now())).lastrowid
+    _has_master["at"] = 0.0
+    return mid
+
+
+def set_master_password(master_id: int, password_hash: str):
+    """New password: signs Master out on every other phone / computer."""
+    with accounts() as conn:
+        conn.execute("UPDATE masters SET password_hash = ?, token_version = token_version + 1 WHERE id = ?",
+                     (password_hash, int(master_id)))

@@ -16,6 +16,20 @@
         <meta name="apple-mobile-web-app-status-bar-style" content="default" />
         <title>Stockbook – Pharmacy Shortbook</title>
         <script>
+          // Stockbook Master (/master): its own name, icon and install, apart from the shop app
+          (function () {
+            if (!/^\/master(\/|$)/.test(location.pathname)) return;
+            var set = function (sel, attr, v) { var e = document.querySelector(sel); if (e) e.setAttribute(attr, v); };
+            set('link[rel="manifest"]', "href", "/master-manifest.json");
+            set('link[rel="apple-touch-icon"]', "href", "/icons/master-apple-touch-icon.png");
+            set('link[rel="icon"][sizes="64x64"]', "href", "/icons/master-favicon-64.png");
+            set('link[rel="icon"][sizes="32x32"]', "href", "/icons/master-favicon-64.png");
+            set('meta[name="theme-color"]', "content", "#3B2F8F");
+            set('meta[name="apple-mobile-web-app-title"]', "content", "SB Master");
+            document.title = "Stockbook Master";
+          })();
+        </script>
+        <script>
           // Dark mode straight away (no white flash): same choice as lib/theme.js
           (function () {
             try {
