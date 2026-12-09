@@ -22,8 +22,12 @@
             var set = function (sel, attr, v) { var e = document.querySelector(sel); if (e) e.setAttribute(attr, v); };
             set('link[rel="manifest"]', "href", "/master-manifest.json");
             set('link[rel="apple-touch-icon"]', "href", "/icons/master-apple-touch-icon.png");
-            set('link[rel="icon"][sizes="64x64"]', "href", "/icons/master-favicon-64.png");
-            set('link[rel="icon"][sizes="32x32"]', "href", "/icons/master-favicon-64.png");
+            // Every tab icon (the .ico one too, which browsers prefer), so the tab shows the purple crown icon
+            document.querySelectorAll('link[rel="icon"]').forEach(function (e) {
+              e.setAttribute("href", "/icons/master-favicon-64.png?v=2");
+              e.setAttribute("type", "image/png");
+              e.setAttribute("sizes", "64x64");
+            });
             set('meta[name="theme-color"]', "content", "#3B2F8F");
             set('meta[name="apple-mobile-web-app-title"]', "content", "SB Master");
             document.title = "Stockbook Master";
