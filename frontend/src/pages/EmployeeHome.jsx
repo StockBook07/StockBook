@@ -10,7 +10,7 @@ import ShlokaCard from "../components/ShlokaCard";
 import { useQuickAdd } from "../lib/quickAdd";
 import { PasteListButton } from "../components/PasteListDialog";
 import ScanVoice from "../components/ScanVoice";
-import { newClientId, enqueue, pending, isNetworkError, blobToDataUrl } from "../lib/offlineQueue";
+import { newClientId, enqueue, pendingNotes, isNetworkError, blobToDataUrl, sendOrKeep, withPendingChanges } from "../lib/offlineQueue";
 import { api, formatApiError } from "../lib/api";
 import { CATEGORIES, categoryById } from "../lib/categories";
 import { shrinkPhoto, uploadLogPhoto } from "../lib/photo";
@@ -152,7 +152,7 @@ export default function EmployeeHome() {
   const [urgent, setUrgent] = useState(false);
   const [company, setCompany] = useState(""); // company name typed with the item
   const { urgent: urgentOn } = useFeatures();
-  const [waiting, setWaiting] = useState(pending);
+  const [waiting, setWaiting] = useState(pendingNotes);
   const fileRef = useRef(null);
   const [editing, setEditing] = useState(null); // { id, medicine_name, quantity, category }
   const [savingEdit, setSavingEdit] = useState(false);
@@ -160,13 +160,14 @@ export default function EmployeeHome() {
     if (!editing.medicine_name.trim()) { toast.error("Type the medicine name"); return; }
     setSavingEdit(true);
     try {
-      const { data } = await api.put(`/logs/${editing.id}`, {
+      const change = {
         medicine_name: editing.medicine_name.trim(), quantity: editing.quantity, category: editing.category,
         order_qty: (editing.order_qty || "").trim(),
-      });
-      setLogs((prev) => prev.map((x) => (x.id === data.id ? { ...x, ...data } : x)));
+      };
+      const data = await sendOrKeep("put", `/logs/${editing.id}`, change);
+      setLogs((prev) => prev.map((x) => (x.id === editing.id ? { ...x, ...(data || change) } : x)));
       setEditing(null);
-      toast.success("Changed");
+      if (data) toast.success("Changed");
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
     finally { setSavingEdit(false); }
   };
@@ -174,7 +175,7 @@ export default function EmployeeHome() {
   const loadLogs = useCallback(async () => {
     try {
       const { data } = await api.get("/logs");
-      setLogs(data);
+      setLogs(withPendingChanges(data));
     } catch (err) {
       console.error("Failed to load logs:", err);
       toast.error("Couldn't load today's notes");
@@ -186,7 +187,7 @@ export default function EmployeeHome() {
 
   // Entries saved while offline: OfflineSync sends them when the internet is back; show them till then
   useEffect(() => {
-    const refresh = () => setWaiting(pending());
+    const refresh = () => setWaiting(pendingNotes());
     const sent = () => { refresh(); loadLogs(); };
     window.addEventListener("stockbook-queue", refresh);
     window.addEventListener("stockbook-queue-sent", sent);
@@ -223,8 +224,8 @@ export default function EmployeeHome() {
 
   const toggleUrgent = async (l) => {
     try {
-      const { data } = await api.put(`/logs/${l.id}/urgent`, { urgent: !l.urgent });
-      setLogs((prev) => prev.map((x) => (x.id === l.id ? { ...x, urgent: data.urgent } : x)));
+      const data = await sendOrKeep("put", `/logs/${l.id}/urgent`, { urgent: !l.urgent });
+      setLogs((prev) => prev.map((x) => (x.id === l.id ? { ...x, urgent: data ? data.urgent : !l.urgent } : x)));
     } catch { toast.error("Couldn't change it — check the internet"); }
   };
 
@@ -273,7 +274,7 @@ export default function EmployeeHome() {
         let photoData = null;
         if (photo) { try { photoData = await blobToDataUrl(await shrinkPhoto(photo)); } catch { /* without photo */ } }
         enqueue(body, photoData);
-        setWaiting(pending());
+        setWaiting(pendingNotes());
         toast("No internet — saved on this phone. It will be sent automatically.", { duration: 6000 });
         closeEntry();
       } else {
@@ -284,7 +285,8 @@ export default function EmployeeHome() {
 
   const remove = async (id) => {
     try {
-      const { data } = await api.delete(`/logs/${id}`);
+      const data = await sendOrKeep("delete", `/logs/${id}`);
+      if (!data) { setLogs((prev) => prev.filter((x) => x.id !== id)); return; } // no internet: kept on this phone
       loadLogs();
       quickUndoToast("Deleted", data?.quick_undo, loadLogs);
     } catch (err) {

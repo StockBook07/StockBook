@@ -35,7 +35,7 @@ export default function OfflineSync() {
       const sent = await flush();
       count();
       if (sent) {
-        toast.success(`${sent} note${sent === 1 ? "" : "s"} saved offline ${sent === 1 ? "was" : "were"} sent`);
+        toast.success(`Internet is back: ${sent} change${sent === 1 ? "" : "s"} saved on this phone ${sent === 1 ? "was" : "were"} sent`);
         window.dispatchEvent(new Event("stockbook-changed"));
         window.dispatchEvent(new Event("stockbook-queue-sent"));
       }
