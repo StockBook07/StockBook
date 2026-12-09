@@ -690,7 +690,7 @@ def log_activity(conn: sqlite3.Connection, user: Optional[dict], action: str, de
 # Tables whose changes can be undone (settings / activity are not: they change by themselves all the time)
 UNDO_TABLES = ("users", "suppliers", "medicines", "logs", "medicine_suppliers", "log_suppliers", "barcodes",
                "deleted_logs", "deleted_medicines", "returns", "tally_bills", "medicine_mrps", "return_pool",
-               "supplier_rates") + credit.TABLES
+               "supplier_rates") + credit.TABLES + pharmacy.UNDO_TABLES
 UNDO_KEEP_DAYS = 30
 ACTIVITY_KEEP_DAYS = 90  # older Activity rows are deleted to keep the app small and fast
 _activity_pruned_at = 0.0
@@ -6234,6 +6234,7 @@ api_router.include_router(pharmacy.make_router({
     "log_activity": log_activity, "new_id": new_id, "search_key": search_key, "natural_key": natural_key,
     "find_supplier": _find_supplier, "note_on_board": _note_on_board, "return_value": _return_value,
     "check_agent_key": _check_agent_key, "wake_agent": lambda conn: None, "script_version": lambda: _agent_script()[1],
+    "quick_undo": lambda aid, user: _quick_undo_token(aid, user),
 }))
 api_router.include_router(desk.make_router({
     "get_db": get_db, "get_current_user": get_current_user, "require_admin": require_admin, "log_activity": log_activity,
@@ -6247,6 +6248,7 @@ api_router.include_router(rates.make_router({
 }))
 api_router.include_router(credit.make_router({
     "get_db": get_db, "get_current_user": get_current_user, "log_activity": log_activity, "new_id": new_id,
+    "quick_undo": lambda aid, user: _quick_undo_token(aid, user),
 }))
 api_router.include_router(notebook.make_router({
     "get_db": get_db, "get_current_user": get_current_user, "require_admin": require_admin, "log_activity": log_activity,

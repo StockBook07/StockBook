@@ -394,14 +394,13 @@ export default function ReturnsPage() {
 
   // Admin: delete a whole list (Undo puts it back)
   const deleteList = async (supplier, list) => {
-    if (!window.confirm(`Delete the whole list for ${supplier} (${list.length} item${list.length === 1 ? "" : "s"})?`)) return;
     const ids = list.map((r) => r.id);
     try {
       const { data } = await api.post("/returns/bulk-delete", { ids });
       setItems((p) => p.filter((r) => !ids.includes(r.id)));
       load(true);
       toast.success(`${supplier}: list deleted`, {
-        duration: 10000,
+        duration: 15000,
         action: { label: "Undo", onClick: async () => { await api.post("/returns/status", { ids, status: data.previous || "pending" }); load(); } },
       });
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
