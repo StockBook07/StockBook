@@ -20,7 +20,7 @@
         { "title": "Note an item in seconds", "text": "Type two letters and pick the medicine. Spelling mistakes are fine." },
         { "title": "Speak or scan", "text": "Say the medicine name, or scan the barcode on the strip." },
         { "title": "Paste a whole list", "text": "Paste a list from WhatsApp or notes and add everything at once.", "new": true },
-        { "title": "Notebook photo to list", "text": "Take a photo of the notebook page. The items come up typed, ready to check and add.", "new": true },
+        { "title": "Notebook photo to list", "text": "Paid plans: take a photo of the notebook page. The items come up typed, ready to check and add.", "new": true },
         { "title": "Every section", "text": "Ethical, Generic, Ayurvedic, Homeopathic, Veterinary, Surgical, Milk & Cereals." },
         { "title": "Urgent items ring", "text": "Mark an item urgent and the owner’s phone rings straight away." },
         { "title": "No double entries", "text": "Warns you if the same medicine is already on today’s list." },

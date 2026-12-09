@@ -493,6 +493,7 @@ def init_db():
         desk.migrate(conn)  # Desk login: the shop phone visiting suppliers tick on
         rates.migrate(conn)  # rate & scheme memory
         credit.migrate(conn)  # credit book (udhaar khata)
+        notebook.migrate(conn)  # paid plans for notebook photo (owner's server)
         _give_return_lists_ids(conn)
         _install_undo_triggers(conn)
         conn.execute("DELETE FROM undo_rows WHERE activity_id IS NULL")  # start-up fixes are not undoable activities
@@ -6250,6 +6251,7 @@ api_router.include_router(credit.make_router({
 api_router.include_router(notebook.make_router({
     "get_db": get_db, "get_current_user": get_current_user, "require_admin": require_admin, "log_activity": log_activity,
     "get_settings": _get_settings, "put_settings": _put_settings,
+    "client_address": _client_address, "login_check": _login_check, "login_failed": _login_failed,
 }))
 app.include_router(api_router)
 
