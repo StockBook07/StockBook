@@ -36,6 +36,7 @@ import { tallyKeys, focusField } from "../lib/tally";
 import CompanyInput from "../components/CompanyInput";
 import { capFirst } from "../lib/text";
 import { editOnDoubleClick } from "../lib/dblclick";
+import { useFindParam } from "../lib/findParam";
 
 const UNASSIGNED = "unassigned";
 const SEP = "__"; // draggable id = <logId>__<supplierId | unassigned>
@@ -418,6 +419,10 @@ export default function AdminHome() {
 
   // "Find item" (like Ctrl+F): which supplier list(s) is a noted item in?
   const [itemQ, setItemQ] = useState("");
+  // Opened from the one search box: /admin?find=dolo&date=… or /admin?supplier=…
+  useFindParam((v) => { setItemQ(v); setFindOpen(true); });
+  useFindParam((v) => setDate(v), "date");
+  useFindParam((v) => { setView("board"); setBoardQ(v); setFindOpen(true); }, "supplier");
   const foundItems = useMemo(
     () => (itemQ.trim() ? logs.filter((l) => smartMatch(l.medicine_name || "", itemQ) || smartMatch(l.company || "", itemQ)) : []),
     [logs, itemQ]

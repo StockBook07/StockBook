@@ -12,6 +12,7 @@ import { rupees } from "../lib/money";
 import { askConfirm } from "../components/ConfirmDialog";
 import { quickUndoToast } from "../lib/undo";
 import { useAuth } from "../context/AuthContext";
+import { useFindParam } from "../lib/findParam";
 
 const wa = (phone) => (phone && phone.length === 10 ? "91" + phone : phone || "");
 
@@ -190,6 +191,7 @@ export default function CreditBook() {
   const [q, setQ] = useState("");
   const [adding, setAdding] = useState(false);
   const [openId, setOpenId] = useState(null);
+  useFindParam(setOpenId, "open"); // opened from the one search box
   const load = useCallback(async () => {
     try { setBook((await api.get("/credit")).data); }
     catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }

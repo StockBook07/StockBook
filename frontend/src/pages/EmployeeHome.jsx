@@ -23,6 +23,7 @@ import { smartMatch } from "../lib/search";
 import CompanyInput from "../components/CompanyInput";
 import Substitutes from "../components/Substitutes";
 import { editOnDoubleClick } from "../lib/dblclick";
+import { useFindParam } from "../lib/findParam";
 
 // One section of the employee screen: Ethical / Generic / Ayurvedic / Veterinary / Homeopathic / Surgical / Milk & Cereals
 function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onScan, onToggleUrgent, onEdit, backTo }) {
@@ -304,6 +305,7 @@ export default function EmployeeHome() {
 
   // "Find in today's list": was it noted already, and in which section?
   const [findQ, setFindQ] = useState("");
+  useFindParam(setFindQ); // opened from the one search box
   const found = findQ.trim()
     ? logs.filter((l) => smartMatch(l.medicine_name, findQ) || smartMatch(l.company || "", findQ))
     : [];

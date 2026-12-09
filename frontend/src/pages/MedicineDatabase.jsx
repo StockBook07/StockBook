@@ -9,6 +9,7 @@ import { Plus, Search, Upload, ClipboardPaste, Pencil, Trash2, X, FileUp, CheckS
 import CompanyInput from "../components/CompanyInput";
 import { capFirst } from "../lib/text";
 import { editOnDoubleClick } from "../lib/dblclick";
+import { useFindParam } from "../lib/findParam";
 
 const PAGE = 500;
 
@@ -16,6 +17,7 @@ export default function MedicineDatabase() {
   const [medicines, setMedicines] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [q, setQ] = useState("");
+  useFindParam(setQ); // opened from the one search box
   const [showForm, setShowForm] = useState(false);
   const [showPaste, setShowPaste] = useState(false);
   const [editing, setEditing] = useState(null);

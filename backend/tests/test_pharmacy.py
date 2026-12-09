@@ -327,3 +327,24 @@ def test_deletes_can_be_undone(tmp_path, monkeypatch):
         assert r["balance"] == 0 and r["quick_undo"]
         assert c.post(f"/api/undo/quick/{r['quick_undo']}", headers=e).status_code == 200
         assert c.get(f"/api/credit/customers/{cu['id']}", headers=e).json()["balance"] == 250
+
+
+def test_one_search_for_everything(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, e, _m = logins(c)
+        sup = c.post("/api/suppliers", json={"name": "Dolo Distributors"}, headers=a).json()
+        c.post("/api/medicines", json={"name": "Dolo 650", "default_supplier_id": sup["id"]}, headers=a)
+        c.post("/api/logs", json={"medicine_name": "Dolo 650", "quantity": "2", "category": "ethical"}, headers=e)
+        c.post("/api/customer-orders", json={"customer": "Dolly", "phone": "9876543210", "medicine_name": "Thyronorm", "quantity": "1",
+                                             "category": "ethical"}, headers=e)
+        c.post("/api/credit/customers", json={"name": "Verma", "phone": "9123456789"}, headers=e)
+        r = c.get("/api/find?q=dolo", headers=a).json()
+        assert r["medicines"][0]["name"] == "Dolo 650" and r["medicines"][0]["supplier"] == "Dolo Distributors"
+        assert r["items"][0]["medicine_name"] == "Dolo 650"
+        assert r["suppliers"][0]["name"] == "Dolo Distributors"
+        r = c.get("/api/find?q=dolo", headers=e).json()
+        assert r["suppliers"] == [] and "supplier" not in r["medicines"][0] and "default_supplier_id" not in r["medicines"][0]
+        assert c.get("/api/find?q=dolly", headers=e).json()["orders"][0]["customer"] == "Dolly"
+        assert c.get("/api/find?q=91234", headers=e).json()["customers"][0]["name"] == "Verma"
+        assert c.get("/api/find?q=d", headers=e).json()["medicines"] == []
