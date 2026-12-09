@@ -5770,10 +5770,31 @@ def phone_app_file():
                         headers={"Cache-Control": "no-cache"})
 
 
+@api_router.get("/app/master-version.json", include_in_schema=False)
+def master_app_version(request: Request):
+    """Stockbook Master's phone app (the server owner's app): updates itself from here like Stockbook."""
+    info = upkeep.apk_info(APK_DIR, "master")
+    if not info:
+        raise HTTPException(status_code=404, detail="The Master phone app isn't on this server yet")
+    base = str(request.base_url).rstrip("/")
+    return Response(json.dumps({"versionCode": info["versionCode"], "versionName": info["versionName"],
+                                "apk": f"{base}/api/app/StockbookMaster.apk"}),
+                    media_type="application/json", headers={"Cache-Control": "no-cache"})
+
+
+@api_router.get("/app/StockbookMaster.apk", include_in_schema=False)
+def master_app_file():
+    if not upkeep.apk_info(APK_DIR, "master"):
+        raise HTTPException(status_code=404, detail="The Master phone app isn't on this server yet")
+    return FileResponse(str(APK_DIR / "StockbookMaster.apk"), media_type="application/vnd.android.package-archive",
+                        filename="StockbookMaster.apk", headers={"Cache-Control": "no-cache"})
+
+
 # ---------- Disk: what uses it, and the clean-up ----------
 def _storage() -> dict:
     out = upkeep.storage(DATA_DIR, DB_PATH, shop_photos(), backup.local_dir(), APK_DIR)
     out["phone_app"] = {**upkeep.apk_info(APK_DIR), "problem": upkeep.last_apk_problem() or ""}
+    out["master_app"] = upkeep.apk_info(APK_DIR, "master")
     return out
 
 

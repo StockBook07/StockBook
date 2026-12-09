@@ -31,11 +31,14 @@ def _hub_with_app(tmp_path: Path, code: int) -> tuple:
     return hub, app
 
 
-def _push_app(tmp_path, hub, code):
+def _push_app(tmp_path, hub, code, master=False):
     d = tmp_path / f"apk{code}"
     d.mkdir()
     (d / "Stockbook.apk").write_bytes(b"PK-fake-apk-" + str(code).encode() * 1000)
     (d / "version.json").write_text(json.dumps({"versionCode": code, "versionName": f"1.{code}", "apk": "https://github.com/x"}))
+    if master:  # Stockbook Master's phone app, built with it
+        (d / "StockbookMaster.apk").write_bytes(b"PK-fake-master-" + str(code).encode() * 1000)
+        (d / "master-version.json").write_text(json.dumps({"versionCode": code, "versionName": f"1.{code}", "apk": "https://github.com/x"}))
     _sh(d, "git", "init", "-q", "-b", "apk-files")
     for cmd in (["git", "config", "user.email", "t@t"], ["git", "config", "user.name", "t"]):
         _sh(d, *cmd)
@@ -56,9 +59,14 @@ def test_phone_app_comes_from_this_server(tmp_path, monkeypatch):
         assert r.status_code == 200 and r.content.startswith(b"PK-fake-apk-41")
         assert r.headers["content-type"] == "application/vnd.android.package-archive"
         assert upkeep.refresh_apk(server.APK_DIR)["changed"] is False  # same app: nothing downloaded
-        _push_app(tmp_path, hub, 42)
+        assert c.get("/api/app/master-version.json").status_code == 404  # this build had no Master app
+        _push_app(tmp_path, hub, 42, master=True)
         assert upkeep.refresh_apk(server.APK_DIR)["changed"] is True
         assert c.get("/api/app/version.json").json()["versionCode"] == 42
+        mv = c.get("/api/app/master-version.json").json()
+        assert mv["versionCode"] == 42 and mv["apk"].endswith("/api/app/StockbookMaster.apk")
+        r = c.get("/api/app/StockbookMaster.apk")
+        assert r.status_code == 200 and r.content.startswith(b"PK-fake-master-42")
         assert not subprocess.run(["git", "-C", str(app), "show-ref", "refs/stockbook/apk"], capture_output=True).stdout  # nothing left over
         a, e, _ = logins(c)
         st = c.get("/api/system/storage", headers=a).json()

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Crown, Store, Sparkles, Server, UserCog, LogOut, KeyRound, Smartphone, Mail } from "lucide-react";
+import { Crown, Store, Sparkles, Server, UserCog, LogOut, KeyRound, Smartphone, Mail, Download } from "lucide-react";
 import { api, formatApiError } from "../lib/api";
 import { MASTER_TOKEN } from "../lib/master";
 import PasswordInput from "../components/PasswordInput";
@@ -107,6 +107,32 @@ function MasterLogin({ onIn }) {
   );
 }
 
+/** The Master phone app (APK): its own purple icon; it updates itself like Stockbook. */
+function MasterPhoneApp() {
+  const [app, setApp] = useState(undefined);
+  useEffect(() => { api.get("/system/storage").then((r) => setApp(r.data.master_app || {})).catch(() => setApp({})); }, []);
+  const inApp = /StockbookApp/.test(window.navigator.userAgent);
+  return (
+    <div className="bg-white rounded-2xl border border-[#E4E1F5] p-4 sm:p-5" data-testid="master-phone-app">
+      <div className="font-semibold text-[#1E1A4D] flex items-center gap-2"><Smartphone size={16} /> Master phone app</div>
+      {inApp ? (
+        <p className="mt-1 text-sm text-[#5C5A7A]">You are in the Master phone app. It updates itself: when a new version is out, it asks "Update now".</p>
+      ) : app?.versionName ? (
+        <>
+          <p className="mt-1 text-sm text-[#5C5A7A]">An Android app with its own purple icon, apart from Stockbook. It updates itself, like Stockbook. Version {app.versionName}.</p>
+          <a href="/api/app/StockbookMaster.apk" download data-testid="master-apk-download"
+            className="pill-btn mt-3 inline-flex items-center gap-2 px-4 py-2 bg-[#3B2F8F] text-white text-sm">
+            <Download size={15} /> Download the Master app
+          </a>
+          <p className="mt-2 text-xs text-[#5C5A7A]">Open this page on your Android phone, tap the button, then open the downloaded file and tap Install (allow "install unknown apps" for Chrome once).</p>
+        </>
+      ) : app !== undefined ? (
+        <p className="mt-1 text-sm text-[#5C5A7A]">The Master phone app isn't on the server yet. It comes with the next phone app build, then shows here. Meanwhile: open <b>{window.location.host}/master</b> in Chrome and use Install app above.</p>
+      ) : null}
+    </div>
+  );
+}
+
 function AccountPanel({ me, onOut, onToken }) {
   const [f, setF] = useState({ old: "", next: "", again: "" });
   const [busy, setBusy] = useState(false);
@@ -133,8 +159,8 @@ function AccountPanel({ me, onOut, onToken }) {
           <button type="button" onClick={onOut} data-testid="master-logout"
             className="pill-btn inline-flex items-center gap-2 px-4 py-2 border border-[#D6D3EE] text-sm"><LogOut size={15} /> Log out</button>
         </div>
-        <p className="mt-2 text-xs text-[#5C5A7A]"><Smartphone size={12} className="inline" /> On your phone: open <b>{window.location.host}/master</b> in Chrome and press Install app (or ⋮ → Add to Home screen). It gets its own purple icon, apart from Stockbook.</p>
       </div>
+      <MasterPhoneApp />
       <form onSubmit={change} className="bg-white rounded-2xl border border-[#E4E1F5] p-4 sm:p-5 space-y-3">
         <div className="font-semibold text-[#1E1A4D] flex items-center gap-2"><KeyRound size={16} /> Change Master password</div>
         <PasswordInput className={box} placeholder="Old password" value={f.old} onChange={set("old")} autoComplete="current-password" testid="master-old-password" required />

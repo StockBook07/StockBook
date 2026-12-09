@@ -32,10 +32,15 @@ def _read_json(path: Path) -> dict:
 
 
 # ---------- Phone app ----------
-def apk_info(apk_dir: Path) -> dict:
+# The shops' app, and Stockbook Master (the server owner's app): built together, copied together.
+APPS = {"shop": ("Stockbook.apk", "version.json"), "master": ("StockbookMaster.apk", "master-version.json")}
+
+
+def apk_info(apk_dir: Path, app: str = "shop") -> dict:
     """Version of the app copy on this server ({} if there is none)."""
-    apk = apk_dir / "Stockbook.apk"
-    info = _read_json(apk_dir / "version.json")
+    apk_name, version_name = APPS[app]
+    apk = apk_dir / apk_name
+    info = _read_json(apk_dir / version_name)
     if not apk.exists() or not info.get("versionCode"):
         return {}
     return {"versionCode": info["versionCode"], "versionName": info.get("versionName", ""),
@@ -62,18 +67,26 @@ def refresh_apk(apk_dir: Path) -> dict:
     apk_dir.mkdir(parents=True, exist_ok=True)
     try:
         updater._from_github("fetch", "--depth", "1", "--no-tags", "{src}", f"+refs/heads/{APK_BRANCH}:{_APK_REF}", timeout=600)
-        for name in ("version.json", "Stockbook.apk"):  # version.json last in place: phones only see a whole app
-            tmp = apk_dir / (name + ".part")
-            with open(tmp, "wb") as f:
-                out = subprocess.run(["git", "-C", str(updater.APP_DIR), "show", f"{_APK_REF}:{name}"],
-                                     stdout=f, stderr=subprocess.PIPE, timeout=120)
-            if out.returncode != 0:
-                tmp.unlink(missing_ok=True)
-                raise RuntimeError(f"{name} missing on the {APK_BRANCH} branch")
-        if not json.loads((apk_dir / "version.json.part").read_text()).get("versionCode"):
-            raise RuntimeError("version.json has no versionCode")
-        os.replace(apk_dir / "Stockbook.apk.part", apk_dir / "Stockbook.apk")
-        os.replace(apk_dir / "version.json.part", apk_dir / "version.json")
+        for app, (apk_name, version_name) in APPS.items():
+            got = True
+            for name in (version_name, apk_name):
+                tmp = apk_dir / (name + ".part")
+                with open(tmp, "wb") as f:
+                    out = subprocess.run(["git", "-C", str(updater.APP_DIR), "show", f"{_APK_REF}:{name}"],
+                                         stdout=f, stderr=subprocess.PIPE, timeout=120)
+                if out.returncode != 0:
+                    tmp.unlink(missing_ok=True)
+                    if app == "master":  # older builds have no Master app: keep going with the shops' app
+                        got = False
+                        break
+                    raise RuntimeError(f"{name} missing on the {APK_BRANCH} branch")
+            if not got:
+                continue
+            if not json.loads((apk_dir / (version_name + ".part")).read_text()).get("versionCode"):
+                raise RuntimeError(f"{version_name} has no versionCode")
+            # version file last in place: phones only see a whole app
+            os.replace(apk_dir / (apk_name + ".part"), apk_dir / apk_name)
+            os.replace(apk_dir / (version_name + ".part"), apk_dir / version_name)
         stamp.write_text(commit)
         state["apk_error"] = ""
         return {"changed": True, **apk_info(apk_dir)}
@@ -81,8 +94,9 @@ def refresh_apk(apk_dir: Path) -> dict:
         state["apk_error"] = str(e)
         raise
     finally:
-        for name in ("version.json.part", "Stockbook.apk.part"):
-            (apk_dir / name).unlink(missing_ok=True)
+        for apk_name, version_name in APPS.values():
+            for name in (version_name, apk_name):
+                (apk_dir / (name + ".part")).unlink(missing_ok=True)
         try:
             updater._git("update-ref", "-d", _APK_REF)  # its files are removed by the next clean-up
         except Exception:
