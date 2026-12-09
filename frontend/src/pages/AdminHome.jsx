@@ -12,6 +12,8 @@ import { useLiveRefresh } from "../lib/live";
 import { useFeatures } from "../lib/features";
 import PhotoViewer from "../components/PhotoViewer";
 import ShlokaCard from "../components/ShlokaCard";
+import { useQuickAdd } from "../lib/quickAdd";
+import TodayCard from "../components/TodayCard";
 import { PasteListButton } from "../components/PasteListDialog";
 import ScanVoice from "../components/ScanVoice";
 import SupplierMultiPicker from "../components/SupplierMultiPicker";
@@ -66,6 +68,7 @@ function OrderQty({ log, onSave, testid }) {
  * here only redraws this part, not the whole board (much smoother on phones).
  */
 function AdminQuickAdd({ onSaved }) {
+  useQuickAdd();
   const { urgent: urgentOn } = useFeatures();
   // Admin quick add
   const [name, setName] = useState("");
@@ -144,7 +147,7 @@ function AdminQuickAdd({ onSaved }) {
               data-testid="admin-category-select"
               value={quickCategory}
               onChange={(e) => setQuickCategory(e.target.value)}
-              className="w-full sm:w-auto px-3 py-2 sm:py-0 rounded-2xl border border-[#D9E6E3] bg-white text-sm text-[#1A2E2C]"
+              className="hidden sm:block w-full sm:w-auto px-3 py-2 sm:py-0 rounded-2xl border border-[#D9E6E3] bg-white text-sm text-[#1A2E2C]"
               title="Section" aria-label="Section"
             >
               <option value="">No section</option>
@@ -387,6 +390,8 @@ export default function AdminHome() {
   // A supplier list where every item is ordered (nothing left to order there)
   const isDoneColumn = (c) => c.id !== UNASSIGNED && c.items.length > 0 && c.items.every((it) => it.log.ordered_supplier_id);
   const doneSupplierCount = allColumns.filter(isDoneColumn).length;
+  const pendingSupplierCount = allColumns.filter((c) => c.id !== UNASSIGNED && c.items.some((it) => !it.log.ordered_supplier_id)).length;
+  const [findOpen, setFindOpen] = useState(false); // phones: the two find boxes open from a search button
   const columns = hideDoneSuppliers && !boardQ.trim() ? allColumns.filter((c) => !isDoneColumn(c)) : allColumns;
 
   // "Find item" (like Ctrl+F): which supplier list(s) is a noted item in?
@@ -864,13 +869,13 @@ export default function AdminHome() {
   return (
     <AppShell>
       <div className="px-3 sm:px-4 md:px-10 py-6 md:py-8">
-        <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 md:gap-6 mb-5 md:mb-8">
-          <div>
+        <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-3 md:gap-6 mb-4 md:mb-8">
+          <div className="hidden md:block">
             <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B]">Order board</div>
             <h1 className="font-serif text-4xl md:text-5xl mt-1 text-[#1A2E2C]">Today's shortlist</h1>
             <p className="mt-2 text-[#5B6F6B] text-base hidden sm:block">Tick an item when you order it — it moves to "Ordered" and isn't sent on WhatsApp again.</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          <div className="flex flex-nowrap md:flex-wrap items-center gap-2 sm:gap-3 overflow-x-auto no-scrollbar -mx-3 px-3 sm:mx-0 sm:px-0">
             <DateField value={date} onChange={(v) => v && setDate(v)} testid="date-picker" />
             <button
               data-testid="copy-all-btn"
@@ -897,9 +902,12 @@ export default function AdminHome() {
             </button>}
           </div>
         </div>
-        <ShlokaCard className="mb-5 md:-mt-3 md:mb-6 md:max-w-3xl" />
+        <div className="hidden md:block"><ShlokaCard className="md:-mt-3 md:mb-6 md:max-w-3xl" /></div>
 
         <AdminQuickAdd onSaved={() => load(true)} />
+
+        {!loading && <TodayCard logs={logs} pendingSuppliers={pendingSupplierCount} urgentOn={urgentOn}
+          onShowUrgent={() => setView("list")} className="mb-5 md:mb-6" />}
 
         {/* Section filter: every section (one sideways-scrolling row on phones). In a section only its suppliers show. */}
         {(
@@ -949,8 +957,14 @@ export default function AdminHome() {
               {t.count !== null && <span className="text-xs opacity-70">({t.count})</span>}
             </button>
           ))}
+          {(logs.length > 0 || suppliers.length > 0) && (
+            <button type="button" onClick={() => setFindOpen((v) => !v)} aria-label="Find" aria-pressed={findOpen} data-testid="board-find-toggle"
+              className={`sm:hidden ml-auto pill-btn inline-flex items-center justify-center w-10 h-10 border ${findOpen || itemQ || boardQ ? "bg-[#1A2E2C] text-white border-[#1A2E2C]" : "bg-white border-[#D9E6E3] text-[#1A2E2C]"}`}>
+              <Search size={16} />
+            </button>
+          )}
           {logs.length > 0 && (
-            <div className="relative w-full sm:w-64 sm:ml-auto order-last sm:order-none">
+            <div className={`relative w-full sm:w-64 sm:ml-auto order-last sm:order-none ${findOpen || itemQ || boardQ ? "" : "hidden sm:block"}`}>
               <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#8BA09B] pointer-events-none" />
               <input
                 data-testid="board-item-search"
@@ -968,7 +982,7 @@ export default function AdminHome() {
             </div>
           )}
           {view === "board" && suppliers.length > 0 && (
-            <div className="relative w-full sm:w-64 order-last sm:order-none">
+            <div className={`relative w-full sm:w-64 order-last sm:order-none ${findOpen || itemQ || boardQ ? "" : "hidden sm:block"}`}>
               <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#8BA09B] pointer-events-none" />
               <input
                 data-testid="board-supplier-search"
@@ -1284,6 +1298,8 @@ export default function AdminHome() {
           </div>
         </div>
       )}
+      {/* Phones: work first — the daily quote sits under the board */}
+      <div className="md:hidden px-3 pb-6"><ShlokaCard /></div>
     </AppShell>
   );
 }

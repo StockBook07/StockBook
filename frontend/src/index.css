@@ -238,6 +238,8 @@ html.dark .kanban-card.is-ordered { background: #121B1A; }
 /* Pages come in softly. "backwards" (not "both") so nothing is left transformed afterwards:
    a leftover transform would upset dragging items between suppliers. */
 .page-enter { animation: sb-rise .38s cubic-bezier(.2, .7, .2, 1) backwards; }
+@keyframes sb-sheet { from { transform: translateY(40px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+.anim-sheet { animation: sb-sheet .26s cubic-bezier(.2, .7, .2, 1) backwards; }
 .anim-rise { animation: sb-rise .38s cubic-bezier(.2, .7, .2, 1) backwards; }
 .anim-fade { animation: sb-fade .3s ease-out backwards; }
 .kanban-column { animation: sb-rise .42s cubic-bezier(.2, .7, .2, 1) backwards; }

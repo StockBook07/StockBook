@@ -15,7 +15,7 @@ def content() -> dict:
         try:
             _cache["data"] = json.loads(CONTENT_FILE.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            _cache["data"] = {"shlokas": [], "tips": [], "festivals": []}
+            _cache["data"] = {"shlokas": [], "thoughts": [], "tips": [], "festivals": []}
     return _cache["data"]
 
 
@@ -40,3 +40,23 @@ def shloka_line_plain(d: Optional[date] = None) -> str:
     """The same without emoji / curly quotes, for PDFs and Word files (plain fonts)."""
     s = shloka_for(d)
     return f"\"{s['en']}\" — Bhagavad Gita {s['ref']}" if s else ""
+
+
+QUOTE_STYLES = ("gita", "thoughts", "off")  # Bhagavad Gita / a good thought for everyone / nothing
+
+
+def thought_for(d: Optional[date] = None) -> Optional[dict]:
+    th = content().get("thoughts") or []
+    return th[day_number(d) % len(th)] if th else None
+
+
+def quote_line(style: str = "gita", d: Optional[date] = None, plain: bool = False) -> str:
+    """The line under messages and PDFs for the shop's chosen daily quote ('' when it is off)."""
+    if style == "off":
+        return ""
+    if style == "thoughts":
+        t = thought_for(d)
+        if not t:
+            return ""
+        return f"\"{t['en']}\"" if plain else f"🌿 “{t['en']}”"
+    return shloka_line_plain(d) if plain else shloka_line(d)

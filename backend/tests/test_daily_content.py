@@ -18,7 +18,7 @@ def test_daily_content_and_shloka_line(tmp_path, monkeypatch):
         a, e, _m = logins(c)
         # Open to everyone (login page): defaults
         d = c.get("/api/daily").json()
-        assert d == {"shop_name": "", "shloka_in_messages": True, "festivals": None}
+        assert d == {"shop_name": "", "shloka_in_messages": True, "festivals": None, "quote_style": "gita"}
 
         # Only the admin changes it
         assert c.put("/api/daily", json={"shop_name": "X"}, headers=e).status_code == 403
@@ -41,9 +41,21 @@ def test_daily_content_and_shloka_line(tmp_path, monkeypatch):
         assert "Bhagavad Gita" not in c.get("/api/logs/export/text", headers=a).json()["text"]
         assert c.get("/api/logs/export/pdf", headers=a).content[:4] == b"%PDF"
 
+        # Daily quote for every shop: a good thought for everyone (no religion), or nothing
+        c.put("/api/daily", json={"shloka_in_messages": True}, headers=a)
+        assert c.put("/api/daily", json={"quote_style": "x"}, headers=a).status_code == 400
+        assert c.put("/api/daily", json={"quote_style": "thoughts"}, headers=e).status_code == 403
+        assert c.put("/api/daily", json={"quote_style": "thoughts"}, headers=a).json()["quote_style"] == "thoughts"
+        t = c.get("/api/logs/export/text", headers=a).json()["text"]
+        assert "Bhagavad Gita" not in t and t.rstrip().endswith(daily.quote_line("thoughts"))
+        assert c.get("/api/logs/export/pdf", headers=a).content[:4] == b"%PDF"
+        c.put("/api/daily", json={"quote_style": "off"}, headers=a)
+        t = c.get("/api/logs/export/text", headers=a).json()["text"]
+        assert "Bhagavad Gita" not in t and "🌿" not in t
+
         act = c.get("/api/activity", headers=a).json()
         rows = act["items"] if isinstance(act, dict) else act
-        assert any(x["action"] == "Changed daily shloka & festivals" for x in rows)
+        assert any(x["action"] == "Changed daily quote & festivals" for x in rows)
 
 
 def test_same_shloka_as_the_app():
@@ -51,3 +63,12 @@ def test_same_shloka_as_the_app():
     from datetime import date
     # dayNumber in the app: day of year + year * 366  → 8 Dec 2026 = 342 + 741516
     assert daily.day_number(date(2026, 12, 8)) == 342 + 2026 * 366
+
+
+def test_thoughts_are_plain_english():
+    import daily
+    th = daily.content()["thoughts"]
+    assert len(th) >= 30
+    for t in th:
+        assert t["en"].isascii() and len(t["en"]) < 120
+    assert daily.quote_line("off") == "" and daily.quote_line("gita").startswith("🙏")

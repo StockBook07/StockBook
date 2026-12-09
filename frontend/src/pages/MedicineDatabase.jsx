@@ -546,7 +546,7 @@ export default function MedicineDatabase() {
       </div>
 
       {selectedCount > 0 && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-2rem)] max-w-3xl bg-white border border-[#D9E6E3] shadow-lg rounded-2xl px-4 py-3 flex flex-wrap items-center gap-3" data-testid="bulk-bar">
+        <div className="fixed bottom-20 md:bottom-4 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-2rem)] max-w-3xl bg-white border border-[#D9E6E3] shadow-lg rounded-2xl px-4 py-3 flex flex-wrap items-center gap-3" data-testid="bulk-bar">
           <span className="inline-flex items-center gap-2 text-sm font-medium text-[#1A2E2C]">
             <CheckSquare size={16} className="text-[#0F766E]" /> {selectedCount.toLocaleString()} selected
           </span>

@@ -3,16 +3,16 @@ import AppShell from "../components/AppShell";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { MessageCircle, Check, PackageCheck, X, Trash2, Pause, Play, Plus } from "lucide-react";
+import { MessageCircle, Check, PackageCheck, X, Trash2, Pause, Play, Plus, ShoppingBag, CalendarHeart } from "lucide-react";
 import { useLiveRefresh } from "../lib/live";
 import { whatsappUrl, openExternal } from "../lib/device";
 import { withShloka, dailyNow } from "../lib/daily";
-import { shlokaLine } from "../lib/shlokas";
 
 // Customer message: + shop name and today's shloka line (if switched on in Settings)
-const signed = (text) => withShloka(dailyNow().shop_name ? `${text}\n— ${dailyNow().shop_name}` : text, shlokaLine());
+const signed = (text) => withShloka(dailyNow().shop_name ? `${text}\n— ${dailyNow().shop_name}` : text);
 import { CATEGORIES } from "../lib/categories";
 import { askConfirm } from "../components/ConfirmDialog";
+import Sheet, { EmptyState } from "../components/Sheet";
 import { PageHeader, Card, Tabs, Field, input, primaryBtn, lightBtn, shortDate, todayStr } from "../components/PageBits";
 
 const wa = (phone) => (phone && phone.length === 10 ? "91" + phone : phone || "");
@@ -35,7 +35,7 @@ function OrderForm({ onSaved }) {
     finally { setBusy(false); }
   };
   return (
-    <Card className="mb-5">
+    <div>
       <form onSubmit={save} className="grid gap-3 md:grid-cols-3" data-testid="order-form">
         <Field label="Customer name"><input className={input} value={f.customer} onChange={set("customer")} data-main-input data-testid="order-customer" /></Field>
         <Field label="Phone (for WhatsApp)"><input className={input} value={f.phone} onChange={set("phone")} inputMode="tel" data-testid="order-phone" /></Field>
@@ -59,13 +59,14 @@ function OrderForm({ onSaved }) {
           <button type="submit" disabled={busy} className={`${primaryBtn} ml-auto`} data-testid="order-save"><Plus size={15} /> Save order</button>
         </div>
       </form>
-    </Card>
+    </div>
   );
 }
 
 function Orders() {
   const [items, setItems] = useState(null);
   const [show, setShow] = useState("open");
+  const [adding, setAdding] = useState(false);
   const load = useCallback(() => api.get("/customer-orders", { params: { show } }).then((r) => setItems(r.data)).catch(() => {}), [show]);
   useEffect(() => { load(); }, [load]);
   useLiveRefresh(load);
@@ -74,7 +75,7 @@ function Orders() {
     catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
   const tell = (o) => {
-    const text = `Namaste ${o.customer}, your medicine ${o.medicine_name}${o.quantity ? ` (${o.quantity})` : ""} has arrived. Please collect it from the shop.`;
+    const text = `Hello ${o.customer}, your medicine ${o.medicine_name}${o.quantity ? ` (${o.quantity})` : ""} has arrived. Please collect it from the shop.`;
     openExternal(whatsappUrl(wa(o.phone), signed(text)));
     change(o, { told: true });
   };
@@ -84,14 +85,20 @@ function Orders() {
   };
   return (
     <>
-      <OrderForm onSaved={load} />
-      <div className="flex items-center gap-2 mb-3">
+      <Sheet open={adding} onClose={() => setAdding(false)} title="New customer order" testid="order-sheet">
+        <OrderForm onSaved={() => { load(); setAdding(false); }} />
+      </Sheet>
+      <div className="flex flex-wrap items-center gap-2 mb-3">
         <h2 className="font-serif text-2xl text-[#1A2E2C]">{show === "open" ? "Waiting orders" : "Finished orders"}</h2>
         <button type="button" className={`${lightBtn} ml-auto`} onClick={() => setShow(show === "open" ? "done" : "open")} data-testid="orders-toggle">
           {show === "open" ? "Show finished" : "Show waiting"}
         </button>
+        <button type="button" className={primaryBtn} onClick={() => setAdding(true)} data-testid="order-new"><Plus size={15} /> New order</button>
       </div>
-      {items && items.length === 0 && <p className="text-sm text-[#5B6F6B]">{show === "open" ? "No waiting orders." : "Nothing finished yet."}</p>}
+      {items && items.length === 0 && (show === "open"
+        ? <EmptyState icon={ShoppingBag} title="No waiting orders" text="When a customer asks for a medicine you don't have, note it here. You can tell them on WhatsApp when it arrives."
+            action="Note a customer order" onAction={() => setAdding(true)} testid="orders-empty" />
+        : <p className="text-sm text-[#5B6F6B]">Nothing finished yet.</p>)}
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3" data-testid="orders-list">
         {(items || []).map((o) => (
           <Card key={o.id} className={o.status === "arrived" ? "border-[#0F766E]" : ""} data-testid="order-row">
@@ -143,7 +150,7 @@ function RefillForm({ onSaved }) {
     finally { setBusy(false); }
   };
   return (
-    <Card className="mb-5">
+    <div>
       <form onSubmit={save} className="grid gap-3 md:grid-cols-3" data-testid="refill-form">
         <Field label="Customer name"><input className={input} value={f.customer} onChange={set("customer")} data-main-input data-testid="refill-customer" /></Field>
         <Field label="Phone (for WhatsApp)"><input className={input} value={f.phone} onChange={set("phone")} inputMode="tel" data-testid="refill-phone" /></Field>
@@ -157,12 +164,13 @@ function RefillForm({ onSaved }) {
         <Field label="Note"><input className={input} value={f.note} onChange={set("note")} /></Field>
         <div className="md:col-span-3 flex"><button type="submit" disabled={busy} className={`${primaryBtn} ml-auto`} data-testid="refill-save"><Plus size={15} /> Save reminder</button></div>
       </form>
-    </Card>
+    </div>
   );
 }
 
 function Refills() {
   const [items, setItems] = useState(null);
+  const [adding, setAdding] = useState(false);
   const load = useCallback(() => api.get("/refills").then((r) => setItems(r.data)).catch(() => {}), []);
   useEffect(() => { load(); }, [load]);
   useLiveRefresh(load);
@@ -175,7 +183,7 @@ function Refills() {
     try { await api.patch(`/refills/${x.id}`, body); load(); } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
   const remind = (x) => {
-    const text = `Namaste ${x.customer}, your monthly medicines${x.medicines ? ` (${x.medicines})` : ""} are due. Shall we keep them ready for you?`;
+    const text = `Hello ${x.customer}, your monthly medicines${x.medicines ? ` (${x.medicines})` : ""} are due. Shall we keep them ready for you?`;
     openExternal(whatsappUrl(wa(x.phone), signed(text)));
     act(x, "reminded");
   };
@@ -186,9 +194,16 @@ function Refills() {
   const due = (items || []).filter((x) => x.active && x.next_due <= today);
   return (
     <>
-      <RefillForm onSaved={load} />
+      <Sheet open={adding} onClose={() => setAdding(false)} title="New refill reminder" testid="refill-sheet">
+        <RefillForm onSaved={() => { load(); setAdding(false); }} />
+      </Sheet>
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <h2 className="font-serif text-2xl text-[#1A2E2C]">Regular customers</h2>
+        <button type="button" className={`${primaryBtn} ml-auto`} onClick={() => setAdding(true)} data-testid="refill-new"><Plus size={15} /> New reminder</button>
+      </div>
       {due.length > 0 && <p className="mb-3 text-sm text-[#B04A3A]" data-testid="refills-due">{due.length} customer{due.length > 1 ? "s are" : " is"} due today or late — send them a reminder.</p>}
-      {items && items.length === 0 && <p className="text-sm text-[#5B6F6B]">No reminders yet. Add customers who buy the same medicines every month.</p>}
+      {items && items.length === 0 && <EmptyState icon={CalendarHeart} title="No reminders yet" text="Add customers who buy the same medicines every month. Stockbook tells you when they are due."
+        action="Add a regular customer" onAction={() => setAdding(true)} testid="refills-empty" />}
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3" data-testid="refills-list">
         {(items || []).map((x) => {
           const late = x.active && x.next_due <= today;

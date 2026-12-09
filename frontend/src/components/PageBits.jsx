@@ -10,8 +10,8 @@ export function PageHeader({ kicker, title, children }) {
   return (
     <div className="mb-6">
       {kicker && <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B]">{kicker}</div>}
-      <h1 className="font-serif text-4xl md:text-5xl mt-2 text-[#1A2E2C] leading-none">{title}</h1>
-      {children && <p className="mt-3 text-[#5B6F6B] max-w-3xl">{children}</p>}
+      <h1 className="font-serif text-3xl md:text-5xl mt-2 text-[#1A2E2C] leading-tight md:leading-none">{title}</h1>
+      {children && <p className="mt-3 text-[#5B6F6B] max-w-3xl hidden sm:block">{children}</p>}
     </div>
   );
 }

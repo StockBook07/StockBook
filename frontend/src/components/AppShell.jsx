@@ -1,7 +1,7 @@
 import React, { useEffect } from "react";
 import { NavLink, useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { LogOut, LayoutDashboard, PillBottle, Settings, Menu, History, ScrollText, X, Undo2, ClipboardList, Users, FileText, CalendarClock, BarChart3 } from "lucide-react";
+import { LogOut, LayoutDashboard, PillBottle, Settings, Menu, History, ScrollText, X, Undo2, ClipboardList, Users, FileText, CalendarClock, BarChart3, Plus } from "lucide-react";
 import { useState } from "react";
 import InstallAppButton from "./InstallAppButton";
 import AdminAlerts from "./AdminAlerts";
@@ -13,6 +13,7 @@ import Logo, { LogoMark } from "./Logo";
 import FestivalBanner from "./FestivalBanner";
 import { scheduleMorning } from "../lib/morning";
 import { useDaily } from "../lib/daily";
+import { requestQuickAdd } from "../lib/quickAdd";
 
 const adminNav = [
   { to: "/admin", label: "Today's Board", icon: LayoutDashboard, testid: "nav-admin-home" },
@@ -107,11 +108,14 @@ export default function AppShell({ children }) {
               );
             })}
           </nav>
-          {!isAdmin && (
-            <div className="mt-4 pt-4 border-t border-[#D9E6E3]">
-              <UpdateAppButton />
+          <div className="mt-4 pt-4 border-t border-[#D9E6E3] space-y-3">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <span className="text-xs text-[#5B6F6B]">Light / dark</span>
+              <ThemeSwitch />
             </div>
-          )}
+            <div className="px-1 text-xs text-[#5B6F6B]" data-testid="menu-user">Signed in as <b className="text-[#1A2E2C]">{user?.name}</b> ({isAdmin ? "Admin" : "Team"})</div>
+            {!isAdmin && <UpdateAppButton />}
+          </div>
         </aside>
       )}
 
@@ -125,21 +129,21 @@ export default function AppShell({ children }) {
                   data-testid="menu-toggle"
                   onClick={() => setOpen((v) => !v)}
                   aria-label="Menu"
-                  className="md:hidden p-2.5 rounded-full bg-[#EAF3F1] hover:bg-[#D9E6E3]"
+                  className="hidden p-2.5 rounded-full bg-[#EAF3F1] hover:bg-[#D9E6E3]"
                 >
                   <Menu size={20} />
                 </button>
               )}
-              <LogoMark size={36} className="hidden sm:block md:hidden" />
-              <div className="min-w-0">
-                <div className="text-xs uppercase tracking-[0.2em] text-[#5B6F6B]">
-                  {isAdmin ? "Admin" : "Team"}
+              <LogoMark size={34} className="md:hidden" />
+              <div className="min-w-0" data-testid="header-title">
+                <div className="text-[11px] uppercase tracking-[0.2em] text-[#5B6F6B] truncate">
+                  {new Date().toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })}
+                  <span className="hidden sm:inline"> · {user?.name}</span>
                 </div>
-                <div className="font-serif text-xl md:text-2xl text-[#1A2E2C] truncate">Welcome, {user?.name}</div>
+                <div className="font-serif text-xl md:text-2xl text-[#1A2E2C] truncate">{daily.shop_name || "Stockbook"}</div>
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-            <ThemeSwitch />
             <InstallAppButton />
             <button
               data-testid="logout-btn"
@@ -152,11 +156,51 @@ export default function AppShell({ children }) {
             </div>
           </div>
         </header>
-        <main className="flex-1 min-w-0">
+        <main className="flex-1 min-w-0 pb-24 md:pb-0">
           <FestivalBanner className="mx-3 sm:mx-4 md:mx-10 mt-4 max-w-5xl" />
           <div className="page-enter">{children}</div>
         </main>
+        <BottomTabs isAdmin={isAdmin} home={home} onMore={() => setOpen(true)} menuOpen={open}
+          onAdd={() => { if (location.pathname !== home) navigate(home); requestQuickAdd(); }} />
       </div>
     </div>
+  );
+}
+
+/** Phones: tab bar at the bottom (Board · Returns · + · Customers · More), like the big apps. */
+function BottomTabs({ isAdmin, home, onMore, onAdd, menuOpen }) {
+  const tabs = [
+    { to: home, label: isAdmin ? "Board" : "Note", icon: isAdmin ? LayoutDashboard : ClipboardList, testid: "tab-home" },
+    { to: "/returns", label: "Returns", icon: Undo2, testid: "tab-returns" },
+    null,
+    { to: "/customers", label: "Customers", icon: Users, testid: "tab-customers" },
+  ];
+  return (
+    <nav aria-label="Main" data-testid="bottom-tabs"
+      className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-[#D9E6E3] bg-[#F5FAF9]/95 backdrop-blur-md print:hidden pb-[env(safe-area-inset-bottom)]">
+      <div className="grid grid-cols-5 items-end h-16 max-w-lg mx-auto">
+        {tabs.map((t) => t ? (
+          <NavLink key={t.to} to={t.to} end data-testid={t.testid}
+            className={({ isActive }) => `flex flex-col items-center justify-center gap-0.5 h-full text-[11px] ${isActive && !menuOpen ? "text-[#0F766E] font-semibold" : "text-[#5B6F6B]"}`}>
+            {({ isActive }) => (<>
+              <span className={`px-4 py-1 rounded-full transition-colors ${isActive && !menuOpen ? "bg-[#D5EEE9]" : ""}`}><t.icon size={20} /></span>
+              {t.label}
+            </>)}
+          </NavLink>
+        ) : (
+          <div key="add" className="flex justify-center h-full">
+            <button type="button" onClick={onAdd} aria-label="Note an item" data-testid="tab-add"
+              className="-mt-5 w-14 h-14 rounded-full bg-gradient-to-br from-[#14998A] to-[#0F766E] text-white shadow-[0_8px_20px_-6px_rgba(15,118,110,0.7)] flex items-center justify-center active:scale-95 transition-transform">
+              <Plus size={28} strokeWidth={2.4} />
+            </button>
+          </div>
+        ))}
+        <button type="button" onClick={onMore} data-testid="tab-more" aria-label="More"
+          className={`flex flex-col items-center justify-center gap-0.5 h-full text-[11px] ${menuOpen ? "text-[#0F766E] font-semibold" : "text-[#5B6F6B]"}`}>
+          <span className={`px-4 py-1 rounded-full ${menuOpen ? "bg-[#D5EEE9]" : ""}`}><Menu size={20} /></span>
+          More
+        </button>
+      </div>
+    </nav>
   );
 }

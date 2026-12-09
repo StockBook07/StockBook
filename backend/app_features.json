@@ -1,6 +1,6 @@
 {
   "_note": "The Features list shown in Settings, on the public /features page and in the brochure PDF. Add a line here whenever a feature worth telling shop owners about is added; set \"new\": true on it (and take \"new\" off older ones after a month), and change \"updated\".",
-  "updated": "2026-12-08",
+  "updated": "2026-12-09",
   "name": "Stockbook",
   "subtitle": "Pharmacy Shortbook",
   "tagline": "Your pharmacy’s shortlist, orders and returns in one simple app.",
@@ -32,6 +32,7 @@
       "title": "Orders to suppliers",
       "lead": "From shortlist to order in one tap.",
       "items": [
+        { "title": "Today at a glance", "text": "One look tells you what is left to order, what is urgent and what expires soon.", "new": true },
         { "title": "Supplier-wise board", "text": "Drag items to suppliers. Each supplier gets a clean list of their own." },
         { "title": "Send on WhatsApp or PDF", "text": "Send the order to any supplier in one tap." },
         { "title": "Desk mode", "text": "Hand the shop phone to a visiting supplier. They see only what you need and tick what they can bring." },
@@ -103,7 +104,7 @@
       "items": [
         { "title": "Phone, tablet or computer", "text": "Android app, or install it on any phone in one tap. Light and dark themes." },
         { "title": "Fast on a computer", "text": "Tally-style keys: Enter moves forward, Esc goes back." },
-        { "title": "Daily shloka & health tip", "text": "A morning Gita shloka, a health tip and festival greetings to share on your WhatsApp status." }
+        { "title": "Daily quote & health tip", "text": "A good thought (or a Gita shloka, your choice) with a health tip and festival greetings for your WhatsApp status.", "new": true }
       ]
     }
   ],

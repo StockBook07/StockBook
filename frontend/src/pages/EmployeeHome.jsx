@@ -7,6 +7,7 @@ import { useLiveRefresh } from "../lib/live";
 import { useFeatures } from "../lib/features";
 import PhotoViewer from "../components/PhotoViewer";
 import ShlokaCard from "../components/ShlokaCard";
+import { useQuickAdd } from "../lib/quickAdd";
 import { PasteListButton } from "../components/PasteListDialog";
 import ScanVoice from "../components/ScanVoice";
 import { newClientId, enqueue, flush, pending, isNetworkError, blobToDataUrl } from "../lib/offlineQueue";
@@ -137,6 +138,7 @@ function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onS
 }
 
 export default function EmployeeHome() {
+  useQuickAdd();
   const [logs, setLogs] = useState([]);
   const [tab, setTab] = useState(CATEGORIES[0].id); // which section shows on phones
   // Quantity dialog: { category, medicine (from suggestions or null), name }
@@ -324,14 +326,14 @@ export default function EmployeeHome() {
 
   return (
     <AppShell>
-      <div className="max-w-7xl mx-auto px-4 md:px-6 py-8 md:py-12">
+      <div className="max-w-7xl mx-auto px-4 md:px-6 py-5 md:py-12">
         <div className="mb-6 md:mb-8">
           <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B]">Today · {new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</div>
-          <h1 className="font-serif text-4xl md:text-5xl mt-2 text-[#1A2E2C] leading-none">Note a medicine that's running low</h1>
-          <p className="mt-3 text-[#5B6F6B]">Type it in the right section, pick it from the list, then enter what's left on the shelf.</p>
+          <h1 className="font-serif text-3xl md:text-5xl mt-2 text-[#1A2E2C] leading-tight md:leading-none">Note a medicine that's running low</h1>
+          <p className="mt-3 text-[#5B6F6B] hidden sm:block">Type it in the right section, pick it from the list, then enter what's left on the shelf.</p>
           <div className="mt-3"><PasteListButton onAdded={loadLogs} needSection /></div>
         </div>
-        <ShlokaCard className="mb-5 md:max-w-3xl" />
+        <div className="hidden md:block"><ShlokaCard className="mb-5 md:max-w-3xl" /></div>
 
         {/* Find in today's list */}
         <div className="relative mb-4 md:max-w-md">
@@ -622,6 +624,7 @@ export default function EmployeeHome() {
       )}
 
       {viewing && <PhotoViewer log={viewing} onClose={() => setViewing(null)} canDelete onDeleted={() => loadLogs()} />}
+      <div className="md:hidden px-4 pb-6"><ShlokaCard /></div>
     </AppShell>
   );
 }
