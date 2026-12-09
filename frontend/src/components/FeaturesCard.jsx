@@ -72,7 +72,7 @@ export default function FeaturesCard({ className = "mt-3" }) {
           <ReviewsEditor reviews={data.reviews || []} onSaved={setReviews} />
 
           {newOnes.length > 0 && (
-            <p className="mt-4 text-sm"><span className="text-[10px] font-bold tracking-wide text-[#B45309] bg-[#FEF3C7] rounded-full px-1.5 py-0.5 mr-1.5">NEW</span>
+            <p className="mt-4 text-sm"><span className="text-[0.625rem] font-bold tracking-wide text-[#B45309] bg-[#FEF3C7] rounded-full px-1.5 py-0.5 mr-1.5">NEW</span>
               {newOnes.map((i) => i.title).join(", ")}</p>
           )}
 
@@ -81,7 +81,7 @@ export default function FeaturesCard({ className = "mt-3" }) {
               const Icon = GROUP_ICONS[g.icon] || Check;
               return (
                 <div key={g.id} className="rounded-2xl border border-[#D9E6E3] bg-[#F5FAF9] p-3.5">
-                  <p className="flex items-center gap-2 font-semibold text-[15px] text-[#1A2E2C]">
+                  <p className="flex items-center gap-2 font-semibold text-[0.9375rem] text-[#1A2E2C]">
                     <span className="w-7 h-7 rounded-lg bg-white text-[#0F766E] grid place-items-center"><Icon size={15} /></span>
                     {g.title}
                     <span className="ml-auto text-xs font-normal text-[#5B6F6B]">{g.items.length}</span>
@@ -91,7 +91,7 @@ export default function FeaturesCard({ className = "mt-3" }) {
                       <li key={it.title} className="flex gap-2 text-sm">
                         <Check size={14} className="text-[#0F766E] mt-0.5 shrink-0" />
                         <span><span className="font-medium text-[#1A2E2C]">{it.title}</span>
-                          {it.new && <span className="ml-1.5 text-[9px] font-bold text-[#B45309] bg-[#FEF3C7] rounded-full px-1.5 py-0.5 align-middle">NEW</span>}
+                          {it.new && <span className="ml-1.5 text-[0.5625rem] font-bold text-[#B45309] bg-[#FEF3C7] rounded-full px-1.5 py-0.5 align-middle">NEW</span>}
                           <span className="text-[#5B6F6B]"> — {it.text}</span></span>
                       </li>
                     ))}

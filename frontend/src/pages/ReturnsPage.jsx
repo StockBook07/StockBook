@@ -507,7 +507,7 @@ export default function ReturnsPage() {
                 <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-t-2xl bg-[#EAF3F1] border-b border-[#D9E6E3]">
                   <div className="min-w-0">
                     {isAdmin && (
-                      <div className="text-[10px] uppercase tracking-[0.25em] text-[#5B6F6B]">
+                      <div className="text-[0.625rem] uppercase tracking-[0.25em] text-[#5B6F6B]">
                         {listNo ? <span className="font-semibold text-[#0F766E]" data-testid={`return-listno-${supplier}`}>List {listNo}</span> : "Supplier"}
                       </div>
                     )}
@@ -527,7 +527,7 @@ export default function ReturnsPage() {
                     </h2>
                   </div>
                   <div className="flex flex-wrap items-center justify-end gap-1">
-                    <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-white text-[11px] font-medium text-[#0F766E] border border-[#D9E6E3]">{list.length}</span>
+                    <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-white text-[0.6875rem] font-medium text-[#0F766E] border border-[#D9E6E3]">{list.length}</span>
                     {isAdmin && (<>
                     <button onClick={() => copyList(supplier, list)} title="Copy this list" data-testid={`return-copy-${supplier}`}
                       className="p-2 rounded-full text-[#5B6F6B] hover:bg-white hover:text-[#1A2E2C]"><Copy size={15} /></button>
@@ -536,9 +536,9 @@ export default function ReturnsPage() {
                     <button onClick={() => printList(supplier, list)} title="Print this list" data-testid={`return-print-${supplier}`}
                       className="p-2 rounded-full text-[#5B6F6B] hover:bg-white hover:text-[#1A2E2C]"><Printer size={15} /></button>
                     <button onClick={() => exportList(supplier, list, "pdf")} title="Export this list as PDF (small file)" data-testid={`return-pdf-${supplier}`}
-                      className="px-2 py-1 rounded-full text-[11px] font-bold text-[#B23A2E] hover:bg-white inline-flex items-center gap-0.5"><FileText size={13} />PDF</button>
+                      className="px-2 py-1 rounded-full text-[0.6875rem] font-bold text-[#B23A2E] hover:bg-white inline-flex items-center gap-0.5"><FileText size={13} />PDF</button>
                     <button onClick={() => exportList(supplier, list, "docx")} title="Export this list to Word" data-testid={`return-word-${supplier}`}
-                      className="px-2 py-1 rounded-full text-[11px] font-bold text-[#2B579A] hover:bg-white inline-flex items-center gap-0.5"><FileText size={13} />Word</button>
+                      className="px-2 py-1 rounded-full text-[0.6875rem] font-bold text-[#2B579A] hover:bg-white inline-flex items-center gap-0.5"><FileText size={13} />Word</button>
                     <button onClick={() => deleteList(supplier, list)} title="Delete this whole list" data-testid={`return-delete-list-${supplier}`}
                       className="p-2 rounded-full text-[#5B6F6B] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><Trash2 size={15} /></button>
                     {tab === "pending" ? (
@@ -553,7 +553,7 @@ export default function ReturnsPage() {
                   </div>
                 </header>
                 <table className="w-full text-sm">
-                  <thead className="text-left text-[11px] uppercase tracking-wider text-[#5B6F6B]">
+                  <thead className="text-left text-[0.6875rem] uppercase tracking-wider text-[#5B6F6B]">
                     <tr className="border-b border-[#D9E6E3]">
                       <th className="px-4 py-1.5 w-[22%]">Quantity</th>
                       <th className="px-2 py-1.5">Item name</th>
@@ -573,14 +573,14 @@ export default function ReturnsPage() {
                         <td className="px-2 py-2">
                           <div className="font-medium text-[#1A2E2C] [overflow-wrap:anywhere]">{r.medicine_name}</div>
                           {r.company && <div className="text-xs text-[#5B6F6B] [overflow-wrap:anywhere]">{r.company}</div>}
-                          <div className="text-[11px] text-[#8BA09B]">
+                          <div className="text-[0.6875rem] text-[#8BA09B]">
                             by {r.added_by_name}{tab === "returned" && r.returned_at ? ` · returned ${new Date(r.returned_at).toLocaleDateString()}` : ""}
                           </div>
                         </td>
                         <td className="px-2 py-2 text-right text-[#1A2E2C] whitespace-nowrap">
                           {r.mrp || "—"}
                           {mrpValue(r.mrp) > 0 && qtyCount(r.quantity) !== 1 && (
-                            <div className="text-[11px] text-[#8BA09B]">× {qtyCount(r.quantity)} = {money(lineAmount(r))}</div>
+                            <div className="text-[0.6875rem] text-[#8BA09B]">× {qtyCount(r.quantity)} = {money(lineAmount(r))}</div>
                           )}
                         </td>
                         <td className="pr-2 sm:pr-3 py-1.5 whitespace-nowrap text-right">
@@ -611,7 +611,7 @@ export default function ReturnsPage() {
                       <Plus size={13} /> Add items</button>
                   ) : <span />}
                   <div className="text-sm text-[#1A2E2C]" data-testid={`return-total-${supplier}`}>
-                    <span className="text-[11px] uppercase tracking-wider text-[#5B6F6B] mr-2">Total amount</span>
+                    <span className="text-[0.6875rem] uppercase tracking-wider text-[#5B6F6B] mr-2">Total amount</span>
                     <span className="font-semibold">₹{money(listTotal(list))}</span>
                   </div>
                 </div>

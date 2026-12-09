@@ -74,7 +74,7 @@ export default function ConfirmHost() {
           <button type="button" ref={yesRef} onClick={() => answer(true)} data-testid="confirm-yes"
             className="pill-btn px-6 py-2.5 bg-[#0F766E] text-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40 focus:ring-offset-2">{box.yes}</button>
         </div>
-        <div className="mt-3 text-[11px] text-right text-[#8BA09B]">Enter = {box.yes} · Esc / Backspace = {box.no}</div>
+        <div className="mt-3 text-[0.6875rem] text-right text-[#8BA09B]">Enter = {box.yes} · Esc / Backspace = {box.no}</div>
       </div>
     </div>
   );

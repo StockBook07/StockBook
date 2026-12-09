@@ -110,7 +110,7 @@ function Orders() {
                   {shortDate(o.created_at)} by {o.added_by_name}{o.advance && <> · advance ₹{o.advance}</>}{o.note && <> · {o.note}</>}
                 </div>
               </div>
-              <span className={`ml-auto shrink-0 text-[10px] uppercase tracking-wider font-semibold px-2 py-0.5 rounded-full ${
+              <span className={`ml-auto shrink-0 text-[0.625rem] uppercase tracking-wider font-semibold px-2 py-0.5 rounded-full ${
                 o.status === "arrived" ? "bg-[#DDEEEA] text-[#0F766E]" : o.status === "waiting" ? "bg-[#EAF3F1] text-[#5B6F6B]" : "bg-[#EAF3F1] text-[#5B6F6B]"}`}>
                 {o.status === "arrived" ? (o.told_at ? "told" : "arrived") : o.status}
               </span>

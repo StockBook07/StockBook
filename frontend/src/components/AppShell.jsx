@@ -8,6 +8,7 @@ import AdminAlerts from "./AdminAlerts";
 import UpdateAppButton from "./UpdateAppButton";
 import ThemeSwitch from "./ThemeSwitch";
 import LanguageSwitch from "./LanguageSwitch";
+import TextSizeSwitch from "./TextSizeSwitch";
 import { useShortcuts } from "../lib/shortcuts";
 import { goBackOneStep } from "../lib/back";
 import Logo, { LogoMark } from "./Logo";
@@ -123,6 +124,10 @@ export default function AppShell({ children }) {
               <span className="text-xs text-[#5B6F6B]">Language</span>
               <LanguageSwitch />
             </div>
+            <div className="flex items-center justify-between gap-2 px-1">
+              <span className="text-xs text-[#5B6F6B]">Text size</span>
+              <TextSizeSwitch />
+            </div>
             <div className="px-1 text-xs text-[#5B6F6B]" data-testid="menu-user">Signed in as <b className="text-[#1A2E2C]">{user?.name}</b> ({isAdmin ? "Admin" : "Team"})</div>
             {!isAdmin && <UpdateAppButton />}
           </div>
@@ -146,7 +151,7 @@ export default function AppShell({ children }) {
               )}
               <LogoMark size={34} className="md:hidden" />
               <div className="min-w-0" data-testid="header-title">
-                <div className="text-[11px] uppercase tracking-[0.2em] text-[#5B6F6B] truncate">
+                <div className="text-[0.6875rem] uppercase tracking-[0.2em] text-[#5B6F6B] truncate">
                   {new Date().toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })}
                   <span className="hidden sm:inline"> · {user?.name}</span>
                 </div>
@@ -194,7 +199,7 @@ function BottomTabs({ isAdmin, home, onMore, onAdd, menuOpen }) {
       <div className="grid grid-cols-5 items-end h-16 max-w-lg mx-auto">
         {tabs.map((t) => t ? (
           <NavLink key={t.to} to={t.to} end data-testid={t.testid}
-            className={({ isActive }) => `flex flex-col items-center justify-center gap-0.5 h-full text-[11px] ${isActive && !menuOpen ? "text-[#0F766E] font-semibold" : "text-[#5B6F6B]"}`}>
+            className={({ isActive }) => `flex flex-col items-center justify-center gap-0.5 h-full text-[0.6875rem] ${isActive && !menuOpen ? "text-[#0F766E] font-semibold" : "text-[#5B6F6B]"}`}>
             {({ isActive }) => (<>
               <span className={`px-4 py-1 rounded-full transition-colors ${isActive && !menuOpen ? "bg-[#D5EEE9]" : ""}`}><t.icon size={20} /></span>
               {t.label}
@@ -209,7 +214,7 @@ function BottomTabs({ isAdmin, home, onMore, onAdd, menuOpen }) {
           </div>
         ))}
         <button type="button" onClick={onMore} data-testid="tab-more" aria-label="More"
-          className={`flex flex-col items-center justify-center gap-0.5 h-full text-[11px] ${menuOpen ? "text-[#0F766E] font-semibold" : "text-[#5B6F6B]"}`}>
+          className={`flex flex-col items-center justify-center gap-0.5 h-full text-[0.6875rem] ${menuOpen ? "text-[#0F766E] font-semibold" : "text-[#5B6F6B]"}`}>
           <span className={`px-4 py-1 rounded-full ${menuOpen ? "bg-[#D5EEE9]" : ""}`}><Menu size={20} /></span>
           More
         </button>

@@ -181,7 +181,7 @@ function OwnerCard({ v, setV }) {
           <li key={s.code} className="py-2.5">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <b className="text-[#1A2E2C]">{s.name}</b>
-              {!s.active && <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#FBECE9] text-[#B04A3A]">Paused</span>}
+              {!s.active && <span className="text-[0.6875rem] px-2 py-0.5 rounded-full bg-[#FBECE9] text-[#B04A3A]">Paused</span>}
               <span className="text-xs text-[#5B6F6B]">{s.used} of {s.photos} photos this month</span>
               <span className="flex-1" />
               <select value={s.plan} onChange={(e) => call(() => api.patch(`/hq/shops/${s.code}`, { plan: e.target.value }), "Plan changed")} className="px-2 py-1 rounded-lg border border-[#D9E6E3] bg-white text-xs">

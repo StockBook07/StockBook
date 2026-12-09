@@ -152,7 +152,7 @@ export default function MedicineAutocomplete({
         onKeyDown={handleKey}
         placeholder={placeholder}
         className={`w-full bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40 focus:border-[#0F766E] ${
-          compact ? "px-4 py-2.5 text-[15px] rounded-xl" : "px-5 py-4 text-lg rounded-2xl"
+          compact ? "px-4 py-2.5 text-[0.9375rem] rounded-xl" : "px-5 py-4 text-lg rounded-2xl"
         }`}
         autoComplete="off"
       />

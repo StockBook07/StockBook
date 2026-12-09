@@ -88,7 +88,7 @@ export default function HelpPage() {
                   <span className="flex-1 font-medium text-[#1A2E2C]">{f.q}</span>
                   <ChevronDown size={18} className={`shrink-0 text-[#5B6F6B] transition-transform ${on ? "rotate-180" : ""}`} />
                 </button>
-                {on && <p className="px-4 pb-4 -mt-1 text-[15px] leading-relaxed text-[#3E4F4C]">{f.a}</p>}
+                {on && <p className="px-4 pb-4 -mt-1 text-[0.9375rem] leading-relaxed text-[#3E4F4C]">{f.a}</p>}
               </div>
             );
           })}

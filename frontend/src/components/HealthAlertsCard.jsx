@@ -127,7 +127,7 @@ export default function HealthAlertsCard() {
         {checks.length > 0 && (
           <div className="mt-3 flex flex-wrap gap-1.5">
             {checks.map((c) => (
-              <span key={c.name} className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] border ${c.ok ? "bg-white border-[#D9E6E3] text-[#115E59]" : "bg-[#FBEDE9] border-[#E8B9AE] text-[#B04A3A]"}`}>
+              <span key={c.name} className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[0.6875rem] border ${c.ok ? "bg-white border-[#D9E6E3] text-[#115E59]" : "bg-[#FBEDE9] border-[#E8B9AE] text-[#B04A3A]"}`}>
                 {c.ok ? <Check size={11} /> : <AlertTriangle size={11} />} {c.name}
               </span>
             ))}

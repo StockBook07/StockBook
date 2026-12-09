@@ -13,11 +13,11 @@ export function BestRate({ rates, onOpen, testid }) {
   return (
     <button type="button" onClick={onOpen} data-testid={testid}
       onMouseDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()}
-      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FFF7E6] border border-[#F1DDB0] text-[13px] text-[#7A5310] hover:bg-[#FCEBC4]"
+      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FFF7E6] border border-[#F1DDB0] text-[0.8125rem] text-[#7A5310] hover:bg-[#FCEBC4]"
       title="Rates from every supplier">
       <span className="font-semibold">₹{rupees(b.effective)}</span>
       <span className="truncate max-w-[10rem]">{b.supplier}</span>
-      {b.scheme && <span className="px-1.5 rounded bg-white/70 text-[11px] font-semibold">{b.scheme}</span>}
+      {b.scheme && <span className="px-1.5 rounded bg-white/70 text-[0.6875rem] font-semibold">{b.scheme}</span>}
       {rates.count > 1 && <span className="text-[#A07A3A]">· {rates.count} rates</span>}
     </button>
   );
@@ -72,7 +72,7 @@ export default function RatesSheet({ item, suppliers, listed = [], onClose, onAd
                   <div className="flex-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium text-[#1A2E2C]">{r.supplier}</span>
-                      {i === 0 && data.rates.length > 1 && <span className="px-2 py-0.5 rounded-full bg-[#1F8F4E] text-white text-[11px] font-semibold">Cheapest</span>}
+                      {i === 0 && data.rates.length > 1 && <span className="px-2 py-0.5 rounded-full bg-[#1F8F4E] text-white text-[0.6875rem] font-semibold">Cheapest</span>}
                     </div>
                     <div className="mt-1 text-sm text-[#1A2E2C]">
                       <b>₹{rupees(r.rate)}</b>

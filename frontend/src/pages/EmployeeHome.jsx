@@ -72,7 +72,7 @@ function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onS
               <div className="font-medium text-[#1A2E2C] text-sm leading-snug break-words">{w.body.medicine_name}</div>
               <div className="text-xs text-[#5B6F6B] mt-0.5">Qty left: {w.body.quantity || "—"}</div>
             </div>
-            <span className="inline-flex items-center gap-1 text-[10px] text-[#8A6D3B] shrink-0" title="Saved on this phone. It will be sent when the internet is back.">
+            <span className="inline-flex items-center gap-1 text-[0.625rem] text-[#8A6D3B] shrink-0" title="Saved on this phone. It will be sent when the internet is back.">
               <CloudOff size={13} /> Waiting
             </span>
           </li>
@@ -86,7 +86,7 @@ function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onS
           <li key={l.id} id={`log-${l.id}`} data-testid={`log-${l.id}`} onDoubleClick={editOnDoubleClick(() => onEdit(l))} className="flex items-center justify-between gap-2 border border-[#D9E6E3] rounded-xl px-3 py-2.5">
             <div className="min-w-0">
               <div className="font-medium text-[#1A2E2C] text-sm leading-snug break-words">
-                {l.urgent && urgentOn ? <span className="inline-block mr-1.5 px-1.5 py-0.5 rounded bg-[#B04A3A] text-white text-[9px] font-bold uppercase tracking-wider align-middle">Urgent</span> : null}
+                {l.urgent && urgentOn ? <span className="inline-block mr-1.5 px-1.5 py-0.5 rounded bg-[#B04A3A] text-white text-[0.5625rem] font-bold uppercase tracking-wider align-middle">Urgent</span> : null}
                 {l.medicine_name}
               </div>
               <div className="text-xs text-[#5B6F6B] mt-0.5">
@@ -389,11 +389,11 @@ export default function EmployeeHome() {
               aria-selected={tab === c.id}
               data-testid={`category-tab-${c.id}`}
               onClick={() => setTab(c.id)}
-              className="py-2 rounded-xl text-[12px] font-medium min-w-0 truncate"
+              className="py-2 rounded-xl text-[0.75rem] font-medium min-w-0 truncate"
               style={tab === c.id ? { backgroundColor: c.color, color: "white" } : { color: c.color }}
             >
               {c.short}
-              <span className="block text-[10px] opacity-80">{byCategory(c.id).length + waitingIn(c.id).length}</span>
+              <span className="block text-[0.625rem] opacity-80">{byCategory(c.id).length + waitingIn(c.id).length}</span>
             </button>
           ))}
         </div>
@@ -469,7 +469,7 @@ export default function EmployeeHome() {
       {entry && (
         <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#1A2E2C]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="quantity-dialog">
           <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#D9E6E3] max-w-md w-full p-6 sm:p-8 shadow-[0_30px_60px_rgba(0,0,0,0.15)] max-h-[95vh] overflow-y-auto">
-            <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider" style={{ color: cat.color, backgroundColor: cat.bg }}>
+            <span className="inline-block px-2 py-0.5 rounded-full text-[0.625rem] font-semibold uppercase tracking-wider" style={{ color: cat.color, backgroundColor: cat.bg }}>
               {cat.label}
             </span>
             <h3 className="font-serif text-3xl mt-2 text-[#1A2E2C]">{entry.medicine?.name || entry.name}</h3>

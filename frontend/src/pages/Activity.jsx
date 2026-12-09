@@ -154,7 +154,7 @@ function ActivityList() {
                         className="pill-btn inline-flex items-center gap-1 px-3 py-1.5 text-xs border border-[#D9E6E3] bg-white text-[#1A2E2C] hover:bg-[#EAF3F1] disabled:opacity-50">
                         <Undo2 size={13} /> {busy === a.id ? "Undoing…" : "Undo"}
                       </button>
-                    ) : a.undone_at ? <span className="text-[11px] text-[#8BA09B]">Undone</span> : null}
+                    ) : a.undone_at ? <span className="text-[0.6875rem] text-[#8BA09B]">Undone</span> : null}
                   </td>
                 </tr>
               ))}

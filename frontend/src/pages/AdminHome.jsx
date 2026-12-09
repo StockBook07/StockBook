@@ -50,7 +50,7 @@ function OrderQty({ log, onSave, testid }) {
   useEffect(() => { setV(log.order_qty || ""); }, [log.order_qty]);
   return (
     <div className="min-w-0" onMouseDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()}>
-      <label className="block text-[11px] uppercase tracking-wider font-semibold text-[#0F766E]" htmlFor={testid}>Required</label>
+      <label className="block text-[0.6875rem] uppercase tracking-wider font-semibold text-[#0F766E]" htmlFor={testid}>Required</label>
       <QtyInput
         id={testid}
         name="order_qty"
@@ -190,7 +190,7 @@ function AdminQuickAdd({ onSaved }) {
               {CATEGORIES.map((c) => (
                 <button key={c.id} type="button" onClick={() => setQuickCategory(quickCategory === c.id ? "" : c.id)}
                   data-testid={`admin-quick-section-${c.id}`}
-                  className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider border"
+                  className="px-2.5 py-0.5 rounded-full text-[0.625rem] font-semibold uppercase tracking-wider border"
                   style={quickCategory === c.id ? { color: "white", backgroundColor: c.color, borderColor: c.color }
                     : { color: c.color, backgroundColor: c.bg, borderColor: "transparent" }}>
                   {c.label}
@@ -757,7 +757,7 @@ export default function AdminHome() {
                   <div data-testid={`item-name-${key}`} className="text-base font-medium leading-snug [overflow-wrap:anywhere] line-through decoration-[#5B6F6B] text-[#5B6F6B]">
                     {log.medicine_name}
                   </div>
-                  <div className="mt-0.5 text-[13px] text-[#5B6F6B]">
+                  <div className="mt-0.5 text-[0.8125rem] text-[#5B6F6B]">
                     {crossed ? (
                       <span data-testid={`ordered-elsewhere-${key}`}>Ordered to {log.ordered_supplier_name || supplierName(log.ordered_supplier_id)}</span>
                     ) : (
@@ -774,11 +774,11 @@ export default function AdminHome() {
                   {tick}
                   <div className="min-w-0 flex-1">
                     {log.urgent && urgentOn ? (
-                      <span className="inline-flex items-center gap-1 mb-1 px-2 py-0.5 rounded bg-[#B04A3A] text-white text-[11px] font-bold uppercase tracking-wider" data-testid={`urgent-${key}`}>
+                      <span className="inline-flex items-center gap-1 mb-1 px-2 py-0.5 rounded bg-[#B04A3A] text-white text-[0.6875rem] font-bold uppercase tracking-wider" data-testid={`urgent-${key}`}>
                         <AlertTriangle size={11} /> Urgent
                       </span>
                     ) : null}
-                    <div data-testid={`item-name-${key}`} className="text-[19px] font-semibold leading-snug text-[#1A2E2C] [overflow-wrap:anywhere]">
+                    <div data-testid={`item-name-${key}`} className="text-[1.1875rem] font-semibold leading-snug text-[#1A2E2C] [overflow-wrap:anywhere]">
                       {log.medicine_name}
                     </div>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5">
@@ -788,7 +788,7 @@ export default function AdminHome() {
                         <button
                           data-testid={`view-photo-${key}`}
                           onClick={() => setViewing(log)}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#1A2E2C] text-white text-[11px] font-semibold uppercase tracking-wider hover:bg-[#0F766E]"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#1A2E2C] text-white text-[0.6875rem] font-semibold uppercase tracking-wider hover:bg-[#0F766E]"
                           title="This item has a photo — click to view"
                         >
                           <Camera size={12} /> Photo
@@ -799,7 +799,7 @@ export default function AdminHome() {
                 </div>
                 <div className={`grid grid-cols-2 gap-3 mt-3 ${sid ? "pl-8" : ""}`}>
                   <div className="min-w-0">
-                    <div className="text-[11px] uppercase tracking-wider font-semibold text-[#5B6F6B]">Left</div>
+                    <div className="text-[0.6875rem] uppercase tracking-wider font-semibold text-[#5B6F6B]">Left</div>
                     <div className="mt-0.5 py-1 text-base font-semibold text-[#1A2E2C] [overflow-wrap:anywhere]">{log.quantity || "—"}</div>
                   </div>
                   <OrderQty log={log} testid={`order-qty-${key}`} onSave={(v) => saveOrderQty(log, v)} />
@@ -811,7 +811,7 @@ export default function AdminHome() {
                 )}
                 {log.offers?.length > 0 && (
                   <div className={`mt-3 ${sid ? "pl-8" : ""}`} data-testid={`offers-${key}`}>
-                    <div className="text-[11px] uppercase tracking-wider font-semibold text-[#1F8F4E] mb-1">Can bring (told by the supplier)</div>
+                    <div className="text-[0.6875rem] uppercase tracking-wider font-semibold text-[#1F8F4E] mb-1">Can bring (told by the supplier)</div>
                     <div className="flex flex-wrap gap-1.5">
                       {log.offers.map((s) => {
                         const listed = (log.suppliers || []).some((x) => x.id === s.id);
@@ -819,7 +819,7 @@ export default function AdminHome() {
                           <button key={s.id} type="button" disabled={listed} data-testid={`offer-${key}-${s.id}`}
                             onClick={() => addToSupplier(log, s.id)}
                             title={listed ? `Already in ${s.name}'s list` : `Put it in ${s.name}'s list too`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#E3F3E8] border border-[#BFE3CB] text-[13px] font-medium text-[#1F6B3B] hover:bg-[#1F8F4E] hover:text-white disabled:hover:bg-[#E3F3E8] disabled:hover:text-[#1F6B3B] disabled:cursor-default">
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#E3F3E8] border border-[#BFE3CB] text-[0.8125rem] font-medium text-[#1F6B3B] hover:bg-[#1F8F4E] hover:text-white disabled:hover:bg-[#E3F3E8] disabled:hover:text-[#1F6B3B] disabled:cursor-default">
                             {listed ? <Check size={12} /> : <Plus size={12} />} {s.name}
                           </button>
                         );
@@ -829,7 +829,7 @@ export default function AdminHome() {
                 )}
                 {log.alt_suppliers?.some((s) => !(log.offers || []).some((o) => o.id === s.id)) && (
                   <div className={`mt-3 ${sid ? "pl-8" : ""}`} data-testid={`alt-suppliers-${key}`}>
-                    <div className="text-[11px] uppercase tracking-wider text-[#5B6F6B] mb-1">Also available from</div>
+                    <div className="text-[0.6875rem] uppercase tracking-wider text-[#5B6F6B] mb-1">Also available from</div>
                     <div className="flex flex-wrap gap-1.5">
                       {log.alt_suppliers.filter((s) => !(log.offers || []).some((o) => o.id === s.id)).map((s) => (
                         <button
@@ -837,7 +837,7 @@ export default function AdminHome() {
                           data-testid={`add-to-${key}-${s.id}`}
                           onClick={() => addToSupplier(log, s.id)}
                           title={`Also show this item in ${s.name}'s list`}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[#D9E6E3] bg-[#F5FAF9] text-[13px] text-[#0F766E] hover:bg-[#0F766E] hover:text-white"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[#D9E6E3] bg-[#F5FAF9] text-[0.8125rem] text-[#0F766E] hover:bg-[#0F766E] hover:text-white"
                         >
                           <Plus size={12} /> {s.name}
                         </button>
@@ -847,7 +847,7 @@ export default function AdminHome() {
                 )}
                 {sendingFor === key && (
                   <div className={`mt-3 ${sid ? "ml-8" : ""}`} onMouseDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()}>
-                    <div className="text-[13px] text-[#1A2E2C] mb-1">Send to which supplier? It becomes this medicine's usual supplier.</div>
+                    <div className="text-[0.8125rem] text-[#1A2E2C] mb-1">Send to which supplier? It becomes this medicine's usual supplier.</div>
                     <SupplierPicker suppliers={suppliers} exclude={sid} autoFocus value=""
                       onChange={(id) => sendTo(log, sid, id)} onDismiss={() => setSendingFor(null)}
                       testid={`send-select-${key}`} />
@@ -859,18 +859,18 @@ export default function AdminHome() {
                     testid={`add-select-${key}`} />
                 )}
                 <div className={`mt-3 pt-2 border-t border-[#D9E6E3]/70 ${sid ? "pl-8" : ""}`}>
-                  <div className="text-[13px] text-[#5B6F6B] leading-snug">
+                  <div className="text-[0.8125rem] text-[#5B6F6B] leading-snug">
                     by {log.added_by_name}
                     {otherLists.length > 0 && <span className="block">Also in: {otherLists.map((s) => s.name).join(", ")}</span>}
                   </div>
                   <div className="flex items-center gap-1.5 mt-2">
                     <button data-testid={`send-to-${key}`} onClick={() => { setAddingFor(null); setSendingFor(sendingFor === key ? null : key); }}
-                      className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-full border text-[13px] font-medium ${sendingFor === key ? "bg-[#0F766E] border-[#0F766E] text-white" : "border-[#D9E6E3] text-[#0F766E] hover:bg-[#EAF3F1]"}`}
+                      className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-full border text-[0.8125rem] font-medium ${sendingFor === key ? "bg-[#0F766E] border-[#0F766E] text-white" : "border-[#D9E6E3] text-[#0F766E] hover:bg-[#EAF3F1]"}`}
                       title="Wrong supplier? Send it to the right one — that supplier becomes its usual one">
                       <Forward size={15} /> Send to
                     </button>
                     <button data-testid={`add-supplier-${key}`} onClick={() => { setSendingFor(null); setAddingFor(addingFor === key ? null : key); }}
-                      className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-full border text-[13px] font-medium ${addingFor === key ? "bg-[#0F766E] border-[#0F766E] text-white" : "border-[#D9E6E3] text-[#0F766E] hover:bg-[#EAF3F1]"}`}
+                      className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-full border text-[0.8125rem] font-medium ${addingFor === key ? "bg-[#0F766E] border-[#0F766E] text-white" : "border-[#D9E6E3] text-[#0F766E] hover:bg-[#EAF3F1]"}`}
                       title="Also put it in another supplier's list (it stays here too)">
                       <CopyPlus size={15} /> Copy to
                     </button>
@@ -1040,7 +1040,7 @@ export default function AdminHome() {
                 <li key={l.id}>
                   <button type="button" onClick={() => showCard(l)} data-testid={`board-found-${l.id}`}
                     className="w-full text-left px-4 py-3 hover:bg-[#F5FAF9]">
-                    <div className="text-[17px] font-medium text-[#1A2E2C] [overflow-wrap:anywhere]">{l.medicine_name}</div>
+                    <div className="text-[1.0625rem] font-medium text-[#1A2E2C] [overflow-wrap:anywhere]">{l.medicine_name}</div>
                     <div className="mt-1 flex flex-wrap items-center gap-1.5 text-sm">
                       {(l.suppliers || []).length === 0 && <span className="px-2.5 py-0.5 rounded-full bg-[#F7E9E4] text-[#B04A3A]">Not in any supplier list</span>}
                       {(l.suppliers || []).map((sp) => (
@@ -1071,7 +1071,7 @@ export default function AdminHome() {
         ) : view === "list" ? (
           <div className="bg-white rounded-2xl border border-[#D9E6E3] overflow-x-auto" data-testid="short-item-list">
             <table className="w-full text-sm">
-              <thead className="bg-[#EAF3F1] text-left text-[11px] uppercase tracking-wider text-[#5B6F6B]">
+              <thead className="bg-[#EAF3F1] text-left text-[0.6875rem] uppercase tracking-wider text-[#5B6F6B]">
                 <tr>
                   <th className="px-4 py-3">Item name</th>
                   <th className="px-4 py-3">Quantity left</th>
@@ -1095,7 +1095,7 @@ export default function AdminHome() {
                       <div className="flex items-center gap-1.5 mt-1">
                         <SectionSwitch id={l.category} onChange={(cat) => changeSection(l, cat)} testid={`-list-${l.id}`} />
                         {l.photo && (
-                          <button onClick={() => setViewing(l)} className="inline-flex items-center gap-1 text-[11px] text-[#0F766E] underline" data-testid={`list-photo-${l.id}`}>
+                          <button onClick={() => setViewing(l)} className="inline-flex items-center gap-1 text-[0.6875rem] text-[#0F766E] underline" data-testid={`list-photo-${l.id}`}>
                             <Camera size={12} /> Photo
                           </button>
                         )}
@@ -1157,18 +1157,18 @@ export default function AdminHome() {
                         return (
                           <>
                             <div className="px-4 pt-3.5 pb-2.5 sticky top-0 bg-[#EAF3F1] rounded-t-2xl z-10 border-b border-[#D9E6E3]/70">
-                              <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-[0.2em] text-[#5B6F6B]">
+                              <div className="flex items-center justify-between gap-2 text-[0.6875rem] uppercase tracking-[0.2em] text-[#5B6F6B]">
                                 <span className="flex items-center gap-1">
                                   {!isSup ? "Not in any list" : pins.includes(col.id) ? <><Pin size={11} className="text-[#0F766E]" /> Pinned</> : "Supplier"}
                                 </span>
-                                <span className="normal-case tracking-normal text-[13px]" data-testid={`column-count-${col.id}`}>
+                                <span className="normal-case tracking-normal text-[0.8125rem]" data-testid={`column-count-${col.id}`}>
                                   <b className="text-[#1A2E2C]">{todo.length}</b> to order{done.length > 0 && <> · {done.length} ordered</>}
                                 </span>
                               </div>
                               <h3 className="font-serif text-2xl font-bold leading-tight text-[#1A2E2C] mt-1 [overflow-wrap:anywhere]">{col.name}</h3>
                               <div className="flex items-center gap-1 mt-1.5 -mx-1">
                                 {isSup && (
-                                  <label className="inline-flex items-center gap-2 px-1 mr-auto text-[13px] text-[#0F766E] cursor-pointer" title={allTicked ? "Untick all — not ordered" : "Tick every item as ordered to this supplier"}>
+                                  <label className="inline-flex items-center gap-2 px-1 mr-auto text-[0.8125rem] text-[#0F766E] cursor-pointer" title={allTicked ? "Untick all — not ordered" : "Tick every item as ordered to this supplier"}>
                                     <input type="checkbox" data-testid={`select-all-${col.id}`} disabled={!mine.length}
                                       checked={allTicked} ref={(el) => { if (el) el.indeterminate = ticked > 0 && !allTicked; }}
                                       onChange={() => toggleColumnOrdered(col)}

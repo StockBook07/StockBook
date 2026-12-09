@@ -91,7 +91,7 @@ function Section({ id, icon: Icon, title, children }) {
   return (
     <section id={id} className="rounded-3xl bg-white border border-[#D9E6E3] p-5 sm:p-7">
       <h2 className="font-serif text-2xl flex items-center gap-2"><Icon size={20} className="text-[#0F766E]" /> {title}</h2>
-      <div className="mt-2 text-[15px] leading-relaxed text-[#3E4F4C] [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:space-y-1.5 [&_p]:mt-1">{children}</div>
+      <div className="mt-2 text-[0.9375rem] leading-relaxed text-[#3E4F4C] [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:space-y-1.5 [&_p]:mt-1">{children}</div>
     </section>
   );
 }

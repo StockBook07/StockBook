@@ -5,10 +5,12 @@ import App from "@/App";
 import { applyTheme } from "@/lib/theme";
 import { applyMotion } from "@/lib/motion";
 import { startLanguage } from "@/lib/lang";
+import { applyTextSize } from "@/lib/textSize";
 
 applyTheme(); // light / dark / same as the phone, before the first screen
 applyMotion(); // live effects on/off (Settings)
 startLanguage(); // हिन्दी on this phone, if someone chose it
+applyTextSize(); // bigger / smaller letters on this phone (Settings → Text size)
 
 const root = ReactDOM.createRoot(document.getElementById("root"));
 // Installable app (PWA): the service worker only works on https:// or localhost
