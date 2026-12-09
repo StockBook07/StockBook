@@ -2,6 +2,7 @@ import React, { useEffect, useState, useMemo, useCallback, useRef } from "react"
 import { Link } from "react-router-dom";
 import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
+import FindBox from "../components/FindBox";
 import { newClientId, enqueue, isNetworkError, blobToDataUrl } from "../lib/offlineQueue";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import { toast } from "sonner";
@@ -990,39 +991,12 @@ export default function AdminHome() {
             </button>
           )}
           {logs.length > 0 && (
-            <div className={`relative w-full sm:w-64 sm:ml-auto order-last sm:order-none ${findOpen || itemQ || boardQ ? "" : "hidden sm:block"}`}>
-              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#8BA09B] pointer-events-none" />
-              <input
-                data-testid="board-item-search"
-                value={itemQ}
-                onChange={(e) => setItemQ(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Escape") setItemQ(""); }}
-                placeholder="Find item…"
-                className="w-full pl-9 pr-8 py-2 rounded-full bg-white border border-[#D9E6E3] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40"
-              />
-              {itemQ && (
-                <button onClick={() => setItemQ("")} title="Clear" className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-full text-[#5B6F6B] hover:bg-[#EAF3F1]">
-                  <X size={13} />
-                </button>
-              )}
-            </div>
+            <FindBox value={itemQ} onChange={setItemQ} placeholder="Find item…" testid="board-item-search"
+              className={`w-full sm:w-64 sm:ml-auto order-last sm:order-none ${findOpen || itemQ || boardQ ? "" : "hidden sm:block"}`} />
           )}
           {view === "board" && suppliers.length > 0 && (
-            <div className={`relative w-full sm:w-64 order-last sm:order-none ${findOpen || itemQ || boardQ ? "" : "hidden sm:block"}`}>
-              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#8BA09B] pointer-events-none" />
-              <input
-                data-testid="board-supplier-search"
-                value={boardQ}
-                onChange={(e) => setBoardQ(e.target.value)}
-                placeholder="Find supplier…"
-                className="w-full pl-9 pr-8 py-2 rounded-full bg-white border border-[#D9E6E3] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40"
-              />
-              {boardQ && (
-                <button onClick={() => setBoardQ("")} title="Clear" className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-full text-[#5B6F6B] hover:bg-[#EAF3F1]">
-                  <X size={13} />
-                </button>
-              )}
-            </div>
+            <FindBox value={boardQ} onChange={setBoardQ} placeholder="Find supplier…" testid="board-supplier-search"
+              className={`w-full sm:w-64 order-last sm:order-none ${findOpen || itemQ || boardQ ? "" : "hidden sm:block"}`} />
           )}
           {view === "board" && suppliers.length > 0 && !boardQ.trim() && (
             <button

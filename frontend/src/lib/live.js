@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { api } from "./api";
+import { instantScreen } from "./savedCopy";
 
 /**
  * Keeps screens up to date without reloading. One request stays open with the server ("tell me when
@@ -59,11 +60,14 @@ window.addEventListener("focus", wake);
 window.addEventListener("online", wake);
 // A screen opened from the copy saved on the phone (offline / slow internet): the moment the
 // internet answers again, every open screen fetches its lists fresh.
+const refetchAll = () => { subscribers.forEach((s) => { s.seen = "saved-copy"; s.check(); }); };
 window.addEventListener("stockbook-saved-copy", (e) => {
   if (e.detail) return;
-  subscribers.forEach((s) => { s.seen = "saved-copy"; s.check(); });
+  refetchAll();
   wake();
 });
+// A screen opened at once from the saved copy and the fresh copy turned out different: show it
+window.addEventListener("stockbook-fresh-data", refetchAll);
 
 /**
  * refresh(): fetch the screen's lists again. paused() (optional): return true while the user is in the
@@ -85,8 +89,9 @@ export function useLiveRefresh(refresh, { paused } = {}) {
       },
     };
     subscribers.add(sub);
+    instantScreen(true);
     watch();
     const t = setInterval(() => sub.check(), 1000); // catches up after a pause (e.g. a drag ended)
-    return () => { subscribers.delete(sub); clearInterval(t); };
+    return () => { subscribers.delete(sub); instantScreen(false); clearInterval(t); };
   }, []);
 }
