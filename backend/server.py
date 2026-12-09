@@ -65,6 +65,7 @@ import rates
 import credit
 import soft_import
 import notebook
+import shops
 from collections import deque
 
 JWT_ALGORITHM = "HS256"
@@ -94,6 +95,31 @@ updater.KEY_DIR = DATA_DIR / "github-access"  # the server's GitHub access key (
 DB_PATH = DATA_DIR / "stockbook.db"
 PHOTOS_DIR = DATA_DIR / "photos"  # medicine photos attached to noted items
 PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
+shops.configure(DATA_DIR)  # many shops on one server: see shops.py (the first shop keeps the files above)
+
+
+def shop_dir() -> Path:
+    """The data folder of the shop this request (or background job) is working for."""
+    sid = shops.current()
+    if sid == shops.MAIN:
+        return DATA_DIR
+    f = shops.folder(sid)
+    if not f.is_dir() or not shops.get(sid):
+        raise HTTPException(status_code=401, detail="This shop is not on Stockbook any more.")
+    stop = shops.problem(sid)
+    if stop:
+        raise HTTPException(status_code=401, detail=stop)
+    return f
+
+
+def shop_db() -> Path:
+    return DB_PATH if shops.current() == shops.MAIN else shop_dir() / "stockbook.db"
+
+
+def shop_photos() -> Path:
+    return PHOTOS_DIR if shops.current() == shops.MAIN else shop_dir() / "photos"
+
+
 MAX_PHOTO_BYTES = 8 * 1024 * 1024
 PHOTO_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
 # Sections on the employee screen
@@ -367,7 +393,7 @@ class StockConn(sqlite3.Connection):
 
 
 def connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(DB_PATH), timeout=15, check_same_thread=False, factory=StockConn)
+    conn = sqlite3.connect(str(shop_db()), timeout=15, check_same_thread=False, factory=StockConn)
     # INSERT OR REPLACE also records the row it replaced (for Undo)
     conn.execute("PRAGMA recursive_triggers=ON")
     conn.row_factory = sqlite3.Row
@@ -857,6 +883,8 @@ COOKIE_MAX_AGE = (SESSION_DAYS or 3650) * 86400
 
 def create_access_token(user_id: str, role: str, token_version: int = 0) -> str:
     payload = {"sub": user_id, "role": role, "tv": token_version, "type": "access"}
+    if shops.current() != shops.MAIN:
+        payload["shop"] = shops.current()  # the shop this login belongs to (see _pick_shop)
     if SESSION_DAYS:
         payload["exp"] = datetime.now(timezone.utc) + timedelta(days=SESSION_DAYS)
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
@@ -882,7 +910,7 @@ def get_current_user(request: Request, conn: sqlite3.Connection = Depends(get_db
         raise HTTPException(status_code=401, detail="Token expired")
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Invalid token")
-    if payload.get("type") != "access":
+    if payload.get("type") != "access" or int(payload.get("shop") or shops.MAIN) != shops.current():
         raise HTTPException(status_code=401, detail="Invalid token")
     user = row(conn.execute(
         "SELECT id, username, name, role, created_at, token_version FROM users WHERE id = ?", (payload["sub"],)
@@ -893,12 +921,22 @@ def get_current_user(request: Request, conn: sqlite3.Connection = Depends(get_db
         raise HTTPException(status_code=401, detail="Signed out — please log in again")
     if user["role"] == "desk" and not desk.desk_allowed(request.url.path):
         raise HTTPException(status_code=403, detail="The Desk login only opens the supplier list")
+    if shops.current() != shops.MAIN:
+        shops.seen(shops.current())
     return user
 
 
 def require_admin(user: dict = Depends(get_current_user)) -> dict:
     if user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Admin only")
+    return user
+
+
+def require_owner(user: dict = Depends(require_admin)) -> dict:
+    """The server's own settings (updates, disk, health alerts, all shops): only the admins of the
+    server owner's shop (shop 1). Other shops' admins manage only their own shop."""
+    if shops.current() != shops.MAIN:
+        raise HTTPException(status_code=403, detail="Only Stockbook can change this")
     return user
 
 
@@ -1104,28 +1142,62 @@ def _login_ok(address: str, username: str):
         _login_failures.pop((address, username.lower()), None)
 
 
-@api_router.post("/auth/login")
-def login(payload: LoginIn, request: Request, response: Response, conn: sqlite3.Connection = Depends(get_db)):
-    username = payload.username.strip()
-    address = _client_address(request)
-    _login_check(address, username)
-    user = row(conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone())
-    if not user or not verify_password(payload.password, user["password_hash"]):
-        _login_failed(address, username)
-        raise HTTPException(status_code=401, detail="Invalid username or password")
-    _login_ok(address, username)
-    token = create_access_token(user["id"], user["role"], user.get("token_version") or 0)
+def _set_login_cookie(response: Response, token: str):
     response.set_cookie(
         key="access_token", value=token, httponly=True, secure=COOKIE_SECURE,
         samesite="lax", max_age=COOKIE_MAX_AGE, path="/",
     )
-    return {
-        "id": user["id"],
-        "username": user["username"],
-        "name": user["name"],
-        "role": user["role"],
-        "token": token,
-    }
+
+
+def _login_reply(user: dict, response: Response) -> dict:
+    """Logs this person in on this device (current shop). The reply also carries the token."""
+    token = create_access_token(user["id"], user["role"], user.get("token_version") or 0)
+    _set_login_cookie(response, token)
+    return {"id": user["id"], "username": user["username"], "name": user["name"], "role": user["role"],
+            "token": token, "shop": _shop_info(user)}
+
+
+def _shop_info(user: dict) -> dict:
+    sid = shops.current()
+    s = shops.get(sid) or {}
+    info = {"id": sid, "name": s.get("name") or "", "owner": sid == shops.MAIN and user.get("role") == "admin"}
+    if sid != shops.MAIN:
+        info["status"] = s.get("status")
+        info["days_left"] = shops.days_left(s) if s else None
+    return info
+
+
+@api_router.post("/auth/login")
+def login(payload: LoginIn, request: Request, response: Response):
+    """Log in with a mobile number, email or username. The login itself tells which shop it is."""
+    username = payload.username.strip()
+    address = _client_address(request)
+    _login_check(address, username)
+    found = shops.find_login(username)
+    sid = found[0] if found and shops.exists(found[0]) else shops.MAIN
+    user = None
+    with shops.use(sid):
+        if sid == shops.MAIN or not shops.problem(sid):
+            with open_db() as conn:
+                if found and found[0] == sid:
+                    user = row(conn.execute("SELECT * FROM users WHERE id = ?", (found[1],)).fetchone())
+                if not user and sid == shops.MAIN:
+                    user = row(conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone())
+        elif found:  # a paused shop: say so, but only to someone who knows the password
+            conn = sqlite3.connect(str(shops.db_path(sid)))
+            conn.row_factory = sqlite3.Row
+            try:
+                user = row(conn.execute("SELECT * FROM users WHERE id = ?", (found[1],)).fetchone())
+            finally:
+                conn.close()
+        if not user or not verify_password(payload.password, user["password_hash"]):
+            _login_failed(address, username)
+            raise HTTPException(status_code=401, detail="Wrong mobile number / email or password")
+        _login_ok(address, username)
+        stop = shops.problem(sid)
+        if stop:
+            raise HTTPException(status_code=403, detail=stop)
+        return _login_reply(user, response)
 
 
 @api_router.post("/auth/logout")
@@ -1136,7 +1208,285 @@ def logout(response: Response):
 
 @api_router.get("/auth/me")
 def me(user: dict = Depends(get_current_user)):
-    return {"id": user["id"], "username": user["username"], "name": user["name"], "role": user["role"]}
+    return {"id": user["id"], "username": user["username"], "name": user["name"], "role": user["role"],
+            "shop": _shop_info(user)}
+
+
+# ---------- New shops sign up; forgotten passwords (email codes) ----------
+# Any shop can make its own account (free trial of shops.TRIAL_DAYS days): the email gets a 6-digit
+# code, and once it is typed the shop gets its own empty Stockbook with this person as its admin.
+# Emails go out through the server owner's email settings (Settings → Health check → alert email).
+_code_sends: dict = {}  # address -> times a code email was asked for (at most CODE_SENDS_PER_HOUR)
+CODE_SENDS_PER_HOUR = 6
+
+
+def _code_limit(request: Request):
+    address, now = _client_address(request), time.time()
+    with _login_lock:
+        times = [t for t in _code_sends.get(address, []) if now - t < 3600]
+        if len(times) >= CODE_SENDS_PER_HOUR:
+            raise HTTPException(status_code=429, detail="Too many codes asked for. Please try again in an hour.")
+        times.append(now)
+        _code_sends[address] = times
+
+
+def _send_code(to: str, subject: str, body: str):
+    with shops.use(shops.MAIN):
+        with open_db() as conn:
+            st = _get_settings(conn, MONITOR_KEYS)
+    if not st["smtp_host"]:
+        raise HTTPException(status_code=503, detail="Email codes are not set up on this server yet. Please contact Stockbook.")
+    try:
+        monitor.send_email({**_email_cfg(st), "to": to}, subject, body)
+    except Exception as e:
+        logger.warning("Code email failed: %s", e)
+        raise HTTPException(status_code=502, detail="Couldn't send the email. Check the email address and try again.")
+
+
+def _mask_email(email: str) -> str:
+    name, _, domain = email.partition("@")
+    return (name[:2] + "•" * max(1, len(name) - 2) + "@" + domain) if domain else email
+
+
+def _signup_open() -> bool:
+    with shops.use(shops.MAIN):
+        with open_db() as conn:
+            return _get_settings(conn, ["signup_open"])["signup_open"] != "0"
+
+
+class SignupIn(BaseModel):
+    shop_name: str
+    owner_name: str
+    mobile: str
+    email: str
+    password: str
+
+
+class CodeIn(BaseModel):
+    email: str
+    code: str
+
+
+class ForgotIn(BaseModel):
+    login: str
+
+
+class ForgotDoneIn(BaseModel):
+    login: str
+    code: str
+    password: str
+
+
+@api_router.get("/auth/signup")
+def signup_state():
+    return {"open": _signup_open(), "trial_days": shops.TRIAL_DAYS}
+
+
+@api_router.post("/auth/signup/start")
+def signup_start(p: SignupIn, request: Request):
+    """Step 1: check the details and email a code."""
+    if not _signup_open():
+        raise HTTPException(status_code=403, detail="New accounts are closed right now. Please contact Stockbook.")
+    shop_name, owner = " ".join(p.shop_name.split())[:80], " ".join(p.owner_name.split())[:60]
+    mobile, email = shops.clean_mobile(p.mobile), shops.clean_email(p.email)
+    if len(shop_name) < 2:
+        raise HTTPException(status_code=400, detail="Please write your shop's name")
+    if len(owner) < 2:
+        raise HTTPException(status_code=400, detail="Please write your name")
+    if not mobile:
+        raise HTTPException(status_code=400, detail="Please write a 10-digit mobile number")
+    if not email:
+        raise HTTPException(status_code=400, detail="Please write a correct email address")
+    if len(p.password) < 6:
+        raise HTTPException(status_code=400, detail="The password needs at least 6 letters or numbers")
+    for v, what in ((mobile, "mobile number"), (email, "email")):
+        if shops.find_login(v):
+            raise HTTPException(status_code=400, detail=f"This {what} already has a Stockbook account. Please log in, or use Forgot password.")
+    _code_limit(request)
+    try:
+        code = shops.new_code(email, "signup", {"shop_name": shop_name, "owner_name": owner, "mobile": mobile, "email": email,
+                                                "password_hash": hash_password(p.password), "sealed": seal_password(p.password)})
+    except ValueError as e:
+        raise HTTPException(status_code=429, detail=str(e))
+    _send_code(email, f"Your Stockbook code: {code}",
+               f"Hello {owner},\n\nYour code to make the Stockbook account for {shop_name} is:\n\n    {code}\n\n"
+               f"It works for {shops.CODE_MINUTES} minutes. If you didn't ask for this, you can ignore this email.\n\n— Stockbook")
+    return {"sent": True, "to": _mask_email(email)}
+
+
+@api_router.post("/auth/signup/verify")
+def signup_verify(p: CodeIn, response: Response):
+    """Step 2: the right code makes the shop (empty, on a free trial) and logs its owner in."""
+    try:
+        d = shops.check_code(p.email, "signup", p.code)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if shops.find_login(d["mobile"]) or shops.find_login(d["email"]):
+        raise HTTPException(status_code=400, detail="This mobile number or email already has a Stockbook account. Please log in.")
+    sid = shops.create(d["shop_name"], d["owner_name"], d["mobile"], d["email"])
+    with shops.use(sid):
+        init_db()
+        user = {"id": new_id(), "username": d["mobile"], "name": d["owner_name"], "role": "admin", "token_version": 0}
+        with open_db() as conn:
+            conn.execute(
+                "INSERT INTO users (id, username, name, role, password_hash, password_view, created_at) VALUES (?, ?, ?, 'admin', ?, ?, ?)",
+                (user["id"], user["username"], user["name"], d["password_hash"], d["sealed"], datetime.now(timezone.utc).isoformat()))
+            _put_settings(conn, {"shop_name": d["shop_name"]})
+            log_activity(conn, user, "Shop created", f"{d['shop_name']} — free trial of {shops.TRIAL_DAYS} days")
+        shops.add_login(d["mobile"], sid, user["id"])
+        shops.add_login(d["email"], sid, user["id"])
+        logger.info("New shop %s: %s", sid, d["shop_name"])
+        return _login_reply(user, response)
+
+
+def _reset_target(login: str) -> tuple:
+    """(email, shop, user id) a forgotten-password code goes to, for this login."""
+    found = shops.find_login(login)
+    if not found or not shops.exists(found[0]):
+        raise HTTPException(status_code=404, detail="No account with this mobile number / email. Check it, or create a new account.")
+    sid, uid = found
+    emails = [x for x in shops.logins_of(sid, uid) if "@" in x]
+    if not emails and sid == shops.MAIN:
+        with shops.use(shops.MAIN), open_db() as conn:  # the owner's shop: its admins get the code on the alert email
+            st = _get_settings(conn, ["alert_email"])
+            admin = conn.execute("SELECT 1 FROM users WHERE id = ? AND role = 'admin'", (uid,)).fetchone()
+        first = shops.clean_email((st["alert_email"] or "").replace(";", ",").split(",")[0])
+        if admin and first:
+            emails = [first]
+    if not emails:
+        raise HTTPException(status_code=400, detail="No email is saved for this login. Ask your shop owner to set a new password (Settings → Users).")
+    return emails[0], sid, uid
+
+
+@api_router.post("/auth/forgot/start")
+def forgot_start(p: ForgotIn, request: Request):
+    email, sid, uid = _reset_target(p.login)
+    _code_limit(request)
+    try:
+        code = shops.new_code(email, "reset", {"shop": sid, "user": uid})
+    except ValueError as e:
+        raise HTTPException(status_code=429, detail=str(e))
+    _send_code(email, f"Your Stockbook code: {code}",
+               f"Your code to set a new Stockbook password is:\n\n    {code}\n\n"
+               f"It works for {shops.CODE_MINUTES} minutes. If you didn't ask for this, you can ignore this email — "
+               f"your password stays the same.\n\n— Stockbook")
+    return {"sent": True, "to": _mask_email(email)}
+
+
+@api_router.post("/auth/forgot/verify")
+def forgot_verify(p: ForgotDoneIn, response: Response):
+    if len(p.password) < 6:
+        raise HTTPException(status_code=400, detail="The password needs at least 6 letters or numbers")
+    email, sid, uid = _reset_target(p.login)
+    try:
+        d = shops.check_code(email, "reset", p.code)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if d.get("shop") != sid or d.get("user") != uid:
+        raise HTTPException(status_code=400, detail="That code isn't right. Please ask for a new one.")
+    stop = shops.problem(sid)
+    if stop:
+        raise HTTPException(status_code=403, detail=stop)
+    with shops.use(sid):
+        with open_db() as conn:
+            if not set_user_password(conn, uid, p.password):  # signs them out everywhere else
+                raise HTTPException(status_code=404, detail="No account with this mobile number / email.")
+            user = row(conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone())
+            log_activity(conn, user, "Changed password", f"{user['name']} (forgot password, email code)")
+            if user["role"] == "admin" and sid == shops.MAIN:
+                monitor_poke()
+        return _login_reply(user, response)
+
+
+# ---------- All shops on this server (the server owner only) ----------
+class ShopChange(BaseModel):
+    action: str  # pause / resume / extend / plan / note
+    days: int = 0
+    plan: str = ""
+    note: str = ""
+
+
+def _shop_numbers(sid: int) -> dict:
+    """A quick look inside one shop: people, medicines, items noted lately, size."""
+    path = shops.db_path(sid)
+    out = {"users": 0, "medicines": 0, "items_7d": 0, "last_item": None, "size": 0}
+    if not path.is_file():
+        return out
+    out["size"] = path.stat().st_size + upkeep.dir_size(shops.photos_dir(sid))
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+    try:
+        out["users"] = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        out["medicines"] = conn.execute("SELECT COUNT(*) FROM medicines").fetchone()[0]
+        week = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
+        out["items_7d"] = conn.execute("SELECT COUNT(*) FROM logs WHERE date >= ?", (week,)).fetchone()[0]
+        out["last_item"] = conn.execute("SELECT MAX(date) FROM logs").fetchone()[0]
+    except sqlite3.Error:
+        pass
+    finally:
+        conn.close()
+    return out
+
+
+@api_router.get("/owner/shops")
+def owner_shops(_: dict = Depends(require_owner)):
+    found = []
+    for s in shops.list_all():
+        found.append({**s, **_shop_numbers(s["id"]), "main": s["id"] == shops.MAIN})
+    return {"shops": found, "signup_open": _signup_open(), "trial_days": shops.TRIAL_DAYS}
+
+
+class SignupOpenIn(BaseModel):
+    open: bool
+
+
+@api_router.put("/owner/signup")
+def owner_signup_open(p: SignupOpenIn, admin: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db)):
+    _put_settings(conn, {"signup_open": "1" if p.open else "0"})
+    log_activity(conn, admin, "New shop sign-up", "open" if p.open else "closed")
+    return {"open": p.open}
+
+
+@api_router.put("/owner/shops/{sid}")
+def owner_change_shop(sid: int, p: ShopChange, admin: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db)):
+    s = shops.get(sid, fresh=True)
+    if not s:
+        raise HTTPException(status_code=404, detail="Shop not found")
+    if sid == shops.MAIN:
+        raise HTTPException(status_code=400, detail="This is your own shop")
+    today = datetime.now().date()
+
+    def _later(start: Optional[str], days: int) -> str:
+        try:
+            base = max(today, datetime.fromisoformat(start).date()) if start else today
+        except ValueError:
+            base = today
+        return (base + timedelta(days=days)).isoformat()
+
+    if p.action == "pause":
+        shops.update(sid, status="paused")
+        what = "paused"
+    elif p.action == "resume":
+        shops.update(sid, status="active" if (s["plan"] or s["paid_until"]) else "trial")
+        what = "started again"
+    elif p.action == "extend":
+        days = max(1, min(p.days or 30, 3660))
+        if s["status"] == "trial" or (s["status"] == "paused" and not (s["plan"] or s["paid_until"])):
+            shops.update(sid, trial_ends=_later(s["trial_ends"], days))
+        else:
+            shops.update(sid, paid_until=_later(s["paid_until"], days))
+        what = f"{days} more days"
+    elif p.action == "plan":
+        days = max(0, min(p.days, 3660))
+        shops.update(sid, status="active", plan=p.plan.strip()[:40] or "Paid",
+                     paid_until=_later(None, days) if days else "")
+        what = f"plan {p.plan.strip() or 'Paid'}" + (f" for {days} days" if days else "")
+    elif p.action == "note":
+        shops.update(sid, note=p.note.strip()[:300])
+        what = "note saved"
+    else:
+        raise HTTPException(status_code=400, detail="Unknown change")
+    log_activity(conn, admin, "Shop changed", f"{s['name']}: {what}")
+    return {**shops.get(sid, fresh=True), "days_left": shops.days_left(shops.get(sid)), "problem": shops.problem(sid)}
 
 
 # ---------- Users (Admin) ----------
@@ -1155,8 +1505,13 @@ def create_user(payload: UserCreate, admin: dict = Depends(require_admin), conn:
         raise HTTPException(status_code=400, detail="Name, username and password are required")
     if payload.role not in ("admin", "employee", "desk"):
         raise HTTPException(status_code=400, detail="Invalid role")
+    username = shops.login_key(username)  # "+91 98765 43210" -> "9876543210"
     if conn.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
         raise HTTPException(status_code=400, detail="Username already exists")
+    taken = shops.find_login(username)
+    if taken and (taken[0] != shops.current()
+                  or conn.execute("SELECT 1 FROM users WHERE id = ?", (taken[1],)).fetchone()):
+        raise HTTPException(status_code=400, detail="Someone else already logs in with this. Use the person's own mobile number.")
     doc = {
         "id": new_id(),
         "username": username,
@@ -1169,6 +1524,7 @@ def create_user(payload: UserCreate, admin: dict = Depends(require_admin), conn:
         (doc["id"], doc["username"], doc["name"], doc["role"], hash_password(payload.password),
          seal_password(payload.password), doc["created_at"]),
     )
+    shops.add_login(username, shops.current(), doc["id"], replace=True)
     log_activity(conn, admin, "Added user", f"{doc['name']} ({doc['username']}, {doc['role']})")
     if doc["role"] == "admin":
         monitor_poke()
@@ -1215,6 +1571,7 @@ def delete_user(user_id: str, admin: dict = Depends(require_admin), conn: sqlite
     cur = conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
     if cur.rowcount == 0:
         raise HTTPException(status_code=404, detail="User not found")
+    shops.remove_logins(shops.current(), user_id)
     log_activity(conn, admin, "Deleted user", f"{who['name']} ({who['username']})")
     return {"ok": True}
 
@@ -1751,7 +2108,20 @@ def auto_merge_exact_duplicates(conn: sqlite3.Connection) -> int:
     return merged
 
 
+def _each_shop(job, *args):
+    """Run a background job once for every shop that is in use (the owner's shop first)."""
+    for sid in shops.all_ids():
+        if sid != shops.MAIN and shops.problem(sid):
+            continue  # paused / trial over: nothing runs for it
+        with shops.use(sid):
+            job(*args)
+
+
 def _auto_dedupe_once():
+    _each_shop(_auto_dedupe_shop)
+
+
+def _auto_dedupe_shop():
     try:
         with open_db() as conn:
             if _get_settings(conn, [AUTO_DEDUPE_FLAG]).get(AUTO_DEDUPE_FLAG):
@@ -2023,7 +2393,7 @@ def _med_signature(conn: sqlite3.Connection) -> tuple:
 
 def _fuzzy_index(conn: sqlite3.Connection) -> dict:
     sig = _med_signature(conn)
-    key = str(DB_PATH)
+    key = str(shop_db())
     idx = _FUZZY.get(key)
     if idx is None or idx["sig"] != sig:
         ids: dict = {}
@@ -2796,6 +3166,11 @@ def _get_settings(conn: sqlite3.Connection, keys) -> dict:
 
 
 def _put_settings(conn: sqlite3.Connection, values: dict):
+    if values.get("shop_name") and str(values["shop_name"]).strip():
+        try:
+            shops.update(shops.current(), name=str(values["shop_name"]).strip()[:80])  # the owner's list of shops
+        except Exception:
+            logger.exception("Couldn't save the shop name in the list of shops")
     for k, v in values.items():
         conn.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                      (k, "" if v is None else str(v)))
@@ -2945,27 +3320,31 @@ def tally_sync_now(wait: bool = False, _: dict = Depends(require_admin)):
                 _put_settings(conn, {"tally_last_run": datetime.now(timezone.utc).isoformat(),
                                      "tally_last_status": "Sync failed unexpectedly — see the Stockbook window", "tally_last_ok": "0"})
 
-    threading.Thread(target=_bg, daemon=True, name="tally-sync").start()
+    threading.Thread(target=contextvars.copy_context().run, args=(_bg,), daemon=True, name="tally-sync").start()
     return {"started": True}
 
 
 def _tally_auto_loop(stop_event):
     """Background: sync with Tally every N minutes when auto sync is switched on."""
     while not stop_event.wait(60):
-        try:
-            with open_db() as conn:
-                s = _get_settings(conn, ["tally_auto_minutes", "tally_last_run"])
-            minutes = int(s["tally_auto_minutes"] or 0)
-            if minutes <= 0 or _tally_lock.locked():
-                continue
-            last = s["tally_last_run"]
-            if last and datetime.now(timezone.utc) - datetime.fromisoformat(last) < timedelta(minutes=minutes):
-                continue
-            run_tally_sync()
-        except HTTPException as e:
-            logger.warning("Auto Tally sync: %s", e.detail)
-        except Exception:
-            logger.exception("Auto Tally sync failed")
+        _each_shop(_tally_auto_shop)
+
+
+def _tally_auto_shop():
+    try:
+        with open_db() as conn:
+            s = _get_settings(conn, ["tally_auto_minutes", "tally_last_run"])
+        minutes = int(s["tally_auto_minutes"] or 0)
+        if minutes <= 0 or _tally_lock.locked():
+            return
+        last = s["tally_last_run"]
+        if last and datetime.now(timezone.utc) - datetime.fromisoformat(last) < timedelta(minutes=minutes):
+            return
+        run_tally_sync()
+    except HTTPException as e:
+        logger.warning("Auto Tally sync: %s", e.detail)
+    except Exception:
+        logger.exception("Auto Tally sync failed")
 
 
 # ---------- Logs (daily short-item notes) ----------
@@ -3059,7 +3438,7 @@ def _get_log_decorated(conn: sqlite3.Connection, log_id: str) -> dict:
 def _remove_photo_file(filename: Optional[str]):
     if filename:
         try:
-            (PHOTOS_DIR / Path(filename).name).unlink()
+            (shop_photos() / Path(filename).name).unlink()
         except OSError:
             pass
 
@@ -3116,7 +3495,7 @@ def upload_log_photo(log_id: str, file: UploadFile = File(...), user: dict = Dep
     if not data:
         raise HTTPException(status_code=400, detail="Empty file")
     filename = f"{log_id}-{secrets.token_hex(4)}{ext}"
-    (PHOTOS_DIR / filename).write_bytes(data)
+    (shop_photos() / filename).write_bytes(data)
     conn.execute("UPDATE logs SET photo = ? WHERE id = ?", (filename, log_id))
     _remove_photo_file(log["photo"])
     return {"ok": True, "photo": filename}
@@ -3125,7 +3504,7 @@ def upload_log_photo(log_id: str, file: UploadFile = File(...), user: dict = Dep
 @api_router.get("/logs/{log_id}/photo")
 def get_log_photo(log_id: str, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
     log = _own_log_or_admin(conn, log_id, user)
-    path = PHOTOS_DIR / Path(log["photo"] or "").name if log["photo"] else None
+    path = shop_photos() / Path(log["photo"] or "").name if log["photo"] else None
     if not path or not path.is_file():
         raise HTTPException(status_code=404, detail="No photo")
     return FileResponse(str(path), headers={"Cache-Control": "private, max-age=3600"})
@@ -4501,14 +4880,14 @@ def _quick_undo_token(activity_id: Optional[int], user: dict) -> Optional[str]:
     for t in [t for t, v in _QUICK_UNDO.items() if now - v[2] > QUICK_UNDO_SECONDS]:
         _QUICK_UNDO.pop(t, None)
     token = secrets.token_urlsafe(12)
-    _QUICK_UNDO[token] = (activity_id, user.get("id"), now)
+    _QUICK_UNDO[token] = (activity_id, user.get("id"), now, shops.current())
     return token
 
 
 @api_router.post("/undo/quick/{token}")
 def quick_undo(token: str, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
     v = _QUICK_UNDO.get(token)
-    if not v or v[1] != user.get("id") or time.time() - v[2] > QUICK_UNDO_SECONDS:
+    if not v or v[1] != user.get("id") or v[3] != shops.current() or time.time() - v[2] > QUICK_UNDO_SECONDS:
         raise HTTPException(status_code=404, detail="Too late to undo this here — an admin can undo it from Activity")
     out = _undo_activity(conn, v[0], False, user)
     _QUICK_UNDO.pop(token, None)
@@ -4615,7 +4994,7 @@ def restore_from_trash(log_id: str, admin: dict = Depends(require_admin), conn: 
     d = {k: v for k, v in d.items() if k in cols}
     if d.get("client_id") and conn.execute("SELECT 1 FROM logs WHERE client_id = ?", (d["client_id"],)).fetchone():
         d["client_id"] = None
-    if d.get("photo") and not (PHOTOS_DIR / Path(d["photo"]).name).is_file():
+    if d.get("photo") and not (shop_photos() / Path(d["photo"]).name).is_file():
         d["photo"] = None
     conn.execute(f"INSERT OR REPLACE INTO logs ({','.join(d)}) VALUES ({','.join('?' * len(d))})", list(d.values()))
     _set_log_suppliers(conn, log_id, sups)
@@ -4670,6 +5049,7 @@ def _save_undo(conn: sqlite3.Connection, snap: dict, label: str) -> str:
             [snap["max_rowid"]] + snap["log_ids"])]
     snap["label"] = label
     token = secrets.token_urlsafe(12)
+    snap["shop"] = shops.current()
     _SNAPS[token] = snap
     while len(_SNAPS) > _SNAPS_KEEP:
         _SNAPS.pop(next(iter(_SNAPS)))
@@ -4702,7 +5082,11 @@ def _restore(conn: sqlite3.Connection, snap: dict):
 
 @api_router.post("/undo/{token}")
 def undo_change(token: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    snap = _SNAPS.pop(token, None)
+    snap = _SNAPS.get(token)
+    if snap and snap.get("shop", shops.MAIN) != shops.current():
+        snap = None
+    else:
+        _SNAPS.pop(token, None)
     if not snap:
         raise HTTPException(status_code=404, detail="Too late to undo this (the server was restarted or many newer changes happened)")
     _restore(conn, snap)
@@ -5071,7 +5455,7 @@ def _integration_key(conn: sqlite3.Connection, name: str) -> str:
     found = conn.execute("SELECT value FROM settings WHERE key = ?", (name,)).fetchone()
     if found and found["value"]:
         return found["value"]
-    value = secrets.token_urlsafe(24)
+    value = shops.tag(secrets.token_urlsafe(24))
     _put_settings(conn, {name: value})
     return value
 
@@ -5093,7 +5477,7 @@ def new_key(name: str, _: dict = Depends(require_admin), conn: sqlite3.Connectio
     """Make a new key; the old one stops working (e.g. if it was shared by mistake)."""
     if name not in INTEGRATION_KEYS:
         raise HTTPException(status_code=404, detail="Unknown key")
-    _put_settings(conn, {name: secrets.token_urlsafe(24)})
+    _put_settings(conn, {name: shops.tag(secrets.token_urlsafe(24))})
     return {"key": _integration_key(conn, name)}
 
 
@@ -5151,7 +5535,7 @@ def system_version(check: bool = False, user: dict = Depends(get_current_user)):
 
 
 @api_router.post("/system/access-key")
-def system_access_key(admin: dict = Depends(require_admin)):
+def system_access_key(admin: dict = Depends(require_owner)):
     """Admin: make the server's GitHub access key (only the public half is shown)."""
     try:
         updater.make_access_key()
@@ -5185,13 +5569,13 @@ def phone_app_file():
 
 # ---------- Disk: what uses it, and the clean-up ----------
 def _storage() -> dict:
-    out = upkeep.storage(DATA_DIR, DB_PATH, PHOTOS_DIR, backup.local_dir(), APK_DIR)
+    out = upkeep.storage(DATA_DIR, DB_PATH, shop_photos(), backup.local_dir(), APK_DIR)
     out["phone_app"] = {**upkeep.apk_info(APK_DIR), "problem": upkeep.last_apk_problem() or ""}
     return out
 
 
 @api_router.get("/system/storage")
-def system_storage(_: dict = Depends(require_admin)):
+def system_storage(_: dict = Depends(require_owner)):
     return _storage()
 
 
@@ -5218,7 +5602,7 @@ def _photo_owners(conn: sqlite3.Connection) -> dict:
 def list_photos(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     owners = _photo_owners(conn)
     out = []
-    for f in PHOTOS_DIR.iterdir() if PHOTOS_DIR.is_dir() else []:
+    for f in shop_photos().iterdir() if shop_photos().is_dir() else []:
         if not f.is_file():
             continue
         st = f.stat()
@@ -5230,7 +5614,7 @@ def list_photos(_: dict = Depends(require_admin), conn: sqlite3.Connection = Dep
 
 @api_router.get("/system/photos/{name}")
 def get_photo_file(name: str, _: dict = Depends(require_admin)):
-    path = PHOTOS_DIR / Path(name).name
+    path = shop_photos() / Path(name).name
     if not path.is_file():
         raise HTTPException(status_code=404, detail="No photo")
     return FileResponse(str(path), headers={"Cache-Control": "private, max-age=3600"})
@@ -5259,7 +5643,7 @@ def delete_photos(payload: PhotosDeleteIn, admin: dict = Depends(require_admin),
                 d = json.loads(r["data"])
                 d["photo"] = None
                 conn.execute("UPDATE deleted_logs SET data = ? WHERE id = ?", (json.dumps(d), o["log_id"]))
-        path = PHOTOS_DIR / name
+        path = shop_photos() / name
         if path.is_file():
             freed += path.stat().st_size
             _remove_photo_file(name)
@@ -5274,9 +5658,10 @@ def delete_photos(payload: PhotosDeleteIn, admin: dict = Depends(require_admin),
 
 
 @api_router.post("/system/cleanup")
-def system_cleanup(admin: dict = Depends(require_admin)):
+def system_cleanup(admin: dict = Depends(require_owner)):
     before = shutil.disk_usage(str(DATA_DIR)).free
     res = upkeep.clean(DATA_DIR, DB_PATH, server_only=updater.can_update()[0])
+    _vacuum_other_shops()
     freed = max(0, shutil.disk_usage(str(DATA_DIR)).free - before)
     with open_db() as conn:
         log_activity(conn, admin, "Cleaned up the disk", f"{freed // 2**20} MB freed")
@@ -5284,12 +5669,21 @@ def system_cleanup(admin: dict = Depends(require_admin)):
 
 
 @api_router.post("/system/phone-app/refresh")
-def system_phone_app_refresh(_: dict = Depends(require_admin)):
+def system_phone_app_refresh(_: dict = Depends(require_owner)):
     try:
         res = upkeep.refresh_apk(APK_DIR)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Couldn't get the phone app from GitHub: {e}")
     return {**res, **_storage()}
+
+
+def _vacuum_other_shops():
+    for sid in shops.all_ids():
+        if sid != shops.MAIN:
+            try:
+                upkeep._vacuum(shops.db_path(sid))
+            except Exception:
+                logger.exception("Clean-up of shop %s failed", sid)
 
 
 def _upkeep_loop(stop: threading.Event):
@@ -5304,6 +5698,7 @@ def _upkeep_loop(stop: threading.Event):
         try:
             if upkeep.clean_due(DATA_DIR):
                 upkeep.clean(DATA_DIR, DB_PATH, server_only=updater.can_update()[0])
+                _vacuum_other_shops()
         except Exception:
             logger.exception("Clean-up failed")
         if stop.wait(3600):
@@ -5328,7 +5723,7 @@ class AutoUpdateIn(BaseModel):
 
 
 @api_router.put("/system/auto-update")
-def system_auto_update(payload: AutoUpdateIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def system_auto_update(payload: AutoUpdateIn, admin: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db)):
     _put_settings(conn, {"auto_update": "1" if payload.on else "0"})
     log_activity(conn, admin, "Update by itself: " + ("on" if payload.on else "off"))
     return {"auto_update": payload.on}
@@ -5349,7 +5744,7 @@ def auto_update_once(failed: dict) -> str:
         return "newest"
     if failed.get("version") == latest and time.time() - failed.get("at", 0) < 6 * 3600:
         return "failed before"
-    err = updater.start(lambda: backup.run_backup(DB_PATH, PHOTOS_DIR, DATA_DIR))
+    err = updater.start(_backup_all)
     if err:
         return err
     with open_db() as conn:
@@ -5405,7 +5800,7 @@ def system_update(user: dict = Depends(get_current_user)):
         latest = updater.latest_commit()
         if not latest or latest == commit:
             raise HTTPException(status_code=400, detail="Stockbook is already the newest version.")
-    err = updater.start(lambda: backup.run_backup(DB_PATH, PHOTOS_DIR, DATA_DIR))
+    err = updater.start(_backup_all)
     if err:
         raise HTTPException(status_code=400, detail=err)
     with open_db() as conn:
@@ -5619,7 +6014,7 @@ def _full_backup_zip(photos: bool = True) -> bytes:
     """A zip with the whole database (consistent copy) and all medicine photos."""
     with tempfile.TemporaryDirectory() as tmp:
         db_copy = Path(tmp) / "stockbook.db"
-        src = sqlite3.connect(str(DB_PATH))
+        src = sqlite3.connect(str(shop_db()))
         dst = sqlite3.connect(str(db_copy))
         with dst:
             src.backup(dst)
@@ -5628,8 +6023,8 @@ def _full_backup_zip(photos: bool = True) -> bytes:
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(db_copy, "stockbook.db")
-            if photos and PHOTOS_DIR.is_dir():
-                for f in PHOTOS_DIR.iterdir():
+            if photos and shop_photos().is_dir():
+                for f in shop_photos().iterdir():
                     if f.is_file():
                         z.write(f, f"photos/{f.name}")
         return buf.getvalue()
@@ -5654,7 +6049,7 @@ def backup_download(request: Request, conn: sqlite3.Connection = Depends(get_db)
 
 
 @api_router.post("/backup/restore")
-def backup_restore(file: UploadFile = File(...), _: dict = Depends(require_admin)):
+def backup_restore(file: UploadFile = File(...), admin: dict = Depends(require_admin)):
     """Replace ALL data with a backup (.zip from 'Download full backup', or a .db backup file).
     A safety backup of the current data is made first. Everyone has to log in again afterwards."""
     raw = file.file.read()
@@ -5681,19 +6076,28 @@ def backup_restore(file: UploadFile = File(...), _: dict = Depends(require_admin
             c.close()
         except sqlite3.Error:
             raise HTTPException(status_code=400, detail="This file is not a Stockbook backup.")
-        backup.run_backup(DB_PATH, PHOTOS_DIR, DATA_DIR)  # safety copy of the current data
+        _backup_shop()  # safety copy of the current data
+        with open_db() as c0:  # the person restoring keeps their login (another shop's backup has other people)
+            me_before = c0.execute("SELECT * FROM users WHERE id = ?", (admin["id"],)).fetchone()
         src = sqlite3.connect(str(db_file))
         dst = connect()
         with dst:
             src.backup(dst)
         src.close()
         dst.close()
-    PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
+    shop_photos().mkdir(parents=True, exist_ok=True)
     for name, data in photos.items():
-        target = PHOTOS_DIR / Path(name).name
+        target = shop_photos() / Path(name).name
         if not target.exists():
             target.write_bytes(data)
     init_db()  # bring an older backup up to date
+    with open_db() as conn:
+        if shops.current() != shops.MAIN and me_before is not None \
+                and not conn.execute("SELECT 1 FROM users WHERE id = ?", (admin["id"],)).fetchone():
+            r = dict(me_before)
+            conn.execute(f"INSERT OR REPLACE INTO users ({','.join(r)}) VALUES ({','.join('?' * len(r))})", list(r.values()))
+        for u in conn.execute("SELECT id, username FROM users").fetchall():
+            shops.add_login(u["username"], shops.current(), u["id"])
     monitor_poke()
     return {"ok": True, "photos": len(photos)}
 
@@ -5768,15 +6172,19 @@ def _gbackup_loop(stop: threading.Event):
     if stop.wait(60):
         return
     while not stop.is_set():
-        try:
-            with open_db() as conn:
-                st = _get_settings(conn, GBACKUP_KEYS)
-            if _gbackup_due(st, datetime.now()) and all(_gbackup_creds(st)):
-                run_gmail_backup()
-        except Exception as e:
-            logger.warning("Gmail backup failed: %s", e)
+        _each_shop(_gbackup_shop)
         if stop.wait(60):
             return
+
+
+def _gbackup_shop():
+    try:
+        with open_db() as conn:
+            st = _get_settings(conn, GBACKUP_KEYS)
+        if _gbackup_due(st, datetime.now()) and all(_gbackup_creds(st)):
+            run_gmail_backup()
+    except Exception as e:
+        logger.warning("Gmail backup failed (shop %s): %s", shops.current(), e)
 
 
 def _gbackup_status(conn: sqlite3.Connection) -> dict:
@@ -5892,7 +6300,7 @@ def gbackup_now(admin: dict = Depends(require_admin)):
 # ---------- Backups ----------
 @api_router.get("/backup/status")
 def backup_status(_: dict = Depends(require_admin)):
-    st = backup.read_status(DATA_DIR)
+    st = backup.read_status(shop_dir())
     extra = backup.extra_dir()
     st["extra_dir_setting"] = str(extra) if extra else ""
     return st
@@ -5900,7 +6308,30 @@ def backup_status(_: dict = Depends(require_admin)):
 
 @api_router.post("/backup/now")
 def backup_now(_: dict = Depends(require_admin)):
-    return backup.run_backup(DB_PATH, PHOTOS_DIR, DATA_DIR)
+    return _backup_shop()
+
+
+def _backup_shop() -> dict:
+    """A backup of the current shop (the owner's shop in backend/backups, others in their own folder)."""
+    if shops.current() == shops.MAIN:
+        return backup.run_backup(DB_PATH, PHOTOS_DIR, DATA_DIR)
+    return backup.run_backup(shop_db(), shop_photos(), shop_dir(), local=shop_dir() / "backups")
+
+
+def _backup_all() -> dict:
+    """Before an update: a backup of every shop. Returns the owner's shop's result."""
+    out = {}
+    for sid in shops.all_ids():
+        with shops.use(sid):
+            try:
+                res = _backup_shop()
+                if sid == shops.MAIN:
+                    out = res
+            except Exception:
+                if sid == shops.MAIN:
+                    raise
+                logger.exception("Backup of shop %s failed", sid)
+    return out
 
 
 # ---------- Startup ----------
@@ -6085,7 +6516,7 @@ class MonitorAutoIn(BaseModel):
 
 
 @api_router.put("/monitor/auto")
-def monitor_auto(payload: MonitorAutoIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def monitor_auto(payload: MonitorAutoIn, admin: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db)):
     """Turn the automatic health check (every 6 hours + instant threat alerts) on or off."""
     _put_settings(conn, {"monitor_auto": "1" if payload.on else "0"})
     log_activity(conn, admin, "Turned automatic health check " + ("on" if payload.on else "off"))
@@ -6095,12 +6526,12 @@ def monitor_auto(payload: MonitorAutoIn, admin: dict = Depends(require_admin), c
 
 
 @api_router.get("/monitor")
-def monitor_status(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def monitor_status(_: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db)):
     return _monitor_status(conn)
 
 
 @api_router.put("/monitor/settings")
-def monitor_settings(payload: MonitorSettingsIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def monitor_settings(payload: MonitorSettingsIn, admin: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db)):
     emails = [a.strip() for a in payload.alert_email.replace(";", ",").split(",") if a.strip()]
     if any(not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", a) for a in emails):
         raise HTTPException(status_code=400, detail="Check the email address")
@@ -6118,7 +6549,7 @@ def monitor_settings(payload: MonitorSettingsIn, admin: dict = Depends(require_a
 
 
 @api_router.post("/monitor/test-email")
-def monitor_test_email(admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def monitor_test_email(admin: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db)):
     st = _get_settings(conn, MONITOR_KEYS)
     if not (st["alert_email"] and st["smtp_host"]):
         raise HTTPException(status_code=400, detail="Fill in and save the email settings first")
@@ -6137,7 +6568,7 @@ def monitor_test_email(admin: dict = Depends(require_admin), conn: sqlite3.Conne
 
 
 @api_router.post("/monitor/check")
-def monitor_check_now(_: dict = Depends(require_admin)):
+def monitor_check_now(_: dict = Depends(require_owner)):
     run_monitor(heavy=True)
     with open_db() as conn:
         return _monitor_status(conn)
@@ -6146,10 +6577,31 @@ def monitor_check_now(_: dict = Depends(require_admin)):
 _stop_background = threading.Event()
 
 
+def _start_shops():
+    """Every shop's data brought up to date (new tables etc.), and every login name in the shared list,
+    so people log in with just their mobile number / email."""
+    with open_db() as conn:
+        name = _get_settings(conn, ["shop_name"])["shop_name"]
+    main = shops.get(shops.MAIN, fresh=True)
+    if name and main and main["name"] != name:
+        shops.update(shops.MAIN, name=name)
+    for sid in shops.all_ids():
+        with shops.use(sid):
+            try:
+                if sid != shops.MAIN:
+                    init_db()
+                with open_db() as conn:
+                    for u in conn.execute("SELECT id, username FROM users"):
+                        shops.add_login(u["username"], sid, u["id"])
+            except Exception:
+                logger.exception("Couldn't open shop %s", sid)
+
+
 @app.on_event("startup")
 def on_startup():
     init_db()
     seed_admin()
+    _start_shops()
     logger.info("Data file: %s", DB_PATH)
     if os.environ.get("STOCKBOOK_NO_BACKGROUND") != "1":
         _stop_background.clear()
@@ -6171,37 +6623,57 @@ def on_shutdown():
 # Every saved change (any POST / PUT / DELETE that worked) gets a new number. Open screens ask for it
 # every few seconds (a tiny request) and fetch their lists again only when it changed, so a change made
 # on one phone or page shows everywhere within seconds, without reloading.
-_CHANGE = {"boot": secrets.token_hex(4), "n": 0}
+_CHANGE = {"boot": secrets.token_hex(4), "n": {}}  # n: shop -> changes so far (each shop has its own)
 
 
-_CHANGE_WAITERS: set = set()  # futures of screens waiting for the next change (/changes/wait)
+_CHANGE_WAITERS: dict = {}  # shop -> futures of screens waiting for that shop's next change (/changes/wait)
 _CHANGE_LOOP: dict = {}  # the server's event loop
 
 
 def _changed():
-    _CHANGE["n"] += 1
+    sid = shops.current()
+    _CHANGE["n"][sid] = _CHANGE["n"].get(sid, 0) + 1
     loop = _CHANGE_LOOP.get("loop")
     if loop is not None:
         try:
-            loop.call_soon_threadsafe(_wake_change_waiters)
+            loop.call_soon_threadsafe(_wake_change_waiters, sid)
         except RuntimeError:  # the server is stopping
             pass
 
 
-def _wake_change_waiters():
-    waiting = list(_CHANGE_WAITERS)
-    _CHANGE_WAITERS.clear()
+def _wake_change_waiters(sid: int):
+    waiting = list(_CHANGE_WAITERS.pop(sid, ()))
     for f in waiting:
         if not f.done():
             f.set_result(True)
 
 
 def _stamp() -> str:
-    return f"{_CHANGE['boot']}-{_CHANGE['n']}"
+    return f"{_CHANGE['boot']}-{_CHANGE['n'].get(shops.current(), 0)}"
+
+
+def _shop_of_request(request: Request) -> int:
+    """Which shop a request is for: a Tally / backup key or a supplier link names its shop ("5.xxxx"),
+    otherwise the login does (the shop number is inside it). Nothing = the owner's shop."""
+    sid = shops.shop_of_tag(request.headers.get("X-Stockbook-Key"))
+    if sid is None and request.url.path.startswith("/api/link/"):
+        sid = shops.shop_of_tag(request.url.path[len("/api/link/"):])
+    if sid is None:
+        auth = request.headers.get("Authorization", "")
+        token = auth[7:] if auth.startswith("Bearer ") else request.cookies.get("access_token")
+        if token:
+            try:
+                payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM], options={"verify_exp": False})
+                sid = int(payload.get("shop") or shops.MAIN)
+            except (jwt.InvalidTokenError, TypeError, ValueError):
+                sid = None
+    return sid or shops.MAIN
 
 
 @app.middleware("http")
 async def _count_changes(request: Request, call_next):
+    if request.url.path.startswith("/api/"):
+        shops.CURRENT.set(_shop_of_request(request))
     # The change is counted when it is written to disk (open_db), so a screen that updates at once
     # never reads the old data.
     if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/api/") \
@@ -6223,13 +6695,14 @@ async def wait_for_change(since: str = "", _: dict = Depends(get_current_user)):
         loop = asyncio.get_running_loop()
         _CHANGE_LOOP["loop"] = loop
         f = loop.create_future()
-        _CHANGE_WAITERS.add(f)
+        sid = shops.current()
+        _CHANGE_WAITERS.setdefault(sid, set()).add(f)
         try:
             await asyncio.wait_for(asyncio.shield(f), timeout=25)
         except asyncio.TimeoutError:
             pass
         finally:
-            _CHANGE_WAITERS.discard(f)
+            _CHANGE_WAITERS.get(sid, set()).discard(f)
     return {"stamp": _stamp()}
 
 

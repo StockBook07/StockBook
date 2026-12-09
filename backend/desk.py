@@ -10,6 +10,7 @@
 - The admin keeps a short list of visiting suppliers (Settings) so they are one tap away on the Desk.
 """
 import secrets
+import shops
 import sqlite3
 from datetime import datetime, timezone
 
@@ -190,7 +191,7 @@ def make_router(d) -> APIRouter:
             return have
         conn.execute("DELETE FROM supplier_links WHERE supplier_id = ?", (s["id"],))
         conn.execute("INSERT INTO supplier_links (token, supplier_id, created_at, created_by) VALUES (?, ?, ?, ?)",
-                     (secrets.token_urlsafe(18), s["id"], _now(), admin["name"]))
+                     (shops.tag(secrets.token_urlsafe(18)), s["id"], _now(), admin["name"]))
         log(conn, admin, "Supplier link: new link" if have["token"] else "Supplier link: made a link", s["name"])
         return _link_info(conn, s["id"])
 

@@ -112,6 +112,8 @@
       "title": "Little things that help",
       "lead": "Made to be pleasant to use.",
       "items": [
+        { "title": "Start in 2 minutes", "text": "A new shop makes its own account with a mobile number and email, and gets 30 days free.", "new": true },
+        { "title": "Log in with your mobile number", "text": "Owner and staff log in with their mobile number or email. Forgot the password? A code comes by email.", "new": true },
         { "title": "Easy first-day setup", "text": "A short checklist gets a new shop ready in a few minutes.", "new": true },
         { "title": "Phone, tablet or computer", "text": "Android app, or install it on any phone in one tap. Light and dark themes." },
         { "title": "Fast on a computer", "text": "Tally-style keys: Enter moves forward, Esc goes back." },
