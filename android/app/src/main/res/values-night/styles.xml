@@ -4,7 +4,7 @@
     <style name="StockbookTheme" parent="android:Theme.Material.NoActionBar">
         <item name="android:statusBarColor">#0E1615</item>
         <item name="android:navigationBarColor">#0E1615</item>
-        <item name="android:windowBackground">@color/stockbook_dark_bg</item>
+        <item name="android:windowBackground">@drawable/splash</item>
         <item name="android:colorAccent">#5EC4B6</item>
     </style>
 </resources>

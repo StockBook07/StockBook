@@ -4,9 +4,11 @@ import "@/index.css";
 import App from "@/App";
 import { applyTheme } from "@/lib/theme";
 import { applyMotion } from "@/lib/motion";
+import { startLanguage } from "@/lib/lang";
 
 applyTheme(); // light / dark / same as the phone, before the first screen
 applyMotion(); // live effects on/off (Settings)
+startLanguage(); // हिन्दी on this phone, if someone chose it
 
 const root = ReactDOM.createRoot(document.getElementById("root"));
 // Installable app (PWA): the service worker only works on https:// or localhost

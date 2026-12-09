@@ -8,11 +8,12 @@ import GmailBackupCard from "../components/GmailBackupCard";
 import GmailAccountCard from "../components/GmailAccountCard";
 import PasswordInput from "../components/PasswordInput";
 import SettingsSection, { SettingsSearch, SettingsGroup } from "../components/SettingsSection";
-import StorageCard, { PhoneAppOnServer } from "../components/StorageCard";
+import LanguageSwitch from "../components/LanguageSwitch";
+import StorageCard, { PhoneAppOnServer, PhotosCard } from "../components/StorageCard";
 import { useAuth } from "../context/AuthContext";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { AlertTriangle, Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square, Eye, EyeOff, Contact, MessageCircle, Pencil, Search, X, Users, Truck } from "lucide-react";
+import { AlertTriangle, Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square, Eye, EyeOff, Contact, MessageCircle, Pencil, Search, X, Users, Truck, Languages } from "lucide-react";
 import { askNotificationPermission, notificationsSupported, notify, canPickContact, pickContact, whatsappUrl, openExternal, saveDownload } from "../lib/device";
 import { reloadToNewest } from "../lib/reload";
 import { CATEGORIES } from "../lib/categories";
@@ -691,6 +692,14 @@ export default function Settings() {
         <SettingsGroup title="Shop & team" />
 
         {/* Team accounts */}
+        <SettingsSection id="language-card" keywords="language hindi english bhasha भाषा हिन्दी" title="Language" icon={Languages}
+          desc="English or हिन्दी, for this phone or computer only">
+          <div className="mt-3"><LanguageSwitch /></div>
+          <p className="mt-2 text-xs text-[#5B6F6B]">
+            Each phone or computer chooses its own language, so one person can use Hindi while others keep English.
+            Medicine names, customer names and notes stay exactly as typed.
+          </p>
+        </SettingsSection>
         <SettingsSection id="team-card" keywords="password login user staff employee account username role admin" title="Team accounts" icon={Users}
           desc={<>Logins for father, staff and yourself. Tap the eye to see a password, or change it.</>}>
           <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_17rem] items-start">
@@ -1034,6 +1043,7 @@ export default function Settings() {
 
         <SettingsGroup title="Data & backup" />
         <StorageCard />
+        <PhotosCard />
 
         {/* Backups */}
         {backupInfo && (

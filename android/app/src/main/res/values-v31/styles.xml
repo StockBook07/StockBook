@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="StockbookTheme" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#0F766E</item>
+        <item name="android:navigationBarColor">#F5FAF9</item>
+        <item name="android:windowBackground">@drawable/splash</item>
+        <item name="android:colorAccent">#0F766E</item>
+        <!-- The phone's "dark mode for all apps" must not repaint Stockbook: it has its own dark mode -->
+        <item name="android:forceDarkAllowed">false</item>
+        <!-- Android 12+: the phone's own opening screen, with the Stockbook icon -->
+        <item name="android:windowSplashScreenBackground">@color/splash_bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/icon_bg</item>
+    </style>
+</resources>

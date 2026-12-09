@@ -312,22 +312,23 @@ export default function MedicineDatabase() {
   const uploadFile = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const isXlsx = file.name.toLowerCase().endsWith(".xlsx") || file.name.toLowerCase().endsWith(".xls");
     const fd = new FormData(); fd.append("file", file);
+    const busy = toast.loading("Reading the file…");
     try {
-      const { data } = await api.post(isXlsx ? "/medicines/import/xlsx" : "/medicines/import/csv", fd, {
+      const { data } = await api.post("/medicines/import/file", fd, {
         headers: { "Content-Type": "multipart/form-data" },
       });
       toast.success(importSummary(data), { duration: 8000 });
       load();
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
-    finally { e.target.value = ""; }
+    finally { toast.dismiss(busy); e.target.value = ""; }
   };
 
   const importSummary = (d) => {
     const parts = [`${d.added} new medicines`, `${d.updated} updated`];
     if (d.suppliers_added) parts.push(`${d.suppliers_added} new suppliers`);
     if (d.multi_supplier_items) parts.push(`${d.multi_supplier_items} come from more than one supplier`);
+    if (d.rates_saved) parts.push(`${d.rates_saved} supplier rates saved`);
     if (d.skipped) parts.push(`${d.skipped} empty rows skipped`);
     return `Imported: ${parts.join(", ")}`;
   };
@@ -375,8 +376,8 @@ export default function MedicineDatabase() {
               <FileUp size={16} /> Import from Tally
             </button>
             <label className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#D9E6E3] bg-white text-sm hover:bg-[#EAF3F1] cursor-pointer" data-testid="import-file-label">
-              <Upload size={16} /> Import CSV/Excel
-              <input data-testid="import-file-input" type="file" accept=".csv,.xlsx,.xls" onChange={uploadFile} className="hidden" />
+              <Upload size={16} /> Import Excel (Marg, Busy)
+              <input data-testid="import-file-input" type="file" accept=".csv,.xlsx,.xls,.txt,.tsv,.htm,.html" onChange={uploadFile} className="hidden" />
             </label>
             <button
               data-testid="import-paste-btn"

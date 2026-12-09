@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { Database, Sparkles, RefreshCw, ChevronDown } from "lucide-react";
+import { Database, Sparkles, RefreshCw, ChevronDown, Image as ImageIcon } from "lucide-react";
 import SettingsSection from "./SettingsSection";
 import PhotosManager from "./PhotosManager";
 
@@ -111,5 +111,19 @@ export function PhoneAppOnServer() {
         <RefreshCw size={13} className={busy ? "animate-spin" : ""} /> Get the newest
       </button>
     </div>
+  );
+}
+
+/** Settings > Photos: the medicine photos on the server, to see and delete the ones not needed. */
+export function PhotosCard() {
+  return (
+    <SettingsSection id="photos-card" title="Photos" icon={ImageIcon}
+      keywords="photo photos picture pictures image images delete remove space medicine"
+      desc="See every medicine photo and delete the ones you don't need">
+      <PhotosManager />
+      <p className="mt-2 text-xs text-[#5B6F6B]">
+        Deleting a photo keeps the item on the list; only the picture goes. Photos marked “Not attached to any item” are safe to delete.
+      </p>
+    </SettingsSection>
   );
 }

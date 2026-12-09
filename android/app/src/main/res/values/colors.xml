@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="stockbook_dark_bg">#0E1615</color>
+    <color name="icon_bg">#1C8C7F</color>
+    <color name="splash_bg">#F5FAF9</color>
 </resources>
