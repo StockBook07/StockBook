@@ -1,4 +1,5 @@
 import axios from "axios";
+import { savedCopyAdapter } from "./savedCopy";
 
 // Empty by default: the backend serves this app, so API calls go to the same address.
 export const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "";
@@ -8,6 +9,8 @@ export const api = axios.create({
   baseURL: API,
   withCredentials: true,
 });
+// Offline / slow internet: lists open from the copy saved on the phone (see savedCopy.js)
+api.defaults.adapter = savedCopyAdapter(axios.getAdapter(axios.defaults.adapter), api);
 
 // Primary auth = httpOnly cookie set by the backend. The localStorage token
 // below is ONLY a fallback for browsers/environments that block third-party
@@ -40,6 +43,7 @@ api.interceptors.response.use(undefined, async (error) => {
   // No answer at all: only repeat reads (a save might have arrived before the line dropped)
   const dropped = !error.response && error.code !== "ERR_CANCELED" && (config?.method || "get") === "get";
   if (!config || config.noRetry || !(restarting || dropped)) throw error; // noRetry: the caller tries again itself
+  if (dropped && navigator.onLine === false) throw error; // phone is offline: the saved copy (if any) was already used
   config._retryStart = config._retryStart || Date.now();
   if (Date.now() - config._retryStart > RETRY_FOR_MS) throw error;
   config._tries = (config._tries || 0) + 1;

@@ -1,7 +1,7 @@
 /* Stockbook service worker: lets the app be installed on phones and opens instantly.
    - App pages: open from the saved copy at once, and save the newest page in the background.
    - Built JS/CSS/fonts (file names change on every update): served from the saved copy.
-   - /api (your data): never saved here, always fresh from the shop computer. */
+   - /api (your data): not handled here. The app keeps its own offline copy (src/lib/savedCopy.js). */
 const CACHE = "stockbook-v2"; // bump to drop old saved icons (new logo)
 
 self.addEventListener("install", (event) => {
@@ -11,7 +11,8 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      // keep the app's saved lists (stockbook-api-…: offline copies of your data, kept by the app itself)
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && !k.startsWith("stockbook-api")).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });

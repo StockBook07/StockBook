@@ -4,6 +4,7 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { Toaster } from "sonner";
 import { useTheme } from "@/lib/theme";
 import VersionWatcher from "@/components/VersionWatcher";
+import OfflineSync from "@/components/OfflineSync";
 import ConfirmHost from "@/components/ConfirmDialog";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import ProtectedRoute from "@/components/ProtectedRoute";
@@ -95,6 +96,7 @@ function App() {
       <BrowserRouter>
         <Toaster position="top-right" richColors theme={mode} />
         <VersionWatcher />
+        <OfflineSync />
         <ConfirmHost />
         <PreloadPages />
         <Suspense fallback={null}>

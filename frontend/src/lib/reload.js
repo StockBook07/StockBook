@@ -4,7 +4,7 @@ export async function reloadToNewest() {
   try {
     const res = await fetch("/", { cache: "no-store" });
     if (res.ok && "caches" in window) {
-      const c = await caches.open("stockbook-v1");
+      const c = await caches.open("stockbook-v2");
       await c.put("/", res);
     }
   } catch { /* offline: plain reload */ }
