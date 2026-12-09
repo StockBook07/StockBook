@@ -10,6 +10,7 @@ import ShlokaCard from "../components/ShlokaCard";
 import { useQuickAdd } from "../lib/quickAdd";
 import { PasteListButton } from "../components/PasteListDialog";
 import ScanVoice from "../components/ScanVoice";
+import StaffGuide, { useFirstDayGuide } from "../components/StaffGuide";
 import { takeSpokenQty } from "../lib/voiceParse";
 import { newClientId, enqueue, pendingNotes, isNetworkError, blobToDataUrl, sendOrKeep, withPendingChanges } from "../lib/offlineQueue";
 import { api, formatApiError } from "../lib/api";
@@ -141,6 +142,7 @@ function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onS
 
 export default function EmployeeHome() {
   useQuickAdd();
+  const [guideOpen, closeGuide] = useFirstDayGuide(); // first day on this phone: a few simple screens
   const [logs, setLogs] = useState([]);
   const [tab, setTab] = useState(CATEGORIES[0].id); // which section shows on phones
   // Quantity dialog: { category, medicine (from suggestions or null), name }
@@ -324,6 +326,7 @@ export default function EmployeeHome() {
 
   return (
     <AppShell>
+      <StaffGuide open={guideOpen} onClose={closeGuide} />
       <div className="max-w-7xl mx-auto px-4 md:px-6 py-5 md:py-12">
         <div className="mb-6 md:mb-8">
           <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B]">Today · {new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</div>
