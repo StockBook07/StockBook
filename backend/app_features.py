@@ -1,6 +1,7 @@
 """The Features list (app_features.json): shown in Settings, on the public /features page, and as a brochure PDF
 to hand to other pharmacists. Nothing private is in it, so it is open without a login."""
 import io
+from typing import Optional
 import json
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -35,7 +36,7 @@ def _para(text, size=9.5, color=MUTED, font="Helvetica", leading=None):
     return Paragraph(escape(text), ParagraphStyle("p", fontName=font, fontSize=size, leading=leading or size * 1.35, textColor=color))
 
 
-def brochure_pdf(contact: str = "", site: str = "") -> bytes:
+def brochure_pdf(contact: str = "", site: str = "", reviews: Optional[list] = None) -> bytes:
     """An A4 brochure: a header, three reasons to use it, then every feature group as a card, two per row."""
     d = load()
     buf = io.BytesIO()
@@ -154,6 +155,40 @@ def brochure_pdf(contact: str = "", site: str = "") -> bytes:
         draw_card(g, parts, h, M + j * (cw + gap), cols[j])
         cols[j] -= h + gap
     y = min(cols) + gap - 3 * mm
+
+    # ---- what shop owners say (only real reviews the owner typed in)
+    revs = [r for r in (reviews or []) if (r.get("text") or "").strip()]
+    if revs:
+        if y - 30 * mm < bottom:
+            footer()
+            c.showPage()
+            y = H - M
+        y -= 3 * mm
+        c.setFillColor(INK)
+        c.setFont("Helvetica-Bold", 15)
+        c.drawString(M, y, "What shop owners say")
+        y -= 5 * mm
+        for r in revs:
+            q = Paragraph("\u201c" + escape(r["text"].strip()) + "\u201d",
+                          ParagraphStyle("q", fontName="Helvetica-Oblique", fontSize=10, leading=14, textColor=INK))
+            qh = q.wrap(W - 2 * M - 14 * mm, 60 * mm)[1]
+            who = ", ".join(x.strip() for x in (r.get("name", ""), r.get("shop", ""), r.get("city", "")) if x and x.strip())
+            bh = qh + (13 * mm if who else 9 * mm)
+            if y - bh < bottom:
+                footer()
+                c.showPage()
+                y = H - M
+            c.setFillColor(MINT)
+            c.roundRect(M, y - bh, W - 2 * M, bh, 4 * mm, stroke=0, fill=1)
+            c.setFillColor(TEAL)
+            c.roundRect(M + 4 * mm, y - bh + 4 * mm, 1.2 * mm, bh - 8 * mm, 0.6 * mm, stroke=0, fill=1)
+            q.drawOn(c, M + 9 * mm, y - 4.5 * mm - qh)
+            if who:
+                c.setFillColor(MUTED)
+                c.setFont("Helvetica-Bold", 8.5)
+                c.drawString(M + 9 * mm, y - qh - 9.5 * mm, "\u2014 " + who[:120])
+            y -= bh + 4 * mm
+        y -= 2 * mm
 
     # ---- closing band
     close_h = 26 * mm + (6 * mm if contact.strip() else 0)

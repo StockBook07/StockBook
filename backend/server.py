@@ -4874,13 +4874,22 @@ def get_app_features(request: Request, conn: sqlite3.Connection = Depends(get_db
     data = app_features.load()
     data["contact"] = _get_settings(conn, ["brochure_contact"])["brochure_contact"]
     data["site"] = _features_site(request)
+    data["reviews"] = _brochure_reviews(conn)
     return data
+
+
+def _brochure_reviews(conn: sqlite3.Connection) -> list:
+    try:
+        v = json.loads(_get_settings(conn, ["brochure_reviews"])["brochure_reviews"] or "[]")
+        return v if isinstance(v, list) else []
+    except ValueError:
+        return []
 
 
 @api_router.get("/app-features/pdf", include_in_schema=False)
 def app_features_pdf(request: Request, conn: sqlite3.Connection = Depends(get_db)):
     contact = _get_settings(conn, ["brochure_contact"])["brochure_contact"]
-    pdf = app_features.brochure_pdf(contact, _features_site(request))
+    pdf = app_features.brochure_pdf(contact, _features_site(request), _brochure_reviews(conn))
     return Response(pdf, media_type="application/pdf",
                     headers={"Content-Disposition": "attachment; filename=Stockbook-Features.pdf", "Cache-Control": "no-cache"})
 
@@ -4895,6 +4904,32 @@ def put_brochure_contact(payload: BrochureContactIn, admin: dict = Depends(requi
     _put_settings(conn, {"brochure_contact": contact})
     log_activity(conn, admin, "Changed the brochure contact", contact or "(none)")
     return {"contact": contact}
+
+
+class ReviewIn(BaseModel):
+    name: str = ""
+    shop: str = ""
+    city: str = ""
+    text: str = ""
+
+
+class ReviewsIn(BaseModel):
+    reviews: List[ReviewIn] = []
+
+
+@api_router.put("/app-features/reviews")
+def put_brochure_reviews(payload: ReviewsIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Real words from shops that use Stockbook, shown on the /features page and the brochure."""
+    out = []
+    for r in payload.reviews[:12]:
+        text = " ".join(r.text.split())[:300]
+        if not text:
+            continue
+        out.append({"name": " ".join(r.name.split())[:60], "shop": " ".join(r.shop.split())[:80],
+                    "city": " ".join(r.city.split())[:40], "text": text})
+    _put_settings(conn, {"brochure_reviews": json.dumps(out, ensure_ascii=False)})
+    log_activity(conn, admin, "Changed shop reviews on the brochure", f"{len(out)} review(s)")
+    return {"reviews": out}
 
 
 # ---------- Keys for other computers (Tally upload, backup download) ----------

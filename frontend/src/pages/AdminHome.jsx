@@ -14,6 +14,7 @@ import PhotoViewer from "../components/PhotoViewer";
 import ShlokaCard from "../components/ShlokaCard";
 import { useQuickAdd } from "../lib/quickAdd";
 import TodayCard from "../components/TodayCard";
+import SetupChecklist from "../components/SetupChecklist";
 import { PasteListButton } from "../components/PasteListDialog";
 import ScanVoice from "../components/ScanVoice";
 import SupplierMultiPicker from "../components/SupplierMultiPicker";
@@ -905,6 +906,8 @@ export default function AdminHome() {
         <div className="hidden md:block"><ShlokaCard className="md:-mt-3 md:mb-6 md:max-w-3xl" /></div>
 
         <AdminQuickAdd onSaved={() => load(true)} />
+
+        {!loading && <SetupChecklist suppliers={suppliers} className="mb-5 md:mb-6" />}
 
         {!loading && <TodayCard logs={logs} pendingSuppliers={pendingSupplierCount} urgentOn={urgentOn}
           onShowUrgent={() => setView("list")} className="mb-5 md:mb-6" />}

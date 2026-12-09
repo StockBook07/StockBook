@@ -30,7 +30,8 @@ export function useAppFeatures() {
     loadAppFeatures().catch(() => setFailed(true));
     return () => listeners.delete(setData);
   }, []);
-  return { data, failed, setContact: (contact) => { cache = { ...cache, contact }; listeners.forEach((fn) => fn(cache)); } };
+  const patch = (bits) => { cache = { ...cache, ...bits }; listeners.forEach((fn) => fn(cache)); };
+  return { data, failed, setContact: (contact) => patch({ contact }), setReviews: (reviews) => patch({ reviews }) };
 }
 
 export const featuresLink = () => `${window.location.origin}/features`;
@@ -76,3 +77,11 @@ export function shareFeaturesLink(data) {
   const text = `${data?.name || "Stockbook"} — ${data?.tagline || ""}\nSee everything it can do: ${featuresLink()}`;
   openExternal(whatsappUrl("", text));
 }
+
+/** The phone number inside the contact line ("Ravi · 98765 43210" → "9876543210"), or "". */
+export const contactPhone = (contact) => ((contact || "").match(/\+?\d[\d\s-]{8,}\d/) || [""])[0].replace(/[\s-]/g, "");
+/** Same number for a WhatsApp link (India: 10 digits get 91 in front). */
+export const contactWhatsapp = (contact) => {
+  const p = contactPhone(contact).replace(/^\+/, "");
+  return p.length === 10 ? `91${p}` : p;
+};

@@ -36,3 +36,18 @@ def test_features_page_pdf_and_contact(tmp_path, monkeypatch):
         assert r["contact"] == "Ravi Medical · 98765 43210"
         assert c.get("/api/app-features").json()["contact"] == "Ravi Medical · 98765 43210"
         assert c.get("/api/app-features/pdf").content[:4] == b"%PDF"
+
+
+def test_shop_reviews(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, e, _m = logins(c)
+        assert c.get("/api/app-features").json()["reviews"] == []
+        body = {"reviews": [{"name": " Ravi ", "shop": "Ravi Medical", "city": "Agra", "text": "  No more lost slips.  "},
+                            {"name": "Empty", "text": "   "}]}
+        assert c.put("/api/app-features/reviews", json=body, headers=e).status_code == 403
+        r = c.put("/api/app-features/reviews", json=body, headers=a).json()["reviews"]
+        assert r == [{"name": "Ravi", "shop": "Ravi Medical", "city": "Agra", "text": "No more lost slips."}]
+        assert c.get("/api/app-features").json()["reviews"] == r
+        pdf = c.get("/api/app-features/pdf").content
+        assert pdf[:4] == b"%PDF"
