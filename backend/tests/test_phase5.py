@@ -82,3 +82,109 @@ def test_marg_busy_import(tmp_path, monkeypatch):
         assert r.status_code == 400 and "medicine name" in r.json()["detail"]
         assert _send(c, e, "x.csv", b"name\nA\n").status_code == 403
         assert any(x["action"] == "Imported a medicine file" for x in c.get("/api/activity", headers=a).json())
+
+
+def test_notebook_paid_plans(tmp_path, monkeypatch):
+    monkeypatch.setenv("STOCKBOOK_HQ_URL", "http://testserver")
+    server = make_app(tmp_path, monkeypatch)
+    import importlib
+    import notebook
+    importlib.reload(notebook)
+    server = importlib.reload(server)
+    sent = []
+
+    def fake(key, model, data, mime):
+        sent.append((key, model, mime))
+        return ('```json\n{"items": [{"name": "Dolo 650", "qty": "2", "company": "", "section": "ethical", "unclear": false},'
+                '{"name": "Telvas AM", "qty": "nil", "company": "Aristo", "section": "ethical", "unclear": true},'
+                '{"name": "", "qty": "1"}]}\n```')
+    monkeypatch.setattr(notebook, "call_gemini", fake)
+    jpg = b"\xff\xd8\xff\xe0" + b"0" * 100
+    b64 = __import__("base64").b64encode(jpg).decode()
+    with TestClient(server.app) as c:
+        a, e, _m = logins(c)
+        # Free shop: no button, and reading is refused
+        assert c.get("/api/notebook/status", headers=e).json() == {"ready": False}
+        r = c.post("/api/notebook/read", files={"files": ("p.jpg", jpg, "image/jpeg")}, headers=e)
+        assert r.status_code == 403 and "paid plans" in r.json()["detail"]
+
+        # The owner's server (HQ): owner tools are there; employees can't use them
+        v = c.get("/api/notebook/settings", headers=a).json()
+        assert v["is_hq"] and v["owner"]["plans"] == notebook.DEFAULT_PLANS
+        assert c.put("/api/notebook/settings", json={"key": "AIza" + "x" * 35}, headers=e).status_code == 403
+        v = c.put("/api/notebook/settings", json={"key": "AIza" + "x" * 31 + "WXYZ"}, headers=a).json()
+        assert v["owner"]["has_key"] and v["owner"]["key_end"] == "WXYZ" and "AIza" not in str(v)
+
+        # The owner's own shop reads with no limit
+        r = c.post("/api/notebook/read", files=[("files", ("p1.jpg", jpg, "image/jpeg")), ("files", ("p2.jpg", jpg, "image/jpeg"))], headers=e)
+        assert r.status_code == 200, r.text
+        assert r.json()["photos"] == 2 and r.json()["items"] == 4
+        assert r.json()["text"].split("\n")[:3] == ["Ethical:", "Dolo 650 - 2", "Telvas AM (Aristo) - nil (?)"]
+        assert c.get("/api/notebook/settings", headers=a).json()["owner"]["month_photos"] == 2
+
+        # Plans and a paying shop
+        v = c.put("/api/hq/plans", json=[{"name": "Basic", "photos": 3}, {"name": "Pro", "photos": 1000}, {"name": "Free", "photos": 0}], headers=a).json()
+        assert [p["id"] for p in v["owner"]["plans"]] == ["basic", "pro", "free"]
+        code = c.post("/api/hq/shops", json={"name": "Gupta Medical", "phone": "98", "plan": "basic"}, headers=a).json()["code"]
+        assert code.startswith("SB-")
+        assert c.post("/api/hq/shops", json={"name": "X", "plan": "basic"}, headers=e).status_code == 403
+
+        # The shop asks the HQ with its code
+        assert c.post("/api/hq/plan", json={"code": code}).json() == {"shop": "Gupta Medical", "plan_name": "Basic", "photos": 3, "used": 0, "active": True}
+        assert c.post("/api/hq/plan", json={"code": "SB-WRONG-CODE1"}).status_code == 404
+        r = c.post("/api/hq/read", json={"code": code, "photos": [{"data": b64}, {"data": b64}]})
+        assert r.status_code == 200 and r.json()["used"] == 2 and r.json()["limit"] == 3 and "Gemini" not in r.text
+        r = c.post("/api/hq/read", json={"code": code, "photos": [{"data": b64}, {"data": b64}]})
+        assert r.status_code == 403 and "Only 1 photo left" in r.json()["detail"]
+        c.post("/api/hq/read", json={"code": code, "photos": [{"data": b64}]})
+        r = c.post("/api/hq/read", json={"code": code, "photos": [{"data": b64}]})
+        assert r.status_code == 403 and "used up" in r.json()["detail"]
+        shops = c.get("/api/notebook/settings", headers=a).json()["owner"]["shops"]
+        assert shops[0]["used"] == 3 and shops[0]["plan_name"] == "Basic"
+
+        # Pause, move to a free plan, new code
+        c.patch(f"/api/hq/shops/{code}", json={"active": False}, headers=a)
+        assert "paused" in c.post("/api/hq/read", json={"code": code, "photos": [{"data": b64}]}).json()["detail"]
+        c.patch(f"/api/hq/shops/{code}", json={"active": True, "plan": "free"}, headers=a)
+        assert "not part of your plan" in c.post("/api/hq/read", json={"code": code, "photos": [{"data": b64}]}).json()["detail"]
+        new = c.patch(f"/api/hq/shops/{code}", json={"plan": "pro", "new_code": True}, headers=a).json()["code"]
+        assert new != code and c.post("/api/hq/plan", json={"code": code}).status_code == 404
+
+        # A problem with the owner's key: the shop gets a plain message, the owner sees what went wrong
+        def broken(key, model, data, mime):
+            raise notebook.HTTPException(status_code=400, detail="The Gemini key isn't working.")
+        monkeypatch.setattr(notebook, "call_gemini", broken)
+        r = c.post("/api/hq/read", json={"code": new, "photos": [{"data": b64}]})
+        assert r.status_code == 503 and "Gemini" not in r.text
+        assert "Gemini key" in c.get("/api/notebook/settings", headers=a).json()["owner"]["last_error"]
+
+        # A shop's server: saves its code, then sends photos to the HQ (no Google key there)
+        monkeypatch.setattr(notebook, "call_gemini", fake)
+        c.put("/api/notebook/settings", json={"remove_key": True}, headers=a)
+        calls = []
+
+        def to_hq(path, payload, timeout=180):
+            # In this test one server plays both parts: the HQ side has the key only while it answers
+            calls.append(path)
+            import sqlite3
+            db = sqlite3.connect(str(tmp_path / "stockbook.db"))
+            db.execute("UPDATE settings SET value = ? WHERE key = 'gemini_key'", ("AIza" + "k" * 35,))
+            db.commit()
+            res = c.post("/api" + path, json=payload)
+            db.execute("UPDATE settings SET value = '' WHERE key = 'gemini_key'")
+            db.commit()
+            db.close()
+            if res.status_code >= 400:
+                raise notebook.HTTPException(status_code=res.status_code, detail=res.json()["detail"])
+            return res.json()
+        monkeypatch.setattr(notebook, "hq_call", to_hq)
+        assert c.put("/api/notebook/settings", json={"plan_code": "bad"}, headers=a).status_code == 400
+        v = c.put("/api/notebook/settings", json={"plan_code": new.lower()}, headers=a).json()
+        assert v["has_code"] and v["plan"]["plan_name"] == "Pro" and v["ready"]
+        assert c.get("/api/notebook/status", headers=e).json() == {"ready": True}
+        r = c.post("/api/notebook/read", files={"files": ("p.jpg", jpg, "image/jpeg")}, headers=e)
+        assert r.status_code == 200 and r.json()["items"] == 2 and calls[-1] == "/hq/read"
+        assert c.post("/api/notebook/read", files={"files": ("x.txt", b"hello", "text/plain")}, headers=e).status_code == 400
+        assert not c.put("/api/notebook/settings", json={"remove_code": True}, headers=a).json()["has_code"]
+        c.delete(f"/api/hq/shops/{new}", headers=a)
+        assert c.get("/api/notebook/settings", headers=a).json()["owner"]["shops"] == []

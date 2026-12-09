@@ -1,30 +1,76 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { ClipboardPaste, X, Check, AlertTriangle, Trash2, ListPlus } from "lucide-react";
+import { ClipboardPaste, X, Check, AlertTriangle, Trash2, ListPlus, Camera } from "lucide-react";
 import { toast } from "sonner";
 import { api, formatApiError } from "../lib/api";
 import { CATEGORIES } from "../lib/categories";
 import { parsePastedList } from "../lib/pasteList";
 import { searchKey } from "../lib/search";
 import { refreshMedicines, searchMedicines } from "../lib/medIndex";
+import { shrinkPhoto } from "../lib/photo";
+
+// Is "Notebook photo to list" turned on (the admin saved a Gemini key in Settings)? Asked once per page load.
+let notebookReady = null;
+function useNotebookReady() {
+  const [ready, setReady] = useState(notebookReady);
+  useEffect(() => {
+    if (notebookReady !== null) return;
+    api.get("/notebook/status").then((r) => { notebookReady = !!r.data?.ready; setReady(notebookReady); }).catch(() => {});
+  }, []);
+  return ready;
+}
+
+/** Photos of the notebook -> the list as text lines (read by Google Gemini on the server). */
+async function readNotebookPhotos(fileList) {
+  const files = Array.from(fileList || []).slice(0, 10);
+  if (!files.length) return "";
+  const busy = toast.loading(files.length === 1 ? "Reading the photo…" : `Reading ${files.length} photos…`);
+  try {
+    const fd = new FormData();
+    for (const f of files) fd.append("files", await shrinkPhoto(f, 2000, 0.85), "page.jpg");
+    const { data } = await api.post("/notebook/read", fd, { headers: { "Content-Type": "multipart/form-data" }, timeout: 180000 });
+    if (!data.items) { toast.error("No items found in the photo. Try a clearer photo, in good light."); return ""; }
+    return data.text;
+  } catch (err) {
+    toast.error(formatApiError(err.response?.data?.detail) || "Couldn't read the photo");
+    return "";
+  } finally { toast.dismiss(busy); }
+}
+
+/** Camera button: pick or take notebook photos; the list they make opens for checking. */
+function NotebookPhotoButton({ onText, className = "", testid = "notebook-photo-btn" }) {
+  const ready = useNotebookReady();
+  if (!ready) return null;
+  return (
+    <label data-testid={testid} title="Photo of the notebook page → list"
+      className={`pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#D9E6E3] bg-white text-xs sm:text-sm text-[#0F766E] hover:bg-[#EAF3F1] cursor-pointer ${className}`}>
+      <Camera size={15} /> Notebook photo
+      <input type="file" accept="image/*" multiple className="hidden"
+        onChange={async (e) => { const t = await readNotebookPhotos(e.target.files); e.target.value = ""; if (t) onText(t); }} />
+    </label>
+  );
+}
 
 /** "Paste list" button + dialog: many items at once (e.g. from notebook photos turned into a list). */
 export function PasteListButton({ onAdded, needSection = false, className = "" }) {
   const [open, setOpen] = useState(false);
+  const [fromPhoto, setFromPhoto] = useState("");
+  const close = () => { setOpen(false); setFromPhoto(""); };
   return (
     <>
+      <NotebookPhotoButton className={className} onText={(t) => { setFromPhoto(t); setOpen(true); }} />
       <button type="button" onClick={() => setOpen(true)} data-testid="paste-list-btn"
         className={`pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#D9E6E3] bg-white text-xs sm:text-sm text-[#0F766E] hover:bg-[#EAF3F1] ${className}`}>
         <ClipboardPaste size={15} /> Paste list
       </button>
-      {open && <PasteListDialog onClose={() => setOpen(false)} onAdded={onAdded} needSection={needSection} />}
+      {open && <PasteListDialog key={fromPhoto ? "photo" : "paste"} onClose={close} onAdded={onAdded} needSection={needSection} initialText={fromPhoto} />}
     </>
   );
 }
 
 const field = "w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-[#D9E6E3] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30";
 
-export default function PasteListDialog({ onClose, onAdded, needSection }) {
-  const [text, setText] = useState("");
+export default function PasteListDialog({ onClose, onAdded, needSection, initialText = "" }) {
+  const [text, setText] = useState(initialText);
   const [rows, setRows] = useState(null); // null = still pasting
   const [section, setSection] = useState("");
   const [today, setToday] = useState(new Set());
@@ -44,8 +90,8 @@ export default function PasteListDialog({ onClose, onAdded, needSection }) {
   };
 
   // Find each item in the medicine list: the same name → linked; spelt a bit differently → "Did you mean"
-  const review = async () => {
-    const parsed = parsePastedList(text);
+  const review = async (from) => {
+    const parsed = parsePastedList(typeof from === "string" ? from : text);
     if (!parsed.length) { toast.error("No items found in the text"); return; }
     await refreshMedicines();
     const base = parsed.map((p, i) => {
@@ -63,6 +109,10 @@ export default function PasteListDialog({ onClose, onAdded, needSection }) {
       } catch { /* offline: added as written */ }
     }));
   };
+  // Came from a notebook photo: go straight to checking the items
+  useEffect(() => { if (initialText) review(initialText); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const addPhotoText = (t) => { const all = text.trim() ? `${text.trim()}\n${t}` : t; setText(all); review(all); };
+
   // Already on today's list (by this name): left unticked so nothing is added twice
   useEffect(() => {
     if (!rows || !today.size) return;
@@ -124,6 +174,7 @@ export default function PasteListDialog({ onClose, onAdded, needSection }) {
               <button type="button" onClick={pasteClipboard} className="pill-btn inline-flex items-center gap-1.5 px-4 py-2 border border-[#D9E6E3] text-sm hover:bg-[#EAF3F1]">
                 <ClipboardPaste size={15} /> Paste from clipboard
               </button>
+              <NotebookPhotoButton onText={addPhotoText} testid="paste-list-photo" className="!px-4 !py-2" />
               <span className="flex-1" />
               <button type="button" onClick={review} disabled={!text.trim()} data-testid="paste-list-review"
                 className="pill-btn px-5 py-2 bg-[#0F766E] text-white text-sm hover:bg-[#115E59] disabled:opacity-40">Next: check items</button>
