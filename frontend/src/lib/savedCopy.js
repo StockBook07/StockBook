@@ -2,6 +2,8 @@
 // internet (or the answer takes too long) the screen opens from that saved copy at once, and the
 // fresh copy replaces it as soon as it arrives. Cleared on log in / log out, so nothing passes from
 // one person's login to another's on a shared phone.
+import { isMasterPage } from "./master";
+
 const NAME = "stockbook-api-v1";
 const SLOW_MS = 3500; // a saved copy is shown if the internet hasn't answered by then
 const RECENT_MS = 20000; // a list fetched this recently: just ask again (it's quick)
@@ -72,7 +74,8 @@ export function savedCopyAdapter(baseAdapter, api) {
       return baseAdapter(config).finally(() => { lastSave = Date.now(); });
     }
     const path = (config.url || "").replace(/^https?:\/\/[^/]+/, "").replace(/^\/api/, "");
-    if (config.noRetry || SKIP.test(path) || config.responseType === "blob" || config.responseType === "arraybuffer") {
+    if (config.noRetry || SKIP.test(path) || config.responseType === "blob" || config.responseType === "arraybuffer"
+        || config.headers?.["X-Master-Token"]) { // Stockbook Master: always fresh, never mixed with a shop's copy
       return baseAdapter(config);
     }
     const key = keyOf(config, api);
@@ -96,6 +99,9 @@ export function savedCopyAdapter(baseAdapter, api) {
       // Opening the app: who is logged in comes from the phone at once. If the login has ended,
       // the fresh answer says so a moment later and the app goes to the login page.
       live.catch((err) => { if (err.response?.status === 401) window.dispatchEvent(new Event("stockbook-login-ended")); });
+      // ...and if the login changed meanwhile (e.g. its shop's settings moved to Stockbook Master), the app takes the fresh one
+      const before = JSON.stringify(saved.data);
+      live.then((res) => { if (JSON.stringify(res.data) !== before) window.dispatchEvent(new CustomEvent("stockbook-me-fresh", { detail: res.data })); }).catch(() => {});
       return answer(false);
     }
     if (instantScreens > 0 && now - lastSave > AFTER_SAVE_MS && now - saved.at > RECENT_MS) {

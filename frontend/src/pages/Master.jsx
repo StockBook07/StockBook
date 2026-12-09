@@ -1,0 +1,235 @@
+import React, { useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
+import { Crown, Store, Sparkles, Server, UserCog, LogOut, KeyRound, Smartphone, Mail } from "lucide-react";
+import { api, formatApiError } from "../lib/api";
+import { MASTER_TOKEN } from "../lib/master";
+import PasswordInput from "../components/PasswordInput";
+import InstallAppButton from "../components/InstallAppButton";
+import UpdateCard from "../components/UpdateCard";
+import StorageCard, { PhoneAppOnServer } from "../components/StorageCard";
+import HealthAlertsCard from "../components/HealthAlertsCard";
+import NotebookCard from "../components/NotebookCard";
+import { ShopsPanel } from "./OwnerShops";
+
+// Stockbook Master: the server owner's own app (its own login and home-screen icon).
+// Everything about the server and all shops is here; no shop login (not even the owner's shop) can open it.
+
+const box = "w-full px-3.5 py-3 rounded-xl border border-[#D6D3EE] bg-white text-[15px] focus:outline-none focus:ring-2 focus:ring-[#3B2F8F]/30";
+const mainBtn = "pill-btn w-full inline-flex items-center justify-center gap-2 px-5 py-3 bg-[#3B2F8F] text-white font-medium disabled:opacity-50";
+const errText = (e) => formatApiError(e.response?.data?.detail);
+
+function Brand({ small }) {
+  return (
+    <div className="flex items-center gap-2.5">
+      <img src="/icons/master-icon-192.png" alt="" className={small ? "w-9 h-9 rounded-xl" : "w-14 h-14 rounded-2xl"} />
+      <div>
+        <div className={`font-serif font-bold leading-tight ${small ? "text-xl text-white" : "text-3xl text-[#1E1A4D]"}`}>Stockbook Master</div>
+        {!small && <div className="text-sm text-[#5C5A7A]">Your server and all shops, in one place</div>}
+      </div>
+    </div>
+  );
+}
+
+function MasterLogin({ onIn }) {
+  const [mode, setMode] = useState("login"); // login / forgot / code
+  const [exists, setExists] = useState(null);
+  const [f, setF] = useState({ username: "", password: "", code: "", newPassword: "" });
+  const [sentTo, setSentTo] = useState("");
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (v) => setF((x) => ({ ...x, [k]: typeof v === "string" ? v : v.target.value }));
+  useEffect(() => { api.get("/master/setup").then((r) => setExists(r.data.exists)).catch(() => setExists(true)); }, []);
+
+  const run = async (fn) => {
+    setBusy(true);
+    try { await fn(); } catch (e) { toast.error(errText(e)); }
+    setBusy(false);
+  };
+  const login = (e) => {
+    e.preventDefault();
+    run(async () => onIn((await api.post("/master/login", { username: f.username.trim(), password: f.password })).data));
+  };
+  const sendCode = () => run(async () => {
+    const { data } = await api.post("/master/forgot/start");
+    setSentTo(data.to);
+    setMode("code");
+  });
+  const setNew = (e) => {
+    e.preventDefault();
+    run(async () => {
+      const { data } = await api.post("/master/forgot/verify", { code: f.code.trim(), password: f.newPassword });
+      toast.success("New password saved");
+      onIn(data);
+    });
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F6F5FC] flex items-center justify-center px-4 py-10">
+      <div className="w-full max-w-sm">
+        <Brand />
+        <div className="mt-6 bg-white rounded-3xl border border-[#E4E1F5] p-5 sm:p-6 shadow-sm">
+          {exists === false ? (
+            <div data-testid="master-not-set-up" className="text-[15px] text-[#1E1A4D]">
+              <div className="font-semibold text-lg">Not set up yet</div>
+              <p className="mt-2 text-[#5C5A7A]">Open Stockbook, log in with your own shop's owner login, and go to <b>Settings → Set up Stockbook Master</b>.</p>
+              <a href="/login" className="mt-4 inline-block text-[#3B2F8F] font-semibold underline">Open Stockbook</a>
+            </div>
+          ) : mode === "login" ? (
+            <form onSubmit={login} className="space-y-3">
+              <h1 className="font-semibold text-lg text-[#1E1A4D]" data-testid="master-login-title">Log in</h1>
+              <input className={box} placeholder="Master login name" value={f.username} onChange={set("username")} autoFocus
+                autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="username" data-testid="master-username" required />
+              <PasswordInput className={box} placeholder="Master password" value={f.password} onChange={set("password")}
+                autoComplete="current-password" testid="master-password" required />
+              <button type="submit" disabled={busy} className={mainBtn} data-testid="master-login">{busy ? "Logging in…" : "Log in"}</button>
+              <button type="button" onClick={() => setMode("forgot")} className="w-full text-sm text-[#3B2F8F] font-medium py-1" data-testid="master-forgot">Forgot password?</button>
+            </form>
+          ) : mode === "forgot" ? (
+            <div className="space-y-3">
+              <h1 className="font-semibold text-lg text-[#1E1A4D]">Forgot password</h1>
+              <p className="text-sm text-[#5C5A7A]">A 6-digit code is sent to your health-alert email.</p>
+              <button type="button" onClick={sendCode} disabled={busy} className={mainBtn} data-testid="master-send-code"><Mail size={16} /> {busy ? "Sending…" : "Send the code"}</button>
+              <button type="button" onClick={() => setMode("login")} className="w-full text-sm text-[#5C5A7A] py-1">Back to log in</button>
+            </div>
+          ) : (
+            <form onSubmit={setNew} className="space-y-3">
+              <h1 className="font-semibold text-lg text-[#1E1A4D]">New password</h1>
+              <p className="text-sm text-[#5C5A7A]">Code sent to <b>{sentTo}</b>. It works for 15 minutes.</p>
+              <input className={box} placeholder="6-digit code" inputMode="numeric" value={f.code} onChange={set("code")} data-testid="master-code" required />
+              <PasswordInput className={box} placeholder="New Master password (8 or more)" value={f.newPassword} onChange={set("newPassword")} testid="master-new-password" required />
+              <button type="submit" disabled={busy} className={mainBtn} data-testid="master-set-password">{busy ? "Saving…" : "Save and log in"}</button>
+              <button type="button" onClick={sendCode} disabled={busy} className="w-full text-sm text-[#3B2F8F] py-1">Send a new code</button>
+            </form>
+          )}
+        </div>
+        <p className="mt-4 text-center text-xs text-[#8A88A6]">Only for the owner of this Stockbook server. Shops log in at the normal Stockbook page.</p>
+      </div>
+    </div>
+  );
+}
+
+function AccountPanel({ me, onOut, onToken }) {
+  const [f, setF] = useState({ old: "", next: "", again: "" });
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
+  const change = async (e) => {
+    e.preventDefault();
+    if (f.next !== f.again) { toast.error("The two new passwords are not the same"); return; }
+    setBusy(true);
+    try {
+      const { data } = await api.put("/master/password", { old_password: f.old, new_password: f.next });
+      onToken(data.token);
+      setF({ old: "", next: "", again: "" });
+      toast.success("Password changed. Master is logged out on other phones and computers.");
+    } catch (err) { toast.error(errText(err)); }
+    setBusy(false);
+  };
+  return (
+    <div className="space-y-4">
+      <div className="bg-white rounded-2xl border border-[#E4E1F5] p-4 sm:p-5">
+        <div className="text-sm text-[#5C5A7A]">Logged in as</div>
+        <div className="text-lg font-semibold text-[#1E1A4D]" data-testid="master-me">{me.name} <span className="text-sm font-normal text-[#5C5A7A]">({me.username})</span></div>
+        <div className="mt-3 flex flex-wrap gap-2 items-center">
+          <InstallAppButton />
+          <button type="button" onClick={onOut} data-testid="master-logout"
+            className="pill-btn inline-flex items-center gap-2 px-4 py-2 border border-[#D6D3EE] text-sm"><LogOut size={15} /> Log out</button>
+        </div>
+        <p className="mt-2 text-xs text-[#5C5A7A]"><Smartphone size={12} className="inline" /> On your phone: open <b>{window.location.host}/master</b> in Chrome and press Install app (or ⋮ → Add to Home screen). It gets its own purple icon, apart from Stockbook.</p>
+      </div>
+      <form onSubmit={change} className="bg-white rounded-2xl border border-[#E4E1F5] p-4 sm:p-5 space-y-3">
+        <div className="font-semibold text-[#1E1A4D] flex items-center gap-2"><KeyRound size={16} /> Change Master password</div>
+        <PasswordInput className={box} placeholder="Old password" value={f.old} onChange={set("old")} autoComplete="current-password" testid="master-old-password" required />
+        <PasswordInput className={box} placeholder="New password (8 or more)" value={f.next} onChange={set("next")} testid="master-next-password" required />
+        <PasswordInput className={box} placeholder="New password again" value={f.again} onChange={set("again")} testid="master-again-password" required />
+        <button type="submit" disabled={busy} className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#3B2F8F] text-white text-sm disabled:opacity-50" data-testid="master-change-password">
+          {busy ? "Saving…" : "Change password"}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+const TABS = [
+  { id: "shops", label: "Shops", icon: Store },
+  { id: "updates", label: "Updates", icon: Sparkles },
+  { id: "server", label: "Server", icon: Server },
+  { id: "account", label: "Account", icon: UserCog },
+];
+
+function MasterHome({ me, onOut, onToken }) {
+  const [tab, setTab] = useState(() => sessionStorage.getItem("master-tab") || "shops");
+  const pick = (t) => { setTab(t); sessionStorage.setItem("master-tab", t); window.scrollTo(0, 0); };
+  return (
+    <div className="min-h-screen bg-[#F6F5FC] pb-24 md:pb-10">
+      <header className="bg-[#2A2170] text-white">
+        <div className="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+          <Brand small />
+          <span className="hidden sm:inline-flex items-center gap-1.5 text-sm text-[#D9D5FF]"><Crown size={15} className="text-[#F5C451]" /> {me.name}</span>
+        </div>
+        <nav className="hidden md:flex max-w-4xl mx-auto px-3 gap-1">
+          {TABS.map((t) => (
+            <button key={t.id} type="button" onClick={() => pick(t.id)} data-testid={`master-tab-${t.id}`}
+              className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm rounded-t-xl ${tab === t.id ? "bg-[#F6F5FC] text-[#2A2170] font-semibold" : "text-[#D9D5FF] hover:bg-white/10"}`}>
+              <t.icon size={16} /> {t.label}
+            </button>
+          ))}
+        </nav>
+      </header>
+      <main className="max-w-4xl mx-auto px-3 sm:px-4 py-5">
+        {tab === "shops" && (
+          <>
+            <h2 className="font-serif font-bold text-2xl text-[#1E1A4D] mb-1">All shops</h2>
+            <p className="text-sm text-[#5C5A7A] mb-4">Every shop on your server. Each shop sees only its own data.</p>
+            <ShopsPanel master />
+          </>
+        )}
+        {tab === "updates" && (
+          <>
+            <h2 className="font-serif font-bold text-2xl text-[#1E1A4D] mb-1">Updates</h2>
+            <p className="text-sm text-[#5C5A7A]">New versions of Stockbook, for every shop at once.</p>
+            <UpdateCard />
+            <div className="mt-3 bg-white rounded-2xl border border-[#D9E6E3] px-4 py-4 sm:px-5">
+              <div className="font-serif font-bold text-xl text-[#1A2E2C] flex items-center gap-2"><Smartphone size={18} className="text-[#0F766E]" /> Android phone app</div>
+              <p className="text-sm text-[#5B6F6B] mt-1">The copy of the phone app that shops download from your server.</p>
+              <PhoneAppOnServer />
+            </div>
+          </>
+        )}
+        {tab === "server" && (
+          <>
+            <h2 className="font-serif font-bold text-2xl text-[#1E1A4D] mb-1">Server</h2>
+            <p className="text-sm text-[#5C5A7A]">Space, health alerts, the email that sends codes, and photo reading.</p>
+            <StorageCard />
+            <HealthAlertsCard />
+            <NotebookCard />
+          </>
+        )}
+        {tab === "account" && <AccountPanel me={me} onOut={onOut} onToken={onToken} />}
+      </main>
+      <nav className="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-[#E4E1F5] grid grid-cols-4 pb-[env(safe-area-inset-bottom)]">
+        {TABS.map((t) => (
+          <button key={t.id} type="button" onClick={() => pick(t.id)} data-testid={`master-mtab-${t.id}`}
+            className={`flex flex-col items-center gap-0.5 py-2 text-xs ${tab === t.id ? "text-[#3B2F8F] font-semibold" : "text-[#7A789A]"}`}>
+            <t.icon size={20} /> {t.label}
+          </button>
+        ))}
+      </nav>
+    </div>
+  );
+}
+
+export default function Master() {
+  const [me, setMe] = useState(undefined); // undefined: checking, null: logged out
+  const check = useCallback(() => {
+    if (!localStorage.getItem(MASTER_TOKEN)) { setMe(null); return; }
+    api.get("/master/me").then((r) => setMe(r.data)).catch((e) => {
+      if (e.response?.status === 401) { localStorage.removeItem(MASTER_TOKEN); setMe(null); }
+      else setMe(null);
+    });
+  }, []);
+  useEffect(() => { check(); }, [check]);
+  const onIn = (data) => { localStorage.setItem(MASTER_TOKEN, data.token); check(); };
+  const onOut = () => { localStorage.removeItem(MASTER_TOKEN); setMe(null); };
+  const onToken = (t) => localStorage.setItem(MASTER_TOKEN, t);
+  if (me === undefined) return null;
+  return me ? <MasterHome me={me} onOut={onOut} onToken={onToken} /> : <MasterLogin onIn={onIn} />;
+}

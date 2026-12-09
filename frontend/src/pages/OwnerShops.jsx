@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Pause, Play, CalendarPlus, BadgeCheck, Search, Store, Phone, Mail, Users, Pill, ListChecks } from "lucide-react";
+import { Pause, Play, CalendarPlus, BadgeCheck, Search, Store, Phone, Mail, Users, Pill, ListChecks, Download } from "lucide-react";
 import AppShell from "../components/AppShell";
 import { PageHeader, Card, input, lightBtn } from "../components/PageBits";
 import { api, formatApiError } from "../lib/api";
+import { saveDownload } from "../lib/device";
 
 const size = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round((b || 0) / 1024))} KB`);
 const day = (s) => {
@@ -19,8 +20,21 @@ function Status({ s }) {
   return <span className={`px-2 py-0.5 rounded-full text-xs ${tone}`} data-testid={`shop-status-${s.id}`}>{text}</span>;
 }
 
-function ShopRow({ s, onChange }) {
+function ShopRow({ s, onChange, master }) {
   const [busy, setBusy] = useState(false);
+  const backup = async () => {
+    setBusy(true);
+    try {
+      const res = await api.get(`/master/shops/${s.id}/backup`, { responseType: "blob", timeout: 300000 });
+      const name = (res.headers["content-disposition"] || "").match(/filename=([^;]+)/)?.[1] || `stockbook-shop-${s.id}.zip`;
+      await saveDownload(res.data, name, "application/zip");
+    } catch (e) {
+      let msg = e.response?.data?.detail;
+      if (e.response?.data instanceof Blob) { try { msg = JSON.parse(await e.response.data.text()).detail; } catch { /* keep */ } }
+      toast.error(formatApiError(msg));
+    }
+    setBusy(false);
+  };
   const change = async (body, done) => {
     setBusy(true);
     try {
@@ -64,8 +78,10 @@ function ShopRow({ s, onChange }) {
       <div className="mt-1 text-xs text-[#5B6F6B]">
         Joined {day(s.created_at)}{s.last_seen && <> · last used {day(s.last_seen)}</>}{s.last_item && <> · last item noted {day(s.last_item)}</>}
       </div>
-      {!s.main && (
+      {(!s.main || master) && (
         <div className="mt-3 flex flex-wrap gap-2">
+          {master && <button type="button" disabled={busy} onClick={backup} className={lightBtn} data-testid={`shop-backup-${s.id}`}><Download size={13} /> Backup</button>}
+          {!s.main && <>
           {s.status === "paused" ? (
             <button type="button" disabled={busy} onClick={() => change({ action: "resume" }, `${s.name} started again`)} className={lightBtn} data-testid={`shop-resume-${s.id}`}><Play size={13} /> Start again</button>
           ) : (
@@ -74,13 +90,15 @@ function ShopRow({ s, onChange }) {
           )}
           <button type="button" disabled={busy} onClick={addDays} className={lightBtn} data-testid={`shop-extend-${s.id}`}><CalendarPlus size={13} /> Add days</button>
           <button type="button" disabled={busy} onClick={givePlan} className={lightBtn} data-testid={`shop-plan-${s.id}`}><BadgeCheck size={13} /> Give a plan</button>
+          </>}
         </div>
       )}
     </Card>
   );
 }
 
-export default function OwnerShops() {
+/** The list of all shops on this server (Stockbook Master, or the owner's shop before Master). */
+export function ShopsPanel({ master = false }) {
   const [data, setData] = useState(null);
   const [q, setQ] = useState("");
   const load = useCallback(() => api.get("/owner/shops").then((r) => setData(r.data)).catch((e) => toast.error(formatApiError(e.response?.data?.detail))), []);
@@ -95,40 +113,45 @@ export default function OwnerShops() {
   const words = q.trim().toLowerCase();
   const list = (data?.shops || []).filter((s) => !words || `${s.name} ${s.owner_name} ${s.mobile} ${s.email}`.toLowerCase().includes(words));
   const others = (data?.shops || []).filter((s) => !s.main);
+  if (!data) return null;
+  return (
+    <>
+      <div className="grid grid-cols-3 gap-2 mb-4" data-testid="shops-summary">
+        {[["Shops", others.length], ["On free trial", others.filter((s) => s.status === "trial" && !s.problem).length],
+          ["On a plan", others.filter((s) => s.status === "active" && !s.problem).length]].map(([t, n]) => (
+          <Card key={t} className="!p-3 text-center"><div className="text-2xl font-semibold text-[#0F766E]">{n}</div><div className="text-xs text-[#5B6F6B]">{t}</div></Card>
+        ))}
+      </div>
+      <label className="mb-4 flex items-start gap-3 cursor-pointer rounded-2xl border border-[#D9E6E3] bg-white p-4">
+        <input type="checkbox" checked={!!data.signup_open} onChange={toggleSignup} data-testid="signup-open" className="mt-1 h-4 w-4 accent-[#0F766E]" />
+        <span className="text-sm text-[#1A2E2C]">New shops can create an account
+          <span className="block text-xs text-[#5B6F6B]">"New shop? Create account" on the login page, with a {data.trial_days}-day free trial. The email code is sent from your alert email ({master ? "Server → Health alerts" : "Settings → Health check"}).</span>
+        </span>
+      </label>
+      {data.shops.length > 3 && (
+        <div className="relative mb-3">
+          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#5B6F6B]" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a shop, name, mobile…" className={`${input} pl-9`} data-testid="shops-find" />
+        </div>
+      )}
+      <div className="grid gap-3" data-testid="shops-list">
+        {list.map((s) => <ShopRow key={s.id} s={s} onChange={load} master={master} />)}
+      </div>
+      {!others.length && (
+        <p className="mt-4 text-sm text-[#5B6F6B] flex items-center gap-2"><Store size={16} /> No other shop yet. Send them your Stockbook address — they tap "Create account" on the login page.</p>
+      )}
+    </>
+  );
+}
+
+export default function OwnerShops() {
   return (
     <AppShell>
       <div className="px-3 sm:px-4 md:px-10 py-6 md:py-8 max-w-4xl">
         <PageHeader kicker="Your server" title="All shops">
           Every shop using Stockbook on your server. Each shop sees only its own data.
         </PageHeader>
-        {data && (
-          <>
-            <div className="grid grid-cols-3 gap-2 mb-4" data-testid="shops-summary">
-              {[["Shops", others.length], ["On free trial", others.filter((s) => s.status === "trial" && !s.problem).length],
-                ["On a plan", others.filter((s) => s.status === "active" && !s.problem).length]].map(([t, n]) => (
-                <Card key={t} className="!p-3 text-center"><div className="text-2xl font-semibold text-[#0F766E]">{n}</div><div className="text-xs text-[#5B6F6B]">{t}</div></Card>
-              ))}
-            </div>
-            <label className="mb-4 flex items-start gap-3 cursor-pointer rounded-2xl border border-[#D9E6E3] bg-white p-4">
-              <input type="checkbox" checked={!!data.signup_open} onChange={toggleSignup} data-testid="signup-open" className="mt-1 h-4 w-4 accent-[#0F766E]" />
-              <span className="text-sm text-[#1A2E2C]">New shops can create an account
-                <span className="block text-xs text-[#5B6F6B]">"New shop? Create account" on the login page, with a {data.trial_days}-day free trial. The email code is sent from your alert email (Settings → Health check).</span>
-              </span>
-            </label>
-            {data.shops.length > 3 && (
-              <div className="relative mb-3">
-                <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#5B6F6B]" />
-                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a shop, name, mobile…" className={`${input} pl-9`} data-testid="shops-find" />
-              </div>
-            )}
-            <div className="grid gap-3" data-testid="shops-list">
-              {list.map((s) => <ShopRow key={s.id} s={s} onChange={load} />)}
-            </div>
-            {!others.length && (
-              <p className="mt-4 text-sm text-[#5B6F6B] flex items-center gap-2"><Store size={16} /> No other shop yet. Send them your Stockbook address — they tap "Create account" on the login page.</p>
-            )}
-          </>
-        )}
+        <ShopsPanel />
       </div>
     </AppShell>
   );

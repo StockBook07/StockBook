@@ -23,6 +23,8 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
+import shops
+
 DEFAULT_MODEL = "gemini-flash-latest"
 API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 MAX_PHOTOS = 10            # photos in one go
@@ -260,6 +262,8 @@ def make_router(d) -> APIRouter:
 
     def _is_hq(st: dict, request: Request) -> bool:
         host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(":")[0].lower()
+        if shops.current() != shops.MAIN:
+            return False  # other shops on this server buy a plan from the owner like any other shop
         return bool(st["key"]) or (bool(hq_host) and host == hq_host.lower())
 
     def _plan(st: dict, pid: str) -> Optional[dict]:

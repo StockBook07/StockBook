@@ -41,7 +41,7 @@ def test_shops_are_kept_apart(tmp_path, monkeypatch):
     with TestClient(server.app) as c:
         own = c.post("/api/auth/login", json={"username": "papa", "password": "pw1234"}).json()
         a = H(own["token"])
-        assert own["shop"] == {"id": 1, "name": "My shop", "owner": True}
+        assert own["shop"] == {"id": 1, "name": "My shop", "owner": True, "master": False}
         # No email set up yet: sign-up says so
         r = c.post("/api/auth/signup/start", json={"shop_name": "X Med", "owner_name": "X Y", "mobile": "9000000001",
                                                     "email": "x@example.com", "password": "secret1"})
@@ -196,3 +196,77 @@ def test_restore_keeps_shops_apart(tmp_path, monkeypatch):
         assert [x["medicine_name"] for x in c.get("/api/logs", headers=a).json()] == ["Dolo 650"]
         assert (tmp_path / "shops" / "2" / "backups").is_dir()  # its safety copy went into its own folder
         assert c.post("/api/auth/login", json={"username": "papa", "password": "pw1234"}).json()["shop"]["id"] == 1
+
+
+def test_stockbook_master(tmp_path, monkeypatch):
+    """Stockbook Master: set up once by the owner's shop admin; from then on server settings and all shops
+    are only in Master, and the owner's own shop is a normal shop."""
+    server, sent = setup(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        own = c.post("/api/auth/login", json={"username": "papa", "password": "pw1234"}).json()
+        a = H(own["token"])
+        with server.open_db() as conn:
+            server._put_settings(conn, {"smtp_host": "smtp.example.com", "alert_email": "owner@example.com"})
+        shop = new_shop(c, sent)
+        s = H(shop["token"])
+        assert c.get("/api/master/setup").json() == {"exists": False}
+        # Before Master: the owner's shop admin manages the server; other shops never
+        assert c.get("/api/owner/shops", headers=a).status_code == 200
+        assert c.get("/api/owner/shops", headers=s).status_code == 403
+        assert "access" in c.get("/api/system/version", headers=a).json()
+        assert "access" not in c.get("/api/system/version", headers=s).json()
+        # Only the owner's shop admin can set it up, with a good password unlike the shop password
+        r = c.post("/api/master/setup", json={"username": "boss", "password": "longpass1"}, headers=s)
+        assert r.status_code == 403
+        assert c.post("/api/master/setup", json={"username": "boss", "password": "short"}, headers=a).status_code == 400
+        assert c.post("/api/master/setup", json={"username": "boss", "password": "pw1234xx"}, headers=a).status_code == 200
+        assert c.get("/api/master/setup").json() == {"exists": True}
+        assert c.post("/api/master/setup", json={"username": "boss2", "password": "longpass1"}, headers=a).status_code == 400
+
+        # Master login
+        assert c.post("/api/master/login", json={"username": "boss", "password": "wrong"}).status_code == 401
+        m = c.post("/api/master/login", json={"username": "BOSS", "password": "pw1234xx"}).json()
+        M = {"X-Master-Token": m["token"]}
+        assert c.get("/api/master/me", headers=M).json()["role"] == "master"
+        # A shop login is not a Master login, and a Master token is not a shop login
+        assert c.get("/api/master/me", headers=a).status_code == 401
+        assert c.get("/api/logs", headers={"Authorization": "Bearer " + m["token"]}).status_code == 401
+
+        # The owner's shop is now a normal shop: no server settings, no other shops
+        assert c.get("/api/auth/me", headers=a).json()["shop"]["owner"] is False
+        assert c.get("/api/auth/me", headers=a).json()["shop"]["master"] is True
+        for path in ("/api/owner/shops", "/api/system/storage", "/api/monitor"):
+            assert c.get(path, headers=a).status_code == 403, path
+            assert c.get(path, headers=s).status_code == 403, path
+            assert c.get(path, headers=M).status_code == 200, path
+        assert "access" not in c.get("/api/system/version", headers=a).json()
+        v = c.get("/api/system/version", headers=M).json()
+        assert "access" in v and "auto_update" in v
+        assert c.put("/api/monitor/settings", json={"alert_email": "owner@example.com"}, headers=a).status_code == 403
+
+        # Master sees and runs every shop
+        listed = c.get("/api/owner/shops", headers=M).json()
+        assert {x["id"] for x in listed["shops"]} == {1, 2}
+        assert c.put("/api/owner/shops/2", json={"action": "pause"}, headers=M).status_code == 200
+        assert c.get("/api/logs", headers=s).status_code == 401  # paused
+        r = c.get("/api/master/shops/2/backup", headers=M)  # still backed up while paused
+        assert r.status_code == 200 and r.content[:2] == b"PK"
+        assert c.get("/api/master/shops/2/backup", headers=a).status_code == 401
+        assert c.put("/api/owner/shops/2", json={"action": "resume"}, headers=M).status_code == 200
+        # The photo-reading key is managed from Master (shop 1's settings)
+        assert c.get("/api/notebook/settings", headers=M).status_code == 200
+
+        # New Master password signs out the old Master token
+        assert c.put("/api/master/password", json={"old_password": "nope", "new_password": "newlong12"}, headers=M).status_code == 400
+        r = c.put("/api/master/password", json={"old_password": "pw1234xx", "new_password": "newlong12"}, headers=M)
+        assert r.status_code == 200
+        assert c.get("/api/master/me", headers=M).status_code == 401
+        M = {"X-Master-Token": r.json()["token"]}
+        assert c.get("/api/master/me", headers=M).status_code == 200
+        # Forgotten Master password: a code to the health-alert email
+        r = c.post("/api/master/forgot/start")
+        assert r.status_code == 200 and sent[-1][0] == "owner@example.com" and "Master" in sent[-1][1]
+        assert c.post("/api/master/forgot/verify", json={"code": "000000", "password": "another12"}).status_code == 400
+        r = c.post("/api/master/forgot/verify", json={"code": code_of(sent), "password": "another12"})
+        assert r.status_code == 200
+        assert c.post("/api/master/login", json={"username": "boss", "password": "another12"}).status_code == 200

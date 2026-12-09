@@ -1,5 +1,6 @@
 import axios from "axios";
 import { savedCopyAdapter } from "./savedCopy";
+import { MASTER_TOKEN, isMasterPage } from "./master";
 
 // Empty by default: the backend serves this app, so API calls go to the same address.
 export const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "";
@@ -17,6 +18,12 @@ api.defaults.adapter = savedCopyAdapter(axios.getAdapter(axios.defaults.adapter)
 // cookies (SameSite=none preview iframes). It is intentionally short-lived
 // (12h JWT) and cleared on logout to limit XSS blast radius.
 api.interceptors.request.use((config) => {
+  if (isMasterPage()) { // Stockbook Master: its own key only (see lib/master.js)
+    const master = localStorage.getItem(MASTER_TOKEN);
+    config.headers = config.headers || {};
+    config.headers["X-Master-Token"] = master || "none";
+    return config;
+  }
   const token = localStorage.getItem("access_token");
   if (token) {
     config.headers = config.headers || {};
