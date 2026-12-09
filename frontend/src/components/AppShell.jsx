@@ -1,7 +1,7 @@
 import React, { useEffect } from "react";
 import { NavLink, useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { LogOut, LayoutDashboard, PillBottle, Settings, Menu, History, ScrollText, X, Undo2, ClipboardList, Users, FileText, CalendarClock, BarChart3, Plus, LifeBuoy } from "lucide-react";
+import { LogOut, LayoutDashboard, PillBottle, Settings, Menu, History, ScrollText, X, Undo2, ClipboardList, Users, FileText, CalendarClock, BarChart3, Plus, LifeBuoy, Wallet } from "lucide-react";
 import { useState } from "react";
 import InstallAppButton from "./InstallAppButton";
 import AdminAlerts from "./AdminAlerts";
@@ -20,6 +20,7 @@ const adminNav = [
   { to: "/returns", label: "Item Return List", icon: Undo2, testid: "nav-returns" },
   { to: "/admin/medicines", label: "Medicine Database", icon: PillBottle, testid: "nav-medicines" },
   { to: "/customers", label: "Customer Orders", icon: Users, testid: "nav-customers" },
+  { to: "/credit", label: "Credit Book", icon: Wallet, testid: "nav-credit" },
   { to: "/admin/expiry", label: "Expiring Medicines", icon: CalendarClock, testid: "nav-expiry" },
   { to: "/admin/reports", label: "Shop Reports", icon: BarChart3, testid: "nav-reports" },
   { to: "/h1", label: "H1 Register", icon: FileText, testid: "nav-h1" },
@@ -33,6 +34,7 @@ const employeeNav = [
   { to: "/employee", label: "Note medicines", icon: ClipboardList, testid: "nav-employee-home" },
   { to: "/returns", label: "Item Return List", icon: Undo2, testid: "nav-returns" },
   { to: "/customers", label: "Customer Orders", icon: Users, testid: "nav-customers" },
+  { to: "/credit", label: "Credit Book", icon: Wallet, testid: "nav-credit" },
   { to: "/h1", label: "H1 Register", icon: FileText, testid: "nav-h1" },
   { to: "/help", label: "Help", icon: LifeBuoy, testid: "nav-help" },
 ];

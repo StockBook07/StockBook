@@ -35,6 +35,8 @@
         { "title": "Today at a glance", "text": "One look tells you what is left to order, what is urgent and what expires soon.", "new": true },
         { "title": "Supplier-wise board", "text": "Drag items to suppliers. Each supplier gets a clean list of their own." },
         { "title": "Send on WhatsApp or PDF", "text": "Send the order to any supplier in one tap." },
+        { "title": "Supplier link", "text": "Send a supplier a link. They tick what they can bring on their own phone, no login needed.", "new": true },
+        { "title": "Best rate at a glance", "text": "See each supplier's last rate and scheme (like 10+1), and who is cheapest, before you order.", "new": true },
         { "title": "Desk mode", "text": "Hand the shop phone to a visiting supplier. They see only what you need and tick what they can bring." },
         { "title": "Ordered or pending", "text": "Tick what is ordered. Pending items stay on top so nothing is forgotten." },
         { "title": "Carries forward", "text": "Items not ordered today come back on tomorrow’s list by themselves." }
@@ -59,6 +61,7 @@
       "items": [
         { "title": "Customer orders", "text": "Note what a customer asked for and the advance taken. Message them on WhatsApp when it arrives." },
         { "title": "Monthly refill reminders", "text": "Regular patients are reminded when their medicines are due." },
+        { "title": "Credit book", "text": "Note what customers owe and pay back, and send a polite WhatsApp reminder.", "new": true },
         { "title": "Same-salt substitutes", "text": "Out of stock? See medicines with the same salt to offer instead." }
       ]
     },

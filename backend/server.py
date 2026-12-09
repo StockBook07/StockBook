@@ -61,6 +61,8 @@ import app_features
 import upkeep
 import pharmacy
 import desk
+import rates
+import credit
 from collections import deque
 
 JWT_ALGORITHM = "HS256"
@@ -487,6 +489,8 @@ def init_db():
         )
         pharmacy.migrate(conn)  # customer orders, refills, expiry, H1 register, two-way Tally...
         desk.migrate(conn)  # Desk login: the shop phone visiting suppliers tick on
+        rates.migrate(conn)  # rate & scheme memory
+        credit.migrate(conn)  # credit book (udhaar khata)
         _give_return_lists_ids(conn)
         _install_undo_triggers(conn)
         conn.execute("DELETE FROM undo_rows WHERE activity_id IS NULL")  # start-up fixes are not undoable activities
@@ -682,7 +686,8 @@ def log_activity(conn: sqlite3.Connection, user: Optional[dict], action: str, de
 # ---------- Undo any activity ----------
 # Tables whose changes can be undone (settings / activity are not: they change by themselves all the time)
 UNDO_TABLES = ("users", "suppliers", "medicines", "logs", "medicine_suppliers", "log_suppliers", "barcodes",
-               "deleted_logs", "deleted_medicines", "returns", "tally_bills", "medicine_mrps", "return_pool")
+               "deleted_logs", "deleted_medicines", "returns", "tally_bills", "medicine_mrps", "return_pool",
+               "supplier_rates") + credit.TABLES
 UNDO_KEEP_DAYS = 30
 ACTIVITY_KEEP_DAYS = 90  # older Activity rows are deleted to keep the app small and fast
 _activity_pruned_at = 0.0
@@ -2914,6 +2919,7 @@ def _decorate_logs(conn: sqlite3.Connection, logs: List[dict]) -> List[dict]:
         listed = {s["id"] for s in l["suppliers"]}
         l["alt_suppliers"] = [s for s in links.get(l["medicine_id"], []) if s["id"] not in listed]
         l["ordered_supplier_name"] = names.get(l.get("ordered_supplier_id"))
+    rates.best_for_logs(conn, logs, search_key, _find_supplier)
     return logs
 
 
@@ -6157,7 +6163,14 @@ api_router.include_router(desk.make_router({
     "get_db": get_db, "get_current_user": get_current_user, "require_admin": require_admin, "log_activity": log_activity,
     "carry_forward": _carry_forward, "today": today_str, "natural_key": natural_key,
     "client_address": _client_address, "login_check": _login_check, "login_failed": _login_failed, "login_ok": _login_ok,
-    "verify_password": verify_password,
+    "verify_password": verify_password, "shop_name": lambda conn: _get_settings(conn, ["shop_name"])["shop_name"],
+}))
+api_router.include_router(rates.make_router({
+    "get_db": get_db, "require_admin": require_admin, "log_activity": log_activity, "new_id": new_id,
+    "search_key": search_key, "find_supplier": _find_supplier,
+}))
+api_router.include_router(credit.make_router({
+    "get_db": get_db, "get_current_user": get_current_user, "log_activity": log_activity, "new_id": new_id,
 }))
 app.include_router(api_router)
 

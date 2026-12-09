@@ -4,7 +4,7 @@ import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import { toast } from "sonner";
-import { Download, Copy, CopyPlus, Trash2, PackageOpen, Pencil, LayoutGrid, List, Plus, Check, Camera, MessageCircle, AlertTriangle, Pin, PinOff, Search, X, ImagePlus, Send, ChevronDown, ChevronUp, Forward, Eye, EyeOff } from "lucide-react";
+import { Download, Copy, CopyPlus, Trash2, PackageOpen, Pencil, LayoutGrid, List, Plus, Check, Camera, MessageCircle, AlertTriangle, Pin, PinOff, Search, X, ImagePlus, Send, Link2, ChevronDown, ChevronUp, Forward, Eye, EyeOff } from "lucide-react";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
 import QtyInput from "../components/QtyInput";
 import DateField from "../components/DateField";
@@ -15,6 +15,8 @@ import ShlokaCard from "../components/ShlokaCard";
 import { useQuickAdd } from "../lib/quickAdd";
 import TodayCard from "../components/TodayCard";
 import SetupChecklist from "../components/SetupChecklist";
+import RatesSheet, { BestRate } from "../components/RatesSheet";
+import SupplierLinkSheet from "../components/SupplierLinkSheet";
 import { PasteListButton } from "../components/PasteListDialog";
 import ScanVoice from "../components/ScanVoice";
 import SupplierMultiPicker from "../components/SupplierMultiPicker";
@@ -286,6 +288,8 @@ export default function AdminHome() {
   // Card whose "Send to" picker is open: "<logId>__<supplierId>"
   const [sendingFor, setSendingFor] = useState(null);
   const [viewing, setViewing] = useState(null); // log whose photo is open
+  const [ratesFor, setRatesFor] = useState(null); // log whose supplier rates are open
+  const [linkFor, setLinkFor] = useState(null); // supplier whose link sheet is open
   const [catFilter, setCatFilter] = useState(""); // "" = all categories
   // Suppliers whose "Items that are ordered" part is folded away (remembered on this device)
   const [hideOrdered, setHideOrdered] = useState(() => { try { return JSON.parse(localStorage.getItem("boardHideOrdered") || "[]"); } catch { return []; } });
@@ -780,9 +784,14 @@ export default function AdminHome() {
                   </div>
                   <OrderQty log={log} testid={`order-qty-${key}`} onSave={(v) => saveOrderQty(log, v)} />
                 </div>
+                {log.rates && (
+                  <div className={`mt-2.5 ${sid ? "pl-8" : ""}`}>
+                    <BestRate rates={log.rates} onOpen={() => setRatesFor(log)} testid={`rates-${key}`} />
+                  </div>
+                )}
                 {log.offers?.length > 0 && (
                   <div className={`mt-3 ${sid ? "pl-8" : ""}`} data-testid={`offers-${key}`}>
-                    <div className="text-[11px] uppercase tracking-wider font-semibold text-[#1F8F4E] mb-1">Can bring (told on the Desk)</div>
+                    <div className="text-[11px] uppercase tracking-wider font-semibold text-[#1F8F4E] mb-1">Can bring (told by the supplier)</div>
                     <div className="flex flex-wrap gap-1.5">
                       {log.offers.map((s) => {
                         const listed = (log.suppliers || []).some((x) => x.id === s.id);
@@ -1182,6 +1191,12 @@ export default function AdminHome() {
                                     <MessageCircle size={17} />
                                   </button>
                                 )}
+                                {isSup && (
+                                  <button data-testid={`link-column-${col.id}`} onClick={() => setLinkFor({ id: col.id, name: col.name })} className={hb}
+                                    title="Supplier link: they tick what they can bring, on their own phone">
+                                    <Link2 size={17} />
+                                  </button>
+                                )}
                                 <button data-testid={`copy-column-${col.id}`} onClick={() => copyText(col.id)} disabled={todo.length === 0} className={hb}
                                   title="Copy the items still to order, for WhatsApp">
                                   <Copy size={17} />
@@ -1253,6 +1268,10 @@ export default function AdminHome() {
         )}
       </div>
 
+      <RatesSheet item={ratesFor} suppliers={suppliers} listed={(ratesFor?.suppliers || []).map((x) => x.id)}
+        onClose={() => setRatesFor(null)} onChanged={() => load(true)}
+        onAddToList={async (sid) => { await addToSupplier(ratesFor, sid); setRatesFor((l) => l && { ...l, suppliers: [...(l.suppliers || []), { id: sid }] }); }} />
+      <SupplierLinkSheet supplier={linkFor} phone={suppliers.find((x) => x.id === linkFor?.id)?.phone} onClose={() => setLinkFor(null)} />
       {viewing && <PhotoViewer log={viewing} onClose={() => setViewing(null)} canDelete onDeleted={() => load(true)} />}
       {editing && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#1A2E2C]/40 backdrop-blur-sm px-4">
@@ -1295,6 +1314,8 @@ export default function AdminHome() {
               ))}
             </div>
             <div className="mt-6 flex justify-end gap-3">
+              <button type="button" data-testid="edit-log-rates" onClick={() => { const l = logs.find((x) => x.id === editing.id); setEditing(null); if (l) setRatesFor(l); }}
+                className="pill-btn mr-auto px-4 py-2.5 border border-[#F1DDB0] bg-[#FFF7E6] text-[#7A5310] text-sm">₹ Rates</button>
               <button onClick={() => setEditing(null)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#D9E6E3]">Cancel</button>
               <button data-testid="edit-log-save" data-save-shortcut onClick={saveEdit} className="pill-btn px-6 py-2.5 bg-[#0F766E] text-white">Save</button>
             </div>
