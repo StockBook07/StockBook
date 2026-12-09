@@ -28,6 +28,13 @@ export function AuthProvider({ children }) {
     refresh();
   }, [refresh]);
 
+  // The app opened from the login saved on the phone, and the server says that login has ended
+  useEffect(() => {
+    const ended = () => { clearSavedCopies(); setUser(false); };
+    window.addEventListener("stockbook-login-ended", ended);
+    return () => window.removeEventListener("stockbook-login-ended", ended);
+  }, []);
+
   const login = useCallback(async (username, password) => {
     const { data } = await api.post("/auth/login", { username, password });
     await clearSavedCopies(); // nothing saved from an earlier login shows for this one
