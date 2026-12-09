@@ -15,6 +15,7 @@ import FestivalBanner from "./FestivalBanner";
 import { scheduleMorning } from "../lib/morning";
 import { useDaily } from "../lib/daily";
 import { requestQuickAdd } from "../lib/quickAdd";
+import { useKeyboardOpen } from "../lib/keyboard";
 
 const adminNav = [
   { to: "/admin", label: "Today's Board", icon: LayoutDashboard, testid: "nav-admin-home" },
@@ -184,6 +185,9 @@ function BottomTabs({ isAdmin, home, onMore, onAdd, menuOpen }) {
     null,
     { to: "/customers", label: "Customers", icon: Users, testid: "tab-customers" },
   ];
+  // Phones: while typing, the keyboard pushes the page up; keep the tab bar down behind the keyboard.
+  const typing = useKeyboardOpen();
+  if (typing) return null;
   return (
     <nav aria-label="Main" data-testid="bottom-tabs"
       className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-[#D9E6E3] bg-[#F5FAF9]/95 backdrop-blur-md print:hidden pb-[env(safe-area-inset-bottom)]">
