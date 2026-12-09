@@ -2,10 +2,10 @@
    - App pages: open from the saved copy at once, and save the newest page in the background.
    - Built JS/CSS/fonts (file names change on every update): served from the saved copy.
    - /api (your data): not handled here. The app keeps its own offline copy (src/lib/savedCopy.js). */
-const CACHE = "stockbook-v2"; // bump to drop old saved icons (new logo)
+const CACHE = "stockbook-v3"; // bump to drop old saved icons (old capsule logo)
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(["/", "/manifest.json", "/icons/icon-192.png"])).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(["/", "/manifest.json", "/icons/sb-icon-192.png"])).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (event) => {
