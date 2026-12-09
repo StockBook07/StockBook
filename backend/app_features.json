@@ -93,7 +93,9 @@
         { "title": "Logins for every staff member", "text": "Each employee has their own login and sees only their own entries." },
         { "title": "Live on every device", "text": "A change on one phone shows on every phone and computer instantly." },
         { "title": "Automatic backups", "text": "A full copy goes to your own Gmail every 12 hours." },
-        { "title": "Looks after itself", "text": "Checks itself every few hours, emails you if something is wrong, and updates by itself." }
+        { "title": "Looks after itself", "text": "Checks itself every few hours, emails you if something is wrong, and updates by itself." },
+        { "title": "Help and WhatsApp support", "text": "Simple answers inside the app, and one tap to message or call for help.", "new": true },
+        { "title": "Your data is yours", "text": "A clear page on how your shop's data is kept safe and private.", "new": true }
       ]
     },
     {
@@ -102,6 +104,7 @@
       "title": "Little things that help",
       "lead": "Made to be pleasant to use.",
       "items": [
+        { "title": "Easy first-day setup", "text": "A short checklist gets a new shop ready in a few minutes.", "new": true },
         { "title": "Phone, tablet or computer", "text": "Android app, or install it on any phone in one tap. Light and dark themes." },
         { "title": "Fast on a computer", "text": "Tally-style keys: Enter moves forward, Esc goes back." },
         { "title": "Daily quote & health tip", "text": "A good thought (or a Gita shloka, your choice) with a health tip and festival greetings for your WhatsApp status.", "new": true }

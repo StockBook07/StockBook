@@ -1,7 +1,7 @@
 import React, { useEffect } from "react";
 import { NavLink, useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { LogOut, LayoutDashboard, PillBottle, Settings, Menu, History, ScrollText, X, Undo2, ClipboardList, Users, FileText, CalendarClock, BarChart3, Plus } from "lucide-react";
+import { LogOut, LayoutDashboard, PillBottle, Settings, Menu, History, ScrollText, X, Undo2, ClipboardList, Users, FileText, CalendarClock, BarChart3, Plus, LifeBuoy } from "lucide-react";
 import { useState } from "react";
 import InstallAppButton from "./InstallAppButton";
 import AdminAlerts from "./AdminAlerts";
@@ -26,6 +26,7 @@ const adminNav = [
   { to: "/admin/history", label: "History & Reports", icon: History, testid: "nav-history" },
   { to: "/admin/activity", label: "Activity & Trash", icon: ScrollText, testid: "nav-activity" },
   { to: "/admin/settings", label: "Settings", icon: Settings, testid: "nav-settings" },
+  { to: "/help", label: "Help", icon: LifeBuoy, testid: "nav-help" },
 ];
 
 const employeeNav = [
@@ -33,6 +34,7 @@ const employeeNav = [
   { to: "/returns", label: "Item Return List", icon: Undo2, testid: "nav-returns" },
   { to: "/customers", label: "Customer Orders", icon: Users, testid: "nav-customers" },
   { to: "/h1", label: "H1 Register", icon: FileText, testid: "nav-h1" },
+  { to: "/help", label: "Help", icon: LifeBuoy, testid: "nav-help" },
 ];
 
 export default function AppShell({ children }) {

@@ -273,7 +273,7 @@ function UserRow({ u, isMe, onDelete, onChanged }) {
 }
 
 export default function Settings() {
-  const [findSetting, setFindSetting] = useState("");
+  const [findSetting, setFindSetting] = useState(() => new URLSearchParams(window.location.search).get("find") || ""); // ?find= from the setup checklist
   const [noSettingFound, setNoSettingFound] = useState(false);
   useEffect(() => { // after the cards have checked the words: is any card left?
     if (!findSetting.trim()) { setNoSettingFound(false); return undefined; }

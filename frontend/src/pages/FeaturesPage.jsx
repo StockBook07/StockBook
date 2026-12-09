@@ -100,6 +100,22 @@ export default function FeaturesPage() {
           })}
         </section>
 
+        {(data.reviews || []).length > 0 && (
+          <section className="mt-6" data-testid="features-reviews">
+            <h2 className="font-serif text-2xl sm:text-3xl mb-3">What shop owners say</h2>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {data.reviews.map((r, i) => (
+                <figure key={i} className="rounded-2xl bg-white border border-[#D9E6E3] p-5">
+                  <blockquote className="font-quote italic text-xl leading-snug text-[#1A2E2C]">“{r.text}”</blockquote>
+                  {(r.name || r.shop || r.city) && (
+                    <figcaption className="mt-3 text-sm text-[#5B6F6B]">— {[r.name, r.shop, r.city].filter(Boolean).join(", ")}</figcaption>
+                  )}
+                </figure>
+              ))}
+            </div>
+          </section>
+        )}
+
         <section className="mt-4 mb-10 rounded-3xl bg-[#0F766E] text-white p-6 sm:p-8">
           <h2 className="font-serif text-2xl sm:text-3xl">{data.closing.title}</h2>
           <p className="mt-2 text-[#D7F0EC]">{data.closing.text}</p>
@@ -117,6 +133,7 @@ export default function FeaturesPage() {
 
         <p className="pb-8 text-center text-xs text-[#5B6F6B] print:hidden">
           Already using {data.name}? <Link to="/login" className="text-[#0F766E] font-medium inline-flex items-center gap-1">Log in <ArrowRight size={12} /></Link>
+          <span className="mx-2">·</span><Link to="/privacy" className="text-[#0F766E]" data-testid="features-privacy">Your data is yours</Link>
         </p>
       </main>
     </div>

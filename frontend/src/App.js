@@ -54,11 +54,13 @@ const Expiry = page(() => import("@/pages/Expiry"));
 const ShopReports = page(() => import("@/pages/ShopReports"));
 const DeskPage = page(() => import("@/pages/DeskPage"));
 const FeaturesPage = page(() => import("@/pages/FeaturesPage"));
+const PrivacyPage = page(() => import("@/pages/PrivacyPage"));
+const HelpPage = page(() => import("@/pages/HelpPage"));
 
 // Start fetching the page being opened right away, while the login is still being checked.
 const opening = {
   "/employee": EmployeeHome, "/returns": ReturnsPage, "/admin": AdminHome, "/admin/medicines": MedicineDatabase,
-  "/admin/settings": Settings, "/admin/history": HistoryPage, "/admin/activity": ActivityPage, "/desk": DeskPage, "/features": FeaturesPage,
+  "/admin/settings": Settings, "/admin/history": HistoryPage, "/admin/activity": ActivityPage, "/desk": DeskPage, "/features": FeaturesPage, "/privacy": PrivacyPage, "/help": HelpPage,
 }[window.location.pathname.replace(/\/+$/, "")];
 if (opening) opening.load().catch(() => {});
 
@@ -98,6 +100,8 @@ function App() {
           <Route path="/" element={<RoleRedirect />} />
           <Route path="/login" element={<Login />} />
           <Route path="/features" element={<FeaturesPage />} />
+          <Route path="/privacy" element={<PrivacyPage />} />
+          <Route path="/help" element={<ProtectedRoute><HelpPage /></ProtectedRoute>} />
           <Route path="/desk" element={<ProtectedRoute allowDesk><DeskPage /></ProtectedRoute>} />
           <Route path="/employee" element={<ProtectedRoute><EmployeeHome /></ProtectedRoute>} />
           <Route path="/returns" element={<ProtectedRoute><ReturnsPage /></ProtectedRoute>} />

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Check, Download, ExternalLink, Gift, Loader2, MessageCircle, Share2 } from "lucide-react";
+import { Check, Download, ExternalLink, Gift, Loader2, MessageCircle, Plus, Share2, Trash2 } from "lucide-react";
 import SettingsSection from "./SettingsSection";
 import { api, formatApiError } from "../lib/api";
 import { openExternal } from "../lib/device";
@@ -8,7 +8,7 @@ import { useAppFeatures, GROUP_ICONS, shareBrochure, downloadBrochure, shareFeat
 
 /** Settings → Features: everything Stockbook can do, to show or send to another pharmacist (page, PDF or link). */
 export default function FeaturesCard({ className = "mt-3" }) {
-  const { data, failed, setContact } = useAppFeatures();
+  const { data, failed, setContact, setReviews } = useAppFeatures();
   const [busy, setBusy] = useState("");
   const [contact, setContactText] = useState("");
   const [saving, setSaving] = useState(false);
@@ -69,6 +69,8 @@ export default function FeaturesCard({ className = "mt-3" }) {
               className="pill-btn px-4 py-2 bg-[#0F766E] text-white text-sm disabled:opacity-40">{saving ? "Saving…" : "Save"}</button>
           </div>
 
+          <ReviewsEditor reviews={data.reviews || []} onSaved={setReviews} />
+
           {newOnes.length > 0 && (
             <p className="mt-4 text-sm"><span className="text-[10px] font-bold tracking-wide text-[#B45309] bg-[#FEF3C7] rounded-full px-1.5 py-0.5 mr-1.5">NEW</span>
               {newOnes.map((i) => i.title).join(", ")}</p>
@@ -102,5 +104,51 @@ export default function FeaturesCard({ className = "mt-3" }) {
         </div>
       )}
     </SettingsSection>
+  );
+}
+
+/** Real words from shops that use Stockbook: shown on the page and the PDF (only what you type here). */
+function ReviewsEditor({ reviews, onSaved }) {
+  const blank = { name: "", shop: "", city: "", text: "" };
+  const [f, setF] = useState(blank);
+  const [busy, setBusy] = useState(false);
+  const save = async (list, msg) => {
+    setBusy(true);
+    try {
+      const { data: r } = await api.put("/app-features/reviews", { reviews: list });
+      onSaved(r.reviews); toast.success(msg); return true;
+    } catch (e) { toast.error(formatApiError(e.response?.data?.detail)); return false; }
+    finally { setBusy(false); }
+  };
+  const add = async () => {
+    if (!f.text.trim()) { toast.error("Type what the shop owner said"); return; }
+    if (await save([...reviews, f], "Review added — it shows on the page and the PDF")) setF(blank);
+  };
+  const box = "px-3 py-2 rounded-xl border border-[#D9E6E3] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30";
+  return (
+    <div className="mt-5 rounded-2xl border border-[#D9E6E3] p-3.5" data-testid="reviews-editor">
+      <p className="text-sm font-medium text-[#1A2E2C]">What shop owners say</p>
+      <p className="text-xs text-[#5B6F6B]">When a shop likes Stockbook, ask them for one or two lines and add them here. Only add real words, with their permission.</p>
+      {reviews.length > 0 && (
+        <ul className="mt-3 space-y-2">
+          {reviews.map((r, i) => (
+            <li key={i} className="flex gap-2 items-start text-sm rounded-xl bg-[#F5FAF9] p-2.5">
+              <span className="flex-1 min-w-0">“{r.text}”{(r.name || r.shop || r.city) && <span className="text-[#5B6F6B]"> — {[r.name, r.shop, r.city].filter(Boolean).join(", ")}</span>}</span>
+              <button type="button" disabled={busy} aria-label="Delete review" data-testid={`review-delete-${i}`}
+                onClick={() => save(reviews.filter((_, k) => k !== i), "Review removed")} className="p-1.5 rounded-full text-[#B42318] hover:bg-[#FEECEC]"><Trash2 size={14} /></button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="mt-3 grid gap-2 sm:grid-cols-3">
+        <input className={box} placeholder="Name" value={f.name} maxLength={60} onChange={(e) => setF({ ...f, name: e.target.value })} data-testid="review-name" />
+        <input className={box} placeholder="Shop name" value={f.shop} maxLength={80} onChange={(e) => setF({ ...f, shop: e.target.value })} />
+        <input className={box} placeholder="Town / city" value={f.city} maxLength={40} onChange={(e) => setF({ ...f, city: e.target.value })} />
+        <textarea className={`${box} sm:col-span-3`} rows={2} maxLength={300} placeholder="What they said, e.g. “We stopped losing slips.”" value={f.text}
+          onChange={(e) => setF({ ...f, text: e.target.value })} data-testid="review-text" />
+      </div>
+      <button type="button" onClick={add} disabled={busy || !f.text.trim()} data-testid="review-add"
+        className="mt-2 pill-btn inline-flex items-center gap-1.5 px-4 py-2 bg-[#0F766E] text-white text-sm disabled:opacity-40"><Plus size={14} /> Add review</button>
+    </div>
   );
 }
