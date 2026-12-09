@@ -258,6 +258,10 @@ html.dark .kanban-card.is-ordered { background: #121B1A; }
 
 /* Ticking an item: the box gives a small pop */
 .kanban-card input[type="checkbox"]:checked:focus { animation: sb-pop .32s ease-out; }
+@keyframes sb-ring { from { box-shadow: 0 0 0 0 rgba(20, 153, 138, .55); } to { box-shadow: 0 0 0 12px rgba(20, 153, 138, 0); } }
+@keyframes sb-done { 0% { background-color: rgba(20, 153, 138, .2); } 100% { background-color: inherit; } }
+.kanban-card input[type="checkbox"]:checked:focus { animation: sb-pop .32s ease-out, sb-ring .6s ease-out; border-radius: 6px; }
+.kanban-card:has(input[type="checkbox"]:checked:focus) { animation: sb-done .9s ease-out; }
 
 .anim-breathe { animation: sb-breathe 4s ease-in-out infinite; transform-origin: center; }
 .anim-float { animation: sb-float 14s ease-in-out infinite; }

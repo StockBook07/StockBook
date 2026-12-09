@@ -7,12 +7,12 @@ import HealthAlertsCard from "../components/HealthAlertsCard";
 import GmailBackupCard from "../components/GmailBackupCard";
 import GmailAccountCard from "../components/GmailAccountCard";
 import PasswordInput from "../components/PasswordInput";
-import SettingsSection, { SettingsSearch } from "../components/SettingsSection";
+import SettingsSection, { SettingsSearch, SettingsGroup } from "../components/SettingsSection";
 import StorageCard, { PhoneAppOnServer } from "../components/StorageCard";
 import { useAuth } from "../context/AuthContext";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { AlertTriangle, Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square, Eye, EyeOff, Contact, MessageCircle, Pencil, Search, X } from "lucide-react";
+import { AlertTriangle, Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square, Eye, EyeOff, Contact, MessageCircle, Pencil, Search, X, Users, Truck } from "lucide-react";
 import { askNotificationPermission, notificationsSupported, notify, canPickContact, pickContact, whatsappUrl, openExternal, saveDownload } from "../lib/device";
 import { reloadToNewest } from "../lib/reload";
 import { CATEGORIES } from "../lib/categories";
@@ -688,8 +688,10 @@ export default function Settings() {
 
         <FeaturesCard className="" />
 
+        <SettingsGroup title="Shop & team" />
+
         {/* Team accounts */}
-        <SettingsSection id="team-card" keywords="password login user staff employee account username role admin" title="Team accounts"
+        <SettingsSection id="team-card" keywords="password login user staff employee account username role admin" title="Team accounts" icon={Users}
           desc={<>Logins for father, staff and yourself. Tap the eye to see a password, or change it.</>}>
           <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_17rem] items-start">
           <ul className="space-y-2" data-testid="users-list">
@@ -716,7 +718,7 @@ export default function Settings() {
         </SettingsSection>
 
         {/* Suppliers */}
-        <SettingsSection id="suppliers-card" keywords="supplier distributor party agency deals in section pin phone whatsapp rename" title="Suppliers"
+        <SettingsSection id="suppliers-card" keywords="supplier distributor party agency deals in section pin phone whatsapp rename" title="Suppliers" icon={Truck}
           desc={<>Columns on the daily board · {suppliers.length.toLocaleString()} suppliers.</>}>
           <div className="mt-5 grid md:grid-cols-2 gap-4">
             <div>
@@ -834,6 +836,131 @@ export default function Settings() {
         <DeskCard suppliers={suppliers} />
         <CompaniesCard />
 
+        <SettingsGroup title="Daily work" />
+
+        {/* Mark as urgent: on/off for everyone (switch visible without opening the card) */}
+        <SettingsSection id="urgent-settings" keywords="urgent red important" title="Mark as urgent" icon={AlertTriangle}
+          desc={urgentOn ? "On — the team can mark items URGENT." : "Off — hidden everywhere."}
+          right={
+            <button type="button" role="switch" aria-checked={urgentOn} aria-label="Mark as urgent" onClick={toggleUrgent} data-testid="urgent-feature"
+              className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors ${urgentOn ? "bg-[#0F766E]" : "bg-[#B7CBC7]"}`}>
+              <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${urgentOn ? "translate-x-6" : "translate-x-1"}`} />
+            </button>
+          }>
+          <p className="mt-2 text-sm text-[#5B6F6B]">
+            When it's off, the "Mark as urgent" button, the red URGENT badges, the urgent ring and the Urgent filter in History are hidden for everyone.
+            Turn it on again and they all come back in their places.
+          </p>
+        </SettingsSection>
+
+        {/* Shloka of the day, health tip, festivals, line under messages */}
+        <DailyContentCard />
+        <MotionCard />
+
+        {/* Daily board + alerts */}
+        <SettingsSection id="board-settings" keywords="daily list board carry forward reminder alert time morning hide ordered items" title="Daily list & alerts" icon={CalendarClock}
+          desc={urgentOn ? "Move unordered items to the next day, hide ordered items, and urgent-item notifications." : "Move unordered items to the next day, and hide ordered items."}>
+          {carry !== null && (
+            <label className="mt-4 flex items-start gap-3 cursor-pointer">
+              <input type="checkbox" checked={carry} onChange={toggleCarry} data-testid="carry-forward" className="mt-1 h-4 w-4 accent-[#0F766E]" />
+              <span className="text-sm text-[#1A2E2C]">
+                Move items that weren't ordered to the next day
+                <span className="block text-xs text-[#5B6F6B]">Each morning, yesterday's unordered items come to today's list so nothing is forgotten. Ordered items stay in their day's history.</span>
+              </span>
+            </label>
+          )}
+          {hideOrderedItems !== null && (
+            <label className="mt-4 flex items-start gap-3 cursor-pointer">
+              <input type="checkbox" checked={hideOrderedItems} onChange={toggleHideOrderedItems} data-testid="hide-ordered-items" className="mt-1 h-4 w-4 accent-[#0F766E]" />
+              <span className="text-sm text-[#1A2E2C]">
+                Hide ordered items on the board
+                <span className="block text-xs text-[#5B6F6B]">Once an item is ticked as ordered it leaves the supplier's list on Today's Board, so only what's still to order is shown. Ordered items stay in History and the Short item list.</span>
+              </span>
+            </label>
+          )}
+          {urgentOn && notificationsSupported() && (
+            <div className="mt-5">
+              <button onClick={allowNotifications} data-testid="allow-notifications"
+                className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#D9E6E3] text-sm hover:bg-[#EAF3F1]">
+                <Bell size={15} /> Allow notifications on this device
+              </button>
+              <p className="text-xs text-[#5B6F6B] mt-2">When someone marks an item URGENT, admins get a ring and a notification.</p>
+            </div>
+          )}
+          <p className="text-xs text-[#5B6F6B] mt-4">Add WhatsApp numbers in Suppliers above to send order lists with one tap.</p>
+        </SettingsSection>
+
+        {/* Keys for other computers */}
+        <SettingsGroup title="Phones, computers & updates" />
+
+        {keys && (
+          <SettingsSection id="keys-settings" keywords="key api token computer connect" title="Keys for other computers" icon={KeyRound}
+            desc={<>Type these into the helper scripts on the Tally computer and the shop laptop. Keep them private, like passwords.</>}>
+            <div className="mt-4 space-y-3 text-sm">
+              <div className="rounded-xl bg-[#F5FAF9] border border-[#D9E6E3] p-3">
+                <div className="text-xs uppercase tracking-wider text-[#5B6F6B]">Server address</div>
+                <div className="flex items-center justify-between gap-2 mt-1">
+                  <code className="break-all">{window.location.origin}</code>
+                  <button onClick={() => copy(window.location.origin, "Address")} className="p-2 rounded-full hover:bg-white" title="Copy"><Copy size={14} /></button>
+                </div>
+              </div>
+              {[["tally_push_key", "Tally upload key"], ["backup_key", "Backup key"]].map(([name, label]) => (
+                <div key={name} className="rounded-xl bg-[#F5FAF9] border border-[#D9E6E3] p-3" data-testid={`key-${name}`}>
+                  <div className="text-xs uppercase tracking-wider text-[#5B6F6B]">{label}</div>
+                  <div className="text-xs text-[#5B6F6B]">{keys[name]?.about}</div>
+                  <div className="flex items-center justify-between gap-2 mt-1">
+                    <code className="break-all">{keys[name]?.key}</code>
+                    <div className="flex shrink-0">
+                      <button onClick={() => copy(keys[name]?.key, label)} className="p-2 rounded-full hover:bg-white" title="Copy"><Copy size={14} /></button>
+                      <button onClick={() => renewKey(name)} className="p-2 rounded-full hover:bg-white" title="Make a new key"><RefreshCw size={14} /></button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </SettingsSection>
+        )}
+
+        {/* Android app */}
+        <SettingsSection id="android-app" keywords="android apk phone install download app" title="Android app" icon={Smartphone}
+          desc={"Install the Stockbook app on phones — it updates itself."}>
+          <ol className="mt-3 list-decimal pl-5 space-y-1.5 text-sm text-[#3E4F4C]">
+            <li>
+              On the phone, download the app:{" "}
+              <a className="text-[#0F766E] underline break-all" href={APK_URL} target="_blank" rel="noreferrer" data-testid="apk-link">{APK_URL}</a>
+            </li>
+            <li>Open the downloaded <b>Stockbook.apk</b>. If the phone asks, allow "Install unknown apps" for Chrome / Files.</li>
+            <li>Open Stockbook. The login page opens by itself — no address to type.</li>
+            <li>Log in with the username and password from <b>Team accounts</b> above.</li>
+          </ol>
+          <PhoneAppOnServer />
+          {window.StockbookAndroid && typeof window.StockbookAndroid.changeServer === "function" && (
+            <button type="button" onClick={() => window.StockbookAndroid.changeServer()}
+              className="mt-2 text-xs text-[#5B6F6B] underline">Change this phone's server address</button>
+          )}
+          {window.location.origin !== APP_SERVER && (
+            <p className="mt-2 text-xs text-[#5B6F6B]" data-testid="server-address-note">
+              The app opens <b className="break-all">{APP_SERVER}</b> by itself. To use this server instead, press the phone's
+              Back button in the app → <b>Change server address</b> and type{" "}
+              <b className="break-all" data-testid="server-address">{window.location.origin}</b>
+            </p>
+          )}
+          <InstallMessage copy={copy} />
+          {typeof window.StockbookAndroid?.checkForUpdate === "function" && (
+            <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl bg-[#F5FAF9] border border-[#D9E6E3] p-3" data-testid="app-update">
+              <span className="text-sm text-[#1A2E2C]">This phone: app version <b>{window.StockbookAndroid.appVersion?.() || "?"}</b></span>
+              <button onClick={() => window.StockbookAndroid.checkForUpdate()} data-testid="app-update-check"
+                className="pill-btn inline-flex items-center gap-1.5 px-4 py-1.5 border border-[#D9E6E3] bg-white text-xs">
+                <RefreshCw size={13} /> Check for app update
+              </button>
+            </div>
+          )}
+          <p className="text-xs text-[#5B6F6B] mt-3">
+            The app updates itself: when a new version is out, each phone shows "Stockbook update — Update now" when the app is opened
+            (within a few minutes), then one tap on Install. New screens and features come from the server straight away, without any app update.
+          </p>
+        </SettingsSection>
+
         {/* Update Stockbook */}
         {version && (
           <SettingsSection id="update-card" keywords="update version new app upgrade latest automatic auto by itself" title="Update Stockbook" icon={Sparkles}
@@ -905,127 +1032,7 @@ export default function Settings() {
           </SettingsSection>
         )}
 
-        {/* Mark as urgent: on/off for everyone (switch visible without opening the card) */}
-        <SettingsSection id="urgent-settings" keywords="urgent red important" title="Mark as urgent" icon={AlertTriangle}
-          desc={urgentOn ? "On — the team can mark items URGENT." : "Off — hidden everywhere."}
-          right={
-            <button type="button" role="switch" aria-checked={urgentOn} aria-label="Mark as urgent" onClick={toggleUrgent} data-testid="urgent-feature"
-              className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors ${urgentOn ? "bg-[#0F766E]" : "bg-[#B7CBC7]"}`}>
-              <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${urgentOn ? "translate-x-6" : "translate-x-1"}`} />
-            </button>
-          }>
-          <p className="mt-2 text-sm text-[#5B6F6B]">
-            When it's off, the "Mark as urgent" button, the red URGENT badges, the urgent ring and the Urgent filter in History are hidden for everyone.
-            Turn it on again and they all come back in their places.
-          </p>
-        </SettingsSection>
-
-        {/* Shloka of the day, health tip, festivals, line under messages */}
-        <DailyContentCard />
-        <MotionCard />
-
-        {/* Daily board + alerts */}
-        <SettingsSection id="board-settings" keywords="daily list board carry forward reminder alert time morning hide ordered items" title="Daily list & alerts" icon={CalendarClock}
-          desc={urgentOn ? "Move unordered items to the next day, hide ordered items, and urgent-item notifications." : "Move unordered items to the next day, and hide ordered items."}>
-          {carry !== null && (
-            <label className="mt-4 flex items-start gap-3 cursor-pointer">
-              <input type="checkbox" checked={carry} onChange={toggleCarry} data-testid="carry-forward" className="mt-1 h-4 w-4 accent-[#0F766E]" />
-              <span className="text-sm text-[#1A2E2C]">
-                Move items that weren't ordered to the next day
-                <span className="block text-xs text-[#5B6F6B]">Each morning, yesterday's unordered items come to today's list so nothing is forgotten. Ordered items stay in their day's history.</span>
-              </span>
-            </label>
-          )}
-          {hideOrderedItems !== null && (
-            <label className="mt-4 flex items-start gap-3 cursor-pointer">
-              <input type="checkbox" checked={hideOrderedItems} onChange={toggleHideOrderedItems} data-testid="hide-ordered-items" className="mt-1 h-4 w-4 accent-[#0F766E]" />
-              <span className="text-sm text-[#1A2E2C]">
-                Hide ordered items on the board
-                <span className="block text-xs text-[#5B6F6B]">Once an item is ticked as ordered it leaves the supplier's list on Today's Board, so only what's still to order is shown. Ordered items stay in History and the Short item list.</span>
-              </span>
-            </label>
-          )}
-          {urgentOn && notificationsSupported() && (
-            <div className="mt-5">
-              <button onClick={allowNotifications} data-testid="allow-notifications"
-                className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#D9E6E3] text-sm hover:bg-[#EAF3F1]">
-                <Bell size={15} /> Allow notifications on this device
-              </button>
-              <p className="text-xs text-[#5B6F6B] mt-2">When someone marks an item URGENT, admins get a ring and a notification.</p>
-            </div>
-          )}
-          <p className="text-xs text-[#5B6F6B] mt-4">Add WhatsApp numbers in Suppliers above to send order lists with one tap.</p>
-        </SettingsSection>
-
-        {/* Keys for other computers */}
-        {keys && (
-          <SettingsSection id="keys-settings" keywords="key api token computer connect" title="Keys for other computers" icon={KeyRound}
-            desc={<>Type these into the helper scripts on the Tally computer and the shop laptop. Keep them private, like passwords.</>}>
-            <div className="mt-4 space-y-3 text-sm">
-              <div className="rounded-xl bg-[#F5FAF9] border border-[#D9E6E3] p-3">
-                <div className="text-xs uppercase tracking-wider text-[#5B6F6B]">Server address</div>
-                <div className="flex items-center justify-between gap-2 mt-1">
-                  <code className="break-all">{window.location.origin}</code>
-                  <button onClick={() => copy(window.location.origin, "Address")} className="p-2 rounded-full hover:bg-white" title="Copy"><Copy size={14} /></button>
-                </div>
-              </div>
-              {[["tally_push_key", "Tally upload key"], ["backup_key", "Backup key"]].map(([name, label]) => (
-                <div key={name} className="rounded-xl bg-[#F5FAF9] border border-[#D9E6E3] p-3" data-testid={`key-${name}`}>
-                  <div className="text-xs uppercase tracking-wider text-[#5B6F6B]">{label}</div>
-                  <div className="text-xs text-[#5B6F6B]">{keys[name]?.about}</div>
-                  <div className="flex items-center justify-between gap-2 mt-1">
-                    <code className="break-all">{keys[name]?.key}</code>
-                    <div className="flex shrink-0">
-                      <button onClick={() => copy(keys[name]?.key, label)} className="p-2 rounded-full hover:bg-white" title="Copy"><Copy size={14} /></button>
-                      <button onClick={() => renewKey(name)} className="p-2 rounded-full hover:bg-white" title="Make a new key"><RefreshCw size={14} /></button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </SettingsSection>
-        )}
-
-        {/* Android app */}
-        <SettingsSection id="android-app" keywords="android apk phone install download app" title="Android app" icon={Smartphone}
-          desc={"Install the Stockbook app on phones — it updates itself."}>
-          <ol className="mt-3 list-decimal pl-5 space-y-1.5 text-sm text-[#3E4F4C]">
-            <li>
-              On the phone, download the app:{" "}
-              <a className="text-[#0F766E] underline break-all" href={APK_URL} target="_blank" rel="noreferrer" data-testid="apk-link">{APK_URL}</a>
-            </li>
-            <li>Open the downloaded <b>Stockbook.apk</b>. If the phone asks, allow "Install unknown apps" for Chrome / Files.</li>
-            <li>Open Stockbook. The login page opens by itself — no address to type.</li>
-            <li>Log in with the username and password from <b>Team accounts</b> above.</li>
-          </ol>
-          <PhoneAppOnServer />
-          {window.StockbookAndroid && typeof window.StockbookAndroid.changeServer === "function" && (
-            <button type="button" onClick={() => window.StockbookAndroid.changeServer()}
-              className="mt-2 text-xs text-[#5B6F6B] underline">Change this phone's server address</button>
-          )}
-          {window.location.origin !== APP_SERVER && (
-            <p className="mt-2 text-xs text-[#5B6F6B]" data-testid="server-address-note">
-              The app opens <b className="break-all">{APP_SERVER}</b> by itself. To use this server instead, press the phone's
-              Back button in the app → <b>Change server address</b> and type{" "}
-              <b className="break-all" data-testid="server-address">{window.location.origin}</b>
-            </p>
-          )}
-          <InstallMessage copy={copy} />
-          {typeof window.StockbookAndroid?.checkForUpdate === "function" && (
-            <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl bg-[#F5FAF9] border border-[#D9E6E3] p-3" data-testid="app-update">
-              <span className="text-sm text-[#1A2E2C]">This phone: app version <b>{window.StockbookAndroid.appVersion?.() || "?"}</b></span>
-              <button onClick={() => window.StockbookAndroid.checkForUpdate()} data-testid="app-update-check"
-                className="pill-btn inline-flex items-center gap-1.5 px-4 py-1.5 border border-[#D9E6E3] bg-white text-xs">
-                <RefreshCw size={13} /> Check for app update
-              </button>
-            </div>
-          )}
-          <p className="text-xs text-[#5B6F6B] mt-3">
-            The app updates itself: when a new version is out, each phone shows "Stockbook update — Update now" when the app is opened
-            (within a few minutes), then one tap on Install. New screens and features come from the server straight away, without any app update.
-          </p>
-        </SettingsSection>
-
+        <SettingsGroup title="Data & backup" />
         <StorageCard />
 
         {/* Backups */}
@@ -1077,6 +1084,8 @@ export default function Settings() {
 
         {/* Health checks + email alerts */}
         <HealthAlertsCard />
+
+        {tally && <SettingsGroup title="Tally" />}
 
         {/* Tally Prime connection */}
         {tally && (
