@@ -1,10 +1,10 @@
 {
   "files": {
-    "main.css": "/static/css/main.9aa6ae37.css",
-    "main.js": "/static/js/main.21362827.js",
-    "static/js/755.9e18ecf0.chunk.js": "/static/js/755.9e18ecf0.chunk.js",
+    "main.css": "/static/css/main.c4f257e1.css",
+    "main.js": "/static/js/main.9163be0b.js",
+    "static/js/755.aa5e595e.chunk.js": "/static/js/755.aa5e595e.chunk.js",
     "static/js/318.62589ceb.chunk.js": "/static/js/318.62589ceb.chunk.js",
-    "static/js/234.e2556969.chunk.js": "/static/js/234.e2556969.chunk.js",
+    "static/js/234.2d9521a5.chunk.js": "/static/js/234.2d9521a5.chunk.js",
     "static/js/984.6096852d.chunk.js": "/static/js/984.6096852d.chunk.js",
     "static/js/688.dfd734b1.chunk.js": "/static/js/688.dfd734b1.chunk.js",
     "static/js/27.3e15e50f.chunk.js": "/static/js/27.3e15e50f.chunk.js",
@@ -25,7 +25,7 @@
     "static/js/563.4223ee1d.chunk.js": "/static/js/563.4223ee1d.chunk.js",
     "static/js/909.9d2d99bb.chunk.js": "/static/js/909.9d2d99bb.chunk.js",
     "static/js/735.40d29727.chunk.js": "/static/js/735.40d29727.chunk.js",
-    "static/js/321.d9fdd233.chunk.js": "/static/js/321.d9fdd233.chunk.js",
+    "static/js/321.d63b0dd4.chunk.js": "/static/js/321.d63b0dd4.chunk.js",
     "static/media/tiro-devanagari-sanskrit-devanagari-400-normal.woff2": "/static/media/tiro-devanagari-sanskrit-devanagari-400-normal.b40b2dbe6b1417d03265.woff2",
     "static/media/tiro-devanagari-sanskrit-devanagari-400-normal.woff": "/static/media/tiro-devanagari-sanskrit-devanagari-400-normal.3dcef1cc8b6bb93321b6.woff",
     "static/media/cormorant-garamond-latin-600-italic.woff": "/static/media/cormorant-garamond-latin-600-italic.fc22a3c2c01c7df40db9.woff",
@@ -131,11 +131,11 @@
     "static/media/plus-jakarta-sans-cyrillic-ext-500-normal.woff2": "/static/media/plus-jakarta-sans-cyrillic-ext-500-normal.ada8bcf77a78b6860a69.woff2",
     "static/media/plus-jakarta-sans-cyrillic-ext-600-normal.woff2": "/static/media/plus-jakarta-sans-cyrillic-ext-600-normal.e1e17320580c3cad3aa8.woff2",
     "static/media/plus-jakarta-sans-cyrillic-ext-700-normal.woff2": "/static/media/plus-jakarta-sans-cyrillic-ext-700-normal.a0e96d83baf4846fa06c.woff2",
-    "main.9aa6ae37.css.map": "/static/css/main.9aa6ae37.css.map",
-    "main.21362827.js.map": "/static/js/main.21362827.js.map",
-    "755.9e18ecf0.chunk.js.map": "/static/js/755.9e18ecf0.chunk.js.map",
+    "main.c4f257e1.css.map": "/static/css/main.c4f257e1.css.map",
+    "main.9163be0b.js.map": "/static/js/main.9163be0b.js.map",
+    "755.aa5e595e.chunk.js.map": "/static/js/755.aa5e595e.chunk.js.map",
     "318.62589ceb.chunk.js.map": "/static/js/318.62589ceb.chunk.js.map",
-    "234.e2556969.chunk.js.map": "/static/js/234.e2556969.chunk.js.map",
+    "234.2d9521a5.chunk.js.map": "/static/js/234.2d9521a5.chunk.js.map",
     "984.6096852d.chunk.js.map": "/static/js/984.6096852d.chunk.js.map",
     "688.dfd734b1.chunk.js.map": "/static/js/688.dfd734b1.chunk.js.map",
     "27.3e15e50f.chunk.js.map": "/static/js/27.3e15e50f.chunk.js.map",
@@ -156,10 +156,10 @@
     "563.4223ee1d.chunk.js.map": "/static/js/563.4223ee1d.chunk.js.map",
     "909.9d2d99bb.chunk.js.map": "/static/js/909.9d2d99bb.chunk.js.map",
     "735.40d29727.chunk.js.map": "/static/js/735.40d29727.chunk.js.map",
-    "321.d9fdd233.chunk.js.map": "/static/js/321.d9fdd233.chunk.js.map"
+    "321.d63b0dd4.chunk.js.map": "/static/js/321.d63b0dd4.chunk.js.map"
   },
   "entrypoints": [
-    "static/css/main.9aa6ae37.css",
-    "static/js/main.21362827.js"
+    "static/css/main.c4f257e1.css",
+    "static/js/main.9163be0b.js"
   ]
 }

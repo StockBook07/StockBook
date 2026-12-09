@@ -10,6 +10,7 @@ import ShlokaCard from "../components/ShlokaCard";
 import { useQuickAdd } from "../lib/quickAdd";
 import { PasteListButton } from "../components/PasteListDialog";
 import ScanVoice from "../components/ScanVoice";
+import { takeSpokenQty } from "../lib/voiceParse";
 import { newClientId, enqueue, pendingNotes, isNetworkError, blobToDataUrl, sendOrKeep, withPendingChanges } from "../lib/offlineQueue";
 import { api, formatApiError } from "../lib/api";
 import { CATEGORIES, categoryById } from "../lib/categories";
@@ -202,7 +203,7 @@ export default function EmployeeHome() {
 
   const openEntry = (category, medicine, name, barcode = null) => {
     setEntry({ category, medicine, name, barcode });
-    setQuantity("");
+    setQuantity(takeSpokenQty()); // "Dolo do patta" said into the mic -> "2 strips"
     setRequired("");
     setCompany(medicine?.company || ""); // known company filled in (can be changed)
     setUrgent(false);

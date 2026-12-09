@@ -21,6 +21,7 @@ import RatesSheet, { BestRate } from "../components/RatesSheet";
 import SupplierLinkSheet from "../components/SupplierLinkSheet";
 import { PasteListButton } from "../components/PasteListDialog";
 import ScanVoice from "../components/ScanVoice";
+import { takeSpokenQty } from "../lib/voiceParse";
 import SupplierMultiPicker from "../components/SupplierMultiPicker";
 import SupplierPicker from "../components/SupplierPicker";
 import { undoToast } from "../lib/undo";
@@ -101,11 +102,11 @@ function AdminQuickAdd({ onSaved }) {
     } catch { toast("New barcode — type the medicine name"); }
   };
 
-  const handleSelect = (m) => { setSelected(m); setName(m.name); setQuantity(""); setCompany(m.company || ""); setShowQty(true); };
+  const handleSelect = (m) => { setSelected(m); setName(m.name); setQuantity(takeSpokenQty()); setCompany(m.company || ""); setShowQty(true); };
   // Typed a medicine that isn't in the database yet: note it as typed
   // Esc / Backspace from the Quantity box: back to the item box (its name is still there) to change it
   const backToItem = () => { closeQty(); setTimeout(() => focusField(document.querySelector('[data-testid="admin-medicine-input"]')), 60); };
-  const addTyped = () => { if (!name.trim()) return; setSelected(null); setQuantity(""); setCompany(""); setShowQty(true); };
+  const addTyped = () => { if (!name.trim()) return; setSelected(null); setQuantity(takeSpokenQty()); setCompany(""); setShowQty(true); };
   const submitAdd = async () => {
     if (saving) return;
     setSaving(true);
