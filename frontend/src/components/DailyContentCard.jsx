@@ -3,9 +3,9 @@ import { Flower2, Plus, Trash2, ImageDown, RotateCcw, Pencil, Check, X } from "l
 import { toast } from "sonner";
 import SettingsSection from "./SettingsSection";
 import { api, formatApiError } from "../lib/api";
-import { useDaily, setDaily, festivalsOf } from "../lib/daily";
+import { useDaily, setDaily, festivalsOf, quoteStyleOf } from "../lib/daily";
 import { THEME_NAMES, themeOf } from "../lib/festivalThemes";
-import { shlokaLine } from "../lib/shlokas";
+import { quoteLine, QUOTE_STYLES } from "../lib/shlokas";
 import { shareFestivalPicture } from "./FestivalBanner";
 import { askConfirm } from "./ConfirmDialog";
 import { scheduleMorning } from "../lib/morning";
@@ -26,6 +26,7 @@ export default function DailyContentCard() {
   useEffect(() => { setShop(daily.shop_name || ""); }, [daily.shop_name]);
   const list = festivalsOf(daily);
   const custom = Array.isArray(daily.festivals);
+  const style = quoteStyleOf(daily);
 
   const save = async (body, ok) => {
     setBusy(true);
@@ -58,12 +59,25 @@ export default function DailyContentCard() {
 
   return (
     <SettingsSection id="daily-settings" keywords="shloka gita quote tip health festival diwali holi greeting picture status whatsapp morning notification shop name"
-      title="Shloka, tips & festivals" icon={Flower2}
-      desc="Gita shloka of the day, health tip, festival greetings and the line under messages.">
+      title="Daily quote, tips & festivals" icon={Flower2}
+      desc="Quote of the day (Gita shloka, a thought for everyone, or none), health tip and festival greetings.">
       <div className="mt-4 grid gap-4">
+        <div data-testid="daily-quote-style">
+          <span className="text-sm font-medium text-[#1A2E2C]">Daily quote</span>
+          <span className="block text-xs text-[#5B6F6B]">Shown on the board, the login page, the morning note and under messages. Pick “Thought of the day” for simple good thoughts that suit people of every faith.</span>
+          <div className="mt-2 flex flex-wrap gap-2" role="radiogroup" aria-label="Daily quote">
+            {QUOTE_STYLES.map((q) => (
+              <button key={q.id} type="button" role="radio" aria-checked={style === q.id} disabled={busy} data-testid={`daily-quote-${q.id}`}
+                onClick={() => style !== q.id && save({ quote_style: q.id }, q.id === "off" ? "Daily quote off" : `Daily quote: ${q.label}`)}
+                className={`pill-btn px-4 py-2 text-sm border ${style === q.id ? "bg-[#0F766E] text-white border-[#0F766E]" : "bg-white text-[#1A2E2C] border-[#D9E6E3] hover:bg-[#EAF3F1]"}`}>
+                {q.label}
+              </button>
+            ))}
+          </div>
+        </div>
         <label className="block">
           <span className="text-sm font-medium text-[#1A2E2C]">Shop name on pictures</span>
-          <span className="block text-xs text-[#5B6F6B]">Printed on the shloka and festival pictures you share on WhatsApp status.</span>
+          <span className="block text-xs text-[#5B6F6B]">Printed on the quote and festival pictures you share on WhatsApp status.</span>
           <div className="mt-2 flex gap-2 max-w-md">
             <input value={shop} onChange={(e) => setShop(e.target.value)} maxLength={80} placeholder="e.g. Shree Medical Store" data-testid="daily-shop-name"
               className="flex-1 min-w-0 px-4 py-2.5 rounded-full border border-[#D9E6E3] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30" />
@@ -72,19 +86,19 @@ export default function DailyContentCard() {
           </div>
         </label>
 
-        <label className="flex items-start gap-3 cursor-pointer">
+        {style !== "off" && <label className="flex items-start gap-3 cursor-pointer">
           <input type="checkbox" checked={daily.shloka_in_messages !== false} disabled={busy} data-testid="daily-shloka-line"
-            onChange={(e) => save({ shloka_in_messages: e.target.checked }, e.target.checked ? "Shloka line on" : "Shloka line off")} className="mt-1 h-4 w-4 accent-[#0F766E]" />
+            onChange={(e) => save({ shloka_in_messages: e.target.checked }, e.target.checked ? "Quote line on" : "Quote line off")} className="mt-1 h-4 w-4 accent-[#0F766E]" />
           <span className="text-sm text-[#1A2E2C]">
-            Add a short shloka line under WhatsApp messages and PDFs
+            Add a short quote line under WhatsApp messages and PDFs
             <span className="block text-xs text-[#5B6F6B] mt-0.5">Order lists, return lists and customer messages end with today's line, like:</span>
-            <span className="block text-xs text-[#5B6F6B] italic mt-0.5">{shlokaLine()}</span>
+            <span className="block text-xs text-[#5B6F6B] italic mt-0.5">{quoteLine(style)}</span>
           </span>
-        </label>
+        </label>}
 
-        <div className="rounded-2xl bg-[#F5FAF9] border border-[#D9E6E3] px-4 py-3 text-sm text-[#3E4F4C]">
-          <b>Morning shloka:</b> in the Android app, tap the bell on the “Shloka of the day” card. Every morning at 8 AM the phone shows that day's shloka and health tip (and the greeting on festival days).
-        </div>
+        {style !== "off" && <div className="rounded-2xl bg-[#F5FAF9] border border-[#D9E6E3] px-4 py-3 text-sm text-[#3E4F4C]">
+          <b>Morning note:</b> in the Android app, tap the bell on the quote card. Every morning at 8 AM the phone shows that day's quote and health tip (and the greeting on festival days).
+        </div>}
 
         <div>
           <div className="flex flex-wrap items-center gap-2">

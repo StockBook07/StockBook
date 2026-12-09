@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AppShell from "../components/AppShell";
+import { EmptyState } from "../components/Sheet";
+import { focusMainInput } from "../lib/quickAdd";
 import MedicineAutocomplete, { forgetReturnSuggestions } from "../components/MedicineAutocomplete";
 import QtyInput from "../components/QtyInput";
 import { tallyKeys, focusStep } from "../lib/tally";
@@ -12,7 +14,6 @@ import { joinQty, splitQty } from "../lib/returnsQty";
 import { useLiveRefresh } from "../lib/live";
 import { whatsappUrl, openExternal, saveDownload, printPdf } from "../lib/device";
 import { withShloka } from "../lib/daily";
-import { shlokaLine } from "../lib/shlokas";
 import { toast } from "sonner";
 import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X, FileText, Printer, Search } from "lucide-react";
 import { smartMatch } from "../lib/search";
@@ -65,7 +66,7 @@ function returnText(supplier, items) {
     lines.push("", `*${dayLabel(day)}*`);
     rows.forEach((r) => lines.push([r.quantity, r.medicine_name, r.mrp].filter((x) => String(x || "").trim()).join("  ")));
   });
-  return withShloka(lines.join("\n"), shlokaLine());
+  return withShloka(lines.join("\n"));
 }
 
 /** Small add-row at the bottom of a supplier's card: keeps adding to that party. */
@@ -413,7 +414,7 @@ export default function ReturnsPage() {
       <div className={`px-3 sm:px-4 md:px-10 pt-5 md:pt-7 pb-72 ${view === "unsorted" && isAdmin ? "max-w-6xl" : "max-w-4xl"}`}>
         <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B]">Returns</div>
         <h1 className="font-serif text-3xl md:text-4xl mt-1 text-[#1A2E2C]">Item Return List</h1>
-        <p className="mt-2 text-[#5B6F6B] text-sm">
+        <p className="mt-2 text-[#5B6F6B] text-sm hidden sm:block">
           {isAdmin ? "Items to give back to a party, listed under each supplier. Each item is saved in the Medicine Database with its MRP and packing."
             : "Note items that have to go back: item name, quantity, packing and MRP. Your items stay on your list; the admin picks the party."}
         </p>
@@ -494,10 +495,11 @@ export default function ReturnsPage() {
         {loading ? (
           <div className="text-[#5B6F6B] font-serif text-2xl py-16 text-center">Loading…</div>
         ) : groups.length === 0 ? (
-          <div className="text-center text-[#5B6F6B] py-16">
-            <PackageOpen size={22} className="mx-auto mb-2 opacity-70" />
-            {tab === "pending" ? "Nothing to return." : "Nothing returned in the last 60 days."}
-          </div>
+          tab === "pending"
+            ? <EmptyState icon={PackageOpen} title="Nothing to return" testid="returns-empty"
+                text="Expired, damaged or extra stock? Type the item in the box above and it goes on the right supplier's return list."
+                action="Add an item to return" onAction={() => focusMainInput()} />
+            : <EmptyState icon={PackageOpen} title="Nothing returned yet" text="Items you send back in the last 60 days show here." testid="returns-empty" />
         ) : (
           <div className="space-y-3">
             {groups.map(([supplier, list, listNo, gkey]) => (

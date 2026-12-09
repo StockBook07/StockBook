@@ -1,9 +1,9 @@
 import React, { useState } from "react";
-import { ChevronLeft, ChevronRight, ChevronDown, Share2, ImageDown, Bell, BellOff, HeartPulse } from "lucide-react";
+import { ChevronLeft, ChevronRight, ChevronDown, Share2, ImageDown, Bell, BellOff, HeartPulse, Sprout } from "lucide-react";
 import { toast } from "sonner";
-import { shlokaFor, tipFor } from "../lib/shlokas";
+import { shlokaFor, thoughtFor, tipFor } from "../lib/shlokas";
 import { whatsappUrl, openExternal } from "../lib/device";
-import { useDaily } from "../lib/daily";
+import { useDaily, quoteStyleOf } from "../lib/daily";
 import { dailyImage, shareImage } from "../lib/shareImage";
 import { morningAvailable, morningOn, setMorningOn, MORNING_HOUR } from "../lib/morning";
 
@@ -48,8 +48,9 @@ export default function ShlokaCard({ variant = "card", className = "" }) {
   const toggle = () => { setOpen((o) => { write(OPEN_KEY, o ? "0" : "1"); return !o; }); };
   const toggleBell = () => {
     const on = !bell; setBell(on); setMorningOn(on);
-    toast.success(on ? `Morning shloka on this phone: every day at ${MORNING_HOUR}:00 AM` : "Morning shloka off on this phone");
+    toast.success(on ? `Morning note on this phone: every day at ${MORNING_HOUR}:00 AM` : "Morning note off on this phone");
   };
+  const style = quoteStyleOf(daily);
   const picture = async () => {
     setMaking(true);
     try {
@@ -59,6 +60,12 @@ export default function ShlokaCard({ variant = "card", className = "" }) {
     } catch { toast.error("Couldn't make the picture"); }
     finally { setMaking(false); }
   };
+
+  if (style === "off") return null;
+  if (style === "thoughts") {
+    return <ThoughtCard variant={variant} className={className} offset={offset} setOffset={setOffset}
+      open={open} toggle={toggle} bell={bell} toggleBell={toggleBell} shopName={daily.shop_name} />;
+  }
 
   if (variant === "compact") {
     return (
@@ -140,6 +147,83 @@ export default function ShlokaCard({ variant = "card", className = "" }) {
           <ImageDown size={14} /> {making ? "Making…" : "Picture for status"}
         </button>
         <button type="button" onClick={() => openExternal(whatsappUrl("", shareText(s, t, daily.shop_name)))} data-testid="shloka-share" aria-label="Share on WhatsApp"
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs ${hero ? "text-white/85 hover:bg-white/10" : "text-[#0F766E] border border-[#D9E6E3] bg-white hover:bg-[#EAF3F1]"}`}>
+          <Share2 size={13} /> Share text
+        </button>
+      </div>
+    </figure>
+  );
+}
+
+/** The same card for shops that chose "Thought of the day": a good thought for everyone + the health tip (English). */
+function ThoughtCard({ variant, className, offset, setOffset, open, toggle, bell, toggleBell, shopName }) {
+  const [making, setMaking] = useState(false);
+  const now = new Date();
+  const th = thoughtFor(now, offset);
+  const t = tipFor(now, offset);
+  if (!th) return null;
+  const text = `“${th.en}”\n\n♥ Health tip: ${t.en}` + (shopName ? `\n\n— ${shopName}` : "");
+  const picture = async () => {
+    setMaking(true);
+    try {
+      const blob = await dailyImage({ thought: th, tip: t, shopName });
+      const how = await shareImage(blob, "thought-of-the-day.png", "Thought of the day");
+      if (how === "saved") toast.success("Picture saved — share it on WhatsApp status");
+    } catch { toast.error("Couldn't make the picture"); }
+    finally { setMaking(false); }
+  };
+  if (variant === "compact") {
+    return (
+      <p className={`font-quote italic text-[17px] leading-snug text-[#5B6F6B] ${className}`} data-testid="thought-compact">“{th.en}”</p>
+    );
+  }
+  const hero = variant === "hero";
+  const btn = hero ? "text-white/80 hover:bg-white/10" : "text-[#5B6F6B] hover:bg-white";
+  if (!hero && !open) {
+    return (
+      <button type="button" onClick={toggle} data-testid="shloka-card"
+        className={`w-full flex items-center gap-3 text-left rounded-2xl border border-[#D9E6E3] bg-gradient-to-r from-[#F1F8F6] via-white to-[#E3F4F0] px-4 py-2.5 ${className}`}>
+        <Sprout className="w-5 h-5 text-[#0F766E] shrink-0" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[10px] uppercase tracking-[0.22em] text-[#0F766E]">Thought of the day</span>
+          <span className="block text-[15px] text-[#3E4F4C] truncate">{th.en}</span>
+        </span>
+        <ChevronDown size={16} className="text-[#5B6F6B] shrink-0" />
+      </button>
+    );
+  }
+  return (
+    <figure data-testid="shloka-card"
+      className={`anim-rise relative overflow-hidden rounded-3xl ${hero ? "bg-white/10 border border-white/20 backdrop-blur-sm" : "border border-[#D9E6E3] bg-gradient-to-br from-[#F1F8F6] via-white to-[#E3F4F0]"} px-5 py-4 sm:px-6 sm:py-5 ${className}`}>
+      <div className="relative flex items-center gap-1.5">
+        <Sprout className={`w-5 h-5 shrink-0 ${hero ? "text-[#BFF0E4]" : "text-[#0F766E]"}`} />
+        <div className={`flex-1 min-w-0 text-[10px] sm:text-[11px] uppercase tracking-[0.22em] ${hero ? "text-[#BFF0E4]" : "text-[#0F766E]"}`}>Thought of the day</div>
+        <button type="button" onClick={() => setOffset((o) => o - 1)} aria-label="Previous thought" data-testid="shloka-prev" className={`p-1.5 rounded-full ${btn}`}><ChevronLeft size={16} /></button>
+        <button type="button" onClick={() => setOffset((o) => o + 1)} aria-label="Next thought" data-testid="shloka-next" className={`p-1.5 rounded-full ${btn}`}><ChevronRight size={16} /></button>
+        {!hero && morningAvailable() && (
+          <button type="button" onClick={toggleBell} aria-label={bell ? "Turn off the morning note" : "Turn on the morning note"} title={`Morning note at ${MORNING_HOUR}:00 AM`}
+            data-testid="shloka-bell" className={`p-1.5 rounded-full ${btn} ${bell ? "!text-[#0F766E]" : ""}`}>{bell ? <Bell size={16} /> : <BellOff size={16} />}</button>
+        )}
+        {!hero && <button type="button" onClick={toggle} aria-label="Fold" data-testid="shloka-fold" className={`p-1.5 rounded-full ${btn}`}><ChevronDown size={16} className="rotate-180" /></button>}
+      </div>
+      <blockquote className="relative mt-3">
+        <p className={`anim-fade font-quote italic text-xl sm:text-[22px] leading-snug ${hero ? "text-white" : "text-[#1A2E2C]"}`} data-testid="thought-text" key={th.en}>“{th.en}”</p>
+      </blockquote>
+      {!hero && (
+        <div className="relative mt-4 pt-3 border-t border-[#D9E6E3] flex items-start gap-2.5" data-testid="health-tip">
+          <span className="mt-0.5 w-7 h-7 rounded-full bg-[#E3F4F0] text-[#0F766E] flex items-center justify-center shrink-0"><HeartPulse size={15} /></span>
+          <div className="min-w-0 flex-1">
+            <div className="text-[10px] sm:text-[11px] uppercase tracking-[0.22em] text-[#0F766E]">Health tip of the day</div>
+            <p className="mt-0.5 text-[15px] leading-snug text-[#1A2E2C]" data-testid="health-tip-text">{t.en}</p>
+          </div>
+        </div>
+      )}
+      <div className="relative mt-3 flex flex-wrap items-center justify-end gap-1.5">
+        <button type="button" onClick={picture} disabled={making} data-testid="shloka-picture"
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium disabled:opacity-50 ${hero ? "bg-white/15 text-white hover:bg-white/25" : "bg-[#0F766E] text-white hover:bg-[#115E59]"}`}>
+          <ImageDown size={14} /> {making ? "Making…" : "Picture for status"}
+        </button>
+        <button type="button" onClick={() => openExternal(whatsappUrl("", text))} data-testid="shloka-share" aria-label="Share on WhatsApp"
           className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs ${hero ? "text-white/85 hover:bg-white/10" : "text-[#0F766E] border border-[#D9E6E3] bg-white hover:bg-[#EAF3F1]"}`}>
           <Share2 size={13} /> Share text
         </button>

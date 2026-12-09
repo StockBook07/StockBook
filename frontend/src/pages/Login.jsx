@@ -2,7 +2,6 @@ import React, { useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useNavigate, Navigate, Link } from "react-router-dom";
 import { formatApiError } from "../lib/api";
-import { toast } from "sonner";
 import { Eye, EyeOff, ShieldCheck, Pill, HeartPulse } from "lucide-react";
 import Logo, { LogoMark } from "../components/Logo";
 import ShlokaCard from "../components/ShlokaCard";
@@ -28,7 +27,6 @@ export default function Login() {
     setSubmitting(true);
     try {
       const data = await login(username, password);
-      toast.success(`Welcome back, ${data.name}`);
       navigate(data.role === "admin" ? "/admin" : data.role === "desk" ? "/desk" : "/employee");
     } catch (err) {
       setError(formatApiError(err.response?.data?.detail) || err.message);

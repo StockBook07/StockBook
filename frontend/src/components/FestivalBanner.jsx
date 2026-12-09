@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { X, ImageDown, Share2 } from "lucide-react";
 import { toast } from "sonner";
 import { festivalFor, shlokaFor, localIso } from "../lib/shlokas";
-import { useDaily, festivalsOf } from "../lib/daily";
+import { useDaily, festivalsOf, dailyNow, quoteStyleOf } from "../lib/daily";
 import { themeOf } from "../lib/festivalThemes";
 import { festivalImage, shareImage } from "../lib/shareImage";
 import { whatsappUrl, openExternal } from "../lib/device";
@@ -15,7 +15,7 @@ export const festivalTitle = (f) => (/^happy\b/i.test(f.name) ? f.name : `Happy 
 /** Make and share the greeting picture for a festival (also used by the Settings list). */
 export async function shareFestivalPicture(festival, shopName) {
   try {
-    const blob = await festivalImage({ festival, shopName, shloka: shlokaFor() });
+    const blob = await festivalImage({ festival, shopName, shloka: quoteStyleOf(dailyNow()) === "gita" ? shlokaFor() : null });
     const name = `${festival.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.png`;
     const how = await shareImage(blob, name, festivalTitle(festival));
     if (how === "saved") toast.success("Picture saved — share it on WhatsApp status");

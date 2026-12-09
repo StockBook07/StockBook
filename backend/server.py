@@ -4777,7 +4777,7 @@ def export_pdf(date: Optional[str] = None, supplier_id: Optional[str] = None, _:
 
 
 # ---------- Daily content: shop name, shloka line under messages, festival list ----------
-DAILY_KEYS = ["shop_name", "shloka_in_messages", "festivals"]
+DAILY_KEYS = ["shop_name", "shloka_in_messages", "festivals", "quote_style"]
 
 
 def _daily_settings(conn: sqlite3.Connection) -> dict:
@@ -4786,21 +4786,26 @@ def _daily_settings(conn: sqlite3.Connection) -> dict:
         fest = json.loads(st["festivals"]) if st["festivals"] else None
     except ValueError:
         fest = None
-    return {"shop_name": st["shop_name"], "shloka_in_messages": st["shloka_in_messages"] != "0", "festivals": fest}
+    style = st["quote_style"] if st["quote_style"] in daily.QUOTE_STYLES else "gita"
+    return {"shop_name": st["shop_name"], "shloka_in_messages": st["shloka_in_messages"] != "0", "festivals": fest,
+            "quote_style": style}
+
+
+def _quote_style(conn: sqlite3.Connection) -> str:
+    st = _get_settings(conn, ["shloka_in_messages", "quote_style"])
+    if st["shloka_in_messages"] == "0":
+        return "off"
+    return st["quote_style"] if st["quote_style"] in daily.QUOTE_STYLES else "gita"
 
 
 def _with_shloka(conn: sqlite3.Connection, text: str) -> str:
-    """WhatsApp text + today's shloka line at the bottom (unless switched off in Settings)."""
-    if _get_settings(conn, ["shloka_in_messages"])["shloka_in_messages"] == "0":
-        return text
-    line = daily.shloka_line()
+    """WhatsApp text + today's quote line at the bottom (unless switched off in Settings)."""
+    line = daily.quote_line(_quote_style(conn))
     return f"{text.rstrip()}\n\n{line}" if line else text
 
 
 def _pdf_shloka(conn: sqlite3.Connection) -> str:
-    if _get_settings(conn, ["shloka_in_messages"])["shloka_in_messages"] == "0":
-        return ""
-    return daily.shloka_line_plain()
+    return daily.quote_line(_quote_style(conn), plain=True)
 
 
 class FestivalIn(BaseModel):
@@ -4813,6 +4818,7 @@ class FestivalIn(BaseModel):
 class DailyIn(BaseModel):
     shop_name: Optional[str] = None
     shloka_in_messages: Optional[bool] = None
+    quote_style: Optional[str] = None
     festivals: Optional[List[FestivalIn]] = None
     reset_festivals: Optional[bool] = None
 
@@ -4831,7 +4837,12 @@ def put_daily(payload: DailyIn, admin: dict = Depends(require_admin), conn: sqli
         notes.append(f"shop name: {vals['shop_name'] or '(none)'}")
     if payload.shloka_in_messages is not None:
         vals["shloka_in_messages"] = "1" if payload.shloka_in_messages else "0"
-        notes.append("shloka line under messages " + ("on" if payload.shloka_in_messages else "off"))
+        notes.append("quote line under messages " + ("on" if payload.shloka_in_messages else "off"))
+    if payload.quote_style is not None:
+        if payload.quote_style not in daily.QUOTE_STYLES:
+            raise HTTPException(status_code=400, detail="Choose Bhagavad Gita, Thought of the day or Off")
+        vals["quote_style"] = payload.quote_style
+        notes.append("daily quote: " + {"gita": "Bhagavad Gita", "thoughts": "Thought of the day", "off": "off"}[payload.quote_style])
     if payload.reset_festivals:
         vals["festivals"] = ""
         notes.append("festival list back to the built-in one")
@@ -4847,7 +4858,7 @@ def put_daily(payload: DailyIn, admin: dict = Depends(require_admin), conn: sqli
         notes.append(f"festival list saved ({len(out)})")
     if vals:
         _put_settings(conn, vals)
-        log_activity(conn, admin, "Changed daily shloka & festivals", "; ".join(notes))
+        log_activity(conn, admin, "Changed daily quote & festivals", "; ".join(notes))
     return _daily_settings(conn)
 
 

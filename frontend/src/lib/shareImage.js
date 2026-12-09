@@ -108,7 +108,8 @@ async function footer(ctx, y, shopName, color) {
 }
 
 /** Shloka + health tip picture. lang: "en" | "hi" for the meanings. */
-export async function dailyImage({ shloka, tip, lang = "en", shopName = "" }) {
+export async function dailyImage({ shloka, thought, tip, lang = "en", shopName = "" }) {
+  if (thought) { lang = "en"; shloka = { sa: [], en: thought.en, hi: thought.en, ref: "" }; }
   await fontsReady();
   const c = document.createElement("canvas"); c.width = W; c.height = H;
   const ctx = c.getContext("2d");
@@ -122,6 +123,7 @@ export async function dailyImage({ shloka, tip, lang = "en", shopName = "" }) {
   const meanFont = lang === "hi" ? `50px ${DEVA}` : `italic 58px ${QUOTE}`, meanLh = lang === "hi" ? 78 : 72;
   const tipFont = lang === "hi" ? `40px ${DEVA}` : `500 40px ${BODY}`;
   ctx.font = `66px ${DEVA}`; const saLines = shloka.sa.flatMap((l) => wrap(ctx, l, W - 140));
+  const quoteTop = thought ? -60 : 0; // no Sanskrit lines: the thought moves up
   ctx.font = meanFont; const meanLines = wrap(ctx, `“${meaning}”`, W - 180);
   ctx.font = tipFont; const tl = tip ? wrap(ctx, tipText, W - 280) : [];
   const boxH = tip ? 150 + tl.length * 58 : 0;
@@ -129,14 +131,14 @@ export async function dailyImage({ shloka, tip, lang = "en", shopName = "" }) {
   const top = Math.max(110, Math.round((H - 300 - total) / 2));
   lotus(ctx, W / 2, top + 120, 1.8, "#C9822B");
   ctx.fillStyle = "#9A6B1F"; ctx.font = `600 34px ${SANS}`;
-  ctx.fillText("S H L O K A   O F   T H E   D A Y", W / 2, top + 220);
+  ctx.fillText(thought ? "T H O U G H T   O F   T H E   D A Y" : "S H L O K A   O F   T H E   D A Y", W / 2, top + 220);
   ctx.fillStyle = "rgba(201,130,43,0.10)"; ctx.font = `italic 420px ${QUOTE}`; ctx.fillText("”", W - 170, top + 510);
   ctx.fillStyle = "#1A2E2C"; ctx.font = `66px ${DEVA}`;
-  let y = lines(ctx, saLines, W / 2, top + 340, 96);
+  let y = lines(ctx, saLines, W / 2, top + 340 + quoteTop, 96);
   y += 40;
   ctx.fillStyle = "#3E4F4C"; ctx.font = meanFont;
   y = lines(ctx, meanLines, W / 2, y, meanLh);
-  ctx.fillStyle = "#5B6F6B"; ctx.font = `600 36px ${SANS}`; y = lines(ctx, [`— Bhagavad Gita ${shloka.ref}`], W / 2, y + 30, 50);
+  if (!thought) { ctx.fillStyle = "#5B6F6B"; ctx.font = `600 36px ${SANS}`; y = lines(ctx, [`— Bhagavad Gita ${shloka.ref}`], W / 2, y + 30, 50); }
   if (tip) {
     const by = y + 70;
     ctx.fillStyle = "rgba(255,255,255,0.85)"; roundRect(ctx, 90, by, W - 180, boxH, 44); ctx.fill();
