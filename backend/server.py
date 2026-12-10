@@ -61,6 +61,7 @@ import app_features
 import upkeep
 import pharmacy
 import desk
+import devices
 import rates
 import credit
 import soft_import
@@ -96,6 +97,7 @@ DB_PATH = DATA_DIR / "stockbook.db"
 PHOTOS_DIR = DATA_DIR / "photos"  # medicine photos attached to noted items
 PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
 shops.configure(DATA_DIR)  # many shops on one server: see shops.py (the first shop keeps the files above)
+devices.configure()  # which phones / computers each person is logged in on
 
 
 def shop_dir() -> Path:
@@ -881,8 +883,10 @@ SESSION_DAYS = max(0, int(os.environ.get("SESSION_DAYS", "0") or 0))
 COOKIE_MAX_AGE = (SESSION_DAYS or 3650) * 86400
 
 
-def create_access_token(user_id: str, role: str, token_version: int = 0) -> str:
+def create_access_token(user_id: str, role: str, token_version: int = 0, sid: Optional[str] = None) -> str:
     payload = {"sub": user_id, "role": role, "tv": token_version, "type": "access"}
+    if sid:
+        payload["sid"] = sid  # this device's login (see devices.py)
     if shops.current() != shops.MAIN:
         payload["shop"] = shops.current()  # the shop this login belongs to (see _pick_shop)
     if SESSION_DAYS:
@@ -919,6 +923,13 @@ def get_current_user(request: Request, conn: sqlite3.Connection = Depends(get_db
         raise HTTPException(status_code=401, detail="User not found")
     if payload.get("tv", 0) != (user.pop("token_version") or 0):
         raise HTTPException(status_code=401, detail="Signed out — please log in again")
+    sid = payload.get("sid")
+    if sid:
+        if not devices.valid(sid, shops.current(), user["id"]):
+            raise HTTPException(status_code=401, detail="Signed out — please log in again")
+        devices.seen(sid, _client_address(request), devices.clean_id(request.headers.get("X-Device-Id")),
+                     _device_label(request))
+    request.state.sid = sid
     if user["role"] == "desk" and not desk.desk_allowed(request.url.path):
         raise HTTPException(status_code=403, detail="The Desk login only opens the supplier list")
     if shops.current() != shops.MAIN:
@@ -1170,6 +1181,20 @@ def _client_address(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def _device_label(request: Request) -> str:
+    return devices.label_of(request.headers.get("User-Agent", ""), request.headers.get("X-Device-Model", ""))
+
+
+def _new_session(user: dict, request: Request) -> str:
+    """This device's login: blocked devices can't log in to this shop."""
+    device_id = devices.clean_id(request.headers.get("X-Device-Id"))
+    if devices.is_blocked(shops.current(), device_id):
+        raise HTTPException(status_code=403, detail="This phone or computer is blocked from this shop. "
+                                                    "Please ask the shop owner.")
+    return devices.start(shops.current(), user["id"], user.get("token_version") or 0, device_id,
+                         _device_label(request), _client_address(request))
+
+
 def _login_check(address: str, username: str):
     now = time.time()
     keys = ((address, username.lower()), (address, "*"))
@@ -1204,9 +1229,10 @@ def _set_login_cookie(response: Response, token: str):
     )
 
 
-def _login_reply(user: dict, response: Response) -> dict:
+def _login_reply(user: dict, response: Response, request: Request) -> dict:
     """Logs this person in on this device (current shop). The reply also carries the token."""
-    token = create_access_token(user["id"], user["role"], user.get("token_version") or 0)
+    sid = _new_session(user, request)
+    token = create_access_token(user["id"], user["role"], user.get("token_version") or 0, sid)
     _set_login_cookie(response, token)
     return {"id": user["id"], "username": user["username"], "name": user["name"], "role": user["role"],
             "token": token, "shop": _shop_info(user)}
@@ -1255,19 +1281,39 @@ def login(payload: LoginIn, request: Request, response: Response):
         stop = shops.problem(sid)
         if stop:
             raise HTTPException(status_code=403, detail=stop)
-        return _login_reply(user, response)
+        return _login_reply(user, response, request)
+
+
+def _token_payload(request: Request) -> dict:
+    auth = request.headers.get("Authorization", "")
+    token = auth[7:] if auth.startswith("Bearer ") else request.cookies.get("access_token")
+    try:
+        return jwt.decode(token or "", JWT_SECRET, algorithms=[JWT_ALGORITHM], options={"verify_exp": False})
+    except jwt.InvalidTokenError:
+        return {}
 
 
 @api_router.post("/auth/logout")
-def logout(response: Response):
+def logout(request: Request, response: Response):
+    sid = _token_payload(request).get("sid")
+    if sid:
+        devices.end(sid, shops.current())  # this device is logged out
     response.delete_cookie("access_token", path="/")
     return {"ok": True}
 
 
 @api_router.get("/auth/me")
-def me(user: dict = Depends(get_current_user)):
-    return {"id": user["id"], "username": user["username"], "name": user["name"], "role": user["role"],
-            "shop": _shop_info(user)}
+def me(request: Request, response: Response, user: dict = Depends(get_current_user),
+       conn: sqlite3.Connection = Depends(get_db)):
+    out = {"id": user["id"], "username": user["username"], "name": user["name"], "role": user["role"],
+           "shop": _shop_info(user)}
+    if not getattr(request.state, "sid", None):
+        # Logged in before devices were listed: this device gets its own login now (a new key)
+        tv = conn.execute("SELECT token_version FROM users WHERE id = ?", (user["id"],)).fetchone()[0] or 0
+        sid = _new_session({**user, "token_version": tv}, request)
+        out["token"] = create_access_token(user["id"], user["role"], tv, sid)
+        _set_login_cookie(response, out["token"])
+    return out
 
 
 # ---------- New shops sign up; forgotten passwords (email codes) ----------
@@ -1373,7 +1419,7 @@ def signup_start(p: SignupIn, request: Request):
 
 
 @api_router.post("/auth/signup/verify")
-def signup_verify(p: CodeIn, response: Response):
+def signup_verify(p: CodeIn, request: Request, response: Response):
     """Step 2: the right code makes the shop (empty, on a free trial) and logs its owner in."""
     try:
         d = shops.check_code(p.email, "signup", p.code)
@@ -1394,7 +1440,7 @@ def signup_verify(p: CodeIn, response: Response):
         shops.add_login(d["mobile"], sid, user["id"])
         shops.add_login(d["email"], sid, user["id"])
         logger.info("New shop %s: %s", sid, d["shop_name"])
-        return _login_reply(user, response)
+        return _login_reply(user, response, request)
 
 
 def _reset_target(login: str) -> tuple:
@@ -1432,7 +1478,7 @@ def forgot_start(p: ForgotIn, request: Request):
 
 
 @api_router.post("/auth/forgot/verify")
-def forgot_verify(p: ForgotDoneIn, response: Response):
+def forgot_verify(p: ForgotDoneIn, request: Request, response: Response):
     if len(p.password) < 6:
         raise HTTPException(status_code=400, detail="The password needs at least 6 letters or numbers")
     email, sid, uid = _reset_target(p.login)
@@ -1453,7 +1499,7 @@ def forgot_verify(p: ForgotDoneIn, response: Response):
             log_activity(conn, user, "Changed password", f"{user['name']} (forgot password, email code)")
             if user["role"] == "admin" and sid == shops.MAIN:
                 monitor_poke()
-        return _login_reply(user, response)
+        return _login_reply(user, response, request)
 
 
 # ---------- All shops on this server (the server owner only) ----------
@@ -1756,7 +1802,185 @@ def master_purge_shop(sid: int, p: MasterDeleteShopIn, request: Request, m: dict
         raise HTTPException(status_code=400, detail="Delete the shop first")
     _master_check_password(request, m, p.password)
     shops.purge(sid)
+    devices.forget_shop(sid)
     logger.info("Master removed shop %s (%s) for good", sid, s["name"])
+    return {"ok": True}
+
+
+# ---------- Logged-in devices: see them, log one out, block it (devices.py) ----------
+class DeviceBlockIn(BaseModel):
+    device_id: str
+
+
+class UserPasswordIn(BaseModel):
+    password: str
+
+
+def _devices_view(shop_id: int, this_sid: Optional[str] = None) -> dict:
+    """Everyone in the shop with the phones / computers they are logged in on, and blocked devices."""
+    with shops.use(shop_id):
+        with open_db() as conn:
+            users = rows(conn.execute("SELECT id, name, username, role, token_version FROM users "
+                                      "ORDER BY role != 'admin', name COLLATE NOCASE"))
+    tv = {u["id"]: u.pop("token_version") for u in users}
+    by_user: dict = {}
+    for d in devices.of_shop(shop_id, tv):
+        d["this"] = bool(this_sid and d["id"] == this_sid)
+        by_user.setdefault(d.pop("user_id"), []).append(d)
+    for u in users:
+        u["devices"] = by_user.get(u["id"], [])
+    return {"users": users, "blocked": devices.blocked_of(shop_id)}
+
+
+def _shop_user(shop_id: int, user_id: str) -> dict:
+    with shops.use(shop_id):
+        with open_db() as conn:
+            u = row(conn.execute("SELECT id, name, role, token_version FROM users WHERE id = ?", (user_id,)).fetchone())
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+    return u
+
+
+def _session_user_name(shop_id: int, sid: str) -> str:
+    s = devices.get(sid)
+    if not s or s["shop_id"] != shop_id:
+        raise HTTPException(status_code=404, detail="This login is not there any more")
+    try:
+        return _shop_user(shop_id, s["user_id"])["name"]
+    except HTTPException:
+        return ""
+
+
+def _logout_everywhere(shop_id: int, user_id: str, actor: dict, keep: Optional[str] = None) -> int:
+    """Log this person out on every phone and computer (keep: this device stays logged in). Returns the new
+    token_version."""
+    with shops.use(shop_id):
+        with open_db() as conn:
+            conn.execute("UPDATE users SET token_version = token_version + 1 WHERE id = ?", (user_id,))
+            u = conn.execute("SELECT name, token_version FROM users WHERE id = ?", (user_id,)).fetchone()
+            log_activity(conn, actor, "Logged out everywhere", u["name"] if u else "")
+    devices.end_user(shop_id, user_id, keep or "")
+    if keep:
+        devices.set_tv(keep, u["token_version"])
+    return u["token_version"] if u else 0
+
+
+def _block_device(shop_id: int, sid: str, actor: dict) -> dict:
+    name = _session_user_name(shop_id, sid)
+    done = devices.block(shop_id, sid, name)
+    if done is None:
+        raise HTTPException(status_code=404, detail="This login is not there any more")
+    with shops.use(shop_id):
+        with open_db() as conn:
+            log_activity(conn, actor, "Blocked a device", f"{done['label']} ({name})")
+    return {"ok": True, "blocked": bool(done["device_id"])}
+
+
+@api_router.get("/devices")
+def my_shop_devices(request: Request, _: dict = Depends(require_admin)):
+    return _devices_view(shops.current(), getattr(request.state, "sid", None))
+
+
+@api_router.post("/devices/{sid}/logout")
+def my_shop_device_logout(sid: str, request: Request, admin: dict = Depends(require_admin)):
+    name = _session_user_name(shops.current(), sid)
+    if sid == getattr(request.state, "sid", None):
+        raise HTTPException(status_code=400, detail="This is the device you are using. Use Log out instead.")
+    devices.end(sid, shops.current())
+    with open_db() as conn:
+        log_activity(conn, admin, "Logged out a device", name)
+    return {"ok": True}
+
+
+@api_router.post("/devices/{sid}/block")
+def my_shop_device_block(sid: str, request: Request, admin: dict = Depends(require_admin)):
+    if sid == getattr(request.state, "sid", None):
+        raise HTTPException(status_code=400, detail="You can't block the device you are using")
+    return _block_device(shops.current(), sid, admin)
+
+
+@api_router.post("/devices/unblock")
+def my_shop_device_unblock(p: DeviceBlockIn, admin: dict = Depends(require_admin)):
+    if not devices.unblock(shops.current(), p.device_id):
+        raise HTTPException(status_code=404, detail="This device is not blocked")
+    with open_db() as conn:
+        log_activity(conn, admin, "Unblocked a device", "")
+    return {"ok": True}
+
+
+@api_router.post("/users/{user_id}/logout-all")
+def my_shop_user_logout_all(user_id: str, request: Request, response: Response, admin: dict = Depends(require_admin)):
+    u = _shop_user(shops.current(), user_id)
+    keep = getattr(request.state, "sid", None) if user_id == admin["id"] else None
+    tv = _logout_everywhere(shops.current(), user_id, admin, keep)
+    out = {"ok": True}
+    if user_id == admin["id"]:  # yourself: this device stays logged in
+        out["token"] = create_access_token(user_id, u["role"], tv, keep)
+        _set_login_cookie(response, out["token"])
+    return out
+
+
+def _master_shop(shop_id: int) -> dict:
+    s = shops.get(shop_id, fresh=True)
+    if not s:
+        raise HTTPException(status_code=404, detail="Shop not found")
+    return s
+
+
+@api_router.get("/master/shops/{shop_id}/devices")
+def master_shop_devices(shop_id: int, _: dict = Depends(require_master)):
+    _master_shop(shop_id)
+    return _devices_view(shop_id)
+
+
+@api_router.post("/master/shops/{shop_id}/devices/{sid}/logout")
+def master_device_logout(shop_id: int, sid: str, m: dict = Depends(require_master)):
+    _master_shop(shop_id)
+    name = _session_user_name(shop_id, sid)
+    devices.end(sid, shop_id)
+    with shops.use(shop_id):
+        with open_db() as conn:
+            log_activity(conn, m, "Logged out a device", name)
+    return {"ok": True}
+
+
+@api_router.post("/master/shops/{shop_id}/devices/{sid}/block")
+def master_device_block(shop_id: int, sid: str, m: dict = Depends(require_master)):
+    _master_shop(shop_id)
+    return _block_device(shop_id, sid, m)
+
+
+@api_router.post("/master/shops/{shop_id}/devices/unblock")
+def master_device_unblock(shop_id: int, p: DeviceBlockIn, m: dict = Depends(require_master)):
+    _master_shop(shop_id)
+    if not devices.unblock(shop_id, p.device_id):
+        raise HTTPException(status_code=404, detail="This device is not blocked")
+    return {"ok": True}
+
+
+@api_router.post("/master/shops/{shop_id}/users/{user_id}/logout-all")
+def master_user_logout_all(shop_id: int, user_id: str, m: dict = Depends(require_master)):
+    _master_shop(shop_id)
+    _shop_user(shop_id, user_id)
+    _logout_everywhere(shop_id, user_id, m)
+    return {"ok": True}
+
+
+@api_router.post("/master/shops/{shop_id}/users/{user_id}/password")
+def master_user_password(shop_id: int, user_id: str, p: UserPasswordIn, m: dict = Depends(require_master)):
+    """A new password for someone in a shop: they are logged out everywhere and log in with the new one."""
+    _master_shop(shop_id)
+    if len(p.password) < 4:
+        raise HTTPException(status_code=400, detail="Password must be at least 4 characters")
+    with shops.use(shop_id):
+        with open_db() as conn:
+            if not set_user_password(conn, user_id, p.password):
+                raise HTTPException(status_code=404, detail="User not found")
+            u = conn.execute("SELECT name, role FROM users WHERE id = ?", (user_id,)).fetchone()
+            log_activity(conn, m, "Changed password", f"{u['name']} (Stockbook Master)")
+            if u["role"] == "admin" and shop_id == shops.MAIN:
+                monitor_poke()
+    devices.end_user(shop_id, user_id)
     return {"ok": True}
 
 
@@ -1814,7 +2038,8 @@ def view_password(user_id: str, admin: dict = Depends(require_admin), conn: sqli
 
 
 @api_router.put("/users/{user_id}/password")
-def reset_password(user_id: str, payload: PasswordReset, response: Response, admin: dict = Depends(require_admin),
+def reset_password(user_id: str, payload: PasswordReset, request: Request, response: Response,
+                   admin: dict = Depends(require_admin),
                    conn: sqlite3.Connection = Depends(get_db)):
     if len(payload.password) < 4:
         raise HTTPException(status_code=400, detail="Password must be at least 4 characters")
@@ -1827,7 +2052,10 @@ def reset_password(user_id: str, payload: PasswordReset, response: Response, adm
     out = {"ok": True}
     if user_id == admin["id"]:
         # Your own password: stay logged in on this device (other devices are signed out)
-        token = create_access_token(user_id, who["role"], who["token_version"] or 0)
+        sid = getattr(request.state, "sid", None)
+        if sid:
+            devices.set_tv(sid, who["token_version"] or 0)
+        token = create_access_token(user_id, who["role"], who["token_version"] or 0, sid)
         response.set_cookie(key="access_token", value=token, httponly=True, secure=COOKIE_SECURE,
                             samesite="lax", max_age=COOKIE_MAX_AGE, path="/")
         out["token"] = token
@@ -5991,6 +6219,9 @@ def _upkeep_loop(stop: threading.Event):
             logger.info("Phone app copy: %s", e)
         try:
             gone = shops.purge_old_deleted()
+            for g in gone:
+                devices.forget_shop(g)
+            devices.cleanup()
             if gone:
                 logger.info("Removed shops deleted over %s days ago: %s", shops.KEEP_DELETED_DAYS, gone)
         except Exception:

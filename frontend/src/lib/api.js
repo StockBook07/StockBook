@@ -25,11 +25,47 @@ api.interceptors.request.use((config) => {
     return config;
   }
   const token = localStorage.getItem("access_token");
-  if (token) {
-    config.headers = config.headers || {};
-    config.headers.Authorization = `Bearer ${token}`;
-  }
+  config.headers = config.headers || {};
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  const device = deviceId();
+  if (device) config.headers["X-Device-Id"] = device;
+  const model = localStorage.getItem(DEVICE_MODEL);
+  if (model) config.headers["X-Device-Model"] = model;
   return config;
+});
+
+// This phone or computer: a random id kept on it, so the shop owner sees each device it is logged in on
+// (Settings → Logged-in devices) and can log it out or block it. The phone's model name, where the
+// browser tells it (Android Chrome), makes the list easier to read.
+const DEVICE_ID = "sb_device_id";
+const DEVICE_MODEL = "sb_device_model";
+function deviceId() {
+  try {
+    let id = localStorage.getItem(DEVICE_ID);
+    if (!id) {
+      id = (window.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
+      localStorage.setItem(DEVICE_ID, id);
+    }
+    return id;
+  } catch {
+    return "";
+  }
+}
+try {
+  if (!localStorage.getItem(DEVICE_MODEL) && navigator.userAgentData?.getHighEntropyValues) {
+    navigator.userAgentData.getHighEntropyValues(["model"]).then((v) => {
+      const m = (v?.model || "").replace(/[^\w .()+-]/g, "").trim().slice(0, 30);
+      if (m) localStorage.setItem(DEVICE_MODEL, m);
+    }).catch(() => {});
+  }
+} catch { /* not available */ }
+
+// A login from before devices were listed gets its own key from /auth/me: keep it
+api.interceptors.response.use((res) => {
+  if (!res.fromSavedCopy && res.data?.token && /\/auth\/me$/.test(res.config?.url || "") && !isMasterPage()) {
+    localStorage.setItem("access_token", res.data.token);
+  }
+  return res;
 });
 
 // While Stockbook restarts for an update (a second or two), the web server answers 502/503/504

@@ -1,6 +1,6 @@
 {
   "_note": "The Features list shown in Settings, on the public /features page and in the brochure PDF. Add a line here whenever a feature worth telling shop owners about is added; set \"new\": true on it (and take \"new\" off older ones after a month), and change \"updated\".",
-  "updated": "2026-12-09",
+  "updated": "2026-12-10",
   "name": "Stockbook",
   "subtitle": "Pharmacy Shortbook",
   "tagline": "Your pharmacy’s shortlist, orders and returns in one simple app.",
@@ -99,6 +99,7 @@
       "lead": "Your data stays yours.",
       "items": [
         { "title": "Logins for every staff member", "text": "Each employee has their own login and sees only their own entries." },
+        { "title": "See every logged-in phone", "text": "See which phone or computer each person is logged in on. Log one out, or block a lost or old phone.", "new": true },
         { "title": "Live on every device", "text": "A change on one phone shows on every phone and computer instantly." },
         { "title": "Automatic backups", "text": "A full copy goes to your own Gmail every 12 hours." },
         { "title": "Looks after itself", "text": "Checks itself every few hours, emails you if something is wrong, and updates by itself." },

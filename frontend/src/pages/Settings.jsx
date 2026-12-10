@@ -28,6 +28,7 @@ import DailyContentCard from "../components/DailyContentCard";
 import MotionCard from "../components/MotionCard";
 import FeaturesCard from "../components/FeaturesCard";
 import UpdateCard from "../components/UpdateCard";
+import DevicesPanel from "../components/DevicesPanel";
 
 // Every supplier with its sections, to check and change them in one place
 function SuppliersBySection({ suppliers, onChange }) {
@@ -689,6 +690,10 @@ export default function Settings() {
           </form>
           </div>
           <GmailAccountCard />
+        </SettingsSection>
+        <SettingsSection id="devices-card" keywords="device devices phone mobile computer laptop logged in login logout block session" title="Logged-in devices" icon={Smartphone}
+          desc="Who is logged in on which phone or computer. Log out or block a device.">
+          <DevicesPanel me={user?.id} />
         </SettingsSection>
 
         {/* Suppliers */}

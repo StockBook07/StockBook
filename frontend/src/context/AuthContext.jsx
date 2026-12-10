@@ -32,7 +32,10 @@ export function AuthProvider({ children }) {
   // The app opened from the login saved on the phone, and the server says that login has ended
   useEffect(() => {
     const ended = () => { clearSavedCopies(); setUser(false); };
-    const fresh = (e) => setUser((u) => (u && e.detail?.id === u.id ? e.detail : u));
+    const fresh = (e) => {
+      if (e.detail?.token) localStorage.setItem("access_token", e.detail.token); // a new key for this device
+      setUser((u) => (u && e.detail?.id === u.id ? e.detail : u));
+    };
     window.addEventListener("stockbook-login-ended", ended);
     window.addEventListener("stockbook-me-fresh", fresh);
     return () => {
