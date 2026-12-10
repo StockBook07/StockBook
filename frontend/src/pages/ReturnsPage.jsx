@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import AppShell from "../components/AppShell";
 import { EmptyState } from "../components/Sheet";
 import { focusMainInput } from "../lib/quickAdd";
+import FindBox from "../components/FindBox";
 import MedicineAutocomplete, { forgetReturnSuggestions } from "../components/MedicineAutocomplete";
 import QtyInput from "../components/QtyInput";
 import { tallyKeys, focusStep } from "../lib/tally";
@@ -15,7 +16,7 @@ import { useLiveRefresh } from "../lib/live";
 import { whatsappUrl, openExternal, saveDownload, printPdf } from "../lib/device";
 import { withShloka } from "../lib/daily";
 import { toast } from "sonner";
-import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X, FileText, Printer, Search } from "lucide-react";
+import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X, FileText, Printer } from "lucide-react";
 import { smartMatch } from "../lib/search";
 import CompanyInput from "../components/CompanyInput";
 import { editOnDoubleClick } from "../lib/dblclick";
@@ -213,6 +214,55 @@ function ReturnAddForm({ isAdmin, suppliers, onAdded }) {
   );
 }
 
+// Edit one return item: its own small form, so typing here doesn't redraw every list
+function ReturnEditDialog({ initial, isAdmin, suppliers, onSave, onCancel }) {
+  const [editing, setEditing] = useState(initial);
+  return (
+    <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#1A2E2C]/50 px-0 sm:px-4" data-testid="return-edit-dialog">
+      <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#D9E6E3] max-w-md w-full p-6 sm:p-8 max-h-[95vh] overflow-y-auto"
+        onKeyDown={(e) => { if (e.key === "Enter" && !e.defaultPrevented && e.target.tagName === "INPUT") { e.preventDefault(); onSave(editing); } }}>
+        <div className="flex items-center justify-between">
+          <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B]">Edit return item</div>
+          <button onClick={onCancel} className="p-2 rounded-full hover:bg-[#EAF3F1]"><X size={18} /></button>
+        </div>
+        {isAdmin && (<>
+          <label className="block mt-4 text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">Supplier</label>
+          <SupplierNameInput value={editing.supplier_name} onChange={(v) => setEditing((x) => ({ ...x, supplier_name: v }))}
+            suppliers={suppliers} placeholder="Party name" testid="return-edit-supplier" />
+        </>)}
+        <div className="grid grid-cols-3 gap-3 mt-4">
+          <div>
+            <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">QTY</label>
+            <QtyInput kind="return" value={editing.quantity} onChange={(v) => setEditing((x) => ({ ...x, quantity: v }))} className={inputCls} testid="return-edit-qty" />
+          </div>
+          <div className="col-span-2">
+            <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">Item name</label>
+            <MedicineAutocomplete value={editing.medicine_name} onChange={(v) => setEditing((x) => ({ ...x, medicine_name: v }))}
+              onSelect={(m) => setEditing((x) => ({ ...x, medicine_name: m.name, company: x.company || m.company || "" }))} testid="return-edit-item" compact />
+          </div>
+        </div>
+        <label className="block mt-4 text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">Company</label>
+        <CompanyInput value={editing.company || ""} onChange={(v) => setEditing((x) => ({ ...x, company: v }))} placeholder="e.g. Cipla"
+          className={inputCls} testid="return-edit-company" />
+        <div className="grid grid-cols-2 gap-3 mt-4">
+          <div>
+            <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">Packing</label>
+            <input value={editing.pack || ""} inputMode="numeric" onChange={(e) => { const v = e.target.value; setEditing((x) => ({ ...x, pack: v })); }} className={inputCls} data-testid="return-edit-pack" />
+          </div>
+          <div>
+            <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">MRP</label>
+            <input value={editing.mrp} inputMode="decimal" onChange={(e) => { const v = e.target.value; setEditing((x) => ({ ...x, mrp: v })); }} className={inputCls} data-testid="return-edit-mrp" />
+          </div>
+        </div>
+        <div className="mt-6 flex justify-end gap-3">
+          <button onClick={onCancel} data-esc-close className="pill-btn px-5 py-2.5 border border-[#D9E6E3]">Cancel</button>
+          <button onClick={() => onSave(editing)} data-testid="return-edit-save" data-save-shortcut className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#0F766E] text-white"><Check size={16} /> Save</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function ReturnsPage() {
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
@@ -329,7 +379,7 @@ export default function ReturnsPage() {
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
 
-  const saveEdit = async () => {
+  const saveEdit = async (editing) => {
     if (!(await confirmQtyMrp(editing.quantity, editing.mrp))) return;
     try {
       const { data } = await api.put(`/returns/${editing.id}`, {
@@ -422,15 +472,10 @@ export default function ReturnsPage() {
 
         {/* Find an item: at the top, so it's seen without scrolling past the form */}
         {(
-          <div className="relative mt-4 sm:max-w-md">
-            <Search size={17} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#8BA09B] pointer-events-none" />
-            <input value={findQ} onChange={(e) => setFindQ(e.target.value)} data-testid="returns-find"
-              onKeyDown={(e) => { if (e.key === "Escape") setFindQ(""); }}
-              onFocus={() => fetchFindAll()}
-              placeholder={isAdmin ? "Find an item (lists, unsorted, returned)…" : "Find an item in the lists…"}
-              className="w-full pl-11 pr-10 py-3 rounded-full bg-white border border-[#B7CBC7] text-base focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40" />
-            {findQ && <button type="button" onClick={() => setFindQ("")} aria-label="Clear" className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full text-[#5B6F6B] hover:bg-[#EAF3F1]"><X size={15} /></button>}
-          </div>
+          <FindBox value={findQ} onChange={setFindQ} testid="returns-find" onFocus={() => fetchFindAll()} className="mt-4 sm:max-w-md"
+            iconSize={17} iconClassName="left-4"
+            placeholder={isAdmin ? "Find an item (lists, unsorted, returned)…" : "Find an item in the lists…"}
+            inputClassName="w-full pl-11 pr-10 py-3 rounded-full bg-white border border-[#B7CBC7] text-base focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40" />
         )}
         {findQ.trim() && (
           <div className="mt-3 bg-white rounded-2xl border border-[#D9E6E3] overflow-hidden" data-testid="returns-find-results">
@@ -504,7 +549,7 @@ export default function ReturnsPage() {
         ) : (
           <div className="space-y-3">
             {groups.map(([supplier, list, listNo, gkey]) => (
-              <section key={gkey} className="bg-white rounded-2xl border border-[#D9E6E3]" data-testid={`return-group-${supplier}`}>
+              <section key={gkey} className={`${addingTo === gkey ? "" : "cv-auto "}bg-white rounded-2xl border border-[#D9E6E3]`} data-testid={`return-group-${supplier}`}>
                 <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-t-2xl bg-[#EAF3F1] border-b border-[#D9E6E3]">
                   <div className="min-w-0">
                     {isAdmin && (
@@ -624,7 +669,7 @@ export default function ReturnsPage() {
       </div>
 
       {moving && (
-        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#1A2E2C]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="return-move-dialog">
+        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#1A2E2C]/50 px-0 sm:px-4" data-testid="return-move-dialog">
           <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#D9E6E3] max-w-md w-full p-6 sm:p-8 min-h-[22rem] sm:min-h-0"
             onKeyDown={(e) => { if (e.key === "Enter" && !e.defaultPrevented && e.target.tagName === "INPUT") { e.preventDefault(); moveList(); } }}>
             <div className="flex items-center justify-between">
@@ -651,50 +696,7 @@ export default function ReturnsPage() {
         </div>
       )}
 
-      {editing && (
-        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#1A2E2C]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="return-edit-dialog">
-          <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#D9E6E3] max-w-md w-full p-6 sm:p-8 max-h-[95vh] overflow-y-auto"
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.defaultPrevented && e.target.tagName === "INPUT") { e.preventDefault(); saveEdit(); } }}>
-            <div className="flex items-center justify-between">
-              <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B]">Edit return item</div>
-              <button onClick={() => setEditing(null)} className="p-2 rounded-full hover:bg-[#EAF3F1]"><X size={18} /></button>
-            </div>
-            {isAdmin && (<>
-              <label className="block mt-4 text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">Supplier</label>
-              <SupplierNameInput value={editing.supplier_name} onChange={(v) => setEditing((x) => ({ ...x, supplier_name: v }))}
-                suppliers={suppliers} placeholder="Party name" testid="return-edit-supplier" />
-            </>)}
-            <div className="grid grid-cols-3 gap-3 mt-4">
-              <div>
-                <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">QTY</label>
-                <QtyInput kind="return" value={editing.quantity} onChange={(v) => setEditing((x) => ({ ...x, quantity: v }))} className={inputCls} testid="return-edit-qty" />
-              </div>
-              <div className="col-span-2">
-                <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">Item name</label>
-                <MedicineAutocomplete value={editing.medicine_name} onChange={(v) => setEditing((x) => ({ ...x, medicine_name: v }))}
-                  onSelect={(m) => setEditing((x) => ({ ...x, medicine_name: m.name, company: x.company || m.company || "" }))} testid="return-edit-item" compact />
-              </div>
-            </div>
-            <label className="block mt-4 text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">Company</label>
-            <CompanyInput value={editing.company || ""} onChange={(v) => setEditing((x) => ({ ...x, company: v }))} placeholder="e.g. Cipla"
-              className={inputCls} testid="return-edit-company" />
-            <div className="grid grid-cols-2 gap-3 mt-4">
-              <div>
-                <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">Packing</label>
-                <input value={editing.pack || ""} inputMode="numeric" onChange={(e) => setEditing((x) => ({ ...x, pack: e.target.value }))} className={inputCls} data-testid="return-edit-pack" />
-              </div>
-              <div>
-                <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">MRP</label>
-                <input value={editing.mrp} inputMode="decimal" onChange={(e) => setEditing((x) => ({ ...x, mrp: e.target.value }))} className={inputCls} data-testid="return-edit-mrp" />
-              </div>
-            </div>
-            <div className="mt-6 flex justify-end gap-3">
-              <button onClick={() => setEditing(null)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#D9E6E3]">Cancel</button>
-              <button onClick={saveEdit} data-testid="return-edit-save" data-save-shortcut className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#0F766E] text-white"><Check size={16} /> Save</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {editing && <ReturnEditDialog initial={editing} isAdmin={isAdmin} suppliers={suppliers} onSave={saveEdit} onCancel={() => setEditing(null)} />}
     </AppShell>
   );
 }
