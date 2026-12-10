@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Pause, Play, CalendarPlus, BadgeCheck, Search, Store, Phone, Mail, Users, Pill, ListChecks, Download, Trash2, RotateCcw, X } from "lucide-react";
+import { Pause, Play, CalendarPlus, BadgeCheck, Search, Store, Phone, Mail, Users, Pill, ListChecks, Download, Trash2, RotateCcw, X, Smartphone } from "lucide-react";
+import DevicesPanel from "../components/DevicesPanel";
 import AppShell from "../components/AppShell";
 import { PageHeader, Card, input, lightBtn } from "../components/PageBits";
 import { api, formatApiError } from "../lib/api";
@@ -73,6 +74,7 @@ function DeleteShopDialog({ s, forever, onClose, onDone }) {
 function ShopRow({ s, onChange, master }) {
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(null); // "delete" / "forever"
+  const [showDevices, setShowDevices] = useState(false);
   const deleted = !!s.deleted_at;
   const restore = async () => {
     setBusy(true);
@@ -146,6 +148,7 @@ function ShopRow({ s, onChange, master }) {
       {(!s.main || master) && (
         <div className="mt-3 flex flex-wrap gap-2">
           {master && <button type="button" disabled={busy} onClick={backup} className={lightBtn} data-testid={`shop-backup-${s.id}`}><Download size={13} /> Backup</button>}
+          {master && !deleted && <button type="button" onClick={() => setShowDevices(true)} className={lightBtn} data-testid={`shop-devices-${s.id}`}><Smartphone size={13} /> Logins & devices</button>}
           {deleted && <>
           <button type="button" disabled={busy} onClick={restore} className={lightBtn} data-testid={`shop-restore-${s.id}`}><RotateCcw size={13} /> Restore</button>
           <button type="button" disabled={busy} onClick={() => setDeleting("forever")} className={`${lightBtn} !text-[#B04A3A]`} data-testid={`shop-purge-${s.id}`}><Trash2 size={13} /> Remove for good</button>
@@ -161,6 +164,18 @@ function ShopRow({ s, onChange, master }) {
           <button type="button" disabled={busy} onClick={givePlan} className={lightBtn} data-testid={`shop-plan-${s.id}`}><BadgeCheck size={13} /> Give a plan</button>
           {master && <button type="button" disabled={busy} onClick={() => setDeleting("delete")} className={`${lightBtn} !text-[#B04A3A]`} data-testid={`shop-delete-${s.id}`}><Trash2 size={13} /> Delete</button>}
           </>}
+        </div>
+      )}
+      {showDevices && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setShowDevices(false)}>
+          <div onClick={(e) => e.stopPropagation()} data-testid="shop-devices-dialog"
+            className="bg-white w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl p-6 text-[#1A2E2C]">
+            <div className="flex items-center justify-between">
+              <h3 className="font-semibold text-xl">{s.name}: logins & devices</h3>
+              <button type="button" onClick={() => setShowDevices(false)} className="p-2 rounded-full hover:bg-[#F2F0EC]" data-testid="shop-devices-close"><X size={18} /></button>
+            </div>
+            <DevicesPanel base={`/master/shops/${s.id}`} />
+          </div>
         </div>
       )}
       {deleting && <DeleteShopDialog s={s} forever={deleting === "forever"} onClose={() => setDeleting(null)} onDone={() => { setDeleting(null); onChange(); }} />}
