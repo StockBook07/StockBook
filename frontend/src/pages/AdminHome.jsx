@@ -186,7 +186,7 @@ function AdminQuickAdd({ onSaved }) {
         </div>
 
       {showQty && (
-        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#1A2E2C]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="admin-quantity-dialog">
+        <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#1A2E2C]/50 px-0 sm:px-4" data-testid="admin-quantity-dialog">
           <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#D9E6E3] max-w-md w-full p-6 sm:p-8 max-h-[95vh] overflow-y-auto">
             <div className="flex flex-wrap gap-1.5" data-testid="admin-quick-section">
               {CATEGORIES.map((c) => (
@@ -274,6 +274,60 @@ function AdminQuickAdd({ onSaved }) {
         </div>
       )}
     </>
+  );
+}
+
+// Edit one item: its own small form, so typing here doesn't redraw the whole board
+function EditLogDialog({ initial, onSave, onCancel, onRates }) {
+  const [editing, setEditing] = useState(initial);
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#1A2E2C]/50 px-4">
+      <div className="bg-white rounded-3xl border border-[#D9E6E3] max-w-md w-full p-8" data-testid="edit-log-dialog"
+        onKeyDown={(e) => { if (e.key === "Enter" && !e.defaultPrevented && e.target.tagName === "INPUT") { e.preventDefault(); onSave(editing); } }}>
+        <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B]">Edit entry</div>
+        <label className="block mt-6 text-xs text-[#5B6F6B]">Quantity left</label>
+        <QtyInput
+          testid="edit-log-quantity"
+          value={editing.quantity}
+          onChange={(v) => setEditing((ed) => ({ ...ed, quantity: v }))}
+          className="mt-1 w-full px-4 py-3 rounded-xl bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40"
+        />
+        <label className="block mt-4 text-xs text-[#5B6F6B]">Medicine name</label>
+        <input
+          data-testid="edit-log-name"
+          value={editing.medicine_name}
+          onChange={(e) => { const v = capFirst(e.target.value); setEditing((ed) => ({ ...ed, medicine_name: v })); }}
+          className="mt-1 w-full px-4 py-3 rounded-xl bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40"
+        />
+        <label className="block mt-4 text-xs text-[#5B6F6B]">Quantity required (goes in the WhatsApp list)</label>
+        <QtyInput
+          testid="edit-log-order"
+          kind="order"
+          value={editing.order_qty}
+          onChange={(v) => setEditing((ed) => ({ ...ed, order_qty: v }))}
+          placeholder="e.g. 10 strips"
+          className="mt-1 w-full px-4 py-3 rounded-xl bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40"
+        />
+        <label className="block mt-4 text-xs text-[#5B6F6B]">Section</label>
+        <div className="mt-1 grid grid-cols-2 gap-2" data-testid="edit-log-section">
+          {CATEGORIES.map((c) => (
+            <button key={c.id} type="button" onClick={() => setEditing((ed) => ({ ...ed, category: c.id }))}
+              data-testid={`edit-section-${c.id}`}
+              className="px-3 py-2 rounded-xl text-sm font-medium border-2 transition-colors"
+              style={editing.category === c.id ? { color: "white", backgroundColor: c.color, borderColor: c.color }
+                : { color: c.color, backgroundColor: c.bg, borderColor: "transparent" }}>
+              {c.label}
+            </button>
+          ))}
+        </div>
+        <div className="mt-6 flex justify-end gap-3">
+          <button type="button" data-testid="edit-log-rates" onClick={() => onRates(editing.id)}
+            className="pill-btn mr-auto px-4 py-2.5 border border-[#F1DDB0] bg-[#FFF7E6] text-[#7A5310] text-sm">₹ Rates</button>
+          <button onClick={onCancel} data-esc-close className="pill-btn px-5 py-2.5 border border-[#D9E6E3]">Cancel</button>
+          <button data-testid="edit-log-save" data-save-shortcut onClick={() => onSave(editing)} className="pill-btn px-6 py-2.5 bg-[#0F766E] text-white">Save</button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -633,7 +687,7 @@ export default function AdminHome() {
     }
   };
 
-  const saveEdit = async () => {
+  const saveEdit = async (editing) => {
     try {
       const change = {
         medicine_name: editing.medicine_name,
@@ -1146,7 +1200,11 @@ export default function AdminHome() {
             </table>
           </div>
         ) : (
-          <DragDropContext onDragStart={() => { dragging.current = true; }} onDragEnd={(r) => { dragging.current = false; onDragEnd(r); }}>
+          <DragDropContext
+            // While dragging, every column is drawn (off-screen columns are skipped otherwise, see index.css)
+            onBeforeCapture={() => document.documentElement.classList.add("board-dragging")}
+            onDragStart={() => { dragging.current = true; }}
+            onDragEnd={(r) => { dragging.current = false; document.documentElement.classList.remove("board-dragging"); onDragEnd(r); }}>
             {columns.length === 0 && hideDoneSuppliers && doneSupplierCount > 0 && (
               <div className="py-16 text-center text-[#5B6F6B]" data-testid="all-suppliers-done">
                 <div className="font-serif text-2xl text-[#1A2E2C]">Everything is ordered ✓</div>
@@ -1280,55 +1338,8 @@ export default function AdminHome() {
         onAddToList={async (sid) => { await addToSupplier(ratesFor, sid); setRatesFor((l) => l && { ...l, suppliers: [...(l.suppliers || []), { id: sid }] }); }} />
       <SupplierLinkSheet supplier={linkFor} phone={suppliers.find((x) => x.id === linkFor?.id)?.phone} onClose={() => setLinkFor(null)} />
       {viewing && <PhotoViewer log={viewing} onClose={() => setViewing(null)} canDelete onDeleted={() => load(true)} />}
-      {editing && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#1A2E2C]/40 backdrop-blur-sm px-4">
-          <div className="bg-white rounded-3xl border border-[#D9E6E3] max-w-md w-full p-8" data-testid="edit-log-dialog"
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.defaultPrevented && e.target.tagName === "INPUT") { e.preventDefault(); saveEdit(); } }}>
-            <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B]">Edit entry</div>
-            <label className="block mt-6 text-xs text-[#5B6F6B]">Quantity left</label>
-            <QtyInput
-              testid="edit-log-quantity"
-              value={editing.quantity}
-              onChange={(v) => setEditing({ ...editing, quantity: v })}
-              className="mt-1 w-full px-4 py-3 rounded-xl bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40"
-            />
-            <label className="block mt-4 text-xs text-[#5B6F6B]">Medicine name</label>
-            <input
-              data-testid="edit-log-name"
-              value={editing.medicine_name}
-              onChange={(e) => setEditing({ ...editing, medicine_name: capFirst(e.target.value) })}
-              className="mt-1 w-full px-4 py-3 rounded-xl bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40"
-            />
-            <label className="block mt-4 text-xs text-[#5B6F6B]">Quantity required (goes in the WhatsApp list)</label>
-            <QtyInput
-              testid="edit-log-order"
-              kind="order"
-              value={editing.order_qty}
-              onChange={(v) => setEditing({ ...editing, order_qty: v })}
-              placeholder="e.g. 10 strips"
-              className="mt-1 w-full px-4 py-3 rounded-xl bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40"
-            />
-            <label className="block mt-4 text-xs text-[#5B6F6B]">Section</label>
-            <div className="mt-1 grid grid-cols-2 gap-2" data-testid="edit-log-section">
-              {CATEGORIES.map((c) => (
-                <button key={c.id} type="button" onClick={() => setEditing({ ...editing, category: c.id })}
-                  data-testid={`edit-section-${c.id}`}
-                  className="px-3 py-2 rounded-xl text-sm font-medium border-2 transition-colors"
-                  style={editing.category === c.id ? { color: "white", backgroundColor: c.color, borderColor: c.color }
-                    : { color: c.color, backgroundColor: c.bg, borderColor: "transparent" }}>
-                  {c.label}
-                </button>
-              ))}
-            </div>
-            <div className="mt-6 flex justify-end gap-3">
-              <button type="button" data-testid="edit-log-rates" onClick={() => { const l = logs.find((x) => x.id === editing.id); setEditing(null); if (l) setRatesFor(l); }}
-                className="pill-btn mr-auto px-4 py-2.5 border border-[#F1DDB0] bg-[#FFF7E6] text-[#7A5310] text-sm">₹ Rates</button>
-              <button onClick={() => setEditing(null)} data-esc-close className="pill-btn px-5 py-2.5 border border-[#D9E6E3]">Cancel</button>
-              <button data-testid="edit-log-save" data-save-shortcut onClick={saveEdit} className="pill-btn px-6 py-2.5 bg-[#0F766E] text-white">Save</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {editing && <EditLogDialog initial={editing} onSave={saveEdit} onCancel={() => setEditing(null)}
+        onRates={(id) => { const l = logs.find((x) => x.id === id); setEditing(null); if (l) setRatesFor(l); }} />}
       {/* Phones: work first — the daily quote sits under the board */}
       <div className="md:hidden px-3 pb-6"><ShlokaCard /></div>
     </AppShell>

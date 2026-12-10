@@ -84,6 +84,7 @@ export function savedCopyAdapter(baseAdapter, api) {
       setShowingSaved(false);
       return res;
     });
+    live.catch(() => {}); // a quick "not logged in" while the saved copy is still being read isn't a crash (the caller still gets it)
     const saved = await read(key);
     if (!saved) return live;
     const answer = (offline) => {
@@ -111,11 +112,10 @@ export function savedCopyAdapter(baseAdapter, api) {
     }
     let timer;
     const slow = new Promise((resolve) => { timer = setTimeout(() => resolve(answer(true)), SLOW_MS); });
+    const liveOrOffline = live.catch((err) => { if (!err.response) return answer(true); throw err; }); // no answer at all: offline
+    liveOrOffline.catch(() => {}); // the saved copy was shown first: a late "logged out" is handled elsewhere, not an error
     try {
-      return await Promise.race([
-        live.catch((err) => { if (!err.response) return answer(true); throw err; }), // no answer at all: offline
-        slow,
-      ]);
+      return await Promise.race([liveOrOffline, slow]);
     } finally { clearTimeout(timer); }
   };
 }

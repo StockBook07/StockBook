@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef } from "react";
+import React, { startTransition, useEffect, useState, useCallback, useRef, useMemo } from "react";
 import { useLiveRefresh } from "../lib/live";
 import AppShell from "../components/AppShell";
 import { undoToast } from "../lib/undo";
@@ -17,7 +17,8 @@ export default function MedicineDatabase() {
   const [medicines, setMedicines] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [q, setQ] = useState("");
-  useFindParam(setQ); // opened from the one search box
+  const [qText, setQText] = useState(""); // the letters in the box: shown at once, the list follows (startTransition)
+  useFindParam((v) => { setQ(v); setQText(v); }); // opened from the one search box
   const [showForm, setShowForm] = useState(false);
   const [showPaste, setShowPaste] = useState(false);
   const [editing, setEditing] = useState(null);
@@ -52,17 +53,25 @@ export default function MedicineDatabase() {
 
   const clearSelection = () => { setSelected(new Set()); setAllMatching(false); lastClicked.current = null; };
 
+  const loadSeq = useRef(0);
+  const firstLoad = useRef(true);
   const load = useCallback(async () => {
-    setLoading(true);
+    const seq = ++loadSeq.current; // a newer search started meanwhile: its answer wins, not a late older one
+    const first = firstLoad.current;
+    firstLoad.current = false;
+    if (first) setLoading(true);
     try {
       const [m, s, c] = await Promise.all([
         api.get("/medicines", { params: params(0) }),
-        api.get("/suppliers"),
-        api.get("/medicines/counts"),
+        first ? api.get("/suppliers") : null, // a new search only needs the medicines
+        first ? api.get("/medicines/counts") : null,
       ]);
-      setMedicines(m.data); setSuppliers(s.data); setCounts(c.data);
-      setTotal(Number(m.headers["x-total-count"] || m.data.length));
-    } finally { setLoading(false); }
+      if (seq !== loadSeq.current) return;
+      const put = () => { setMedicines(m.data); setTotal(Number(m.headers["x-total-count"] || m.data.length)); };
+      if (first) put(); else startTransition(put); // drawing a new list never holds up the next letter
+      if (s) setSuppliers(s.data);
+      if (c) setCounts(c.data);
+    } finally { if (first) setLoading(false); }
   }, [params]);
 
   // After a change: fetch the same rows again without "Loading…", so the page stays where it was
@@ -88,7 +97,7 @@ export default function MedicineDatabase() {
   };
 
   useEffect(() => {
-    const t = setTimeout(load, 250);
+    const t = setTimeout(load, firstLoad.current ? 0 : 200);
     return () => clearTimeout(t);
   }, [load]);
 
@@ -360,6 +369,76 @@ export default function MedicineDatabase() {
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
 
+  // The table is drawn again only when its rows or the ticks change: typing in the search box or the
+  // edit form doesn't redraw hundreds of rows on every letter
+  const act = useRef({});
+  act.current = { clickRow, pick, openEdit, remove };
+  const filtered = !!q || show !== "all";
+  const tableRows = useMemo(() => (
+loading ? (
+                <tr><td colSpan={7} className="px-6 py-10 text-center text-[#5B6F6B]">Loading…</td></tr>
+              ) : medicines.length === 0 ? (
+                <tr><td colSpan={7} className="px-6 py-14 text-center text-[#5B6F6B]">
+                  {filtered ? "Nothing matches." : "No medicines yet. Import from Tally or add one manually."}
+                </td></tr>
+              ) : (
+                medicines.map((m, i) => {
+                  const isSel = allMatching || selected.has(m.id);
+                  return (
+                  <tr key={m.id} data-testid={`medicine-row-${m.id}`}
+                    onClick={(e) => act.current.clickRow(e, i, m.id)}
+                    onDoubleClick={editOnDoubleClick(() => act.current.openEdit(m))}
+                    onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }}
+                    className={`border-t border-[#D9E6E3] cursor-default select-none ${isSel ? "bg-[#E4F1EE]" : "hover:bg-[#F5FAF9]"}`}>
+                    <td className="pl-3 md:pl-4 pr-1 py-3">
+                      <input type="checkbox" checked={isSel} aria-label={`Select ${m.name}`} data-testid={`select-${m.id}`}
+                        onChange={() => {}} onClick={(e) => { e.stopPropagation(); act.current.pick(e, i, m.id, true); }}
+                        className="w-4 h-4 accent-[#0F766E] cursor-pointer" />
+                    </td>
+                    <td className="px-2 md:px-6 py-3 text-[#1A2E2C] font-medium break-words text-sm md:text-base">
+                      {m.name}
+                      {m.company && <div className="md:hidden text-xs font-normal text-[#5B6F6B] mt-0.5">{m.company}</div>}
+                      {(m.salt || m.h1) && (
+                        <div className="text-xs font-normal text-[#0F766E] mt-0.5">
+                          {m.salt}{m.h1 ? <span className="ml-1 px-1.5 rounded bg-[#FBF1EE] text-[#B04A3A] text-[0.625rem] font-semibold">H1</span> : null}
+                        </div>
+                      )}
+                      {(m.pack || m.mrp) && (
+                        <div className="lg:hidden text-xs font-normal text-[#5B6F6B] mt-0.5" data-testid={`pack-mrp-${m.id}`}>
+                          {[m.pack && `Packing ${m.pack}`, m.mrp && `MRP ₹${m.mrp}`].filter(Boolean).join(" · ")}
+                        </div>
+                      )}
+                    </td>
+                    <td className="hidden md:table-cell px-6 py-3 text-[#5B6F6B]">{m.company || "—"}</td>
+                    <td className="hidden lg:table-cell px-3 py-3 text-[#1A2E2C] whitespace-nowrap">{m.pack || "—"}</td>
+                    <td className="hidden lg:table-cell px-3 py-3 text-[#1A2E2C] whitespace-nowrap text-right tabular-nums">
+                      {m.mrp ? `₹${m.mrp}` : "—"}
+                      {m.mrp_count > 1 && <div className="text-[0.625rem] text-[#5B6F6B]">{m.mrp_count - 1} old MRP{m.mrp_count > 2 ? "s" : ""}</div>}
+                    </td>
+                    <td className="px-2 md:px-6 py-3 text-[#1A2E2C] break-words text-sm md:text-base">
+                      {m.default_supplier_name || <span className="text-[#B04A3A]">Unassigned</span>}
+                      {m.other_suppliers?.length > 0 && (
+                        <div className="text-xs text-[#5B6F6B] mt-0.5" data-testid={`other-suppliers-${m.id}`}>
+                          Also from: {m.other_suppliers.join(", ")}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-1 md:px-6 py-3 text-right">
+                      <div className="flex flex-col md:flex-row md:justify-end items-end md:items-center">
+                      <button data-testid={`edit-medicine-${m.id}`} onClick={() => act.current.openEdit(m)} className="p-2 rounded-full text-[#5B6F6B] hover:bg-[#EAF3F1]">
+                        <Pencil size={14} />
+                      </button>
+                      <button data-testid={`delete-medicine-${m.id}`} onClick={() => act.current.remove(m.id)} className="p-2 rounded-full text-[#5B6F6B] hover:bg-[#F7E9E4] hover:text-[#B04A3A]">
+                        <Trash2 size={14} />
+                      </button>
+                      </div>
+                    </td>
+                  </tr>
+                  );
+                })
+              )
+  ), [loading, medicines, selected, allMatching, filtered && medicines.length === 0]); // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
     <AppShell>
       <div className="px-3 sm:px-4 md:px-10 py-6 md:py-8 max-w-6xl">
@@ -410,8 +489,8 @@ export default function MedicineDatabase() {
           <input
             data-testid="search-medicines"
             data-main-input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
+            value={qText}
+            onChange={(e) => { const v = e.target.value; setQText(v); startTransition(() => setQ(v)); }}
             placeholder="Search by medicine or company…"
             className="w-full pl-11 pr-4 py-3 rounded-full bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40"
           />
@@ -469,68 +548,7 @@ export default function MedicineDatabase() {
               </tr>
             </thead>
             <tbody data-testid="medicines-table">
-              {loading ? (
-                <tr><td colSpan={7} className="px-6 py-10 text-center text-[#5B6F6B]">Loading…</td></tr>
-              ) : medicines.length === 0 ? (
-                <tr><td colSpan={7} className="px-6 py-14 text-center text-[#5B6F6B]">
-                  {q || show !== "all" ? "Nothing matches." : "No medicines yet. Import from Tally or add one manually."}
-                </td></tr>
-              ) : (
-                medicines.map((m, i) => {
-                  const isSel = allMatching || selected.has(m.id);
-                  return (
-                  <tr key={m.id} data-testid={`medicine-row-${m.id}`}
-                    onClick={(e) => clickRow(e, i, m.id)}
-                    onDoubleClick={editOnDoubleClick(() => openEdit(m))}
-                    onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }}
-                    className={`border-t border-[#D9E6E3] cursor-default select-none ${isSel ? "bg-[#E4F1EE]" : "hover:bg-[#F5FAF9]"}`}>
-                    <td className="pl-3 md:pl-4 pr-1 py-3">
-                      <input type="checkbox" checked={isSel} aria-label={`Select ${m.name}`} data-testid={`select-${m.id}`}
-                        onChange={() => {}} onClick={(e) => { e.stopPropagation(); pick(e, i, m.id, true); }}
-                        className="w-4 h-4 accent-[#0F766E] cursor-pointer" />
-                    </td>
-                    <td className="px-2 md:px-6 py-3 text-[#1A2E2C] font-medium break-words text-sm md:text-base">
-                      {m.name}
-                      {m.company && <div className="md:hidden text-xs font-normal text-[#5B6F6B] mt-0.5">{m.company}</div>}
-                      {(m.salt || m.h1) && (
-                        <div className="text-xs font-normal text-[#0F766E] mt-0.5">
-                          {m.salt}{m.h1 ? <span className="ml-1 px-1.5 rounded bg-[#FBF1EE] text-[#B04A3A] text-[0.625rem] font-semibold">H1</span> : null}
-                        </div>
-                      )}
-                      {(m.pack || m.mrp) && (
-                        <div className="lg:hidden text-xs font-normal text-[#5B6F6B] mt-0.5" data-testid={`pack-mrp-${m.id}`}>
-                          {[m.pack && `Packing ${m.pack}`, m.mrp && `MRP ₹${m.mrp}`].filter(Boolean).join(" · ")}
-                        </div>
-                      )}
-                    </td>
-                    <td className="hidden md:table-cell px-6 py-3 text-[#5B6F6B]">{m.company || "—"}</td>
-                    <td className="hidden lg:table-cell px-3 py-3 text-[#1A2E2C] whitespace-nowrap">{m.pack || "—"}</td>
-                    <td className="hidden lg:table-cell px-3 py-3 text-[#1A2E2C] whitespace-nowrap text-right tabular-nums">
-                      {m.mrp ? `₹${m.mrp}` : "—"}
-                      {m.mrp_count > 1 && <div className="text-[0.625rem] text-[#5B6F6B]">{m.mrp_count - 1} old MRP{m.mrp_count > 2 ? "s" : ""}</div>}
-                    </td>
-                    <td className="px-2 md:px-6 py-3 text-[#1A2E2C] break-words text-sm md:text-base">
-                      {m.default_supplier_name || <span className="text-[#B04A3A]">Unassigned</span>}
-                      {m.other_suppliers?.length > 0 && (
-                        <div className="text-xs text-[#5B6F6B] mt-0.5" data-testid={`other-suppliers-${m.id}`}>
-                          Also from: {m.other_suppliers.join(", ")}
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-1 md:px-6 py-3 text-right">
-                      <div className="flex flex-col md:flex-row md:justify-end items-end md:items-center">
-                      <button data-testid={`edit-medicine-${m.id}`} onClick={() => openEdit(m)} className="p-2 rounded-full text-[#5B6F6B] hover:bg-[#EAF3F1]">
-                        <Pencil size={14} />
-                      </button>
-                      <button data-testid={`delete-medicine-${m.id}`} onClick={() => remove(m.id)} className="p-2 rounded-full text-[#5B6F6B] hover:bg-[#F7E9E4] hover:text-[#B04A3A]">
-                        <Trash2 size={14} />
-                      </button>
-                      </div>
-                    </td>
-                  </tr>
-                  );
-                })
-              )}
+              {tableRows}
             </tbody>
           </table>
         </div>

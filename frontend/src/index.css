@@ -172,6 +172,13 @@ h1, h2, h3, h4, .font-serif {
     max-height: calc(100vh - 220px);
 }
 
+/* Big boards and lists stay quick to type on: what is off screen isn't drawn until it is scrolled to */
+.kanban-column { content-visibility: auto; contain-intrinsic-block-size: auto 600px; }
+/* (a list with a drop-down open inside it must not use this: the drop-down would be cut off) */
+.cv-auto { content-visibility: auto; contain-intrinsic-block-size: auto 420px; }
+html.board-dragging .kanban-column { content-visibility: visible; }
+@media print { .kanban-column, .cv-auto { content-visibility: visible; } }
+
 .kanban-card {
     background: var(--surface);
     border: 1px solid var(--border);
