@@ -270,3 +270,56 @@ def test_stockbook_master(tmp_path, monkeypatch):
         r = c.post("/api/master/forgot/verify", json={"code": code_of(sent), "password": "another12"})
         assert r.status_code == 200
         assert c.post("/api/master/login", json={"username": "boss", "password": "another12"}).status_code == 200
+
+
+def test_master_delete_shop(tmp_path, monkeypatch):
+    """Master deletes a shop: logins stop, data kept 30 days (restore), then removed for good."""
+    server, sent = setup(tmp_path, monkeypatch)
+    shops = server.shops
+    with TestClient(server.app) as c:
+        own = c.post("/api/auth/login", json={"username": "papa", "password": "pw1234"}).json()
+        a = H(own["token"])
+        with server.open_db() as conn:
+            server._put_settings(conn, {"smtp_host": "smtp.example.com", "alert_email": "owner@example.com"})
+        shop = new_shop(c, sent)
+        s = H(shop["token"])
+        sid = shop["user"]["shop"]["id"] if "user" in shop else c.get("/api/auth/me", headers=s).json()["shop"]["id"]
+        assert c.post("/api/master/setup", json={"username": "boss", "password": "pw1234xx"}, headers=a).status_code == 200
+        M = {"X-Master-Token": c.post("/api/master/login", json={"username": "boss", "password": "pw1234xx"}).json()["token"]}
+        body = {"name": "Sharma Medical", "password": "pw1234xx"}
+        # Only Master, never the owner's own shop, the right name and the right password
+        assert c.post(f"/api/master/shops/{sid}/delete", json=body, headers=a).status_code == 401
+        assert c.post(f"/api/master/shops/{shops.MAIN}/delete", json=body, headers=M).status_code == 400
+        assert c.post(f"/api/master/shops/{sid}/delete", json={**body, "name": "Sharma"}, headers=M).status_code == 400
+        assert c.post(f"/api/master/shops/{sid}/delete", json={**body, "password": "nope"}, headers=M).status_code == 400
+        assert c.get("/api/logs", headers=s).status_code == 200
+        r = c.post(f"/api/master/shops/{sid}/delete", json={**body, "name": " sharma  medical "}, headers=M)
+        assert r.status_code == 200, r.text
+        # Logins stop at once; the shop shows as deleted; its data is still there
+        assert c.get("/api/logs", headers=s).status_code in (401, 403)
+        login = c.post("/api/auth/login", json={"username": "9876543210", "password": "secret1"})
+        assert login.status_code in (401, 403)
+        row = next(x for x in c.get("/api/owner/shops", headers=M).json()["shops"] if x["id"] == sid)
+        assert row["deleted_at"] and row["delete_days_left"] == 30
+        assert sid not in shops.all_ids() and shops.folder(sid).is_dir()
+        assert c.put(f"/api/owner/shops/{sid}", json={"action": "pause"}, headers=M).status_code == 400
+        assert c.get(f"/api/master/shops/{sid}/backup", headers=M).status_code == 200
+        # Restore brings it back
+        assert c.post(f"/api/master/shops/{sid}/restore", headers=M).status_code == 200
+        assert c.post("/api/auth/login", json={"username": "9876543210", "password": "secret1"}).status_code == 200
+        # Remove for good: only once deleted, with the password
+        assert c.post(f"/api/master/shops/{sid}/delete-forever", json=body, headers=M).status_code == 400
+        assert c.post(f"/api/master/shops/{sid}/delete", json=body, headers=M).status_code == 200
+        assert c.post(f"/api/master/shops/{sid}/delete-forever", json={"password": "nope"}, headers=M).status_code == 400
+        assert c.post(f"/api/master/shops/{sid}/delete-forever", json={"password": "pw1234xx"}, headers=M).status_code == 200
+        assert shops.get(sid, fresh=True) is None and not shops.folder(sid).is_dir()
+        assert shops.find_login("9876543210") is None
+        # Old deleted shops are removed by themselves after 30 days
+        other = new_shop(c, sent, name="Old Shop", mobile="91111 22222", email="old@example.com")
+        oid = c.get("/api/auth/me", headers=H(other["token"])).json()["shop"]["id"]
+        shops.delete(oid)
+        assert shops.purge_old_deleted() == []
+        with shops.accounts() as conn:
+            conn.execute("UPDATE shops SET deleted_at = '2020-01-01T00:00:00+00:00' WHERE id = ?", (oid,))
+        assert shops.purge_old_deleted() == [oid]
+        assert shops.get(oid, fresh=True) is None

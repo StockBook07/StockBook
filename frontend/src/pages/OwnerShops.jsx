@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Pause, Play, CalendarPlus, BadgeCheck, Search, Store, Phone, Mail, Users, Pill, ListChecks, Download } from "lucide-react";
+import { Pause, Play, CalendarPlus, BadgeCheck, Search, Store, Phone, Mail, Users, Pill, ListChecks, Download, Trash2, RotateCcw, X } from "lucide-react";
 import AppShell from "../components/AppShell";
 import { PageHeader, Card, input, lightBtn } from "../components/PageBits";
 import { api, formatApiError } from "../lib/api";
@@ -20,8 +20,69 @@ function Status({ s }) {
   return <span className={`px-2 py-0.5 rounded-full text-xs ${tone}`} data-testid={`shop-status-${s.id}`}>{text}</span>;
 }
 
+/** Master: delete a shop (kept 30 days, can be restored) or remove a deleted shop for good. */
+function DeleteShopDialog({ s, forever, onClose, onDone }) {
+  const [name, setName] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const ok = forever || name.trim().replace(/\s+/g, " ").toLowerCase() === s.name.trim().replace(/\s+/g, " ").toLowerCase();
+  const go = async (e) => {
+    e.preventDefault();
+    if (!ok || !password) return;
+    setBusy(true);
+    try {
+      await api.post(`/master/shops/${s.id}/${forever ? "delete-forever" : "delete"}`, { name, password });
+      toast.success(forever ? `${s.name} removed for good` : `${s.name} deleted. You can restore it for 30 days.`);
+      onDone();
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); setBusy(false); }
+  };
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <form onSubmit={go} onClick={(e) => e.stopPropagation()} data-testid="delete-shop-dialog"
+        className="bg-white w-full max-w-md max-h-[90vh] overflow-y-auto rounded-3xl p-6 text-[#1A2E2C] space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="font-semibold text-xl text-[#B04A3A]">{forever ? "Remove for good" : "Delete shop"}</h3>
+          <button type="button" onClick={onClose} className="p-2 rounded-full hover:bg-[#F2F0EC]"><X size={18} /></button>
+        </div>
+        {forever ? (
+          <p className="text-sm"><b>{s.name}</b> and all its data (medicines, lists, photos, logins) are removed now and <b>can't be brought back</b>. Its mobile number and email can then create a new account.</p>
+        ) : (
+          <>
+            <p className="text-sm"><b>{s.name}</b> stops at once: nobody in that shop can log in. Its data is kept for <b>30 days</b>: you can <b>Restore</b> it in that time. After 30 days it is removed for good.</p>
+            <p className="text-sm text-[#5B6F6B]">Tip: press <b>Backup</b> on the shop first to keep a copy on this computer.</p>
+            <label className="block text-sm">Type the shop's name to confirm: <b>{s.name}</b>
+              <input value={name} onChange={(e) => setName(e.target.value)} className={`${input} mt-1`} autoFocus data-testid="delete-shop-name" />
+            </label>
+          </>
+        )}
+        <label className="block text-sm">Your Master password
+          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className={`${input} mt-1`} autoComplete="current-password" autoFocus={forever} data-testid="delete-shop-password" />
+        </label>
+        <div className="flex gap-2 justify-end pt-1">
+          <button type="button" onClick={onClose} className={lightBtn}>Cancel</button>
+          <button type="submit" disabled={busy || !ok || !password} data-testid="delete-shop-confirm"
+            className="pill-btn inline-flex items-center gap-2 px-4 py-2 bg-[#B04A3A] text-white text-sm disabled:opacity-40">
+            <Trash2 size={14} /> {busy ? "Deleting…" : forever ? "Remove for good" : "Delete shop"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 function ShopRow({ s, onChange, master }) {
   const [busy, setBusy] = useState(false);
+  const [deleting, setDeleting] = useState(null); // "delete" / "forever"
+  const deleted = !!s.deleted_at;
+  const restore = async () => {
+    setBusy(true);
+    try {
+      await api.post(`/master/shops/${s.id}/restore`);
+      toast.success(`${s.name} is back`);
+      onChange();
+    } catch (e) { toast.error(formatApiError(e.response?.data?.detail)); }
+    setBusy(false);
+  };
   const backup = async () => {
     setBusy(true);
     try {
@@ -67,7 +128,11 @@ function ShopRow({ s, onChange, master }) {
             {s.email && <a href={`mailto:${s.email}`} className="inline-flex items-center gap-1 text-[#0F766E] break-all"><Mail size={13} /> {s.email}</a>}
           </div>
         </div>
-        <Status s={s} />
+        {deleted ? (
+          <span className="px-2 py-0.5 rounded-full text-xs bg-[#F7E9E4] text-[#B04A3A]" data-testid={`shop-status-${s.id}`}>
+            Deleted · removed for good in {s.delete_days_left ?? 30} days
+          </span>
+        ) : <Status s={s} />}
       </div>
       <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
         <span className="inline-flex items-center gap-1.5 text-[#3E4F4C]"><Users size={14} className="text-[#5B6F6B]" /> {s.users} logins</span>
@@ -81,7 +146,11 @@ function ShopRow({ s, onChange, master }) {
       {(!s.main || master) && (
         <div className="mt-3 flex flex-wrap gap-2">
           {master && <button type="button" disabled={busy} onClick={backup} className={lightBtn} data-testid={`shop-backup-${s.id}`}><Download size={13} /> Backup</button>}
-          {!s.main && <>
+          {deleted && <>
+          <button type="button" disabled={busy} onClick={restore} className={lightBtn} data-testid={`shop-restore-${s.id}`}><RotateCcw size={13} /> Restore</button>
+          <button type="button" disabled={busy} onClick={() => setDeleting("forever")} className={`${lightBtn} !text-[#B04A3A]`} data-testid={`shop-purge-${s.id}`}><Trash2 size={13} /> Remove for good</button>
+          </>}
+          {!s.main && !deleted && <>
           {s.status === "paused" ? (
             <button type="button" disabled={busy} onClick={() => change({ action: "resume" }, `${s.name} started again`)} className={lightBtn} data-testid={`shop-resume-${s.id}`}><Play size={13} /> Start again</button>
           ) : (
@@ -90,9 +159,11 @@ function ShopRow({ s, onChange, master }) {
           )}
           <button type="button" disabled={busy} onClick={addDays} className={lightBtn} data-testid={`shop-extend-${s.id}`}><CalendarPlus size={13} /> Add days</button>
           <button type="button" disabled={busy} onClick={givePlan} className={lightBtn} data-testid={`shop-plan-${s.id}`}><BadgeCheck size={13} /> Give a plan</button>
+          {master && <button type="button" disabled={busy} onClick={() => setDeleting("delete")} className={`${lightBtn} !text-[#B04A3A]`} data-testid={`shop-delete-${s.id}`}><Trash2 size={13} /> Delete</button>}
           </>}
         </div>
       )}
+      {deleting && <DeleteShopDialog s={s} forever={deleting === "forever"} onClose={() => setDeleting(null)} onDone={() => { setDeleting(null); onChange(); }} />}
     </Card>
   );
 }
@@ -111,8 +182,10 @@ export function ShopsPanel({ master = false }) {
     } catch (e) { toast.error(formatApiError(e.response?.data?.detail)); }
   };
   const words = q.trim().toLowerCase();
-  const list = (data?.shops || []).filter((s) => !words || `${s.name} ${s.owner_name} ${s.mobile} ${s.email}`.toLowerCase().includes(words));
-  const others = (data?.shops || []).filter((s) => !s.main);
+  const live = (data?.shops || []).filter((s) => !s.deleted_at);
+  const gone = (data?.shops || []).filter((s) => s.deleted_at);
+  const list = live.filter((s) => !words || `${s.name} ${s.owner_name} ${s.mobile} ${s.email}`.toLowerCase().includes(words));
+  const others = live.filter((s) => !s.main);
   if (!data) return null;
   return (
     <>
@@ -128,7 +201,7 @@ export function ShopsPanel({ master = false }) {
           <span className="block text-xs text-[#5B6F6B]">"New shop? Create account" on the login page, with a {data.trial_days}-day free trial. The email code is sent from your alert email ({master ? "Server → Health alerts" : "Settings → Health check"}).</span>
         </span>
       </label>
-      {data.shops.length > 3 && (
+      {live.length > 3 && (
         <div className="relative mb-3">
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#5B6F6B]" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a shop, name, mobile…" className={`${input} pl-9`} data-testid="shops-find" />
@@ -139,6 +212,13 @@ export function ShopsPanel({ master = false }) {
       </div>
       {!others.length && (
         <p className="mt-4 text-sm text-[#5B6F6B] flex items-center gap-2"><Store size={16} /> No other shop yet. Send them your Stockbook address — they tap "Create account" on the login page.</p>
+      )}
+      {master && gone.length > 0 && (
+        <div className="mt-6" data-testid="shops-deleted">
+          <h3 className="font-semibold text-[#1A2E2C] flex items-center gap-2"><Trash2 size={16} className="text-[#B04A3A]" /> Recently deleted</h3>
+          <p className="text-sm text-[#5B6F6B] mb-3">Kept for 30 days after deleting. Restore brings the shop back with all its data.</p>
+          <div className="grid gap-3">{gone.map((s) => <ShopRow key={s.id} s={s} onChange={load} master={master} />)}</div>
+        </div>
       )}
     </>
   );

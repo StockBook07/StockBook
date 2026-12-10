@@ -1511,6 +1511,8 @@ def owner_change_shop(sid: int, p: ShopChange, admin: dict = Depends(require_own
         raise HTTPException(status_code=404, detail="Shop not found")
     if sid == shops.MAIN:
         raise HTTPException(status_code=400, detail="This is your own shop")
+    if s.get("deleted_at"):
+        raise HTTPException(status_code=400, detail="This shop is deleted. Restore it first.")
     today = datetime.now().date()
 
     def _later(start: Optional[str], days: int) -> str:
@@ -1688,6 +1690,74 @@ def master_shop_backup(sid: int, _: dict = Depends(require_master)):
     name = f"stockbook-{safe}-{datetime.now():%Y-%m-%d_%H%M}.zip"
     return Response(content=data, media_type="application/zip",
                     headers={"Content-Disposition": f"attachment; filename={name}"})
+
+
+class MasterDeleteShopIn(BaseModel):
+    password: str
+    name: str = ""  # the shop's name, typed again (for delete)
+
+
+def _master_check_password(request: Request, m: dict, password: str):
+    """Big steps (deleting a shop) need Master's password again."""
+    mid = int(m["id"].split("-", 1)[1])
+    row_ = shops.get_master(mid)
+    address = _client_address(request)
+    key = "master:" + m["username"]
+    _login_check(address, key)
+    if not row_ or not verify_password(password or "", row_["password_hash"]):
+        _login_failed(address, key)
+        raise HTTPException(status_code=400, detail="The Master password is wrong")
+
+
+def _other_shop(sid: int) -> dict:
+    s = shops.get(sid, fresh=True)
+    if not s:
+        raise HTTPException(status_code=404, detail="Shop not found")
+    if sid == shops.MAIN:
+        raise HTTPException(status_code=400, detail="Your own shop can't be deleted")
+    return s
+
+
+def _squash(v: str) -> str:
+    return re.sub(r"\s+", " ", (v or "").strip()).casefold()
+
+
+@api_router.post("/master/shops/{sid}/delete")
+def master_delete_shop(sid: int, p: MasterDeleteShopIn, request: Request, m: dict = Depends(require_master)):
+    """Delete a shop: its logins stop at once; its data is kept 30 days (Restore), then removed."""
+    s = _other_shop(sid)
+    if s.get("deleted_at"):
+        raise HTTPException(status_code=400, detail="This shop is already deleted")
+    if _squash(p.name) != _squash(s["name"]):
+        raise HTTPException(status_code=400, detail="Type the shop's name exactly as shown")
+    _master_check_password(request, m, p.password)
+    shops.delete(sid)
+    logger.info("Master deleted shop %s (%s)", sid, s["name"])
+    return {"ok": True, "keep_days": shops.KEEP_DELETED_DAYS}
+
+
+@api_router.post("/master/shops/{sid}/restore")
+def master_restore_shop(sid: int, _: dict = Depends(require_master)):
+    s = _other_shop(sid)
+    if not s.get("deleted_at"):
+        raise HTTPException(status_code=400, detail="This shop is not deleted")
+    if not shops.folder(sid).is_dir():
+        raise HTTPException(status_code=400, detail="This shop's data is gone; it can't be brought back")
+    shops.restore(sid)
+    logger.info("Master restored shop %s (%s)", sid, s["name"])
+    return {"ok": True}
+
+
+@api_router.post("/master/shops/{sid}/delete-forever")
+def master_purge_shop(sid: int, p: MasterDeleteShopIn, request: Request, m: dict = Depends(require_master)):
+    """Remove an already deleted shop for good, now (its mobile/email can then sign up again)."""
+    s = _other_shop(sid)
+    if not s.get("deleted_at"):
+        raise HTTPException(status_code=400, detail="Delete the shop first")
+    _master_check_password(request, m, p.password)
+    shops.purge(sid)
+    logger.info("Master removed shop %s (%s) for good", sid, s["name"])
+    return {"ok": True}
 
 
 # ---------- Users (Admin) ----------
@@ -5919,6 +5989,12 @@ def _upkeep_loop(stop: threading.Event):
             upkeep.refresh_apk(APK_DIR)
         except Exception as e:
             logger.info("Phone app copy: %s", e)
+        try:
+            gone = shops.purge_old_deleted()
+            if gone:
+                logger.info("Removed shops deleted over %s days ago: %s", shops.KEEP_DELETED_DAYS, gone)
+        except Exception:
+            logger.exception("Removing old deleted shops failed")
         try:
             if upkeep.clean_due(DATA_DIR):
                 upkeep.clean(DATA_DIR, DB_PATH, server_only=updater.can_update()[0])

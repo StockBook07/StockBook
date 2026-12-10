@@ -21,6 +21,7 @@ import hmac
 import json
 import re
 import secrets
+import shutil
 import sqlite3
 import threading
 import time
@@ -33,6 +34,7 @@ MAIN = 1  # the owner's shop
 TRIAL_DAYS = 30
 CODE_MINUTES = 15
 CODE_TRIES = 5
+KEEP_DELETED_DAYS = 30  # a deleted shop can be brought back for this long
 
 CURRENT: contextvars.ContextVar = contextvars.ContextVar("stockbook_shop", default=MAIN)
 BASE: Path = Path(".")
@@ -88,6 +90,9 @@ def configure(data_dir: Path, main_name: str = "My shop"):
     BASE = Path(data_dir)
     with accounts() as conn:
         conn.executescript(SCHEMA)
+        have = {r["name"] for r in conn.execute("PRAGMA table_info(shops)")}
+        if "deleted_at" not in have:
+            conn.execute("ALTER TABLE shops ADD COLUMN deleted_at TEXT")
         if not conn.execute("SELECT 1 FROM shops WHERE id = ?", (MAIN,)).fetchone():
             conn.execute("INSERT INTO shops (id, name, status, created_at) VALUES (?, ?, 'active', ?)",
                          (MAIN, main_name or "My shop", _now()))
@@ -152,7 +157,7 @@ def exists(shop_id: int) -> bool:
 def all_ids() -> list:
     """Every shop that has its data folder (owner's shop first)."""
     with accounts() as conn:
-        ids = [r["id"] for r in conn.execute("SELECT id FROM shops ORDER BY id")]
+        ids = [r["id"] for r in conn.execute("SELECT id FROM shops WHERE deleted_at IS NULL OR id = ? ORDER BY id", (MAIN,))]
     return [i for i in ids if i == MAIN or folder(i).is_dir()]
 
 
@@ -203,7 +208,7 @@ def problem(shop_id: int) -> str:
     if int(shop_id) == MAIN:
         return ""
     s = get(shop_id)
-    if not s:
+    if not s or s.get("deleted_at"):
         return "This shop is not on Stockbook any more."
     if s["status"] == "paused":
         return "This shop is paused. Please contact Stockbook to start it again."
@@ -254,6 +259,55 @@ def update(shop_id: int, **values):
     _cache.pop(int(shop_id), None)
 
 
+def delete(shop_id: int):
+    """Delete a shop: its logins stop at once. Its data is kept KEEP_DELETED_DAYS days (restore()), then removed."""
+    sid = int(shop_id)
+    if sid == MAIN:
+        raise ValueError("The owner's shop can't be deleted")
+    with accounts() as conn:
+        conn.execute("UPDATE shops SET deleted_at = ? WHERE id = ?", (_now(), sid))
+    _cache.pop(sid, None)
+
+
+def restore(shop_id: int):
+    with accounts() as conn:
+        conn.execute("UPDATE shops SET deleted_at = NULL WHERE id = ?", (int(shop_id),))
+    _cache.pop(int(shop_id), None)
+
+
+def purge(shop_id: int):
+    """Remove a deleted shop for good: its row, its login names and its data folder."""
+    sid = int(shop_id)
+    if sid == MAIN:
+        raise ValueError("The owner's shop can't be deleted")
+    with _lock, accounts() as conn:
+        conn.execute("DELETE FROM logins WHERE shop_id = ?", (sid,))
+        conn.execute("DELETE FROM shops WHERE id = ?", (sid,))
+    _cache.pop(sid, None)
+    path = BASE / "shops" / str(sid)
+    if path.is_dir():
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def purge_old_deleted(days: int = KEEP_DELETED_DAYS) -> list:
+    """Shops deleted more than `days` days ago are removed for good. Returns their numbers."""
+    limit = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    with accounts() as conn:
+        old = [r["id"] for r in conn.execute("SELECT id FROM shops WHERE deleted_at IS NOT NULL AND deleted_at < ? AND id != ?", (limit, MAIN))]
+    for sid in old:
+        purge(sid)
+    return old
+
+
+def delete_days_left(shop: dict) -> Optional[int]:
+    """Days until a deleted shop is removed for good."""
+    try:
+        gone = datetime.fromisoformat(shop["deleted_at"]) + timedelta(days=KEEP_DELETED_DAYS)
+    except (TypeError, ValueError, KeyError):
+        return None
+    return max(0, -(-int((gone - datetime.now(timezone.utc)).total_seconds()) // 86400))  # whole days, rounded up
+
+
 def list_all() -> list:
     with accounts() as conn:
         found = [dict(r) for r in conn.execute("SELECT * FROM shops ORDER BY id")]
@@ -262,6 +316,7 @@ def list_all() -> list:
         s["days_left"] = days_left(s)
         s["problem"] = problem(s["id"]) if s["id"] != MAIN else ""
         s["logins"] = counts.get(s["id"], 0)
+        s["delete_days_left"] = delete_days_left(s) if s.get("deleted_at") else None
     return found
 
 
