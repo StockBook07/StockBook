@@ -501,6 +501,11 @@ def init_db():
         for col in ("pack", "mrp"):  # remembered packing and current MRP (edited in Medicine Database)
             if col not in med_cols:
                 conn.execute(f"ALTER TABLE medicines ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+        # What Tally said last time (packing / MRP / company): a value is copied only when Tally's changes,
+        # so a change made in Stockbook stays until Tally itself has something new
+        for col in ("tally_pack", "tally_mrp", "tally_company"):
+            if col not in med_cols:
+                conn.execute(f"ALTER TABLE medicines ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
         ret_cols = {r["name"] for r in conn.execute("PRAGMA table_info(returns)")}
         if "list_id" not in ret_cols:
             # Which list an item is on (an employee's new list has no supplier until the admin picks one)
@@ -3539,8 +3544,10 @@ def _import_tally_bytes(conn: sqlite3.Connection, raw: bytes, update_defaults: b
 
     new_items = _add_stock_items(conn, items, gentle)
     pharmacy.mark_in_tally(conn, items, search_key)
+    details = _apply_tally_details(conn, extra.get("details"), gentle=gentle)
     result = _apply_tally_bills(conn, bills, update_defaults, gentle)
     result["new_medicines"] += new_items
+    result.update(details)
     result["stock_items_found"] = len(items)
     dates = [b.date for b in bills if b.date]
     result["first_bill_date"] = min(dates) if dates else ""
@@ -3665,6 +3672,92 @@ def _add_stock_items(conn: sqlite3.Connection, items, gentle: bool = False) -> i
     return added
 
 
+# ---------- Packing, MRP and company from Tally's stock items ----------
+_GENERIC_GROUP = re.compile(
+    r"tab|cap|syr|syp|inj|oint|drop|cream|gel|powder|lotion|liquid|medicine|general|ethical|generic|otc|surgical|"
+    r"cosmetic|fmcg|misc|other|sundr|item|goods|stock|primary|product|homeo|ayur|unani|vet|baby|food|diet|"
+    r"suppl|device|consum|^[a-z]$", re.I)
+TALLY_COMPANY_FROM = ("auto", "group", "category", "off")
+
+
+def _company_like_names(names: list) -> set:
+    """Of the stock groups (or categories) items are in, the ones that look like company names: not words
+    like "Tablets" / "Syrup" / "Primary", and only when items are spread over many of them (a shop that
+    groups by company has dozens; one that groups by form has a few)."""
+    from collections import Counter
+    counts = Counter(n for n in names if n)
+    total = sum(counts.values())
+    if not counts:
+        return set()
+    good = {n for n in counts if n.lower() not in ("primary", "not applicable") and not _GENERIC_GROUP.search(n)}
+    if total >= 50 and len(good) < 5:
+        return set()
+    return {n for n in good if total < 20 or counts[n] <= 0.4 * total}
+
+
+def _apply_tally_details(conn: sqlite3.Connection, details, force: Optional[bool] = None, gentle: bool = False) -> dict:
+    """Fill every medicine's packing, MRP and company from Tally's stock items (new and old ones alike).
+    A value is copied when Tally's value is new or has changed since the last sync; force (or the "fill
+    all again" button) copies every value Tally has. An MRP change keeps the old MRP in the history.
+    A company typed in Stockbook is kept; only an empty one, or one that came from Tally, is filled."""
+    out = {"details_items": len(details or []), "mrp_set": 0, "pack_set": 0, "company_set": 0}
+    if not details:
+        return out
+    st = _get_settings(conn, ["tally_company_from", "tally_details_force"])
+    if force is None:
+        force = st["tally_details_force"] == "1"
+    source = st["tally_company_from"] if st["tally_company_from"] in TALLY_COMPANY_FROM else "auto"
+    groups = _company_like_names([g for _n, g, _d in details]) if source in ("auto", "group") else set()
+    cats = _company_like_names([d.get("category", "") for _n, _g, d in details]) if source in ("auto", "category") else set()
+    by_key: dict = {}
+    for r in conn.execute("SELECT id, name, mrp, pack, company, tally_pack, tally_mrp, tally_company FROM medicines"):
+        by_key.setdefault(search_key(r["name"]), []).append(dict(r))
+    now = datetime.now(timezone.utc).isoformat()
+    changed = 0
+    for name, group, d in details:
+        rows_ = by_key.get(search_key(name))
+        if not rows_:
+            continue
+        company = ""
+        if source != "off":
+            company = d.get("company", "")
+            if source in ("auto", "category") and not company and d.get("category") in cats:
+                company = d["category"]
+            if source in ("auto", "group") and not company and group in groups:
+                company = group
+        company = clean_company(company)
+        mrp, pack = _clean_mrp(d.get("mrp")), _clean_pack(d.get("pack"))
+        for m in rows_:
+            sets = {}
+            if mrp and (force or mrp != m["tally_mrp"]):
+                sets["tally_mrp"] = mrp
+                if mrp != m["mrp"]:
+                    sets["mrp"] = mrp
+                    conn.execute("INSERT INTO medicine_mrps (medicine_id, mrp, set_at, by_name, source) VALUES (?, ?, ?, 'Tally', 'Tally')",
+                                 (m["id"], mrp, now))
+                    out["mrp_set"] += 1
+            if pack and (force or pack != m["tally_pack"]):
+                sets["tally_pack"] = pack
+                if pack != m["pack"]:
+                    sets["pack"] = pack
+                    out["pack_set"] += 1
+            if company and (force or company != m["tally_company"]):
+                sets["tally_company"] = company
+                if company != m["company"] and (force or not m["company"] or m["company"] == m["tally_company"]):
+                    sets["company"] = company
+                    out["company_set"] += 1
+            if sets:
+                conn.execute(f"UPDATE medicines SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?", (*sets.values(), m["id"]))
+                m.update(sets)
+                changed += 1
+                if gentle and changed % GENTLE_BATCH_ITEMS == 0:
+                    _rest(conn)
+    if out["mrp_set"] or out["pack_set"] or out["company_set"]:
+        log_activity(conn, None, "Tally filled item details",
+                     f"MRP {out['mrp_set']}, packing {out['pack_set']}, company {out['company_set']}")
+    return out
+
+
 # ---------- Direct Tally Prime sync ----------
 TALLY_DEFAULTS = {
     "tally_url": "http://localhost:9000",
@@ -3676,6 +3769,8 @@ TALLY_DEFAULTS = {
     "tally_last_status": "",         # human readable result
     "tally_last_ok": "",             # "1" / "0"
     "tally_resume": "",              # JSON {company: YYYY-MM-DD} where an interrupted first sync continues
+    "tally_company_from": "auto",    # where an item's company comes from: auto / group / category / off
+    "tally_details_force": "",       # "1": the next sync copies every packing / MRP / company Tally has
 }
 
 
@@ -3746,7 +3841,7 @@ def run_tally_sync() -> dict:
                 if first_sync and resume.get(key):
                     start = max(start, datetime.strptime(resume[key], "%Y-%m-%d").date())
                 _tally_progress["text"] = f"Reading stock items{label}…"
-                items, stock = tally_sync.fetch_items_and_stock(url, company)
+                items, stock, details = tally_sync.fetch_items_and_stock(url, company)
                 items_total += len(items)
                 try:
                     dues = tally_sync.fetch_creditors(url, company)
@@ -3754,6 +3849,8 @@ def run_tally_sync() -> dict:
                     dues = []
                 with open_db() as conn:
                     result["new_medicines"] += _add_stock_items(conn, items)
+                    for k, v in _apply_tally_details(conn, details).items():
+                        result[k] = result.get(k, 0) + v
                     pharmacy.save_stock_levels(conn, stock, search_key, company or "")
                     pharmacy.save_dues(conn, dues, search_key, company or "")
                     pharmacy.mark_in_tally(conn, items, search_key)
@@ -3782,8 +3879,12 @@ def run_tally_sync() -> dict:
             result["period"] = f"{base_start:%d %b %Y} – {today:%d %b %Y}"
             status = (f"OK: {result['new_medicines']} new items, {result['bills_new']} new bills, "
                       f"{result['new_suppliers']} new suppliers")
+            filled = sum(result.get(k, 0) for k in ("mrp_set", "pack_set", "company_set"))
+            if filled:
+                status += f", {filled} item details filled"
             _put_settings(conn, {"tally_last_sync_date": f"{today:%Y-%m-%d}", "tally_last_run": now_iso,
-                                 "tally_last_status": status, "tally_last_ok": "1", "tally_resume": ""})
+                                 "tally_last_status": status, "tally_last_ok": "1", "tally_resume": "",
+                                 "tally_details_force": ""})
         logger.info("Tally sync: %s", status)
         return result
     finally:
@@ -3797,6 +3898,37 @@ def get_tally_settings(_: dict = Depends(require_admin), conn: sqlite3.Connectio
     out["tally_running"] = _tally_lock.locked()
     out["tally_progress"] = _tally_progress["text"]
     out.update(_agent_state(conn))
+    c = conn.execute("SELECT COUNT(*), SUM(tally_mrp != ''), SUM(tally_pack != ''), SUM(tally_company != '') FROM medicines").fetchone()
+    out["tally_details"] = {"items": c[0] or 0, "mrp": c[1] or 0, "pack": c[2] or 0, "company": c[3] or 0}
+    return out
+
+
+class TallyDetailsIn(BaseModel):
+    company_from: Optional[str] = None   # auto / group / category / off
+    refill: bool = False                 # copy every packing / MRP / company Tally has at the next sync
+
+
+@api_router.post("/tally/details")
+def tally_details(payload: TallyDetailsIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Packing, MRP and company from Tally: where the company comes from, and "fill all items again"."""
+    values, queued = {}, False
+    if payload.company_from is not None:
+        if payload.company_from not in TALLY_COMPANY_FROM:
+            raise HTTPException(status_code=400, detail="Unknown choice")
+        values["tally_company_from"] = payload.company_from
+    if payload.refill:
+        values["tally_details_force"] = "1"
+        state = _agent_state(conn)
+        if state.get("tally_agent_seen") and not state["tally_agent_running"] and state["tally_agent_request"] not in ("new", "all"):
+            values.update({"tally_agent_request": "new", "tally_agent_requested_at": datetime.now(timezone.utc).isoformat()})
+            queued = True
+    _put_settings(conn, values)
+    if payload.refill:
+        log_activity(conn, admin, "Asked Tally for packing, MRP and company of all items")
+    elif payload.company_from is not None:
+        log_activity(conn, admin, "Company of items from Tally", payload.company_from)
+    out = get_tally_settings({}, conn)
+    out["queued"] = queued
     return out
 
 
@@ -6111,7 +6243,7 @@ def _tally_push_sync(raw: bytes, key: Optional[str], company: str = "", no_alter
         _put_settings(conn, {"tally_last_run": datetime.now(timezone.utc).isoformat(), "tally_last_ok": "1",
                              "tally_last_status": f"Upload from Tally computer: {result['new_medicines']} new items, "
                                                   f"{result['bills_new']} new bills"})
-    if any(result.get(k) for k in ("bills_new", "new_medicines", "new_suppliers", "defaults_set")):
+    if any(result.get(k) for k in ("bills_new", "new_medicines", "new_suppliers", "defaults_set", "mrp_set", "pack_set", "company_set")):
         _changed()  # new medicines / suppliers: open screens (Medicine Database, board) show them
     return result
 
@@ -6577,6 +6709,8 @@ def tally_agent(payload: TallyAgentEvent, request: Request, conn: sqlite3.Connec
             "open": bool(payload.tally_open), "at": now, "text": payload.text[:300],
             "companies": [str(c)[:200] for c in (payload.companies or [])[:20]]})
     elif payload.event in ("done", "error"):
+        if payload.event == "done":
+            values["tally_details_force"] = ""  # "fill all again" was done in this run
         values.update({"tally_agent_running": "", "tally_agent_progress": "", "tally_last_run": now,
                        "tally_last_status": payload.text[:500] or ("Done" if payload.event == "done" else "Failed"),
                        "tally_last_ok": "1" if payload.event == "done" else "0"})

@@ -39,11 +39,12 @@ $script:Company = $null      # Tally company to read (null = the active one)
 $script:NoAlter = $false     # full read in progress: the server saves the change number at the end
 $script:MaxAlter = 0
 $script:ItemsNew = 0
+$script:DetailsSet = 0
 $script:BillsFound = 0       # bills the server found in what Tally sent (new or already there)
 $script:Requested = $false
 $script:FullCo = $null       # company whose full read is in progress
 $SampleFile = Join-Path $Here "tally-sample.xml"
-$AgentVersion = "4"
+$AgentVersion = "5"
 $Self = $MyInvocation.MyCommand.Path
 
 function Log($msg) {
@@ -132,6 +133,9 @@ function Send-ToStockbook($cfg, [byte[]]$bytes) {
         if ($text -match '"bills_new"\s*:\s*(\d+)') { $script:BillsSent += [int]$Matches[1] }
         if ($text -match '"bills_found"\s*:\s*(\d+)') { $script:BillsFound += [int]$Matches[1] }
         if ($text -match '"new_medicines"\s*:\s*(\d+)') { $script:ItemsNew += [int]$Matches[1] }
+        foreach ($k in @("mrp_set", "pack_set", "company_set")) {
+            if ($text -match ('"' + $k + '"\s*:\s*(\d+)')) { $script:DetailsSet += [int]$Matches[1] }
+        }
         if ($text -match '"max_alter_id"\s*:\s*(\d+)') { if ([long]$Matches[1] -gt $script:MaxAlter) { $script:MaxAlter = [long]$Matches[1] } }
         return $text
     } catch {
@@ -294,11 +298,24 @@ function Daybook-Request($from, $to) {
            "</STATICVARIABLES></DESC></BODY></ENVELOPE>"
 }
 
-function StockItems-Request {
+# Item details for Stockbook: packing (units / description), MRP and company (category / group)
+$ItemFields = "Name,Parent,Category,ClosingBalance,BaseUnits,AdditionalUnits,Conversion,Denominator,Description,MRPDetails"
+$BasicItemFields = "Name,Parent,ClosingBalance"
+
+function StockItems-Request([string]$fields = $ItemFields) {
     return "<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE>" +
         "<ID>StockbookStockItems</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>`$`$SysName:XML</SVEXPORTFORMAT>" +
         (Sv-Company) + "</STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION NAME=`"StockbookStockItems`" ISMODIFY=`"No`">" +
-        "<TYPE>StockItem</TYPE><FETCH>Name,Parent,ClosingBalance</FETCH></COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>"
+        "<TYPE>StockItem</TYPE><FETCH>$fields</FETCH></COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>"
+}
+
+# All stock items; an older Tally that refuses the detail fields still gets names and stock
+function Get-StockItems {
+    try { return Invoke-Tally (StockItems-Request) } catch {
+        if ($_.Exception.Message -notlike "TALLY_ERROR:*") { throw }
+        Log "Tally did not give item details (packing/MRP) - reading names only"
+        return Invoke-Tally (StockItems-Request $BasicItemFields)
+    }
 }
 
 # Supplier ledgers with their balance (what is owed to each party)
@@ -415,7 +432,7 @@ try {
             Write-Host "  OK  Stockbook server reachable: $($cfg['server'])" -ForegroundColor Green
         } catch { Write-Host "  !!  Can't reach the Stockbook server at $($cfg['server'])" -ForegroundColor Red }
         try {
-            $null = Invoke-Tally (StockItems-Request)
+            $null = Invoke-Tally (StockItems-Request $BasicItemFields)
             Write-Host "  OK  Tally Prime is answering on this computer" -ForegroundColor Green
         } catch { Write-Host "  !!  Tally is not answering. Open Tally Prime (F1 > Settings > Connectivity: Both, port 9000)." -ForegroundColor Red }
         exit 0
@@ -482,7 +499,7 @@ try {
         $script:Company = $co
         $label = if ($co) { " - $co" } else { "" }
         Progress $cfg "Reading stock items$label"
-        try { $items = Invoke-Tally (StockItems-Request) } catch {
+        try { $items = Get-StockItems } catch {
             $m = $_.Exception.Message
             if ($co -and $m -like "TALLY_ERROR:*") { Log "Company '$co' is not open in Tally - skipped"; continue }
             throw
@@ -588,6 +605,7 @@ try {
         }
     }
     $summary = "OK: {0} new items, {1}" -f $script:ItemsNew, ($done -join "; ")
+    if ($script:DetailsSet -gt 0) { $summary += ("; {0} item details filled" -f $script:DetailsSet) }
     Log $summary
     try { $null = Agent-Event $cfg "done" $summary $alters } catch {}
     if ($script:BillsSent -eq 0 -and $mode -eq "all" -and $script:Sample) { Save-Sample }

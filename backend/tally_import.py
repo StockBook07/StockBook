@@ -244,10 +244,92 @@ def _bill_from(el: ET.Element) -> Optional["PurchaseBill"]:
                         alter_id=int(alter) if alter.isdigit() else 0, lines=_bill_lines(el))
 
 
+# ---------- Packing, MRP and company of a stock item ----------
+_PACK_FROM_TEXT = [
+    re.compile(r"\bof\s*(\d+(?:\.\d+)?)\s*([a-z]{0,6})", re.I),          # "Strip of 10 Tab"
+    re.compile(r"\b\d+\s*[x×*]\s*(\d+(?:\.\d+)?)\b()", re.I),            # "1x10", "1*15"
+    re.compile(r"\b(\d+(?:\.\d+)?)\s*['`’]?\s*s\b()", re.I),              # "10'S", "15S"
+    re.compile(r"\b(\d+(?:\.\d+)?)\s*(tab|cap|ml|gm|g|kg|ltr|l|pcs|pc|nos|sachet|amp|vial)s?\b", re.I),  # "100 ML"
+]
+_COMPANY_TAG = re.compile(r"MANUF|MFG|MFR|COMPANY|MAKER|MARKETED|BRAND", re.I)
+_SKIP_TEXT = {"", "not applicable", "primary", "any", "none", "nil", "na", "n/a", "-"}
+
+
+def pack_from_text(text: str, whole: bool = True) -> str:
+    """A packing found in a unit name or description: "Strip of 10 Tab" -> "10 TAB", "1x15" -> "15",
+    "10'S" -> "10", "100 ML" -> "100 ML". whole=False (an item name): only the "1x10" / "10'S" forms."""
+    t = " ".join((text or "").split())
+    if not t:
+        return ""
+    for i, rx in enumerate(_PACK_FROM_TEXT):
+        if not whole and i in (0, 3):
+            continue
+        m = rx.search(t)
+        if m:
+            num = m.group(1)
+            num = num[:-2] if num.endswith(".0") else num
+            if num in ("0", "1") and i != 3:
+                continue
+            unit = (m.group(2) or "").upper()
+            return f"{num} {unit}".strip()[:20]
+    return ""
+
+
+def _tag_value(el: ET.Element, pattern: "re.Pattern") -> str:
+    """The first non-empty text of a child tag whose name matches (e.g. a shop's own "Packing" field)."""
+    for sub in el.iter():
+        if sub is el or len(sub):
+            continue
+        tag = sub.tag.split("_", 1)[-1] if sub.tag.startswith("UDF_") else sub.tag
+        if pattern.search(tag):
+            v = " ".join((sub.text or "").split())
+            if v and v.lower() not in _SKIP_TEXT:
+                return v
+    return ""
+
+
+def _latest_mrp(el: ET.Element) -> str:
+    """Tally's MRP (Stock Item > MRP details): the one with the newest "applicable from" date."""
+    best, best_date = "", ""
+    for det in el.iter("MRPDETAILS.LIST"):
+        when = _text(det.find("FROMDATE"))
+        for rate in det.iter("MRPRATE"):
+            v = tally_number(_text(rate))
+            if v > 0 and (not best or when >= best_date):
+                best, best_date = f"{v:.2f}", when
+                break
+    if not best:
+        v = _tag_value(el, re.compile(r"(^|[^A-Z])MRP", re.I))
+        n = tally_number(v)
+        best = f"{n:.2f}" if n > 0 else ""
+    return best
+
+
+def stock_item_details(el: ET.Element, name: str) -> dict:
+    """What Tally knows about an item besides its name: packing, MRP, company (each may be "")."""
+    base, alt = _text(el.find("BASEUNITS")), _text(el.find("ADDITIONALUNITS"))
+    pack = _tag_value(el, re.compile(r"PACK", re.I))
+    pack = pack_from_text(pack) or pack[:20] or pack_from_text(base)  # a unit like "Strip of 10 Tab"
+    if not pack and alt and alt.lower() not in _SKIP_TEXT:
+        conv, den = tally_number(_text(el.find("CONVERSION"))), tally_number(_text(el.find("DENOMINATOR")))
+        if conv > 0 and den > 0:
+            ratio = max(conv, den) / min(conv, den)
+            if ratio > 1 and abs(ratio - round(ratio)) < 1e-6:
+                small = alt if conv >= den else base
+                pack = f"{int(round(ratio))} {small.upper()}".strip()[:20]
+    if not pack:
+        pack = pack_from_text(_text(el.find("DESCRIPTION"))) or pack_from_text(name, whole=False)
+    company = _tag_value(el, _COMPANY_TAG)
+    category = _text(el.find("CATEGORY"))
+    return {"pack": pack, "mrp": _latest_mrp(el), "company": company[:80],
+            "category": "" if category.lower() in _SKIP_TEXT else category[:80]}
+
+
 def parse_tally_stream(stream, limit: int = 0, extra: Optional[dict] = None):
     """One pass over a Tally export: (purchase bills, [(stock item, group)]).
     extra (a dict, filled in when given): "stock" = [(item, closing qty, unit)] when Tally sent closing
-    balances with the stock items; "dues" = [(party ledger, closing balance)] for supplier ledgers."""
+    balances with the stock items; "dues" = [(party ledger, closing balance)] for supplier ledgers;
+    "details" = [(item, stock group, {pack, mrp, company, category})] for every stock item."""
     bills, items = [], []
     for el in iter_elements(stream, {"VOUCHER", "STOCKITEM", "LEDGER"}, limit=limit):
         if el.tag == "VOUCHER":
@@ -258,6 +340,8 @@ def parse_tally_stream(stream, limit: int = 0, extra: Optional[dict] = None):
             name = clean_med_name(el.get("NAME") or _text(el.find("NAME")))
             if name:
                 items.append((name, _text(el.find("PARENT"))))
+                if extra is not None:
+                    extra.setdefault("details", []).append((name, _text(el.find("PARENT")), stock_item_details(el, name)))
                 closing = el.find("CLOSINGBALANCE")
                 if extra is not None and closing is not None:
                     extra.setdefault("stock", []).append((name, tally_number(_text(closing)), tally_unit(_text(closing))))

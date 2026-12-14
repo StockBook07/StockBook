@@ -27,13 +27,19 @@ def _static_vars(company: Optional[str], extra: str = "") -> str:
     return f"<STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>{comp}{extra}</STATICVARIABLES>"
 
 
-def stock_items_request(company: Optional[str] = None) -> str:
+# Besides name, group and closing stock: what gives the packing (units, description), the MRP and
+# the company (stock category) of each item.
+ITEM_FIELDS = "Name,Parent,Category,ClosingBalance,BaseUnits,AdditionalUnits,Conversion,Denominator,Description,MRPDetails"
+BASIC_ITEM_FIELDS = "Name,Parent,ClosingBalance"
+
+
+def stock_items_request(company: Optional[str] = None, fields: str = ITEM_FIELDS) -> str:
     return (
         "<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST>"
         "<TYPE>Collection</TYPE><ID>StockbookStockItems</ID></HEADER><BODY><DESC>"
         f"{_static_vars(company)}"
         "<TDL><TDLMESSAGE><COLLECTION NAME=\"StockbookStockItems\" ISMODIFY=\"No\">"
-        "<TYPE>StockItem</TYPE><FETCH>Name,Parent,ClosingBalance</FETCH>"
+        f"<TYPE>StockItem</TYPE><FETCH>{fields}</FETCH>"
         "</COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>"
     )
 
@@ -85,13 +91,18 @@ def fetch_stock_items(url: str, company: Optional[str] = None) -> List[Tuple[str
 
 
 def fetch_items_and_stock(url: str, company: Optional[str] = None):
-    """([(item, group)], [(item, closing qty, unit)]) in one request."""
+    """([(item, group)], [(item, closing qty, unit)], [(item, group, {pack, mrp, company, category})]) in one
+    request. An older Tally that refuses one of the extra fields is asked again for the basic ones."""
     from tally_import import parse_tally_stream
     raw = _post(url, stock_items_request(company))
-    _check_error(raw)
+    try:
+        _check_error(raw)
+    except TallyError:
+        raw = _post(url, stock_items_request(company, BASIC_ITEM_FIELDS))
+        _check_error(raw)
     extra = {}
     items = parse_tally_stream(io.BytesIO(raw), extra=extra)[1]
-    return items, extra.get("stock", [])
+    return items, extra.get("stock", []), extra.get("details", [])
 
 
 def creditors_request(company: Optional[str] = None) -> str:

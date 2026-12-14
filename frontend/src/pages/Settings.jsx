@@ -544,6 +544,18 @@ export default function Settings() {
       toast.success("Stopped connecting");
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
+  const tallyDetails = async (body) => {
+    if (body.refill && !window.confirm("Fill packing, MRP and company of ALL items from Tally?\n\nTally's values replace the ones in Stockbook (old MRPs stay in each item's MRP history).")) return;
+    try {
+      const { data } = await api.post("/tally/details", body);
+      setTally((t) => ({ ...t, ...data }));
+      if (body.refill) {
+        if (data.queued) waitingRef.current = true;
+        toast.success(data.queued ? "Sent to the shop computer — it starts within about 2 minutes"
+          : "Saved. All items are filled at the next Tally sync.");
+      } else toast.success("Saved");
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
   const stopSync = async () => {
     if (!window.confirm("Stop the Tally sync?\n\nIt stops after the step it is on. Bills already sent are kept.")) return;
     try {
@@ -1002,7 +1014,7 @@ export default function Settings() {
 
         {/* Tally Prime connection */}
         {tally && (
-          <SettingsSection id="tally-settings" keywords="tally sync import export connection stock" title="Tally connection" icon={PlugZap}
+          <SettingsSection id="tally-settings" keywords="tally sync import export connection stock packing mrp company" title="Tally connection" icon={PlugZap}
             desc={<>Brings new items and purchase bills from Tally Prime, so new medicines and their suppliers appear here automatically.</>}>
 
             {agentMode ? (
@@ -1095,6 +1107,36 @@ export default function Settings() {
                 <div className="text-xs text-[#5B6F6B] mt-2">Then Sync now works here from any phone or computer.</div>
               </div>
             )}
+
+            <div className="mt-5 rounded-2xl border border-[#D9E6E3] p-4 text-sm text-[#3E4F4C]" data-testid="tally-details">
+              <div className="font-medium text-[#1A2E2C]">Packing, MRP and company from Tally</div>
+              <div className="text-xs text-[#5B6F6B] mt-1">
+                Every sync fills these for new and old items. A change made here in Stockbook stays until it changes in Tally.
+              </div>
+              {tally.tally_details && (
+                <div className="text-xs text-[#115E59] mt-2" data-testid="tally-details-counts">
+                  Of {tally.tally_details.items} items: {tally.tally_details.mrp} have MRP, {tally.tally_details.pack} packing
+                  and {tally.tally_details.company} company from Tally.
+                </div>
+              )}
+              <label className="block mt-3">
+                <span className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-1">Company of items</span>
+                <select data-testid="tally-company-from" value={tally.tally_company_from || "auto"}
+                  onChange={(e) => tallyDetails({ company_from: e.target.value })}
+                  className="w-full md:w-80 rounded-xl border border-[#D9E6E3] px-3 py-2 bg-white">
+                  <option value="auto">Automatic (from stock group or category)</option>
+                  <option value="group">From the stock group</option>
+                  <option value="category">From the stock category</option>
+                  <option value="off">Don't take company from Tally</option>
+                </select>
+                <span className="block text-xs text-[#5B6F6B] mt-1">A company typed in Stockbook is never replaced by a sync.</span>
+              </label>
+              <button data-testid="tally-details-refill" onClick={() => tallyDetails({ refill: true })}
+                disabled={tally.tally_details_force === "1"}
+                className="pill-btn mt-3 px-5 py-2.5 border border-[#0F766E] text-[#0F766E] text-sm disabled:opacity-50">
+                {tally.tally_details_force === "1" ? "Will fill all items at the next sync" : "Fill packing, MRP & company for all items"}
+              </button>
+            </div>
 
             <details className="mt-5" open={!agentMode}>
               <summary className="cursor-pointer text-sm text-[#5B6F6B]">Tally on this same computer as Stockbook (advanced)</summary>
