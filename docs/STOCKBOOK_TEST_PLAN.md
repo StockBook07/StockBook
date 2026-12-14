@@ -15,7 +15,9 @@ Audit date: 2026-12-14
 | 2026-12-14 (Prompt 2) | Offline queue JS tests **against the old code** (`offlineQueue.test.js`) | 16 of 19 scenarios failed — the problems were real |
 | 2026-12-14 (Prompt 2) | Same tests after the fix | 20 passed |
 | 2026-12-14 (Prompt 2) | Full backup → restore into an empty folder → app started there → owner shop, second shop, Master, shop plan and feedback all work (`test_system_backup.py`, temp folders only) | Passed |
-| 2026-12-14 (Prompt 2) | Full backend suite and frontend build | see the Prompt 2 report / tracker |
+| 2026-12-14 (Prompt 2) | Full backend suite, local (Python 3.13) | **140 passed**, 356 s |
+| 2026-12-14 (Prompt 2) | Frontend jest (`yarn test`) and production build (`craco build`) | 20 passed; compiled successfully |
+| 2026-12-14 (Prompt 2) | GitHub Checks on `75b4ac6`: Backend tests (3.10) · Python 3.9 start · Frontend build and tests · Secret scan · Dependency audit | **all 5 passed** (Backend on GitHub: 139 passed, 1 skipped). Earlier runs on `e5d26bd` / `119eb0c` failed and caught two real problems: two update tests still expecting `main`, and reportlab 5 not working on Python 3.9 — both fixed |
 | Not run | Android build, real phone tests, real Tally, real Gemini, live server | — |
 
 No test touched the live server or any customer data.
