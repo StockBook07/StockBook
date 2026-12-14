@@ -74,7 +74,10 @@ def test_backup_restore_into_empty_folder_and_everything_logs_in(tmp_path, monke
         v = c.put("/api/master/backups/password", json={"master_password": "pw1234xx", "backup_password": PW}, headers=M).json()
         assert v["key"]["set"] is True and len(v["key"]["fingerprint"]) == 12
         key_text = (server.DATA_DIR / "backup-key" / "key.json").read_text()
-        assert PW not in key_text  # only the derived key is kept, never the password
+        assert PW not in key_text  # never the password
+        kj = json.loads(key_text)
+        # Only the PUBLIC half is on the server: it can lock new backups but can never open one
+        assert kj["format"] == 2 and set(kj) >= {"salt", "public"} and "key" not in kj and "private" not in kj
 
         v = c.post("/api/master/backups/now", headers=M).json()
         st = v["status"]
@@ -94,7 +97,7 @@ def test_backup_restore_into_empty_folder_and_everything_logs_in(tmp_path, monke
         live_dir = server.DATA_DIR
 
     # The file is encrypted: none of the shop data can be read without the password
-    assert blob[:4] == b"SBK1"
+    assert blob[:4] == b"SBK2"
     for word in (b"Crocin", b"Dolo", b"Sharma", b"boss", b"SQLite format"):
         assert word not in blob
     with pytest.raises(system_backup.BackupError):
@@ -105,6 +108,12 @@ def test_backup_restore_into_empty_folder_and_everything_logs_in(tmp_path, monke
     with pytest.raises(system_backup.BackupError):
         system_backup.verify(bytes(bad), password=PW)
 
+    # Nothing kept on the server opens it: not key.json, not the JWT secret
+    kj = json.loads((live_dir / "backup-key" / "key.json").read_text())
+    for guess in (bytes.fromhex(kj["public"]) if len(kj["public"]) == 64 else kj["public"].encode(),
+                  (live_dir / "jwt_secret.txt").read_bytes()[:32].ljust(32, b"0")):
+        with pytest.raises(system_backup.BackupError):
+            system_backup.verify(blob, key=guess)
     m = system_backup.verify(blob, password=PW)
     assert {x["id"] for x in m["shops"]} == {1, sid}
     assert set(m["files"]) == {"accounts.db", "shops/1/stockbook.db", f"shops/{sid}/stockbook.db"}
@@ -203,3 +212,42 @@ def test_retention_failure_status_and_offsite(tmp_path, monkeypatch):
     name, issues = __import__("monitor").check_system_backup(True, bad, now=__import__("time").time() + 40 * 3600)
     assert issues and issues[0]["key"] == "system-backup-stale"
     assert os.stat(system_backup.key_file(d)).st_mode & 0o077 == 0 or os.name == "nt"
+
+
+def test_offsite_copy_goes_only_to_the_platform_folder(tmp_path, monkeypatch):
+    """B. The full server backup is copied only to SYSTEM_BACKUP_COPY_DIR (a place StockBook controls),
+    never to any shop's Gmail, and never into the data folder."""
+    server, sent = _live(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        _a, _s, M, sid = _fill(server, c, sent)
+        # A shop's own Gmail backup settings must not pull in the full server backup
+        with server.open_db() as conn:
+            server._put_settings(conn, {"gmail_user": "shop1@example.com", "gmail_backup": "1"})
+        c.put("/api/master/backups/password", json={"master_password": "pw1234xx", "backup_password": PW}, headers=M)
+        monkeypatch.delenv("SYSTEM_BACKUP_COPY_DIR", raising=False)
+        st = c.post("/api/master/backups/now", headers=M).json()["status"]
+        assert st["ok"] and st.get("offsite", "") == "" and not st.get("offsite_error")
+        assert c.get("/api/master/backups", headers=M).json()["offsite_set"] is False
+        # Inside the data folder: refused
+        inside = server.DATA_DIR / "copies"
+        inside.mkdir()
+        monkeypatch.setenv("SYSTEM_BACKUP_COPY_DIR", str(inside))
+        st = c.post("/api/master/backups/now", headers=M).json()["status"]
+        assert st["ok"] and "outside" in st["offsite_error"] and not list(inside.iterdir())
+        # Not mounted: reported, backup itself still good
+        monkeypatch.setenv("SYSTEM_BACKUP_COPY_DIR", str(tmp_path / "not-mounted"))
+        st = c.post("/api/master/backups/now", headers=M).json()["status"]
+        assert st["ok"] and "not there" in st["offsite_error"]
+        # The right place: an exact copy plus its checksum
+        dest = tmp_path / "platform-copy"
+        dest.mkdir()
+        monkeypatch.setenv("SYSTEM_BACKUP_COPY_DIR", str(dest))
+        st = c.post("/api/master/backups/now", headers=M).json()["status"]
+        assert st["ok"] and st["offsite"] == "copy-dir" and not st["offsite_error"]
+        assert c.get("/api/master/backups", headers=M).json()["offsite_set"] is True
+        src = server.DATA_DIR / "system-backups" / st["file"]
+        assert (dest / st["file"]).read_bytes() == src.read_bytes()
+        assert (dest / (st["file"] + ".sha256")).exists()
+        assert not list(dest.glob("*.part"))
+    # No e-mail ever carried a backup file
+    assert not any(".sbk" in body for _to, _subj, body in sent)

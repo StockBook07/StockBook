@@ -71,7 +71,7 @@ export default function MasterBackups() {
     try {
       const { data } = await api.post("/master/backups/now");
       setV(data);
-      toast.success(data.status?.offsite_error ? "Backup made and checked (not copied to Gmail — see below)" : "Backup made and checked");
+      toast.success(data.status?.offsite_error ? "Backup made and checked (not copied off the server — see below)" : "Backup made and checked");
     } catch (e) { toast.error(errText(e)); load(); }
     setBusy(false);
   };
@@ -106,8 +106,9 @@ export default function MasterBackups() {
               {st.last_ok_at ? `Last good backup: ${when(st.last_ok_at)}${st.shops ? ` · ${st.shops} shop${st.shops === 1 ? "" : "s"}` : ""}` : "No backup made yet"}
             </div>
             {st.ok === false && st.error && <div className="text-[#B42318]">Last try failed: {st.error}</div>}
-            {st.offsite === "gmail" && <div className="text-[#5C5A7A]">A copy is also in your Gmail (label “Stockbook System Backup”).</div>}
-            {st.offsite_error && <div className="text-[#B42318]">Not copied to Gmail: {st.offsite_error}</div>}
+            {st.offsite === "copy-dir" && <div className="text-[#5C5A7A]">A copy is also in the off-server backup place.</div>}
+            {st.offsite_error && <div className="text-[#B42318]">Not copied off the server: {st.offsite_error}</div>}
+            {!v.offsite_set && <div className="text-[#5C5A7A]">No off-server backup place is set up yet: download the newest backup to a safe computer regularly.</div>}
             <div className="text-xs text-[#7A789A]">Password set {when(v.key.set_at)} · check code {v.key.fingerprint}</div>
           </div>
         )}

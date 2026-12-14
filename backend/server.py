@@ -7037,8 +7037,9 @@ _system_backup_lock = threading.Lock()
 
 
 def run_system_backup(photos: bool = False) -> dict:
-    """Whole server, encrypted and checked (see system_backup.py). Then, if the owner's shop has its
-    Gmail backup set up, the encrypted file also goes to that Gmail (label 'Stockbook System Backup')."""
+    """Whole server, encrypted and checked (see system_backup.py). Then a copy of the encrypted file goes to
+    the off-server place the server owner set up (SYSTEM_BACKUP_COPY_DIR in the server's .env). It never goes
+    to any shop's Gmail or to any shop's own backup settings: those belong to one pharmacy only."""
     with _system_backup_lock:
         st = system_backup.make(DATA_DIR, shops.BASE / "accounts.db", _system_backup_shops(),
                                 app_version=BUILD_ID, photos=photos)
@@ -7050,24 +7051,34 @@ def run_system_backup(photos: bool = False) -> dict:
         return st
 
 
+def _system_backup_copy_dir() -> Optional[Path]:
+    v = (os.environ.get("SYSTEM_BACKUP_COPY_DIR") or "").strip()
+    return Path(v) if v else None
+
+
 def _system_backup_offsite(path: Path) -> dict:
-    """Copy the encrypted file to the owner's Gmail, when the owner's shop has a Gmail backup set up."""
+    """Copy the encrypted file to the platform's own off-server place: a folder the server owner set in .env
+    (SYSTEM_BACKUP_COPY_DIR), e.g. a separately mounted volume or object-storage bucket that StockBook controls.
+    Keeps the same retention plan there. Nothing is sent anywhere when it is not set up."""
+    dest = _system_backup_copy_dir()
+    if not dest:
+        return {"offsite": "", "offsite_error": ""}
     try:
-        with shops.use(shops.MAIN), open_db() as conn:
-            gst = _get_settings(conn, GBACKUP_KEYS)
-        user, pw = _gbackup_creds(gst)
-        if gst["gbackup_on"] != "1" or not user or not pw:
-            return {"offsite": "", "offsite_error": ""}
-        data = path.read_bytes()
-        if len(data) > gmail_backup.MAX_ATTACHMENT:
-            return {"offsite": "", "offsite_error": "Too big for Gmail: download it from Stockbook Master instead"}
-        body = ("Stockbook system backup (every shop, the shop list, plans and Master login), encrypted with "
-                f"your backup password. Made {datetime.now():%d %b %Y %H:%M}.\n\n"
-                "It can only be opened with the backup password. To use it, see the recovery steps in "
-                "docs/RUNBOOK_RELEASE_AND_RECOVERY.md.\n")
-        gmail_backup.upload(user, pw, data, path.name, body, keep=3, label=gmail_backup.SYSTEM_LABEL,
-                            subject=gmail_backup.SYSTEM_SUBJECT, subtype="octet-stream")
-        return {"offsite": "gmail", "offsite_error": "", "offsite_at": datetime.now(timezone.utc).isoformat()}
+        if dest.resolve() == path.parent.resolve() or DATA_DIR.resolve() in [dest.resolve(), *dest.resolve().parents]:
+            raise RuntimeError("SYSTEM_BACKUP_COPY_DIR must be outside the Stockbook data folder")
+        if not dest.is_dir():
+            raise RuntimeError(f"{dest} is not there (is the volume / bucket mounted?)")
+        tmp = dest / (path.name + ".part")
+        shutil.copyfile(path, tmp)
+        if hashlib.sha256(tmp.read_bytes()).hexdigest() != hashlib.sha256(path.read_bytes()).hexdigest():
+            tmp.unlink(missing_ok=True)
+            raise RuntimeError("the copy did not match the original")
+        os.replace(tmp, dest / path.name)
+        sha = path.with_name(path.name + ".sha256")
+        if sha.exists():
+            shutil.copyfile(sha, dest / sha.name)
+        system_backup.prune(dest)
+        return {"offsite": "copy-dir", "offsite_error": "", "offsite_at": datetime.now(timezone.utc).isoformat()}
     except Exception as e:
         return {"offsite": "", "offsite_error": (str(e) or e.__class__.__name__)[:300]}
 
@@ -7106,7 +7117,7 @@ def _master_backup_view() -> dict:
         shops_last.append({"id": sid, "name": name, "last_daily": last[-1].name[10:27] if last else ""})
     return {"status": st, "key": system_backup.key_info(DATA_DIR), "age_hours": system_backup.age_hours(st),
             "files": [{"name": f.name, "size": f.stat().st_size} for f in files[:30]], "shops": shops_last,
-            "min_password": system_backup.MIN_PASSWORD}
+            "min_password": system_backup.MIN_PASSWORD, "offsite_set": bool(_system_backup_copy_dir())}
 
 
 class SystemBackupPasswordIn(BaseModel):

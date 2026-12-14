@@ -104,8 +104,8 @@ def check_system_backup(key_set: bool, status: dict, now: Optional[float] = None
                             f"Last good full backup: {when}." + (f" Error: {err}" if err else ""),
                             act + " Tap Back up now.", 12)]
     if status.get("offsite_error"):
-        return name, [issue("system-backup-offsite", "warning", "Full server backup was not copied to Gmail",
-                            status["offsite_error"], act + " Download the newest backup to your computer.", 24)]
+        return name, [issue("system-backup-offsite", "warning", "Full server backup was not copied off the server",
+                            status["offsite_error"], act + " Check the off-server backup place, or download the newest backup.", 24)]
     return name, []
 
 

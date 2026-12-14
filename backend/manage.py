@@ -125,7 +125,7 @@ def cmd_backup():
         if sb.get("ok"):
             print(f"Full server backup (encrypted, checked): {sb['file']}, {sb['shops']} shops")
             if sb.get("offsite_error"):
-                print(f"WARNING: not copied to Gmail: {sb['offsite_error']}")
+                print(f"WARNING: not copied off the server: {sb['offsite_error']}")
         else:
             print(f"WARNING: full server backup failed: {sb.get('error')}")
             code = 3

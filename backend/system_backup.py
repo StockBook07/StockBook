@@ -9,11 +9,17 @@ What one system backup holds (a .sbk file):
 What it never holds: the server's secret files (jwt_secret.txt, the GitHub access key, .env, the backup
 key itself). Those are not needed to restore the data; see docs/RUNBOOK_RELEASE_AND_RECOVERY.md.
 
-Encryption: AES-256-GCM. The key comes from the owner's backup password (scrypt, salt in the file
-header), so a .sbk file can be restored on a brand-new server with that password alone. The server keeps
-only the derived key (data/backup-key/, outside every backup) so that nightly backups run by themselves.
+Encryption (format 2, "SBK2"): the server can make backups but can NOT open them.
+  - From the owner's backup password (scrypt, random salt) a key pair is made: X25519.
+  - The server keeps ONLY the public half (data/backup-key/key.json): no password, no private key.
+  - Each backup gets a fresh one-time key pair; X25519 + HKDF-SHA256 give a one-time AES-256-GCM key.
+  - Opening a backup needs the backup password (the private half is re-made from it, then forgotten).
+So someone who copies the whole server disk (backups AND key.json) still cannot read the backups.
+The password is never stored, logged or sent anywhere; if it is lost, these backups cannot be opened
+(the plain daily copies on the server are the fallback while the server is alive).
+Format 1 files ("SBK1", symmetric, from the first test version) can still be opened with their password.
 
-File format: b"SBK1" | 16-byte salt | 12-byte nonce | ciphertext+tag of a zip.
+File format 2: b"SBK2" | 16-byte salt | 32-byte one-time public key | 12-byte nonce | ciphertext+tag of a zip.
 """
 import base64
 import hashlib
@@ -43,6 +49,10 @@ class BackupError(RuntimeError):
 
 
 # ---------- key ----------
+MAGIC2 = b"SBK2"
+HKDF_INFO = b"stockbook-system-backup-v2"
+
+
 def _aes():
     try:
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -51,8 +61,29 @@ def _aes():
     return AESGCM
 
 
+def _x25519():
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+    return X25519PrivateKey, X25519PublicKey
+
+
+def _raw(pub) -> bytes:
+    from cryptography.hazmat.primitives import serialization
+    return pub.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+
+
+def _hkdf(shared: bytes, eph_pub: bytes, owner_pub: bytes) -> bytes:
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=HKDF_INFO + eph_pub + owner_pub).derive(shared)
+
+
 def derive_key(password: str, salt: bytes) -> bytes:
     return hashlib.scrypt(password.encode("utf-8"), salt=salt, dklen=32, maxmem=128 * 1024 * 1024, **SCRYPT)
+
+
+def _private_from_password(password: str, salt: bytes):
+    priv_cls, _ = _x25519()
+    return priv_cls.from_private_bytes(derive_key(password, salt))
 
 
 def key_file(data_dir: Path) -> Path:
@@ -60,16 +91,22 @@ def key_file(data_dir: Path) -> Path:
 
 
 def set_password(data_dir: Path, password: str) -> dict:
-    """Owner sets (or changes) the backup password. Only the derived key and its salt are kept."""
+    """Owner sets (or changes) the backup password. Only the PUBLIC key and its salt are kept:
+    the server can lock new backups but cannot open any. Older backups keep needing the password
+    that was set when they were made."""
     if len(password or "") < MIN_PASSWORD:
         raise BackupError(f"The backup password needs at least {MIN_PASSWORD} letters or numbers")
     salt = secrets.token_bytes(16)
-    key = derive_key(password, salt)
+    pub = _raw(_private_from_password(password, salt).public_key())
     f = key_file(data_dir)
     f.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(f.parent, 0o700)
+    except OSError:
+        pass
     tmp = f.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"salt": base64.b64encode(salt).decode(), "key": base64.b64encode(key).decode(),
-                               "check": hashlib.sha256(key).hexdigest()[:12], "set_at": _now()}))
+    tmp.write_text(json.dumps({"format": 2, "salt": base64.b64encode(salt).decode(), "public": base64.b64encode(pub).decode(),
+                               "check": hashlib.sha256(pub).hexdigest()[:12], "set_at": _now()}))
     try:
         os.chmod(tmp, 0o600)
     except OSError:
@@ -79,37 +116,62 @@ def set_password(data_dir: Path, password: str) -> dict:
 
 
 def _load_key(data_dir: Path) -> Optional[Tuple[bytes, bytes]]:
+    """(salt, public key). A key file of the first test version (no public key) counts as not set."""
     try:
         d = json.loads(key_file(data_dir).read_text())
-        return base64.b64decode(d["salt"]), base64.b64decode(d["key"])
+        if d.get("format") != 2:
+            return None
+        return base64.b64decode(d["salt"]), base64.b64decode(d["public"])
     except (OSError, ValueError, KeyError):
         return None
 
 
 def key_info(data_dir: Path) -> dict:
-    """Safe to show: whether a password is set, when, and a short fingerprint (not the key)."""
+    """Safe to show: whether a password is set, when, and a short fingerprint of the public key."""
     try:
         d = json.loads(key_file(data_dir).read_text())
+        if d.get("format") != 2:
+            return {"set": False, "set_at": "", "fingerprint": "", "old_format": True}
         return {"set": True, "set_at": d.get("set_at", ""), "fingerprint": d.get("check", "")}
     except (OSError, ValueError):
         return {"set": False, "set_at": "", "fingerprint": ""}
 
 
-def encrypt(plain: bytes, salt: bytes, key: bytes) -> bytes:
+def encrypt(plain: bytes, salt: bytes, public: bytes) -> Tuple[bytes, bytes]:
+    """Lock with the owner's public key. Returns (file bytes, the one-time content key) — the content key
+    is only used right away to read the written file back, and is never stored."""
+    priv_cls, pub_cls = _x25519()
+    eph = priv_cls.generate()
+    eph_pub = _raw(eph.public_key())
+    key = _hkdf(eph.exchange(pub_cls.from_public_bytes(public)), eph_pub, public)
     nonce = secrets.token_bytes(12)
-    return MAGIC + salt + nonce + _aes()(key).encrypt(nonce, plain, MAGIC)
+    head = MAGIC2 + salt + eph_pub
+    return head + nonce + _aes()(key).encrypt(nonce, plain, head), key
 
 
 def decrypt(blob: bytes, password: Optional[str] = None, key: Optional[bytes] = None) -> bytes:
-    if blob[:4] != MAGIC or len(blob) < 4 + 16 + 12 + 16:
+    """Open a backup with the backup password (or, right after making it, with its one-time content key)."""
+    if blob[:4] == MAGIC2 and len(blob) >= 4 + 16 + 32 + 12 + 16:
+        salt, eph_pub, nonce, body = blob[4:20], blob[20:52], blob[52:64], blob[64:]
+        head = blob[:52]
+        if key is None:
+            if not password:
+                raise BackupError("The backup password is needed to open this backup")
+            priv = _private_from_password(password, salt)
+            _, pub_cls = _x25519()
+            key = _hkdf(priv.exchange(pub_cls.from_public_bytes(eph_pub)), eph_pub, _raw(priv.public_key()))
+        aad = head
+    elif blob[:4] == MAGIC and len(blob) >= 4 + 16 + 12 + 16:  # format 1 (first test version)
+        salt, nonce, body = blob[4:20], blob[20:32], blob[32:]
+        if key is None:
+            if not password:
+                raise BackupError("The backup password is needed to open this backup")
+            key = derive_key(password, salt)
+        aad = MAGIC
+    else:
         raise BackupError("This is not a Stockbook system backup (.sbk) file")
-    salt, nonce, body = blob[4:20], blob[20:32], blob[32:]
-    if key is None:
-        if not password:
-            raise BackupError("The backup password is needed to open this backup")
-        key = derive_key(password, salt)
     try:
-        return _aes()(key).decrypt(nonce, body, MAGIC)
+        return _aes()(key).decrypt(nonce, body, aad)
     except Exception as e:  # InvalidTag: wrong password, or the file was changed / damaged
         raise BackupError("Wrong backup password, or the file is damaged") from e
 
@@ -201,9 +263,9 @@ def make(data_dir: Path, accounts_db: Path, shop_dbs, app_version: str = "", pho
         if not k:
             raise BackupError("No backup password set yet (Stockbook Master → Backups). "
                               "Full encrypted backups start once it is set.")
-        salt, key = k
+        salt, public = k
         plain, manifest = build_archive(accounts_db, shop_dbs, app_version, photos)
-        blob = encrypt(plain, salt, key)
+        blob, key = encrypt(plain, salt, public)
         out_dir.mkdir(parents=True, exist_ok=True)
         name = f"stockbook-system-{datetime.now():%Y-%m-%d_%H%M%S}.sbk"
         target = out_dir / name
