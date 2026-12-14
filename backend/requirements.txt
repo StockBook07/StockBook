@@ -6,7 +6,8 @@ python-multipart>=0.0.6,<1
 python-dotenv>=1.0,<2
 bcrypt>=4.0,<6
 PyJWT>=2.8,<3
-reportlab>=4.0,<6
+reportlab>=4.0,<5; python_version < "3.10"  # reportlab 5 needs Python 3.10+
+reportlab>=4.0,<6; python_version >= "3.10"
 openpyxl>=3.1,<4
 xlrd>=2.0,<3
 cryptography>=41,<52  # encrypted system backups (system_backup.py)
