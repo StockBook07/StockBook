@@ -71,6 +71,7 @@ import credit
 import soft_import
 import notebook
 import shops
+import staging
 from collections import deque
 
 JWT_ALGORITHM = "HS256"
@@ -1184,6 +1185,8 @@ BUILD_ID = _build_id()
 
 @api_router.get("/health")
 def health():
+    if staging.ON:
+        return {"ok": True, "build": BUILD_ID, "staging": True, "label": staging.LABEL}
     return {"ok": True, "build": BUILD_ID}
 
 
@@ -6752,6 +6755,9 @@ def system_new_version():
 
 
 def _auto_update_loop(stop: threading.Event):
+    if staging.ON:  # a test server never updates itself and hands out no phone app
+        logger.info("Test server (staging): updates and phone-app copies are off")
+        return
     failed: dict = {}
     if stop.wait(60):  # let the server settle after a start (or the restart of an update)
         return
@@ -7926,6 +7932,8 @@ def _agent_script() -> tuple:
 
 def _agent_release() -> str:
     """The upload-script version the owner approved for Tally computers (Tally-Export/agent-release.json)."""
+    if staging.agent_approved_override():  # test server only: try a script version not yet approved for shops
+        return staging.agent_approved_override()
     try:
         return str(json.loads((updater.APP_DIR / "Tally-Export" / "agent-release.json").read_text()).get("approved_version", ""))
     except (OSError, ValueError, AttributeError):

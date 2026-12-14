@@ -45,6 +45,9 @@ def _trash_folder(imap) -> str:
 def upload(user: str, password: str, data: bytes, filename: str, body: str, keep: int = 1,
            label: str = LABEL, subject: str = "", subtype: str = "zip") -> dict:
     """Puts the backup into the 'Stockbook Backup' label and moves older backups there to Trash."""
+    import staging
+    if staging.ON:
+        raise RuntimeError("Gmail backup is off on the test server (staging)")
     imap = imaplib.IMAP4_SSL("imap.gmail.com", 993, timeout=120)
     try:
         try:
@@ -85,6 +88,9 @@ def upload(user: str, password: str, data: bytes, filename: str, body: str, keep
 
 def check_login(user: str, password: str):
     """Only signs in to Gmail (for the Test button). Raises with a clear message when it fails."""
+    import staging
+    if staging.ON:
+        raise RuntimeError("Gmail backup is off on the test server (staging)")
     imap = imaplib.IMAP4_SSL("imap.gmail.com", 993, timeout=30)
     try:
         try:

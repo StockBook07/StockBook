@@ -160,6 +160,9 @@ def _from_github(*args: str, timeout: int = 60) -> str:
 
 def can_update() -> tuple:
     """(True, "") or (False, reason shown to the admin)."""
+    import staging
+    if staging.ON:
+        return False, "This is a test server (staging): it is moved to a new version by hand on the server, never by itself."
     if not (APP_DIR / ".git").exists() or not shutil.which("git"):
         return False, ("This copy of Stockbook was not installed with the server installer. "
                        "On a Windows computer, download the new zip from GitHub instead.")

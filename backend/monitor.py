@@ -307,7 +307,12 @@ def _parse_time(text) -> Optional[float]:
 
 # ---------- Email ----------
 def send_email(cfg: dict, subject: str, body: str):
-    """cfg: host, port, user, password, to. Port 465 = SSL, otherwise STARTTLS (587). Raises on failure."""
+    """cfg: host, port, user, password, to. Port 465 = SSL, otherwise STARTTLS (587). Raises on failure.
+    On a test server (staging) nothing is sent: the email goes to the server's staging outbox file."""
+    import staging
+    if staging.ON:
+        staging.keep_email(cfg.get("to") or "", subject, body)
+        return
     host, port = (cfg.get("host") or "").strip(), int(cfg.get("port") or 587)
     to = [a.strip() for a in (cfg.get("to") or "").replace(";", ",").split(",") if a.strip()]
     if not host or not to:

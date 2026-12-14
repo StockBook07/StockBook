@@ -5,6 +5,7 @@ import { Toaster } from "sonner";
 import { useTheme } from "@/lib/theme";
 import VersionWatcher from "@/components/VersionWatcher";
 import OfflineSync from "@/components/OfflineSync";
+import StagingBand from "@/components/StagingBand";
 import ConfirmHost from "@/components/ConfirmDialog";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import ProtectedRoute from "@/components/ProtectedRoute";
@@ -97,6 +98,7 @@ function App() {
   if (isMasterPage()) { // Stockbook Master: its own app, without any shop login (see pages/Master.jsx)
     return (
       <>
+        <StagingBand />
         <Toaster position="top-right" richColors theme={mode} />
         <ConfirmHost />
         <Suspense fallback={null}><MasterPage /></Suspense>
@@ -106,6 +108,7 @@ function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
+        <StagingBand />
         <Toaster position="top-right" richColors theme={mode} />
         <VersionWatcher />
         <OfflineSync />
