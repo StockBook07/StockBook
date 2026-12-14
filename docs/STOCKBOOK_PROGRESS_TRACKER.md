@@ -1,6 +1,6 @@
 # Stockbook — Progress Tracker
 
-Last updated: 2026-12-14 · Every task has one ID; details are in the document named in "Doc". Status: `todo`, `in progress`, `on branch` (done, waiting for the owner to merge), `done` (in `main`), `blocked`.
+Last updated: 2026-12-14 (Prompt 2.3) · Every task has one ID; details are in the document named in "Doc". Status: `todo`, `in progress`, `on branch` (done, waiting for the owner to merge), `done` (in `main`), `blocked`.
 
 Doc key RUNBOOK = `RUNBOOK_RELEASE_AND_RECOVERY.md` (release, rollback, backups, recovery).
 
@@ -14,7 +14,7 @@ Doc keys: R = MASTER_ROADMAP, F = FEATURE_INVENTORY, S = SECURITY_AUDIT, A = ARC
 | REL-02 | Protect `main` and `release/*` (PR only, checks pass, owner approves) | RUNBOOK §2 | todo — **owner clicks it in GitHub**; not enforced on a private repo on GitHub Free | Yes |
 | REL-03 | `CLAUDE.md`: no merge, release, APK publish or server change without the owner | R | **on branch** | To merge |
 | REL-07 | Servers follow `release/stable` (not `main`); owner-run Release workflow refuses failed versions; test-start on copies before switching | RUNBOOK §1 | **on branch** | To merge, then first Release |
-| SEC-07 | Offline entries tied to shop + user; old-app entries of unknown owner kept aside, never sent | S | **hotfix ready** `hotfix/critical-offline-backup-security` `46b543d` (26 JS tests); also in `commercial-readiness` | **Yes — merge = live** |
+| SEC-07 | Offline entries tied to shop + user; old-app entries of unknown owner kept aside, never sent | S | **approved**, PR #142 (`46b543d`), not merged yet; also in `commercial-readiness` | Approved 2026-12-14 |
 | DAT-01 | Refused offline entries kept and shown, never dropped | S | **hotfix ready** `46b543d` | **Yes — merge = live** |
 | DAT-02 | `accounts.db` in backups | S | **hotfix ready** `46b543d` (checked local copy every night) | **Yes — merge = live** |
 | DAT-05 | Nightly backup covered only the owner's shop; other shops only at update time | S | **hotfix ready** `46b543d` (every shop; one failing does not stop the others) | **Yes — merge = live** |
@@ -64,14 +64,15 @@ Business plan · PostgreSQL (only with evidence) · Vite instead of Create React
 | P2-A | Release protection: CI, release channels, owner-run Release/Publish, CLAUDE.md, runbook | on branch `commercial-readiness` |
 | P2-B | Full encrypted server backup + `accounts.db` + every shop nightly + Master → Backups + restore tested | on branch |
 | P2-C | Offline queue: owner-tagged, refused kept with reason, retry, legacy quarantine | on branch; hotfix version (v2 storage keys) merged into `commercial-readiness` |
-| HF-01 | Emergency hotfix branch + checks + browser compatibility test | ready, waiting for the owner's release approval |
+| HF-01 | Emergency hotfix branch + checks + browser compatibility test | **approved 2026-12-14**; PR #142 open, not merged; waiting for the owner's off-server backup (A5) and an agreed quiet time |
 | P2-D | Feedback checks: private by default (was ticked), Master action log, markup-safe test | on branch |
 | TAL-01 | Packing/MRP/company from Tally, first version (`91396fa`) | in `commercial-readiness` (approved), **replaced by TAL-02** |
-| TAL-02 | Safe Tally enrichment (Prompt 2.2): GUID matching, review of unclear/renamed items, MRP rules (no future, no per-tablet), packing rules, manufacturer modes + mapping, 4 update modes, preview → backup → apply → field rollback, dashboard, field check, 16k scale test | on branch `claude/new-session-tdq4r3` — **not** in `commercial-readiness` yet (needs the owner's OK); see `TALLY_ENRICHMENT.md`; tests: TEST_PLAN "Results — Prompt 2.2" |
-| TAL-03 | Tally connector v5 offered only when approved (`Tally-Export/agent-release.json`, now "4"), SHA-256 check, keeps `.prev` for rollback | on branch; v5 not approved; PowerShell not syntax-checked here |
-| BUG-T1 | Tally upload from shops 2+ was refused (checked against shop 1's key) — no cross-shop data, but upload did not work | fixed on branch `claude/new-session-tdq4r3`; **live has the bug** |
+| TAL-02 | Safe Tally enrichment (Prompt 2.2): GUID matching, review of unclear/renamed items, MRP rules (no future, no per-tablet), packing rules, manufacturer modes + mapping, 4 update modes, preview → backup → apply → field rollback, dashboard, field check, 16k scale test | **in `commercial-readiness`** (`8adfda4`, approved 2026-12-14, Prompt 2.3); **not released**; real-Tally check: `TALLY_REAL_VALIDATION.md`; see `TALLY_ENRICHMENT.md`; tests: TEST_PLAN "Results — Prompt 2.2" |
+| TAL-03 | Tally connector v5 offered only when approved (`Tally-Export/agent-release.json`, now "4"), SHA-256 check, keeps `.prev` for rollback | on branch; v5 not approved; PowerShell grammar checked (PowerShell 7 on Linux, 2026-12-14) — **not run on Windows**; approved version stays 4 |
+| BUG-T1 | Tally upload from shops 2+ was refused (checked against shop 1's key) — no cross-shop data, but upload did not work | minimal fix on `hotfix/tally-multishop-upload` `5fe2104` (from the emergency hotfix `46b543d`), multi-shop tests; **waiting for separate approval**; **live has the bug** |
 | HF-02 | Hotfix release gate: re-verified `46b543d`, off-server backup commands, device checklist, rollback, incident review | `HOTFIX_RELEASE_GATE.md`; waiting for the owner's release approval |
-| REPO-01 | Plan for making the repository private (dependencies, order, limits) | `PRIVATE_REPO_PLAN.md`; owner decides; nothing changed |
+| REPO-01 | Plan for making the repository private (dependencies, order, limits) | `PRIVATE_REPO_PLAN.md`; visibility **not changed**; server's own APK copies checked (1.22); deploy key still to be confirmed by the owner in Master → Updates |
+| TAL-04 | Owner's guide for checking the Tally features on real Tally (test server, Tally copy, sample, preview only) | `TALLY_REAL_VALIDATION.md`; needs a test server (owner approval) |
 
 ## Emergency hotfix (2026-12-14) — ready, **not merged, not deployed**
 
