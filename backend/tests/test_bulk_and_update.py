@@ -70,10 +70,12 @@ def test_update_from_settings(tmp_path, monkeypatch):
     git = ["git", "-c", "user.email=t@t", "-c", "user.name=t", "-C", str(origin)]
     subprocess.run(git + ["add", "-A"], check=True)
     subprocess.run(git + ["commit", "-qm", "first"], check=True)
+    subprocess.run(git + ["branch", "release/stable"], check=True)  # servers follow the released version
     app_dir = tmp_path / "app"
     subprocess.run(["git", "clone", "-q", str(origin), str(app_dir)], check=True)
     monkeypatch.setattr(updater, "APP_DIR", app_dir)
     monkeypatch.setattr(updater, "BACKEND_DIR", app_dir / "backend")
+    monkeypatch.setattr(updater, "preflight", lambda ref: None)  # the test-start is tested in test_release_channels
 
     with TestClient(server.app) as c:
         a, e, _ = logins(c)
@@ -91,6 +93,9 @@ def test_update_from_settings(tmp_path, monkeypatch):
         assert r.status_code == 400 and "newest" in r.json()["detail"]
         (origin / "v.txt").write_text("2")
         subprocess.run(git + ["commit", "-qam", "second"], check=True)
+        v = c.get("/api/system/version", params={"check": True}, headers=a).json()
+        assert not v["update_available"]  # on main only: not released yet
+        subprocess.run(git + ["branch", "-f", "release/stable", "main"], check=True)  # the owner releases it
         v = c.get("/api/system/version", params={"check": True}, headers=a).json()
         assert v["can_update"] and v["update_available"]
 

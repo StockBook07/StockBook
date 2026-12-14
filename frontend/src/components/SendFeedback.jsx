@@ -14,7 +14,7 @@ const KINDS = [
 export default function SendFeedback({ className = "" }) {
   const { user } = useAuth();
   const [kind, setKind] = useState("review");
-  const [f, setF] = useState({ text: "", name: user?.name || "", city: "", public: true });
+  const [f, setF] = useState({ text: "", name: user?.name || "", city: "", public: false }); // private unless the sender ticks the box
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
   const now = KINDS.find((k) => k.id === kind);
@@ -54,7 +54,7 @@ export default function SendFeedback({ className = "" }) {
           </div>
           <label className="mt-2 flex items-start gap-2 text-sm text-[#1A2E2C]">
             <input type="checkbox" checked={f.public} onChange={(e) => setF({ ...f, public: e.target.checked })} className="mt-0.5 w-4 h-4 accent-[#0F766E]" data-testid="feedback-public" />
-            Stockbook may show my words, name and shop on its page
+            Stockbook may show my words, name, shop and town on its public page (leave unticked to keep it private)
           </label>
         </>
       )}

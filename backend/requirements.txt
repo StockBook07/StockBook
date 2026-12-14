@@ -9,3 +9,4 @@ PyJWT>=2.8,<3
 reportlab>=4.0,<6
 openpyxl>=3.1,<4
 xlrd>=2.0,<3
+cryptography>=41,<52  # encrypted system backups (system_backup.py)

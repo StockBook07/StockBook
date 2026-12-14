@@ -12,7 +12,9 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
 LABEL = "Stockbook Backup"
+SYSTEM_LABEL = "Stockbook System Backup"  # the encrypted whole-server backup (owner only)
 SUBJECT = "Stockbook backup"
+SYSTEM_SUBJECT = "Stockbook system backup"
 MAX_ATTACHMENT = 18 * 1024 * 1024  # Gmail takes messages up to 25 MB; base64 makes the file 1/3 bigger
 
 
@@ -40,7 +42,8 @@ def _trash_folder(imap) -> str:
     return "[Gmail]/Trash"
 
 
-def upload(user: str, password: str, data: bytes, filename: str, body: str, keep: int = 1) -> dict:
+def upload(user: str, password: str, data: bytes, filename: str, body: str, keep: int = 1,
+           label: str = LABEL, subject: str = "", subtype: str = "zip") -> dict:
     """Puts the backup into the 'Stockbook Backup' label and moves older backups there to Trash."""
     imap = imaplib.IMAP4_SSL("imap.gmail.com", 993, timeout=120)
     try:
@@ -49,20 +52,21 @@ def upload(user: str, password: str, data: bytes, filename: str, body: str, keep
         except imaplib.IMAP4.error:
             raise RuntimeError("Gmail did not accept the login. Use a 16-letter app password made while signed in to "
                                f"{user} — not the normal password (Settings → Team accounts → Gmail app password).")
-        imap.create(_quote(LABEL))  # "already exists" is fine
+        subject = subject or SUBJECT
+        imap.create(_quote(label))  # "already exists" is fine
         msg = EmailMessage()
-        msg["Subject"] = f"{SUBJECT} {time.strftime('%d %b %Y %H:%M')}"
+        msg["Subject"] = f"{subject} {time.strftime('%d %b %Y %H:%M')}"
         msg["From"] = msg["To"] = user
         msg["Date"] = formatdate(localtime=True)
         msg["Message-ID"] = make_msgid(domain="stockbook")
         msg["X-Stockbook-Backup"] = "1"
         msg.set_content(body)
-        msg.add_attachment(data, maintype="application", subtype="zip", filename=filename)
-        _ok(imap.append(_quote(LABEL), "(\\Seen)", imaplib.Time2Internaldate(time.time()), msg.as_bytes()),
+        msg.add_attachment(data, maintype="application", subtype=subtype, filename=filename)
+        _ok(imap.append(_quote(label), "(\\Seen)", imaplib.Time2Internaldate(time.time()), msg.as_bytes()),
             "Saving to Gmail failed")
         # Keep only the newest backup(s); older ones go to Trash
-        _ok(imap.select(_quote(LABEL)), "Opening the Stockbook Backup label failed")
-        found = _ok(imap.uid("SEARCH", None, "SUBJECT", _quote(SUBJECT)), "Searching old backups failed")
+        _ok(imap.select(_quote(label)), f"Opening the {label} label failed")
+        found = _ok(imap.uid("SEARCH", None, "SUBJECT", _quote(subject)), "Searching old backups failed")
         uids = sorted(int(u) for u in (found[0] or b"").split())
         old = uids[:-keep] if keep > 0 else uids
         if old:

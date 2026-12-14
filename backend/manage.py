@@ -5,6 +5,9 @@
     python manage.py backup          save a dated copy of all data (also on the USB drive, if set)
     python manage.py set-backup-dir E   keep an extra copy of every backup on another drive, e.g. E:
     python manage.py restore FILE    replace all data with a backup (stop the app first)
+    python manage.py verify-backup FILE   check a full server backup (.sbk) opens and is complete
+    python manage.py restore-system FILE EMPTY_FOLDER   unpack a full server backup into a NEW, empty
+                                     data folder (for a new or spare server; never over live data)
 """
 import os
 import sys
@@ -90,7 +93,10 @@ def cmd_create_admin():
 
 
 def cmd_backup():
+    """The nightly backup (server-setup: stockbook-backup.timer): every shop, the shop list (accounts.db),
+    then the encrypted full server backup when a backup password is set (Stockbook Master → Backups)."""
     server.init_db()
+    code = 0
     st = backup.run_backup(server.DB_PATH, server.PHOTOS_DIR, server.DATA_DIR)
     print(f"Backup saved on this computer: {Path(st['local_dir']) / st['file']}"
           + (f" (+{st['photos_copied']} new photos)" if st["photos_copied"] else ""))
@@ -98,7 +104,75 @@ def cmd_backup():
         print(f"Extra copy saved on: {st['extra_dir']}")
     elif st["extra_ok"] is False:
         print(f"WARNING: could not save the extra copy to {st['extra_dir']}: {st['extra_error']}")
-        return 3
+        code = 3
+    for sid in server.shops.all_ids():
+        if sid == server.shops.MAIN:
+            continue
+        try:
+            with server.shops.use(sid):
+                server._backup_shop()
+            print(f"Shop {sid}: backup saved")
+        except Exception as e:  # one shop failing must not stop the others
+            print(f"WARNING: backup of shop {sid} failed: {e}")
+            code = 3
+    try:
+        print(f"Shop list (accounts.db) saved: {server._backup_accounts()}")
+    except Exception as e:
+        print(f"WARNING: backup of the shop list failed: {e}")
+        code = 3
+    if server.system_backup.key_info(server.DATA_DIR)["set"]:
+        sb = server.run_system_backup()
+        if sb.get("ok"):
+            print(f"Full server backup (encrypted, checked): {sb['file']}, {sb['shops']} shops")
+            if sb.get("offsite_error"):
+                print(f"WARNING: not copied to Gmail: {sb['offsite_error']}")
+        else:
+            print(f"WARNING: full server backup failed: {sb.get('error')}")
+            code = 3
+    else:
+        print("Note: no backup password yet, so no encrypted full server backup (Stockbook Master → Backups).")
+    return code
+
+
+def cmd_verify_backup(path: str):
+    import system_backup
+    src = Path(path)
+    if not src.is_file():
+        print(f"File not found: {src}")
+        return 1
+    pw = getpass.getpass("Backup password (typing is hidden): ")
+    try:
+        m = system_backup.verify(src.read_bytes(), password=pw)
+    except system_backup.BackupError as e:
+        print(f"NOT OK: {e}")
+        return 2
+    print(f"OK: made {m['created_at']} (version {m.get('app_version') or '?'}), {len(m['shops'])} shops:")
+    for s_ in m["shops"]:
+        print(f"  {s_['id']}: {s_['name']}" + (f" ({s_['photos']} photos)" if s_.get("photos") else ""))
+    print(f"Every file matches its checksum and every database passed SQLite's integrity check.")
+    return 0
+
+
+def cmd_restore_system(path: str, target: str):
+    import system_backup
+    src, dest = Path(path), Path(target).resolve()
+    if not src.is_file():
+        print(f"File not found: {src}")
+        return 1
+    if dest == Path(server.DATA_DIR).resolve():
+        print("That is the data folder this Stockbook is using. Restore into a NEW, empty folder.")
+        return 1
+    pw = getpass.getpass("Backup password (typing is hidden): ")
+    import shops as shop_layout
+    main_layout = lambda sid: (dest / "stockbook.db") if sid == shop_layout.MAIN else dest / "shops" / str(sid) / "stockbook.db"  # noqa: E731
+    try:
+        m = system_backup.restore(src.read_bytes(), dest, pw, main_layout)
+    except system_backup.BackupError as e:
+        print(f"NOT restored: {e}")
+        return 2
+    print(f"Restored {len(m['shops'])} shops and the shop list into {dest}.")
+    print("To use it: stop Stockbook, point STOCKBOOK_DATA_DIR at that folder (or move it into place), start Stockbook.")
+    print("Then log in to Stockbook Master and to one shop to check. See docs/RUNBOOK_RELEASE_AND_RECOVERY.md.")
     return 0
 
 
@@ -174,6 +248,10 @@ def main(argv):
         return cmd_set_backup_dir(argv[1])
     if cmd == "restore" and len(argv) == 2:
         return cmd_restore(argv[1])
+    if cmd == "verify-backup" and len(argv) == 2:
+        return cmd_verify_backup(argv[1])
+    if cmd == "restore-system" and len(argv) == 3:
+        return cmd_restore_system(argv[1], argv[2])
     print(__doc__)
     return 1
 

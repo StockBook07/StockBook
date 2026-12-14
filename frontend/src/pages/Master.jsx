@@ -12,6 +12,7 @@ import HealthAlertsCard from "../components/HealthAlertsCard";
 import NotebookCard from "../components/NotebookCard";
 import { ShopsPanel } from "./OwnerShops";
 import MasterFeedback from "../components/MasterFeedback";
+import MasterBackups from "../components/MasterBackups";
 
 // Stockbook Master: the server owner's own app (its own login and home-screen icon).
 // Everything about the server and all shops is here; no shop login (not even the owner's shop) can open it.
@@ -262,7 +263,8 @@ function MasterHome({ me, onOut, onToken }) {
         {tab === "server" && (
           <>
             <h2 className="font-serif font-bold text-2xl text-[#1E1A4D] mb-1">Server</h2>
-            <p className="text-sm text-[#5C5A7A]">Space, health alerts, the email that sends codes, and photo reading.</p>
+            <p className="text-sm text-[#5C5A7A]">Backups, space, health alerts, the email that sends codes, and photo reading.</p>
+            <MasterBackups />
             <StorageCard />
             <HealthAlertsCard />
             <NotebookCard />

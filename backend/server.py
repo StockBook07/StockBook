@@ -54,6 +54,7 @@ from xml.sax.saxutils import escape as xml_escape
 from tally_import import parse_purchase_bills, clean_med_name
 import backup
 import gmail_backup
+import system_backup
 import monitor
 import updater
 import daily
@@ -981,6 +982,14 @@ def require_master(request: Request) -> dict:
     return m
 
 
+def master_log(who: dict, action: str, detail: str = ""):
+    """Stockbook Master's own record of what was done (Master → Activity). Never holds passwords."""
+    try:
+        shops.master_log((who or {}).get("username") or (who or {}).get("name") or "", action, detail)
+    except Exception:
+        logger.exception("Could not write the Master log")
+
+
 def require_owner(request: Request, conn: sqlite3.Connection = Depends(get_db)) -> dict:
     """The server's own settings (updates, disk, health alerts, all shops). Once Stockbook Master is
     set up: only Master. Before that: the admins of the server owner's shop (shop 1).
@@ -1557,6 +1566,8 @@ def owner_signup_open(p: SignupOpenIn, admin: dict = Depends(require_owner), con
 @api_router.put("/owner/shops/{sid}")
 def owner_change_shop(sid: int, p: ShopChange, admin: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db)):
     s = shops.get(sid, fresh=True)
+    if s:
+        master_log(admin, "Changed a shop's plan or status", f"{sid} {s['name']}: {p.action}")
     if not s:
         raise HTTPException(status_code=404, detail="Shop not found")
     if sid == shops.MAIN:
@@ -1730,7 +1741,7 @@ def master_forgot_verify(p: MasterForgotIn):
 
 
 @api_router.get("/master/shops/{sid}/backup")
-def master_shop_backup(sid: int, _: dict = Depends(require_master)):
+def master_shop_backup(sid: int, m: dict = Depends(require_master)):
     """Download one shop's full backup (.zip), even when the shop is paused."""
     s = shops.get(sid, fresh=True)
     if not s or not shops.db_path(sid).exists():
@@ -1738,6 +1749,7 @@ def master_shop_backup(sid: int, _: dict = Depends(require_master)):
     data = _full_backup_zip(shop_id=sid)
     safe = re.sub(r"[^A-Za-z0-9]+", "-", s["name"]).strip("-")[:40] or f"shop-{sid}"
     name = f"stockbook-{safe}-{datetime.now():%Y-%m-%d_%H%M}.zip"
+    master_log(m, "Downloaded a shop's backup", f"{sid} {s['name']}")
     return Response(content=data, media_type="application/zip",
                     headers={"Content-Disposition": f"attachment; filename={name}"})
 
@@ -1783,11 +1795,12 @@ def master_delete_shop(sid: int, p: MasterDeleteShopIn, request: Request, m: dic
     _master_check_password(request, m, p.password)
     shops.delete(sid)
     logger.info("Master deleted shop %s (%s)", sid, s["name"])
+    master_log(m, "Deleted a shop", f"{sid} {s['name']}")
     return {"ok": True, "keep_days": shops.KEEP_DELETED_DAYS}
 
 
 @api_router.post("/master/shops/{sid}/restore")
-def master_restore_shop(sid: int, _: dict = Depends(require_master)):
+def master_restore_shop(sid: int, m: dict = Depends(require_master)):
     s = _other_shop(sid)
     if not s.get("deleted_at"):
         raise HTTPException(status_code=400, detail="This shop is not deleted")
@@ -1795,6 +1808,7 @@ def master_restore_shop(sid: int, _: dict = Depends(require_master)):
         raise HTTPException(status_code=400, detail="This shop's data is gone; it can't be brought back")
     shops.restore(sid)
     logger.info("Master restored shop %s (%s)", sid, s["name"])
+    master_log(m, "Brought back a deleted shop", f"{sid} {s['name']}")
     return {"ok": True}
 
 
@@ -1809,6 +1823,7 @@ def master_purge_shop(sid: int, p: MasterDeleteShopIn, request: Request, m: dict
     devices.forget_shop(sid)
     feedback.forget_shop(sid)
     logger.info("Master removed shop %s (%s) for good", sid, s["name"])
+    master_log(m, "Removed a shop for good", f"{sid} {s['name']}")
     return {"ok": True}
 
 
@@ -1983,6 +1998,7 @@ def master_user_password(shop_id: int, user_id: str, p: UserPasswordIn, m: dict 
                 raise HTTPException(status_code=404, detail="User not found")
             u = conn.execute("SELECT name, role FROM users WHERE id = ?", (user_id,)).fetchone()
             log_activity(conn, m, "Changed password", f"{u['name']} (Stockbook Master)")
+            master_log(m, "Set a new password for someone in a shop", f"shop {shop_id}: {u['name']}")
             if u["role"] == "admin" and shop_id == shops.MAIN:
                 monitor_poke()
     devices.end_user(shop_id, user_id)
@@ -5928,6 +5944,7 @@ def put_brochure_contact(payload: BrochureContactIn, owner: dict = Depends(requi
     contact = " ".join(payload.contact.split())[:110]
     _put_brochure({"brochure_contact": contact})
     logger.info("Brochure contact changed by %s", owner.get("username"))
+    master_log(owner, "Changed the contact on the features page", contact)
     return {"contact": contact}
 
 
@@ -5957,6 +5974,7 @@ def put_brochure_reviews(payload: ReviewsIn, owner: dict = Depends(require_owner
     """Real words from shops that use Stockbook, shown on the /features page and the brochure (Stockbook Master only)."""
     out = _clean_reviews([r.model_dump() if hasattr(r, "model_dump") else r.dict() for r in payload.reviews])
     _put_brochure({"brochure_reviews": json.dumps(out, ensure_ascii=False)})
+    master_log(owner, "Changed the reviews on the features page", f"{len(out)} reviews")
     return {"reviews": out}
 
 
@@ -5996,6 +6014,7 @@ class FeedbackStatusIn(BaseModel):
 def master_feedback_status(fid: int, p: FeedbackStatusIn, m: dict = Depends(require_master)):
     if not feedback.set_status(fid, p.status):
         raise HTTPException(status_code=404, detail="Not found")
+    master_log(m, "Marked feedback", f"#{fid} {p.status}")
     return {"ok": True, "new": feedback.count_new()}
 
 
@@ -6003,6 +6022,7 @@ def master_feedback_status(fid: int, p: FeedbackStatusIn, m: dict = Depends(requ
 def master_feedback_delete(fid: int, m: dict = Depends(require_master)):
     if not feedback.remove(fid):
         raise HTTPException(status_code=404, detail="Not found")
+    master_log(m, "Deleted feedback", f"#{fid}")
     return {"ok": True, "new": feedback.count_new()}
 
 
@@ -6020,6 +6040,7 @@ def master_feedback_show(fid: int, m: dict = Depends(require_master)):
     reviews = _clean_reviews(reviews + [{"name": f["name"], "shop": f["shop_name"], "city": f["city"], "text": f["text"]}])
     _put_brochure({"brochure_reviews": json.dumps(reviews, ensure_ascii=False)})
     feedback.set_status(fid, "shown")
+    master_log(m, "Put a shop's review on the features page", f"#{fid} {f['shop_name']}")
     return {"reviews": reviews, "new": feedback.count_new()}
 
 
@@ -6979,7 +7000,159 @@ def _backup_all() -> dict:
                 if sid == shops.MAIN:
                     raise
                 logger.exception("Backup of shop %s failed", sid)
+    try:
+        _backup_accounts()
+    except Exception:
+        logger.exception("Backup of the shop list (accounts.db) failed")
     return out
+
+
+ACCOUNTS_BACKUP_DIR = "backups-accounts"
+
+
+def _backup_accounts() -> Path:
+    """A plain local copy of accounts.db (shop list, plans, Master login, feedback), same retention plan
+    as the daily backups. The encrypted system backup below is the one to keep off the server."""
+    folder = DATA_DIR / ACCOUNTS_BACKUP_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    out = folder / f"stockbook-{datetime.now():%Y-%m-%d_%H%M%S}.db"
+    system_backup._snapshot(shops.BASE / "accounts.db", out)
+    backup._prune(folder, 0)
+    return out
+
+
+def _system_backup_shops() -> list:
+    """(id, name, database, photos folder) of every shop with data, deleted-but-kept ones included."""
+    with shops.accounts() as c:
+        rows = c.execute("SELECT id, name FROM shops ORDER BY id").fetchall()
+    out = []
+    for r in rows:
+        db = shops.db_path(r["id"])
+        if db.exists():
+            out.append((r["id"], r["name"], db, shops.photos_dir(r["id"])))
+    return out
+
+
+_system_backup_lock = threading.Lock()
+
+
+def run_system_backup(photos: bool = False) -> dict:
+    """Whole server, encrypted and checked (see system_backup.py). Then, if the owner's shop has its
+    Gmail backup set up, the encrypted file also goes to that Gmail (label 'Stockbook System Backup')."""
+    with _system_backup_lock:
+        st = system_backup.make(DATA_DIR, shops.BASE / "accounts.db", _system_backup_shops(),
+                                app_version=BUILD_ID, photos=photos)
+        if st.get("ok"):
+            st = {**st, **_system_backup_offsite(DATA_DIR / system_backup.FOLDER / st["file"])}
+            system_backup._write_status(DATA_DIR, st)
+        if not st.get("ok"):
+            logger.warning("System backup failed: %s", st.get("error"))
+        return st
+
+
+def _system_backup_offsite(path: Path) -> dict:
+    """Copy the encrypted file to the owner's Gmail, when the owner's shop has a Gmail backup set up."""
+    try:
+        with shops.use(shops.MAIN), open_db() as conn:
+            gst = _get_settings(conn, GBACKUP_KEYS)
+        user, pw = _gbackup_creds(gst)
+        if gst["gbackup_on"] != "1" or not user or not pw:
+            return {"offsite": "", "offsite_error": ""}
+        data = path.read_bytes()
+        if len(data) > gmail_backup.MAX_ATTACHMENT:
+            return {"offsite": "", "offsite_error": "Too big for Gmail: download it from Stockbook Master instead"}
+        body = ("Stockbook system backup (every shop, the shop list, plans and Master login), encrypted with "
+                f"your backup password. Made {datetime.now():%d %b %Y %H:%M}.\n\n"
+                "It can only be opened with the backup password. To use it, see the recovery steps in "
+                "docs/RUNBOOK_RELEASE_AND_RECOVERY.md.\n")
+        gmail_backup.upload(user, pw, data, path.name, body, keep=3, label=gmail_backup.SYSTEM_LABEL,
+                            subject=gmail_backup.SYSTEM_SUBJECT, subtype="octet-stream")
+        return {"offsite": "gmail", "offsite_error": "", "offsite_at": datetime.now(timezone.utc).isoformat()}
+    except Exception as e:
+        return {"offsite": "", "offsite_error": (str(e) or e.__class__.__name__)[:300]}
+
+
+def _system_backup_due(now: datetime) -> bool:
+    """The nightly timer (manage.py backup, 9 PM) normally makes it. If no good one in 24 hours (timer
+    missed, server was off), the running server makes it; after a failure it tries again in an hour."""
+    if not system_backup.key_info(DATA_DIR)["set"]:
+        return False
+    st = system_backup.read_status(DATA_DIR)
+    last_ok = monitor._parse_time(st.get("last_ok_at")) or 0
+    last_try = monitor._parse_time(st.get("attempt_at")) or 0
+    return now.timestamp() - last_ok > 24 * 3600 and now.timestamp() - last_try > 3600
+
+
+def _system_backup_loop(stop: threading.Event):
+    if stop.wait(120):
+        return
+    while not stop.is_set():
+        try:
+            if _system_backup_due(datetime.now()):
+                run_system_backup()
+        except Exception:
+            logger.exception("System backup loop")
+        if stop.wait(300):
+            return
+
+
+def _master_backup_view() -> dict:
+    st = system_backup.read_status(DATA_DIR)
+    files = sorted((DATA_DIR / system_backup.FOLDER).glob("stockbook-system-*.sbk"), reverse=True)
+    shops_last = []
+    for sid, name, _db, _p in _system_backup_shops():
+        folder = backup.local_dir() if sid == shops.MAIN else shops.folder(sid) / "backups"
+        last = sorted(folder.glob("stockbook-*.db"))
+        shops_last.append({"id": sid, "name": name, "last_daily": last[-1].name[10:27] if last else ""})
+    return {"status": st, "key": system_backup.key_info(DATA_DIR), "age_hours": system_backup.age_hours(st),
+            "files": [{"name": f.name, "size": f.stat().st_size} for f in files[:30]], "shops": shops_last,
+            "min_password": system_backup.MIN_PASSWORD}
+
+
+class SystemBackupPasswordIn(BaseModel):
+    master_password: str
+    backup_password: str
+
+
+@api_router.get("/master/activity")
+def master_activity(_: dict = Depends(require_master)):
+    return {"items": shops.master_log_list()}
+
+
+@api_router.get("/master/backups")
+def master_backups(_: dict = Depends(require_master)):
+    return _master_backup_view()
+
+
+@api_router.put("/master/backups/password")
+def master_backup_password(p: SystemBackupPasswordIn, request: Request, m: dict = Depends(require_master)):
+    _master_check_password(request, m, p.master_password)
+    try:
+        system_backup.set_password(DATA_DIR, p.backup_password)
+    except system_backup.BackupError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    master_log(m, "Backup password set", "")
+    return _master_backup_view()
+
+
+@api_router.post("/master/backups/now")
+def master_backup_now(m: dict = Depends(require_master)):
+    st = run_system_backup()
+    master_log(m, "System backup made" if st.get("ok") else "System backup failed", st.get("file") or st.get("error", ""))
+    if not st.get("ok"):
+        raise HTTPException(status_code=400, detail=st.get("error") or "The backup failed")
+    return _master_backup_view()
+
+
+@api_router.get("/master/backups/file/{name}")
+def master_backup_file(name: str, m: dict = Depends(require_master)):
+    if not re.fullmatch(r"stockbook-system-\d{4}-\d{2}-\d{2}_\d{6}\.sbk", name):
+        raise HTTPException(status_code=404, detail="Not found")
+    f = DATA_DIR / system_backup.FOLDER / name
+    if not f.is_file():
+        raise HTTPException(status_code=404, detail="Not found")
+    master_log(m, "System backup downloaded", name)
+    return FileResponse(str(f), media_type="application/octet-stream", filename=name)
 
 
 # ---------- Startup ----------
@@ -7052,6 +7225,7 @@ def run_monitor(heavy: Optional[bool] = None, send: bool = True) -> dict:
             monitor.check_memory(),
             monitor.check_backups(backup.read_status(DATA_DIR), max(st["backup_last_download"], st["gbackup_last_ok"]), db_age_days, now),
             monitor.check_gmail_backup(st["gbackup_on"] == "1", st["gbackup_last_ok"], st["gbackup_error"], now),
+            monitor.check_system_backup(system_backup.key_info(DATA_DIR)["set"], system_backup.read_status(DATA_DIR), now),
             monitor.check_logins(list(_failed_logins), now),
             monitor.check_errors(list(_server_errors), now),
         ]
@@ -7258,6 +7432,7 @@ def on_startup():
         threading.Thread(target=_auto_dedupe_once, daemon=True, name="auto-dedupe").start()
         threading.Thread(target=_monitor_loop, args=(_stop_background,), daemon=True, name="health-monitor").start()
         threading.Thread(target=_gbackup_loop, args=(_stop_background,), daemon=True, name="gmail-backup").start()
+        threading.Thread(target=_system_backup_loop, args=(_stop_background,), daemon=True, name="system-backup").start()
         threading.Thread(target=_upkeep_loop, args=(_stop_background,), daemon=True, name="upkeep").start()
         threading.Thread(target=_auto_update_loop, args=(_stop_background,), daemon=True, name="auto-update").start()
 

@@ -46,7 +46,14 @@ WebView app, two flavours (shop, master). Updates itself from the server (`AppUp
 
 **Problems:** no tests run before step 1 (REL-01); `main` is not protected (REL-02); every shop updates at once, no test shop first (REL-04); no automatic health check after restart and no one-click roll back (REL-06); APK goes out without approval (REL-05); `requirements.txt` uses `>=` only, so an update can silently pull a new major version of FastAPI/PyJWT/bcrypt (ARC-03).
 
-## Release path we want (proposed, Prompt 2)
+## Release path built in Prompt 2 (on branch `commercial-readiness`)
+
+Checks on every PR/push → owner merges to `main` → owner runs **Release** (beta, then stable) → `release/stable` moves →
+server backs up every shop, **test-starts the new version on copies of the databases**, switches only if it starts.
+Phone app: **Publish Android app** by the owner only; builds on PRs are check-only and unsigned. Steps and rollback:
+`docs/RUNBOOK_RELEASE_AND_RECOVERY.md`. Still missing: roll back *after* a restart that fails (REL-06), branch protection (REL-02).
+
+## Release path we want (proposed before Prompt 2)
 
 1. Work on a branch → pull request → **tests run automatically** (backend pytest + frontend build).
 2. `main` protected: pull request only, tests must pass, owner approves the merge.
@@ -76,4 +83,4 @@ WebView app, two flavours (shop, master). Updates itself from the server (`AppUp
 
 ## Data reliability (Prompt 4 inputs)
 
-Confirmed: SQLite online backup API (safe while running); retention 14 recent / 8 weekly / 12 monthly; backup before every update; `client_id` idempotency for offline entries; undo history and trash. Gaps: DAT-01, DAT-02, SEC-07 (see SECURITY_AUDIT), no tested restore drill (DAT-03), no conflict rule written down for two phones editing the same item offline (DAT-04, last write wins today — assumption, to verify).
+Confirmed: SQLite online backup API (safe while running); retention 14 recent / 8 weekly / 12 monthly; backup before every update; `client_id` idempotency for offline entries; undo history and trash. Gaps (Prompt 2 fixed DAT-01, DAT-02, DAT-05, SEC-07 and added an encrypted, verified full server backup with an automated restore test — on branch): no manual restore drill yet (DAT-03), no conflict rule written down for two phones editing the same item offline (DAT-04, last write wins today — assumption, to verify).

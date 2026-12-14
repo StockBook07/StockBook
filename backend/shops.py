@@ -81,6 +81,13 @@ CREATE TABLE IF NOT EXISTS masters (
     token_version INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS master_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    who TEXT NOT NULL DEFAULT '',
+    action TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT ''
+);
 """
 
 
@@ -102,6 +109,21 @@ def configure(data_dir: Path, main_name: str = "My shop"):
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+# ---------- What Stockbook Master did (kept a year; never holds passwords) ----------
+def master_log(who: str, action: str, detail: str = ""):
+    with accounts() as conn:
+        conn.execute("INSERT INTO master_log (at, who, action, detail) VALUES (?, ?, ?, ?)",
+                     (_now(), (who or "")[:60], action[:80], (detail or "")[:300]))
+        conn.execute("DELETE FROM master_log WHERE at < ?",
+                     ((datetime.now(timezone.utc) - timedelta(days=366)).isoformat(),))
+
+
+def master_log_list(limit: int = 200) -> list:
+    with accounts() as conn:
+        return [dict(r) for r in conn.execute("SELECT at, who, action, detail FROM master_log ORDER BY id DESC LIMIT ?",
+                                              (int(limit),))]
 
 
 @contextmanager

@@ -47,9 +47,12 @@ jobs:
 
       - name: Find the version
         id: v
+        env:
+          VERSION: ${{ inputs.version }}  # typed by hand: passed as data, never pasted into the script
         run: |
-          sha=$(git rev-parse --verify "origin/${{ inputs.version }}^{commit}" 2>/dev/null \
-             || git rev-parse --verify "${{ inputs.version }}^{commit}")
+          case "$VERSION" in -*|*..*|*[!A-Za-z0-9._/-]*) echo "Not a version name: $VERSION"; exit 1;; esac
+          sha=$(git rev-parse --verify "origin/$VERSION^{commit}" 2>/dev/null \
+             || git rev-parse --verify "$VERSION^{commit}")
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "short=${sha:0:7}" >> "$GITHUB_OUTPUT"
           before=$(git rev-parse --verify -q "origin/release/${{ inputs.channel }}" || echo none)
@@ -63,11 +66,13 @@ jobs:
         run: python .github/scripts/require-checks.py "${{ github.repository }}" "${{ steps.v.outputs.sha }}"
 
       - name: Move release/${{ inputs.channel }} and mark it
+        env:
+          REASON: ${{ inputs.reason }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           tag="release-${{ inputs.channel }}-$(date -u +%Y%m%d-%H%M)-${{ steps.v.outputs.short }}"
-          git tag -a "$tag" "${{ steps.v.outputs.sha }}" -m "Released on ${{ inputs.channel }} by ${{ github.actor }}. Before: ${{ steps.v.outputs.before }}. Checks skipped: ${{ inputs.skip_checks }}. ${{ inputs.reason }}"
+          git tag -a "$tag" "${{ steps.v.outputs.sha }}" -m "Released on ${{ inputs.channel }} by ${{ github.actor }}. Before: ${{ steps.v.outputs.before }}. Checks skipped: ${{ inputs.skip_checks }}. $REASON"
           # --force so that releasing an older version (rollback) works
           git push --force origin "${{ steps.v.outputs.sha }}:refs/heads/release/${{ inputs.channel }}"
           git push origin "$tag"

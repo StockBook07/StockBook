@@ -86,6 +86,29 @@ def check_backups(status: dict, last_download: str, db_age_days: float, now: Opt
     return "Backups", out
 
 
+def check_system_backup(key_set: bool, status: dict, now: Optional[float] = None) -> Tuple[str, list]:
+    """The encrypted whole-server backup (every shop + the shop list): set up, recent, and copied off the server."""
+    now = now or time.time()
+    name = "Full server backup"
+    act = "Open Stockbook Master → Backups."
+    if not key_set:
+        return name, [issue("system-backup-off", "warning", "Full server backup is not set up",
+                            "Set a backup password in Stockbook Master → Backups. Until then the shop list, plans and "
+                            "Master login are only copied on this server.", act, 72)]
+    got = _parse_time(status.get("last_ok_at"))
+    if got is None or now - got > 30 * 3600:
+        when = "never" if got is None else f"{int((now - got) // 3600)} hours ago"
+        err = status.get("error") or ""
+        return name, [issue("system-backup-stale", "critical" if got is not None and now - got > 72 * 3600 else "warning",
+                            "Full server backup did not run",
+                            f"Last good full backup: {when}." + (f" Error: {err}" if err else ""),
+                            act + " Tap Back up now.", 12)]
+    if status.get("offsite_error"):
+        return name, [issue("system-backup-offsite", "warning", "Full server backup was not copied to Gmail",
+                            status["offsite_error"], act + " Download the newest backup to your computer.", 24)]
+    return name, []
+
+
 def check_gmail_backup(on: bool, last_ok: str, error: str, now: Optional[float] = None) -> Tuple[str, list]:
     now = now or time.time()
     if not on:

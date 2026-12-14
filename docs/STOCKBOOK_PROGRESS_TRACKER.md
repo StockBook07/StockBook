@@ -2,38 +2,42 @@
 
 Last updated: 2026-12-14 · Every task has one ID; details are in the document named in "Doc". Status: `todo`, `in progress`, `on branch` (done, waiting for the owner to merge), `done` (in `main`), `blocked`.
 
+Doc key RUNBOOK = `RUNBOOK_RELEASE_AND_RECOVERY.md` (release, rollback, backups, recovery).
+
 Doc keys: R = MASTER_ROADMAP, F = FEATURE_INVENTORY, S = SECURITY_AUDIT, A = ARCHITECTURE, T = TEST_PLAN, C = COMMERCIAL_READINESS.
 
 ## P0 — Critical
 
 | ID | Task | Doc | Status | Owner approval needed? |
 |---|---|---|---|---|
-| REL-01 / TST-00 | Tests run automatically on every pull request | A, T | todo | No |
-| REL-02 | Protect `main` (pull request only, tests pass, owner approves) | A | todo | Yes — owner clicks it in GitHub settings |
-| REL-03 | Rewrite `CLAUDE.md`: no automatic merge, no automatic APK publish | R | todo | Yes — text |
-| SEC-07 | Offline entries tied to shop + user | S | todo | No |
-| DAT-01 | Refused offline entries kept and shown, never dropped | S | todo | No |
-| DAT-02 | `accounts.db` in backups | S | todo | No |
-| SEC-01 | Remove recoverable passwords and password viewing | S | todo | **Yes** — removes a screen admins use and empties a column in live data |
+| REL-01 / TST-00 | Tests run automatically on every pull request and push (`.github/workflows/ci.yml`) | A, T | **on branch** `commercial-readiness` | To merge |
+| REL-02 | Protect `main` and `release/*` (PR only, checks pass, owner approves) | RUNBOOK §2 | todo — **owner clicks it in GitHub**; not enforced on a private repo on GitHub Free | Yes |
+| REL-03 | `CLAUDE.md`: no merge, release, APK publish or server change without the owner | R | **on branch** | To merge |
+| REL-07 | Servers follow `release/stable` (not `main`); owner-run Release workflow refuses failed versions; test-start on copies before switching | RUNBOOK §1 | **on branch** | To merge, then first Release |
+| SEC-07 | Offline entries tied to shop + user | S | **on branch** (20 JS tests) | To merge |
+| DAT-01 | Refused offline entries kept and shown, never dropped | S | **on branch** | To merge |
+| DAT-02 | `accounts.db` in backups | S | **on branch** | To merge |
+| DAT-05 | Nightly backup covered only the owner's shop; other shops only at update time | S | **on branch** (`manage.py backup` now does every shop) | To merge |
+| SEC-01 | Remove recoverable passwords and password viewing (incl. Gmail app-password eye, SEC-13) | S | todo — approved for the security phase (Prompt 3) | Approved; data change needs a fresh OK at release |
 
 ## P1 — Essential
 
 | ID | Task | Doc | Status |
 |---|---|---|---|
 | SEC-02 | Logins expire after N days without use | S | todo |
-| SEC-03 | Master two-step login, shorter Master sessions, Master action log | S | todo |
+| SEC-03 | Master two-step login, shorter Master sessions, **Master action log** | S | log **on branch**; two-step todo |
 | SEC-04 | Login limits survive restarts; review every sign-in path | S | todo |
-| SEC-05 | Encrypted backups | S | todo |
+| SEC-05 | Encrypted backups | S | **partly on branch**: full server backup is encrypted (AES-256-GCM); per-shop daily/Gmail copies still plain |
 | TST-01 | Cross-shop and route × role tests | T | todo |
-| REL-04 | Staging / test shop first, then "release to all" | A | todo |
-| REL-05 | APK published only on owner approval | A | todo |
-| REL-06 | Automatic roll back when health check fails after update | A | todo |
-| ARC-03 | Pin Python package versions | A | todo |
-| DAT-03 | Monthly restore drill | T | todo |
-| PRV-01 | Privacy page mentions Gemini; ask before first photo | S | todo |
+| REL-04 | Test server first, then "release to all" | A | **on branch** (beta channel); needs a test server |
+| REL-05 | APK published only on owner approval | A | **on branch** (`publish-android.yml`, manual) |
+| REL-06 | Automatic roll back when the new version fails | A | **partly**: new version is test-started on copies first and refused if it fails; no roll back after restart yet |
+| ARC-03 | Pin Python package versions | A | **on branch** (upper limits) |
+| DAT-03 | Monthly restore drill | T | automated drill **on branch** (`test_system_backup.py`); manual drill todo |
+| PRV-01 | Privacy page mentions Gemini; ask before first photo | S | todo (approved: privacy wording) |
 | PRV-02 | Terms/privacy acceptance with version and date | S | todo |
 | PRV-03 | Data-processing statement, customer deletion flow, breach plan | S | draft in Prompt 5 |
-| COM-01 | Plan limits (Free / Plus / Pro) set from Master | C | todo |
+| COM-01 | Plan limits (Free / Plus / Pro) set from Master | C | todo (approved for its phase) |
 | COM-02 | Free forever + one-time Pro trial | C | todo |
 | COM-03 | Payment + GST invoice | C | todo |
 | COM-07 | Business details for Terms and invoices | C | **blocked — needs the owner's real details** |
@@ -52,15 +56,44 @@ Business plan · PostgreSQL (only with evidence) · Vite instead of Create React
 | ID | What | Status |
 |---|---|---|
 | — | Speed work (#141): faster board, returns, medicine search | done (in `main`, live) |
-| FB-01 | Stockbook contact/reviews moved to Master; shops send feedback; Master inbox | **on branch** `claude/new-session-tdq4r3`, commit 6666867, 130/130 tests — not merged |
-| AUD-01 | Prompt 1 read-only audit + these 7 documents | on branch, not merged |
+| FB-01 | Stockbook contact/reviews moved to Master; shops send feedback; Master inbox | on branch (`claude/new-session-tdq4r3` 6666867, also in `commercial-readiness`) — not merged; ready for a controlled beta after the Part D fixes |
+| AUD-01 | Prompt 1 read-only audit + these documents | on branch, not merged |
+| P2-A | Release protection: CI, release channels, owner-run Release/Publish, CLAUDE.md, runbook | on branch `commercial-readiness` |
+| P2-B | Full encrypted server backup + `accounts.db` + every shop nightly + Master → Backups + restore tested | on branch |
+| P2-C | Offline queue: owner-tagged, refused kept with reason, retry, legacy quarantine | on branch |
+| P2-D | Feedback checks: private by default (was ticked), Master action log, markup-safe test | on branch |
+
+## Production versions (recorded 2026-12-14, read-only)
+
+| Part | Version |
+|---|---|
+| Server | build `ab23f883` = `main` `5451466` (follows `main` today) |
+| Android Stockbook / Stockbook Master | 1.22 (versionCode 22), `apk-files` commit `5c7627828f8a7edfd0585cbb4aca31ace30a3250`, release `apk-latest` |
+| Stockbook.apk SHA-256 | `1e8f05155eaa75d4ddcf4d7d7657e6ded92957b6403af1f809615d1dc746007b` |
+| StockbookMaster.apk SHA-256 | `5833798f88f6758e91c1d4ffeb6b1c363768a3998485f05a4f86140ba4929224` |
+| Tags to create by hand | `prod-2026-12-14-ab23f883` → `5451466`, `apk-stable-1.22` → `5c76278` (RUNBOOK §2.5) |
+
+## Production risk and hotfix proposal (Part E) — **proposal only, nothing deployed**
+
+All P0 problems are in the live version (`5451466`): offline entries can go out under another login or shop and refused
+ones vanish (SEC-07, DAT-01); the nightly backup copies only the owner's shop and never `accounts.db` (DAT-05, DAT-02);
+passwords can be read back (SEC-01); any merge to `main` goes live within minutes (REL-01/07).
+The phone apps open the server's web app, so **offline and web fixes reach phones without a new APK**.
+
+| Order | Group | What | How |
+|---|---|---|---|
+| 1 | Security / data — urgent | Offline queue fix (commit `e5d26bd`) + nightly backup of every shop and `accounts.db` | Either (A) a small `hotfix/p0-offline-backup` branch from `main` with only these, or (B) merge the whole `commercial-readiness` branch after review. Both need the owner's approval to merge; merging to `main` **is** a deployment today, because the live updater still follows `main`. (B) also switches servers to `release/stable`, so later merges stop going live by themselves — **but it also brings the feedback feature (FB-01) live**, because this branch contains it. If feedback must wait, use (A). |
+| 2 | Security | SEC-01 password viewing removal | Prompt 3, separate approval (changes live data) |
+| 3 | Feedback | FB-01 | Controlled beta after the owner tries it; not part of the hotfix |
+| 4 | Cosmetic | none pending | — |
+| 5 | Commercial | Plans, payments, terms | Later prompts |
 
 ## Owner's 5-prompt plan
 
 | Prompt | Topic | Status |
 |---|---|---|
 | 1 | Audit and roadmap | **done (this document set)** |
-| 2 | Repository and data protection, release rules | waiting for the owner |
+| 2 | Repository and data protection, release rules | **done on branch `commercial-readiness`, waiting for review** |
 | 3 | Security and login | waiting |
 | 4 | Database, offline sync, disaster recovery | waiting |
 | 5 | Legal, privacy, medicine-safety drafts | waiting |

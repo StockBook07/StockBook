@@ -38,9 +38,12 @@ jobs:
 
       - name: Find the version
         id: v
+        env:
+          VERSION: ${{ inputs.version }}  # typed by hand: passed as data, never pasted into the script
         run: |
-          sha=$(git rev-parse --verify "origin/${{ inputs.version }}^{commit}" 2>/dev/null \
-             || git rev-parse --verify "${{ inputs.version }}^{commit}")
+          case "$VERSION" in -*|*..*|*[!A-Za-z0-9._/-]*) echo "Not a version name: $VERSION"; exit 1;; esac
+          sha=$(git rev-parse --verify "origin/$VERSION^{commit}" 2>/dev/null \
+             || git rev-parse --verify "$VERSION^{commit}")
           git checkout -q "$sha"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 

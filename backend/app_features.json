@@ -123,6 +123,7 @@
         { "title": "First-day guide for staff", "text": "New staff see 4 simple screens the first time they open the app. Show it again any time from Help.", "new": true },
         { "title": "Bigger letters", "text": "Each phone can pick small, normal, large or extra large text. Everything still fits the screen.", "new": true },
         { "title": "Works without internet", "text": "Lists open from the copy on the phone. Notes, ticks and deletes made offline are sent when the internet is back.", "new": true },
+        { "title": "Nothing lost offline", "text": "Entries saved without internet are sent only under the login that made them. Any the server can't take stay in a list with the reason.", "new": true },
         { "title": "Daily quote & health tip", "text": "A good thought (or a Gita shloka, your choice) with a health tip and festival greetings for your WhatsApp status.", "new": true }
       ]
     }

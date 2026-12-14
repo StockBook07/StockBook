@@ -12,6 +12,14 @@ This is the one place that says *what we do next and why*. The details live in t
 | [STOCKBOOK_TEST_PLAN.md](STOCKBOOK_TEST_PLAN.md) | Test results today and the tests still missing (TST-) |
 | [STOCKBOOK_COMMERCIAL_READINESS.md](STOCKBOOK_COMMERCIAL_READINESS.md) | Plans, prices, costs, launch checklist (COM-) |
 | [STOCKBOOK_PROGRESS_TRACKER.md](STOCKBOOK_PROGRESS_TRACKER.md) | Every task ID with its priority and status |
+| [RUNBOOK_RELEASE_AND_RECOVERY.md](RUNBOOK_RELEASE_AND_RECOVERY.md) | How to release, roll back, back up and recover (step by step) |
+
+## Update after Prompt 2 (2026-12-14)
+
+Done on branch `commercial-readiness` (not merged, not live): REL-01, REL-03, REL-05, REL-07 (release channels), ARC-03,
+SEC-07, DAT-01, DAT-02, **DAT-05** (new: nightly backup missed every shop but the owner's), encrypted full server backup
+(part of SEC-05), Master action log (part of SEC-03), feedback private by default. Still P0: **REL-02** (owner's GitHub
+settings) and **SEC-01 + SEC-13** (Prompt 3). All P0s are present in the live version; see the hotfix proposal in the tracker.
 
 ## How findings are marked
 
@@ -51,6 +59,8 @@ Priorities: **P0 Critical** (fix before any paid customer or any wider rollout),
 | SEC-07 | Tie offline entries to the shop and person who made them; never send them under another login | Data |
 | DAT-01 | Never drop an offline entry silently; keep refused ones in a "Couldn't send" list | Data |
 | DAT-02 | Include `accounts.db` (shop list, Master login, devices, feedback) in backups | Data |
+| DAT-05 | Nightly backup of **every** shop, not only the owner's | Data |
+| REL-07 | Servers follow a release branch moved only by the owner, never `main` | Release |
 
 ### P1 — essential for a trustworthy paid product
 | ID | Task |

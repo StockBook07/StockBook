@@ -1,7 +1,15 @@
 import subprocess
 from pathlib import Path
 
+import pytest
+
 import updater
+
+
+@pytest.fixture(autouse=True)
+def _follow_main(monkeypatch):
+    """These tests are about reaching GitHub; the 'internal' channel follows main (release branches: test_release_channels)."""
+    monkeypatch.setattr(updater, "channel", "internal")
 
 
 def _sh(cwd, *args):
