@@ -68,9 +68,13 @@ tar -C "$OUT" -czf "$OUT.tar.gz" . && rm -rf "$OUT"
 '
 # Lock it with a passphrase you type twice (keep it with the owner, not on the server):
 sudo bash -c 'cd /var/lib/stockbook && f=$(ls -t pre-hotfix-*.tar.gz | head -1) &&
+  H=$(getent passwd "$SUDO_USER" | cut -d: -f6) &&
   openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in "$f" -out "$f.enc" && shred -u "$f" &&
-  install -m 600 -o "$SUDO_USER" "$f.enc" ~"$SUDO_USER"/ && sha256sum "$f.enc"'
+  install -m 600 -o "$SUDO_USER" "$f.enc" "$H/" && sha256sum "$H/$f.enc"'
 ```
+(Corrected 2026-12-14, Prompt 2.3: the first version wrote `~"$SUDO_USER"/`, which the shell does not expand, so the
+copy to the admin's home folder and the sha256 line failed. Both versions were tried on test files here.
+The copy holds the databases only, not the photos; the photos stay in the server's backup folders.)
 Then on the laptop: `scp <admin>@<server>:pre-hotfix-*.tar.gz.enc .` and check that `sha256sum` matches; then delete
 the copy in the admin's home folder on the server (the one in `/var/lib/stockbook` stays).
 Every line must print `ok`. Do not delete any existing backup. Do not restore this over the live data; it is only
