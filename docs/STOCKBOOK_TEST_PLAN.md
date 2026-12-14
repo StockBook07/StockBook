@@ -54,3 +54,40 @@ cd backend
 python -m pytest -q tests -p no:warnings          # ~6 minutes
 cd ../frontend && CI=false npx craco build        # frontend build check
 ```
+
+## Results 2026-12-14 — emergency hotfix (each commit tested separately)
+
+**Hotfix commit `46b543de5a4cf6e3a58072bee1165c5c2dabd22a`** (branch `hotfix/critical-offline-backup-security`, from live `5451466`):
+
+| Check | Result |
+|---|---|
+| Backend tests (`pytest`, Python 3.13 on this machine) | **132 passed** (live `5451466`: 129 passed; +3 new) |
+| New backup tests on the live code | fail as expected: shops 2+ get no nightly copy, `cmd_backup` reports success anyway |
+| Offline queue JS tests | **26/26 pass**; the same tests against the live `offlineQueue.js`: **23 of 26 fail** |
+| Frontend build (craco) | OK, build `88f7af63`; eslint (undefined names) clean on changed files; actionlint clean |
+| GitHub Checks on that exact commit (run 49305858192) | Backend tests ✅ · Python 3.9 start ✅ · Frontend build and tests ✅ · Secret scan ✅ · Dependency audit (report only) ✅ |
+| Android build | not run: the hotfix changes nothing under `android/` and phones load the web app; the APK is unchanged |
+| Restore test | `test_daily_backup_all_shops.py`: 3 shops + Master backed up by the nightly command, restored into a new empty folder; every login works and each shop sees only its own entries |
+| Browser compatibility (Playwright, Chromium, real servers on this machine) | 9/9 scenarios — table below |
+
+Browser scenarios ("old" = live files `5451466`/`ab23f883`, "new" = hotfix):
+
+| # | Case (owner's list) | Result |
+|---|---|---|
+| 1 | old app + new server | offline entry sent on reconnect, as its maker |
+| 2 | new app + old server | sent once, as its maker |
+| 3, 8, 9, 15 | new + new: other login, other shop, app restart | not sent under the other login or into shop 2; after restart sent once as the maker |
+| 10–13 | login ended (401), server busy (503), refused (400), answer lost | 401/503 kept; refused shown with the server's reason and "Try again" sent it; lost answer → stored once (no duplicate) |
+| 4, 7 | upgrade with old-app entries, maker logged out **with no internet** | the live app's logout does not finish offline (maker still signed in); the first opening after the update ran the cached live app and sent it as the real maker |
+| 7b | upgrade with old-app entries, maker's logout finished | new app kept it aside (not sent as the next login or the admin); admin sees it under "Older entries — not sent" |
+| 4b | first opening after the update | can still run the cached live app for that one opening (service worker); the live behaviour applies during it |
+| 5 | rollback with new-format entries waiting | nothing lost or misattributed (cached new app sent it as the maker; otherwise the old app leaves it alone) |
+| 16 | new app, log out with no internet and entries waiting | warning shown; entry kept; not sent as the next login; sent once when the maker logs in again |
+
+Not tested (no device or production access): the Android app on a real phone (its WebView uses the same web code and
+browser storage), phone storage full, a phone actually rebooted, the live server. Not covered: case 6 "legacy entries
+with known ownership" — the live app never stored an owner, so every old entry is treated as unknown (by design).
+
+**`commercial-readiness` after merging the hotfix** — tested separately (see the progress tracker for the commit id):
+backend **143 passed**; offline JS tests 26/26; build OK; GitHub Checks: read from the commit page after the push.
+Checks that passed on older commits (e.g. `75b4ac6`, `8ad3991`) say nothing about later commits.

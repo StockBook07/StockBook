@@ -1,9 +1,9 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { toast } from "sonner";
-import { CloudOff, AlertTriangle, X, RotateCcw, Trash2, Users } from "lucide-react";
+import { CloudOff, AlertTriangle, X, RotateCcw, Trash2, Users, Download } from "lucide-react";
 import {
   flush, setQueueOwner, mineWaiting, othersWaiting, unknownOwner, failed, retryFailed, removeFailed,
-  reviewUnknown, adoptUnknown, discardUnknown,
+  reviewUnknown, adoptUnknown, discardUnknown, exportUnknown,
 } from "../lib/offlineQueue";
 import { isShowingSaved } from "../lib/savedCopy";
 import { useKeyboardOpen } from "../lib/keyboard";
@@ -136,7 +136,16 @@ export default function OfflineSync() {
             {old.length > 0 && (
               <section className="mt-4">
                 <h3 className="font-medium">From an older app version ({old.length})</h3>
-                <p className="text-xs text-[#5B6F6B]">Saved before Stockbook remembered who made each entry, so they were not sent. Add them to your shop only if they are your shop's.</p>
+                <p className="text-xs text-[#5B6F6B]">Saved on this phone by an older Stockbook version, which did not record who made them or for which shop. They were NOT sent and nothing is sent by itself. Save them to a file first; add one to your shop only if you are sure it is your shop's (it will be saved under your name).</p>
+                <button type="button" data-testid="unknown-export" className="mt-2 pill-btn inline-flex items-center gap-1 px-3 py-1 border border-[#D9E6E3] text-xs"
+                  onClick={() => {
+                    const text = exportUnknown();
+                    if (!text) return;
+                    const a = document.createElement("a");
+                    a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+                    a.download = `stockbook-older-offline-entries-${new Date().toISOString().slice(0, 10)}.json`;
+                    document.body.appendChild(a); a.click(); a.remove();
+                  }}><Download size={12} /> Save all to a file</button>
                 <ul className="mt-2 space-y-2">
                   {old.map((e) => (
                     <li key={e.key} className="rounded-xl border border-[#D9E6E3] p-2.5" data-testid="unknown-entry">
@@ -144,9 +153,9 @@ export default function OfflineSync() {
                       <div className="text-[11px] text-[#5B6F6B]">Saved {when(e.saved_at)}</div>
                       <div className="mt-1.5 flex gap-2">
                         <button type="button" className="pill-btn px-3 py-1 bg-[#0F766E] text-white text-xs" data-testid="unknown-adopt"
-                          onClick={() => { if (window.confirm(`Send "${describe(e)}" to ${user.shop?.name || "your shop"} under your name?`)) { adoptUnknown(e.key); count(); flush().then(count); } }}>Add to my shop</button>
+                          onClick={() => { if (window.confirm(`Nobody knows which login or shop saved "${describe(e)}".\n\nAdd it to ${user.shop?.name || "your shop"} under YOUR name? Only do this if you are sure it belongs to your shop.`)) { adoptUnknown(e.key); count(); flush().then(count); } }}>Add to my shop</button>
                         <button type="button" className="pill-btn px-3 py-1 border border-[#D9E6E3] text-xs" data-testid="unknown-discard"
-                          onClick={() => { if (window.confirm(`Delete "${describe(e)}" from this phone?`)) { discardUnknown(e.key); count(); } }}>Delete</button>
+                          onClick={() => { if (window.confirm(`Delete "${describe(e)}" from this phone for good? It was never saved on the server. (Tip: "Save all to a file" first.)`)) { discardUnknown(e.key); count(); } }}>Delete</button>
                       </div>
                     </li>
                   ))}

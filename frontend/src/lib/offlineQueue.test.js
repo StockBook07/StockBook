@@ -196,37 +196,132 @@ describe("10/11. repeated sync and duplicates", () => {
   });
 });
 
-describe("12. queues saved by the old app (no owner recorded)", () => {
+const OLD_KEY = "stockbook-offline-queue"; // the only place the older app (live before this fix) reads and sends from
+const LEGACY = [
+  { body: { medicine_name: "Legacy note", client_id: "old1" }, photo: "data:image/jpeg;base64,AAAA", saved_at: "2026-12-01T10:00:00Z" },
+  { action: { method: "put", url: "/logs/L1/urgent", data: { urgent: true }, params: null }, saved_at: "2026-12-01T10:01:00Z" },
+];
+
+describe("12. queues saved by the old app (no owner recorded): ownership uncertain", () => {
   beforeEach(() => {
-    localStorage.setItem("stockbook-offline-queue", JSON.stringify([
-      { body: { medicine_name: "Legacy note", client_id: "old1" }, photo: null, saved_at: "2026-12-01T10:00:00Z" },
-      { action: { method: "put", url: "/logs/L1/urgent", data: { urgent: true }, params: null }, saved_at: "2026-12-01T10:01:00Z" },
-    ]));
+    localStorage.setItem(OLD_KEY, JSON.stringify(LEGACY));
     restartApp();
   });
 
-  test("are never sent automatically under whoever is logged in now", async () => {
-    loginAs(MOHAN);
+  test("are never sent automatically under whoever is logged in now (employee or admin)", async () => {
     api.post.mockResolvedValue({ data: { id: "N" } });
     api.request.mockResolvedValue({ data: {} });
-    await q.flush();
+    for (const who of [MOHAN, OWNER_ADMIN, OTHER_SHOP]) {
+      loginAs(who);
+      await q.flush();
+    }
     expect(api.post).not.toHaveBeenCalled();
     expect(api.request).not.toHaveBeenCalled();
     expect(q.unknownOwner()).toBe(2);
+    expect(q.mineWaiting()).toBe(0);
   });
 
-  test("only a shop admin can look at them and choose to add them to their shop or delete them", async () => {
+  test("are moved aside where the older app cannot read them, nothing lost, photos kept", () => {
     loginAs(MOHAN);
-    expect(q.reviewUnknown()).toEqual([]); // employees: count only
+    expect(q.unknownOwner()).toBe(2);
+    expect(localStorage.getItem(OLD_KEY)).toBeNull(); // an older app copy running again finds nothing to send
+    const kept = JSON.parse(localStorage.getItem("stockbook-offline-legacy"));
+    expect(kept.map((e) => e.body?.medicine_name || e.action.url)).toEqual(["Legacy note", "/logs/L1/urgent"]);
+    expect(kept[0].photo).toBe(LEGACY[0].photo);
+    expect(kept.every((e) => e.legacy && e.found_at && !e.owner)).toBe(true);
+  });
+
+  test("moving them twice (app closed half-way) never makes copies", () => {
+    loginAs(MOHAN);
+    q.unknownOwner();
+    localStorage.setItem(OLD_KEY, JSON.stringify(LEGACY)); // as if the old list had not been removed yet
+    restartApp();
+    loginAs(MOHAN);
+    expect(q.unknownOwner()).toBe(2);
+  });
+
+  test("phone storage full while moving: they stay where they were, still never sent", async () => {
+    const real = Storage.prototype.setItem;
+    const spy = jest.spyOn(Storage.prototype, "setItem").mockImplementation(function (k, v) {
+      if (k === "stockbook-offline-legacy") throw new Error("QuotaExceededError");
+      return real.call(this, k, v);
+    });
+    loginAs(OWNER_ADMIN);
+    api.post.mockResolvedValue({ data: { id: "N" } });
+    await q.flush();
+    expect(api.post).not.toHaveBeenCalled();
+    expect(q.unknownOwner()).toBe(2);
+    expect(JSON.parse(localStorage.getItem(OLD_KEY)).length).toBe(2); // not deleted
+    spy.mockRestore();
+  });
+
+  test("only a shop admin can see them, save them to a file, and add ONE by an explicit choice", async () => {
+    loginAs(MOHAN);
+    expect(q.unknownOwner()).toBe(2); // employees: count only
+    expect(q.reviewUnknown()).toEqual([]);
+    expect(q.exportUnknown()).toBeNull();
+    const firstKey = JSON.parse(localStorage.getItem("stockbook-offline-legacy"))[0].key;
+    expect(q.adoptUnknown(firstKey)).toBe(false);
+    expect(q.discardUnknown(firstKey)).toBe(false);
+    expect(q.unknownOwner()).toBe(2);
+
     loginAs(OWNER_ADMIN);
     const items = q.reviewUnknown();
     expect(items.map((i) => i.body?.medicine_name || i.action.url)).toEqual(["Legacy note", "/logs/L1/urgent"]);
+    const file = JSON.parse(q.exportUnknown());
+    expect(file.entries.length).toBe(2);
+    expect(file.entries[0].had_photo).toBe(true);
+    expect(file.entries[0].photo).toBeUndefined();
+    expect(q.unknownOwner()).toBe(2); // saving to a file changes nothing
+
     expect(q.adoptUnknown(items[0].key)).toBe(true);
-    expect(q.discardUnknown(items[1].key)).toBe(true);
-    expect(q.unknownOwner()).toBe(0);
+    expect(q.unknownOwner()).toBe(1); // the other one is still kept aside
     api.post.mockResolvedValue({ data: { id: "N" } });
     expect(await q.flush()).toBe(1);
     expect(api.post.mock.calls[0][1].medicine_name).toBe("Legacy note");
+    expect(api.request).not.toHaveBeenCalled(); // the second older entry was not sent
+
+    expect(q.discardUnknown(items[1].key)).toBe(true);
+    expect(q.unknownOwner()).toBe(0);
+  });
+});
+
+describe("13. older app copy running again on this phone (cached page or rollback)", () => {
+  test("this version's entries are never where the older app looks", async () => {
+    loginAs(RAVI);
+    q.enqueue({ medicine_name: "New note", client_id: "n1" });
+    api.request.mockRejectedValueOnce(offline());
+    await q.sendOrKeep("delete", "/logs/L2");
+    api.post.mockRejectedValueOnce(refused(400, "no"));
+    api.request.mockRejectedValueOnce(offline());
+    await q.flush();
+    expect(localStorage.getItem(OLD_KEY)).toBeNull();
+    expect(q.pending().length + q.failed().length).toBe(2);
+  });
+
+  test("after a rollback and upgrade again, entries the older app saved meanwhile are kept aside, not sent", async () => {
+    loginAs(RAVI);
+    q.enqueue({ medicine_name: "Mine", client_id: "m1" });
+    // the older app ran for a while and saved one of its own (no owner)
+    localStorage.setItem(OLD_KEY, JSON.stringify([{ body: { medicine_name: "Saved by old app", client_id: "o9" }, saved_at: "2026-12-15T09:00:00Z" }]));
+    restartApp();
+    loginAs(RAVI);
+    api.post.mockResolvedValue({ data: { id: "N" } });
+    expect(await q.flush()).toBe(1);
+    expect(api.post.mock.calls.map((c) => c[1].medicine_name)).toEqual(["Mine"]);
+    expect(q.unknownOwner()).toBe(1);
+  });
+});
+
+describe("14. nobody logged in", () => {
+  test("an entry saved without a login is kept aside, never given to the next login", async () => {
+    loginAs(null);
+    q.enqueue({ medicine_name: "Orphan", client_id: "o1" });
+    loginAs(MOHAN);
+    api.post.mockResolvedValue({ data: { id: "N" } });
+    await q.flush();
+    expect(api.post).not.toHaveBeenCalled();
+    expect(q.unknownOwner()).toBe(1);
   });
 });
 

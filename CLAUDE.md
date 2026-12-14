@@ -19,14 +19,19 @@ The owner decided on controlled releases. These rules replace the old "merge it 
 - change repository settings, visibility, branch protection, or rewrite Git history (no force-push to shared branches).
 
 **What to do instead:**
-- Work on the development branch you were given (commercial-readiness work goes on `commercial-readiness`).
+- Work on the development branch you were given (commercial-readiness work goes on `commercial-readiness`,
+  emergency fixes on a `hotfix/...` branch made from the live version).
 - Run the backend tests and the frontend build before every push; report the exact results.
 - Push the branch, then tell the owner what is ready and **ask** whether to open a PR / merge. When asking,
   name the change and the target plainly (e.g. "Kya main feedback wala kaam `main` mein merge kar doon?").
 - An approval covers only the change it names. "Merge X" does not approve releasing X to shops:
   that is a separate step (see `docs/RUNBOOK_RELEASE_AND_RECOVERY.md`).
 
-**How releases work now:** `main` is the tested integration branch. Servers follow `release/stable`
+**Important until the switch to release branches is done:** the live server still follows `main`
+(its updater and the *tell-server* workflow), so a merge into `main` reaches every shop. Treat any merge
+into `main` as a production release and never do it without the owner's approval for that exact change.
+
+**How releases will work after the switch:** `main` is the tested integration branch. Servers follow `release/stable`
 (or `release/beta` for a test server), never `main`; the owner moves those branches with the *Release*
 workflow in GitHub Actions, which refuses a commit whose checks failed. Phone apps reach phones only through
 the owner-run *Publish Android app* workflow. Rollback = run *Release* again with the previous version.

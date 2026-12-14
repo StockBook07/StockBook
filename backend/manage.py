@@ -93,8 +93,9 @@ def cmd_create_admin():
 
 
 def cmd_backup():
-    """The nightly backup (server-setup: stockbook-backup.timer): every shop, the shop list (accounts.db),
-    then the encrypted full server backup when a backup password is set (Stockbook Master → Backups)."""
+    """The nightly backup (server-setup: stockbook-backup.timer): the owner's shop, then every other shop
+    in its own folder, then the shop list (accounts.db), then the encrypted full server backup when a backup
+    password is set (Stockbook Master → Backups). Returns 3 if anything failed (the others still run)."""
     server.init_db()
     code = 0
     st = backup.run_backup(server.DB_PATH, server.PHOTOS_DIR, server.DATA_DIR)

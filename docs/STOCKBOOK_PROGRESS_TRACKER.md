@@ -14,10 +14,13 @@ Doc keys: R = MASTER_ROADMAP, F = FEATURE_INVENTORY, S = SECURITY_AUDIT, A = ARC
 | REL-02 | Protect `main` and `release/*` (PR only, checks pass, owner approves) | RUNBOOK §2 | todo — **owner clicks it in GitHub**; not enforced on a private repo on GitHub Free | Yes |
 | REL-03 | `CLAUDE.md`: no merge, release, APK publish or server change without the owner | R | **on branch** | To merge |
 | REL-07 | Servers follow `release/stable` (not `main`); owner-run Release workflow refuses failed versions; test-start on copies before switching | RUNBOOK §1 | **on branch** | To merge, then first Release |
-| SEC-07 | Offline entries tied to shop + user | S | **on branch** (20 JS tests) | To merge |
-| DAT-01 | Refused offline entries kept and shown, never dropped | S | **on branch** | To merge |
-| DAT-02 | `accounts.db` in backups | S | **on branch** | To merge |
-| DAT-05 | Nightly backup covered only the owner's shop; other shops only at update time | S | **on branch** (`manage.py backup` now does every shop) | To merge |
+| SEC-07 | Offline entries tied to shop + user; old-app entries of unknown owner kept aside, never sent | S | **hotfix ready** `hotfix/critical-offline-backup-security` `46b543d` (26 JS tests); also in `commercial-readiness` | **Yes — merge = live** |
+| DAT-01 | Refused offline entries kept and shown, never dropped | S | **hotfix ready** `46b543d` | **Yes — merge = live** |
+| DAT-02 | `accounts.db` in backups | S | **hotfix ready** `46b543d` (checked local copy every night) | **Yes — merge = live** |
+| DAT-05 | Nightly backup covered only the owner's shop; other shops only at update time | S | **hotfix ready** `46b543d` (every shop; one failing does not stop the others) | **Yes — merge = live** |
+| DAT-06 | Full server backup must not go to any shop's Gmail; server must not be able to open its own backups | RUNBOOK §3 | **on branch** `commercial-readiness` (public-key lock, `SYSTEM_BACKUP_COPY_DIR`) | To merge (track 2) |
+| REL-08 | Repository is **public** (code + security docs readable by anyone) | RUNBOOK §2 | **owner decides** | Yes |
+| REL-09 | Release / Publish workflows run only for the owner's account | RUNBOOK §1.1 | **on branch** | To merge |
 | SEC-01 | Remove recoverable passwords and password viewing (incl. Gmail app-password eye, SEC-13) | S | todo — approved for the security phase (Prompt 3) | Approved; data change needs a fresh OK at release |
 
 ## P1 — Essential
@@ -60,8 +63,22 @@ Business plan · PostgreSQL (only with evidence) · Vite instead of Create React
 | AUD-01 | Prompt 1 read-only audit + these documents | on branch, not merged |
 | P2-A | Release protection: CI, release channels, owner-run Release/Publish, CLAUDE.md, runbook | on branch `commercial-readiness` |
 | P2-B | Full encrypted server backup + `accounts.db` + every shop nightly + Master → Backups + restore tested | on branch |
-| P2-C | Offline queue: owner-tagged, refused kept with reason, retry, legacy quarantine | on branch |
+| P2-C | Offline queue: owner-tagged, refused kept with reason, retry, legacy quarantine | on branch; hotfix version (v2 storage keys) merged into `commercial-readiness` |
+| HF-01 | Emergency hotfix branch + checks + browser compatibility test | ready, waiting for the owner's release approval |
 | P2-D | Feedback checks: private by default (was ticked), Master action log, markup-safe test | on branch |
+
+## Emergency hotfix (2026-12-14) — ready, **not merged, not deployed**
+
+| Item | Value |
+|---|---|
+| Branch | `hotfix/critical-offline-backup-security` |
+| Made from | live `main` `5451466fd6dc21deaaea1e3feb70d8ecc096de5d` (build `ab23f883`, checked on `/api/health`) |
+| Hotfix commit | `46b543de5a4cf6e3a58072bee1165c5c2dabd22a` |
+| In it | offline queue v2 (owner-tagged, refused kept, old entries kept aside), Offline entries screen, logout warning, nightly backup of every shop + `accounts.db`, Checks workflow, `requirements-dev.txt`, `CLAUDE.md` rules |
+| Not in it | feedback, design, dashboard, plans, release channels/updater, full encrypted backup, Android changes |
+| Phone app update needed | No — the phone apps load the web app from the server |
+| Database change | None — rollback = revert commit |
+| Tests on that commit | see TEST_PLAN "Results 2026-12-14" |
 
 ## Production versions (recorded 2026-12-14, read-only)
 

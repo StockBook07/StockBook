@@ -53,6 +53,20 @@ Marking: **Confirmed** = seen in code or proved by a test · **Code, not reprodu
 | SEC-14 | **New, fixed on branch.** The Release / Publish workflows pasted the typed version and reason into shell scripts; now passed as data and checked. | `actionlint` clean |
 | SEC-01 | Not started (approved for the security phase). | — |
 
+### Update 2026-12-14 (emergency hotfix, not live)
+- SEC-07, DAT-01, DAT-02, DAT-05: the same fixes, kept small, are on `hotfix/critical-offline-backup-security`
+  (`46b543d`, made from live `5451466`). New storage keys (`…-v2`); the old app's own queue is moved aside, never
+  sent and never deleted automatically; admin can save it to a file or add one entry explicitly. 26/26 JS tests; 23
+  of them fail on the live code.
+- **SEC-14 (new, P1): the full server backup was copied into shop 1's Gmail** (the owner's own shop), mixing the
+  platform backup with one pharmacy's account. Removed on `commercial-readiness`: copies go only to
+  `SYSTEM_BACKUP_COPY_DIR`. Existing copies were not deleted.
+- **SEC-15 (new, P1): the server could open its own encrypted backups** (the derived key was stored next to them).
+  Now only a public key is stored (`SBK2`, X25519 + HKDF + AES-256-GCM); opening needs the password. Tested.
+- **SEC-16 (new, P1): the repository is public**, so this audit is readable by anyone. Owner to decide (RUNBOOK §2).
+- Note for Prompt 3: saved app passwords are sealed with a home-made HMAC-SHA256 stream + HMAC tag keyed from
+  `jwt_secret.txt`; replace with a standard AEAD (AES-GCM) when SEC-01 is done.
+
 ## Feedback checks (Part D) — on branch, not released
 
 | Requirement | Result |
