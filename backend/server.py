@@ -6537,8 +6537,12 @@ async def tally_push(request: Request):
     from urllib.parse import unquote
     company = unquote(request.headers.get("X-Stockbook-Company", "")).strip()
     no_alter = request.headers.get("X-Stockbook-No-Alter") == "1"
+    # The upload runs in its own worker thread, which does not inherit this request's shop by itself:
+    # carry it over, so a key "5.xxxx" is checked against shop 5's own key and the bills go into shop 5.
+    # (Without this, every upload was checked against shop 1 and shops 2+ were refused.)
+    ctx = contextvars.copy_context()
     return await asyncio.get_running_loop().run_in_executor(
-        _tally_push_pool, _tally_push_sync, raw, request.headers.get("X-Stockbook-Key"), company, no_alter)
+        _tally_push_pool, ctx.run, _tally_push_sync, raw, request.headers.get("X-Stockbook-Key"), company, no_alter)
 
 
 def _full_backup_zip(photos: bool = True, shop_id: Optional[int] = None) -> bytes:
