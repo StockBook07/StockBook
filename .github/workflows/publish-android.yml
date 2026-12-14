@@ -1,0 +1,156 @@
+name: Publish Android app
+
+# The ONLY way a new phone app reaches phones. Run by the owner by hand:
+#   GitHub → Actions → Publish Android app → Run workflow.
+# beta   → branch apk-files-beta + pre-release "apk-beta" (only servers on the beta/internal channel offer it)
+# stable → branch apk-files + release "apk-latest" (every shop's server offers it; phones ask "Update now?")
+# The version number always goes up from the highest one already published, so phones accept it.
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Who gets the app"
+        type: choice
+        options: [beta, stable]
+        default: beta
+      version:
+        description: "Code to build: release/beta, release/stable, main, a tag or a commit id"
+        required: true
+        default: release/beta
+
+permissions:
+  contents: write
+  checks: read
+
+concurrency:
+  group: publish-android
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: android-${{ inputs.channel }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Find the version
+        id: v
+        run: |
+          sha=$(git rev-parse --verify "origin/${{ inputs.version }}^{commit}" 2>/dev/null \
+             || git rev-parse --verify "${{ inputs.version }}^{commit}")
+          git checkout -q "$sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Required checks passed on this version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python .github/scripts/require-checks.py "${{ github.repository }}" "${{ steps.v.outputs.sha }}"
+
+      - name: Next version number (higher than anything published)
+        id: num
+        run: |
+          high=0
+          for b in apk-files apk-files-beta; do
+            if git fetch -q origin "$b" 2>/dev/null; then
+              n=$(git show FETCH_HEAD:version.json | python3 -c "import json,sys;print(json.load(sys.stdin)['versionCode'])")
+              [ "$n" -gt "$high" ] && high=$n
+            fi
+          done
+          next=$((high + 1))
+          echo "code=$next" >> "$GITHUB_OUTPUT"
+          echo "Published so far: $high. This app: $next"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Signing key (from repository secrets)
+        env:
+          KEYSTORE_B64: ${{ secrets.STOCKBOOK_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::No signing key secret (STOCKBOOK_KEYSTORE_B64). Nothing published: phones could not update to an app signed with another key."
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/stockbook.jks"
+          echo "STOCKBOOK_KEYSTORE_FILE=$RUNNER_TEMP/stockbook.jks" >> "$GITHUB_ENV"
+
+      - name: Build both apps
+        env:
+          STOCKBOOK_KEYSTORE_PASSWORD: ${{ secrets.STOCKBOOK_KEYSTORE_PASSWORD }}
+          STOCKBOOK_KEY_ALIAS: ${{ secrets.STOCKBOOK_KEY_ALIAS }}
+          STOCKBOOK_VERSION_CODE: ${{ steps.num.outputs.code }}
+          STOCKBOOK_VERSION_NAME: 1.${{ steps.num.outputs.code }}
+        run: |
+          gradle -p android assembleShopRelease assembleMasterRelease --no-daemon
+          cp android/app/build/outputs/apk/shop/release/app-shop-release.apk Stockbook.apk
+          cp android/app/build/outputs/apk/master/release/app-master-release.apk StockbookMaster.apk
+          TAG=${{ inputs.channel == 'stable' && 'apk-latest' || 'apk-beta' }}
+          REL="https://github.com/${{ github.repository }}/releases/download/$TAG"
+          C=${{ steps.num.outputs.code }}
+          printf '{"versionCode": %s, "versionName": "1.%s", "apk": "%s/Stockbook.apk"}\n' "$C" "$C" "$REL" > version.json
+          printf '{"versionCode": %s, "versionName": "1.%s", "apk": "%s/StockbookMaster.apk"}\n' "$C" "$C" "$REL" > master-version.json
+          sha256sum Stockbook.apk StockbookMaster.apk | tee SHA256SUMS.txt
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Stockbook-apk-${{ inputs.channel }}-${{ steps.num.outputs.code }}
+          path: |
+            Stockbook.apk
+            StockbookMaster.apk
+            version.json
+            master-version.json
+            SHA256SUMS.txt
+
+      - name: Keep the app being replaced (tag on the old files)
+        run: |
+          B=${{ inputs.channel == 'stable' && 'apk-files' || 'apk-files-beta' }}
+          if git fetch -q origin "$B" 2>/dev/null; then
+            old=$(git show FETCH_HEAD:version.json | python3 -c "import json,sys;print(json.load(sys.stdin)['versionCode'])")
+            git tag "apk-${{ inputs.channel }}-1.$old" FETCH_HEAD 2>/dev/null && git push -q origin "apk-${{ inputs.channel }}-1.$old" || true
+          fi
+
+      - name: Put the app on the ${{ inputs.channel }} branch (servers copy it from there)
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          B=${{ inputs.channel == 'stable' && 'apk-files' || 'apk-files-beta' }}
+          mkdir out && cp Stockbook.apk version.json StockbookMaster.apk master-version.json SHA256SUMS.txt out/ && cd out
+          git init -q -b "$B"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add . && git commit -qm "Stockbook app 1.${{ steps.num.outputs.code }} (${{ inputs.channel }}) from ${{ steps.v.outputs.sha }}"
+          git push -q -f "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git" "$B"
+
+      - name: Publish the download
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: ${{ inputs.channel == 'stable' && 'Stockbook Android app' || 'Stockbook Android app (beta)' }}
+          prerelease: ${{ inputs.channel != 'stable' }}
+          make_latest: ${{ inputs.channel == 'stable' }}
+          body: |
+            Download **Stockbook.apk** below and open it on the phone to install.
+            **StockbookMaster.apk** is the server owner's app.
+            Version 1.${{ steps.num.outputs.code }} (${{ inputs.channel }}) from ${{ steps.v.outputs.sha }}.
+          files: |
+            Stockbook.apk
+            version.json
+            StockbookMaster.apk
+            master-version.json
+            SHA256SUMS.txt
+
+      - name: Tell the server
+        if: inputs.channel == 'stable'
+        env:
+          SERVER: ${{ vars.STOCKBOOK_SERVER_URL || 'https://stockbook07.duckdns.org' }}
+        run: curl -fsS -m 20 -X POST "$SERVER/api/system/new-version" || echo "::warning::Server not reached; it copies the app by itself within the hour"

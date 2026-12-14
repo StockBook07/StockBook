@@ -1,0 +1,91 @@
+name: Release
+
+# The ONLY way a new version reaches the Stockbook servers. Run by the owner by hand:
+#   GitHub → Actions → Release → Run workflow → choose channel and version → Run.
+# Servers follow release/stable (every shop) or release/beta (test server); they never follow main.
+# Rollback: run this again with the previous version (a release-… tag from the list, or a commit id).
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Which servers get it"
+        type: choice
+        options: [beta, stable]
+        default: beta
+      version:
+        description: "Version to release: main, a release-… tag (to roll back) or a commit id"
+        required: true
+        default: main
+      skip_checks:
+        description: "Only for rolling back to a version made before the automatic checks existed"
+        type: boolean
+        default: false
+      reason:
+        description: "Why (kept in the release note)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  checks: read
+
+concurrency:
+  group: release-${{ inputs.channel }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # A GitHub "environment": on plans that support it, add yourself as a required reviewer under
+    # Settings → Environments → stable, so even a mistaken click waits for your approval.
+    environment: ${{ inputs.channel }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Find the version
+        id: v
+        run: |
+          sha=$(git rev-parse --verify "origin/${{ inputs.version }}^{commit}" 2>/dev/null \
+             || git rev-parse --verify "${{ inputs.version }}^{commit}")
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "short=${sha:0:7}" >> "$GITHUB_OUTPUT"
+          before=$(git rev-parse --verify -q "origin/release/${{ inputs.channel }}" || echo none)
+          echo "before=$before" >> "$GITHUB_OUTPUT"
+          echo "Releasing $sha on ${{ inputs.channel }} (was: $before)"
+
+      - name: Required checks passed on this version
+        if: ${{ !inputs.skip_checks }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python .github/scripts/require-checks.py "${{ github.repository }}" "${{ steps.v.outputs.sha }}"
+
+      - name: Move release/${{ inputs.channel }} and mark it
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          tag="release-${{ inputs.channel }}-$(date -u +%Y%m%d-%H%M)-${{ steps.v.outputs.short }}"
+          git tag -a "$tag" "${{ steps.v.outputs.sha }}" -m "Released on ${{ inputs.channel }} by ${{ github.actor }}. Before: ${{ steps.v.outputs.before }}. Checks skipped: ${{ inputs.skip_checks }}. ${{ inputs.reason }}"
+          # --force so that releasing an older version (rollback) works
+          git push --force origin "${{ steps.v.outputs.sha }}:refs/heads/release/${{ inputs.channel }}"
+          git push origin "$tag"
+          {
+            echo "### Released ${{ steps.v.outputs.short }} on ${{ inputs.channel }}"
+            echo "- Before: \`${{ steps.v.outputs.before }}\`"
+            echo "- Tag: \`$tag\` (to roll back later, release the tag from before this one)"
+            echo "- Checks skipped: ${{ inputs.skip_checks }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Tell the server (it updates itself within a minute; safety backup and test-start first)
+        if: inputs.channel == 'stable'
+        env:
+          SERVER: ${{ vars.STOCKBOOK_SERVER_URL || 'https://stockbook07.duckdns.org' }}
+        run: curl -fsS -m 20 -X POST "$SERVER/api/system/new-version" || echo "::warning::Server not reached; it looks by itself every 5 minutes"
+
+      - name: Tell the beta server
+        if: inputs.channel == 'beta' && vars.STOCKBOOK_BETA_SERVER_URL != ''
+        env:
+          SERVER: ${{ vars.STOCKBOOK_BETA_SERVER_URL }}
+        run: curl -fsS -m 20 -X POST "$SERVER/api/system/new-version" || echo "::warning::Beta server not reached"

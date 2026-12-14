@@ -18,6 +18,7 @@ from typing import Optional
 import updater
 
 APK_BRANCH = "apk-files"
+APK_BETA_BRANCH = "apk-files-beta"  # published by the owner for beta / internal servers
 _APK_REF = "refs/stockbook/apk"  # only while copying; deleted right after
 CLEAN_EVERY = 7 * 24 * 3600  # the bigger clean-up runs once a week by itself
 
@@ -47,11 +48,20 @@ def apk_info(apk_dir: Path, app: str = "shop") -> dict:
             "size": apk.stat().st_size}
 
 
+def apk_branch() -> str:
+    """Phone apps follow the server's channel: a stable server only ever offers the stable app."""
+    return APK_BRANCH if updater.channel == "stable" else APK_BETA_BRANCH
+
+
 def refresh_apk(apk_dir: Path) -> dict:
     """Copy the newest app from GitHub when it changed. Returns {"changed": bool, ...}."""
     state["apk_checked_at"] = time.time()
     try:
-        line = updater._from_github("ls-remote", "{src}", f"refs/heads/{APK_BRANCH}", timeout=30)
+        branch = apk_branch()
+        line = updater._from_github("ls-remote", "{src}", f"refs/heads/{branch}", timeout=30)
+        if not line and branch != APK_BRANCH:  # nothing published for beta yet: the stable app
+            branch = APK_BRANCH
+            line = updater._from_github("ls-remote", "{src}", f"refs/heads/{branch}", timeout=30)
     except Exception as e:
         state["apk_error"] = str(e)
         raise
@@ -66,7 +76,7 @@ def refresh_apk(apk_dir: Path) -> dict:
         return {"changed": False}
     apk_dir.mkdir(parents=True, exist_ok=True)
     try:
-        updater._from_github("fetch", "--depth", "1", "--no-tags", "{src}", f"+refs/heads/{APK_BRANCH}:{_APK_REF}", timeout=600)
+        updater._from_github("fetch", "--depth", "1", "--no-tags", "{src}", f"+refs/heads/{branch}:{_APK_REF}", timeout=600)
         for app, (apk_name, version_name) in APPS.items():
             got = True
             for name in (version_name, apk_name):
@@ -79,7 +89,7 @@ def refresh_apk(apk_dir: Path) -> dict:
                     if app == "master":  # older builds have no Master app: keep going with the shops' app
                         got = False
                         break
-                    raise RuntimeError(f"{name} missing on the {APK_BRANCH} branch")
+                    raise RuntimeError(f"{name} missing on the {branch} branch")
             if not got:
                 continue
             if not json.loads((apk_dir / (version_name + ".part")).read_text()).get("versionCode"):

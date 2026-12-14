@@ -1,11 +1,11 @@
-name: Tell the Stockbook server about the new version
+name: Tell the Stockbook server about a release
 
-# The moment something new is on main, the shop's Stockbook server is told, so it updates itself
-# right away (Settings -> Update Stockbook -> "Update by itself"). The message carries nothing secret:
-# the server only looks at GitHub itself and takes what is on main.
+# Servers only take versions from release/stable (or release/beta). The "Release" workflow already
+# tells the server; this one also covers a release branch moved by hand. Merging into main does NOT
+# reach any server. The message carries nothing secret: the server checks GitHub itself.
 on:
   push:
-    branches: [main]
+    branches: ["release/stable"]
   workflow_dispatch:
 
 permissions: {}
@@ -23,4 +23,4 @@ jobs:
             if curl -fsS -m 20 -X POST "$SERVER/api/system/new-version"; then echo; echo "Told $SERVER"; exit 0; fi
             sleep 10
           done
-          echo "::warning::Couldn't reach the server; it will find the new version by itself within a few minutes"
+          echo "::warning::Couldn't reach the server; it will find the release by itself within a few minutes"

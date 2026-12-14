@@ -94,6 +94,8 @@ DATA_DIR = Path(os.environ.get("STOCKBOOK_DATA_DIR") or (ROOT_DIR / "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 APK_DIR = DATA_DIR / "phone-app"  # the server's copy of Stockbook.apk (see upkeep.py)
 updater.KEY_DIR = DATA_DIR / "github-access"  # the server's GitHub access key (not in backups)
+updater.DATA_DIR = DATA_DIR
+updater.HISTORY_FILE = DATA_DIR / "update_history.json"
 DB_PATH = DATA_DIR / "stockbook.db"
 PHOTOS_DIR = DATA_DIR / "photos"  # medicine photos attached to noted items
 PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
@@ -6108,6 +6110,9 @@ def system_version(request: Request, check: bool = False, conn: sqlite3.Connecti
         info["access"] = updater.access_info()
         with shops.use(shops.MAIN), open_db() as c:
             info["auto_update"] = _auto_update_on(c)
+        info["channel"] = updater.channel
+        info["branch"] = updater.branch()
+        info["history"] = updater.history()[:10]
     else:  # shops (employees, other shops' admins): only what the "Update app" button needs
         info = {k: info[k] for k in ("commit", "can_update", "latest", "update_available", "update") if k in info}
     return info
@@ -6330,6 +6335,36 @@ def _auto_update_on(conn: sqlite3.Connection) -> bool:
 
 class AutoUpdateIn(BaseModel):
     on: bool
+
+
+class UpdateChannelIn(BaseModel):
+    channel: str
+
+
+def _load_update_channel():
+    """The server's release channel: STOCKBOOK_UPDATE_CHANNEL in .env wins, else Master's choice, else stable."""
+    if os.environ.get("STOCKBOOK_UPDATE_CHANNEL"):
+        return
+    try:
+        with shops.use(shops.MAIN), open_db() as c:
+            saved = _get_settings(c, ["update_channel"])["update_channel"]
+        if saved:
+            updater.set_channel(saved)
+    except Exception:
+        logger.exception("Couldn't read the update channel")
+
+
+@api_router.put("/system/update-channel")
+def system_update_channel(payload: UpdateChannelIn, admin: dict = Depends(require_owner)):
+    """Owner: which released versions this server takes (stable = every shop, beta = test server)."""
+    try:
+        ch = updater.set_channel(payload.channel)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    with shops.use(shops.MAIN), open_db() as conn:
+        _put_settings(conn, {"update_channel": ch})
+        log_activity(conn, admin, "Update channel", f"{ch} ({updater.branch()})")
+    return {"channel": ch, "branch": updater.branch()}
 
 
 @api_router.put("/system/auto-update")
@@ -7215,6 +7250,7 @@ def on_startup():
     init_db()
     seed_admin()
     _start_shops()
+    _load_update_channel()
     logger.info("Data file: %s", DB_PATH)
     if os.environ.get("STOCKBOOK_NO_BACKGROUND") != "1":
         _stop_background.clear()

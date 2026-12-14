@@ -24,6 +24,13 @@ export default function UpdateCard() {
     try { const { data } = await api.put("/system/auto-update", { on }); setVersion((v) => ({ ...v, auto_update: data.auto_update })); }
     catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
+  const setChannel = async (channel) => {
+    try {
+      const { data } = await api.put("/system/update-channel", { channel });
+      toast.success(`This server now takes ${data.channel} versions.`);
+      loadVersion(true);
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+  };
   const [makingKey, setMakingKey] = useState(false);
   const makeAccessKey = async () => {
     setMakingKey(true);
@@ -67,7 +74,8 @@ export default function UpdateCard() {
           <div className="mt-3 text-sm" data-testid="update-status">
             {updating ? <span className="text-[#0F766E] font-medium">Updating: {updating}</span>
               : version.update_available ? <span className="text-[#B04A3A] font-medium">A new version is available.</span>
-              : version.latest ? <span className="text-[#115E59]">✓ This is the newest version.</span>
+              : version.latest ? <span className="text-[#115E59]">✓ This is the newest released version.</span>
+              : version.channel ? <span className="text-[#5B6F6B]">Nothing new has been released on the <b>{version.channel}</b> channel (or GitHub couldn't be reached).</span>
               : <span className="text-[#5B6F6B]">Couldn't check for a new version right now.</span>}
           </div>
           {version.access?.needs_key && !updating && (
@@ -115,9 +123,26 @@ export default function UpdateCard() {
               <input type="checkbox" checked={!!version.auto_update} onChange={toggleAutoUpdate} data-testid="auto-update" className="mt-1 h-4 w-4 accent-[#0F766E]" />
               <span className="text-sm text-[#1A2E2C]">
                 Update by itself
-                <span className="block text-xs text-[#5B6F6B]">As soon as a new version is out, Stockbook updates itself (safety backup first). Open phones and computers switch over at a quiet moment — no button to press.</span>
+                <span className="block text-xs text-[#5B6F6B]">When the owner releases a new version, Stockbook updates itself (safety backup first, and the new version is test-started before switching). Open phones and computers switch over at a quiet moment.</span>
               </span>
             </label>
+          )}
+          {version.channel && (
+            <div className="mt-4 text-sm text-[#1A2E2C]">
+              <label className="font-medium" htmlFor="update-channel">Release channel</label>
+              <select id="update-channel" data-testid="update-channel" value={version.channel} onChange={(e) => setChannel(e.target.value)}
+                className="ml-2 rounded-lg border border-[#D9E6E3] bg-white px-2 py-1 text-sm">
+                <option value="stable">Stable (all shops)</option>
+                <option value="beta">Beta (test server)</option>
+                <option value="internal">Internal (owner's test server only)</option>
+              </select>
+              <span className="block text-xs text-[#5B6F6B] mt-1">New versions reach this server only after you release them on GitHub (Actions → Release). To go back, release the previous version.</span>
+              {version.history?.length > 0 && (
+                <ul className="mt-2 text-xs text-[#5B6F6B] space-y-0.5" data-testid="update-history">
+                  {version.history.slice(0, 5).map((h, i) => <li key={i}>{h.at}: {h.from} → {h.to} ({h.branch})</li>)}
+                </ul>
+              )}
+            </div>
           )}
         </>
       ) : (

@@ -28,6 +28,51 @@ status = {"running": False, "step": "", "error": "", "finished_at": ""}
 KEY_DIR = Path(os.environ.get("STOCKBOOK_DATA_DIR") or (APP_DIR / "data")) / "github-access"
 needs_access = False  # the last check was refused by GitHub (private repository, no key yet)
 
+# Release channels. The server never follows `main` directly: the owner moves a release branch with the
+# "Release" workflow on GitHub (it refuses a version whose checks failed). Rolling back = releasing the
+# previous version again. A channel whose branch doesn't exist yet means: stay on this version.
+CHANNELS = {
+    "stable": "release/stable",  # every shop
+    "beta": "release/beta",      # a test server / a few trial shops
+    "internal": "main",          # the owner's own test server only
+}
+channel = (os.environ.get("STOCKBOOK_UPDATE_CHANNEL") or "stable").strip().lower()
+if channel not in CHANNELS:
+    channel = "stable"
+DATA_DIR = Path(os.environ.get("STOCKBOOK_DATA_DIR") or (APP_DIR / "data"))  # set by server.py
+HISTORY_FILE = DATA_DIR / "update_history.json"
+
+
+def set_channel(name: str) -> str:
+    global channel
+    name = (name or "").strip().lower()
+    if name not in CHANNELS:
+        raise ValueError("Choose stable, beta or internal")
+    channel = name
+    return channel
+
+
+def branch() -> str:
+    return CHANNELS.get(channel, CHANNELS["stable"])
+
+
+def history() -> list:
+    """The last updates on this server, newest first: [{"from", "to", "branch", "at", "result"}]."""
+    try:
+        import json
+        return json.loads(HISTORY_FILE.read_text())
+    except Exception:
+        return []
+
+
+def _remember(entry: dict):
+    import json
+    try:
+        HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        HISTORY_FILE.write_text(json.dumps(([entry] + history())[:20], indent=1))
+    except Exception:
+        pass
+
 
 def _git(*args: str, timeout: int = 60, env: Optional[dict] = None) -> str:
     full_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})}  # never wait for a password
@@ -137,9 +182,10 @@ def current_version() -> dict:
 
 
 def latest_commit() -> str:
-    """Short commit id of the newest version on GitHub ('' if it can't be checked)."""
+    """Short commit id of the version released on this server's channel ('' if it can't be checked,
+    or nothing has been released on that channel yet)."""
     try:
-        line = _from_github("ls-remote", "{src}", "refs/heads/main", timeout=20)
+        line = _from_github("ls-remote", "{src}", f"refs/heads/{branch()}", timeout=20)
         return line.split()[0][:7] if line else ""
     except Exception:
         return ""
@@ -150,7 +196,9 @@ def _run(make_backup: Callable[[], object], exit_after: bool):
         status["step"] = "Making a safety backup"
         make_backup()
         status["step"] = "Getting the new version"
-        _from_github("fetch", "--depth", "1", "{src}", "main", timeout=300)  # -> FETCH_HEAD
+        _from_github("fetch", "--depth", "1", "{src}", branch(), timeout=300)  # -> FETCH_HEAD
+        before = _git("rev-parse", "--short", "HEAD").strip()
+        target = _git("rev-parse", "--short", "FETCH_HEAD").strip()
         # Install the new version's packages while the old version keeps serving everyone,
         # then switch the files and restart in one quick step (a second or two).
         status["step"] = "Installing parts"
@@ -165,18 +213,81 @@ def _run(make_backup: Callable[[], object], exit_after: bool):
             os.unlink(req)
         if out.returncode != 0:
             raise RuntimeError("Installing parts failed: " + (out.stderr or out.stdout).strip().splitlines()[-1])
+        status["step"] = "Checking the new version starts"
+        preflight("FETCH_HEAD")
         status["step"] = "Switching to the new version"
         _git("reset", "--hard", "FETCH_HEAD")
+        _remember({"from": before, "to": target, "branch": branch(), "at": time.strftime("%Y-%m-%d %H:%M"),
+                   "result": "switched"})
         status["step"] = "Restarting"
         status["finished_at"] = time.strftime("%Y-%m-%d %H:%M")
         if exit_after:
             time.sleep(1.0)  # let the last status request finish
             _restart()
     except Exception as e:  # shown to the admin
-        status["error"] = str(e) or e.__class__.__name__
+        msg = str(e) or e.__class__.__name__
+        if "couldn't find remote ref" in msg.lower():
+            msg = (f"Nothing has been released on the {channel} channel yet. "
+                   "The owner releases a version on GitHub: Actions → Release.")
+        status["error"] = msg
     finally:
         status["running"] = False
         _lock.release()
+
+
+def preflight(ref: str = "FETCH_HEAD", timeout: int = 300):
+    """Before switching: start the new version once in a separate folder with an empty test data folder,
+    and ask it for /api/health. A version that can't even start is never switched to, so the shops keep
+    working on the old one. Raises RuntimeError with the reason."""
+    work = Path(tempfile.mkdtemp(prefix="stockbook-check-"))
+    tree, data = work / "app", work / "data"
+    try:
+        data.mkdir()
+        copied = _copy_databases(DATA_DIR, data)
+        _git("worktree", "add", "--detach", str(tree), ref, timeout=120)
+        # Start-up runs every database change (new columns...) on the copies, then a health check
+        code = ("import server\n"
+                "server.on_startup()\n"
+                "r = server.health()\n"
+                "assert r.get('ok'), r\n")
+        env = dict(os.environ, STOCKBOOK_DATA_DIR=str(data), STOCKBOOK_NO_BACKGROUND="1",
+                   STOCKBOOK_PREFLIGHT="1", PYTHONDONTWRITEBYTECODE="1")
+        env.pop("INVOCATION_ID", None)
+        out = subprocess.run([sys.executable, "-c", code], cwd=str(tree / "backend"), env=env,
+                             capture_output=True, text=True, timeout=timeout)
+        if out.returncode != 0:
+            last = (out.stderr or out.stdout or "it stopped").strip().splitlines()[-1:]
+            raise RuntimeError("The new version didn't start, so this server stays on the current one: "
+                               + (last[0] if last else "unknown error"))
+    finally:
+        try:
+            _git("worktree", "remove", "--force", str(tree), timeout=120)
+        except Exception:
+            pass
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _copy_databases(src: Path, dst: Path) -> int:
+    """Consistent copies of every live database (not backups, photos or keys) for preflight()."""
+    import sqlite3
+    n = 0
+    if not src.exists():
+        return 0
+    for f in src.rglob("*.db"):
+        rel = f.relative_to(src)
+        if any(part.startswith("backup") or part in ("photos", "github-access", "phone-app") for part in rel.parts[:-1]):
+            continue
+        out = dst / rel
+        out.parent.mkdir(parents=True, exist_ok=True)
+        a = sqlite3.connect(f"file:{f}?mode=ro", uri=True, timeout=30)
+        b = sqlite3.connect(str(out))
+        try:
+            a.backup(b)
+            n += 1
+        finally:
+            b.close()
+            a.close()
+    return n
 
 
 def _restart():
