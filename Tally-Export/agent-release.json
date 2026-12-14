@@ -1,0 +1,4 @@
+{
+  "_note": "The Tally computer's upload script version that Stockbook servers may hand out (the computers update themselves to it). Raise it only after the owner approves a new script version; lower it to hand an older one back (each computer keeps its previous copy).",
+  "approved_version": "4"
+}

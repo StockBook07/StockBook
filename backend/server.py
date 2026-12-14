@@ -29,13 +29,14 @@ import hashlib
 import heapq
 import base64
 import gzip
+import zlib
 import asyncio
 import contextvars
 from concurrent.futures import ThreadPoolExecutor
 import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
-from typing import List, Optional, Sequence
+from typing import Callable, List, Optional, Sequence
 
 import bcrypt
 import jwt
@@ -62,6 +63,7 @@ import app_features
 import feedback
 import upkeep
 import pharmacy
+import tally_enrich
 import desk
 import devices
 import rates
@@ -528,6 +530,7 @@ def init_db():
             "SELECT id, default_supplier_id FROM medicines WHERE default_supplier_id IS NOT NULL"
         )
         pharmacy.migrate(conn)  # customer orders, refills, expiry, H1 register, two-way Tally...
+        tally_enrich.migrate(conn)  # packing / MRP / company from Tally: item details, links, bulk runs
         desk.migrate(conn)  # Desk login: the shop phone visiting suppliers tick on
         rates.migrate(conn)  # rate & scheme memory
         credit.migrate(conn)  # credit book (udhaar khata)
@@ -3542,9 +3545,10 @@ def _import_tally_bytes(conn: sqlite3.Connection, raw: bytes, update_defaults: b
     pharmacy.save_stock_levels(conn, extra.get("stock"), search_key, company)
     pharmacy.save_dues(conn, extra.get("dues"), search_key, company)
 
-    new_items = _add_stock_items(conn, items, gentle)
+    renamed = tally_enrich.renamed_names(conn, extra.get("details"), company)
+    new_items = _add_stock_items(conn, items, gentle, skip=renamed)
     pharmacy.mark_in_tally(conn, items, search_key)
-    details = _apply_tally_details(conn, extra.get("details"), gentle=gentle)
+    details = _apply_tally_details(conn, extra.get("details"), company, gentle=gentle)
     result = _apply_tally_bills(conn, bills, update_defaults, gentle)
     result["new_medicines"] += new_items
     result.update(details)
@@ -3657,14 +3661,18 @@ def _apply_tally_bills(conn: sqlite3.Connection, bills: list, update_defaults: b
     return result
 
 
-def _add_stock_items(conn: sqlite3.Connection, items, gentle: bool = False) -> int:
+def _add_stock_items(conn: sqlite3.Connection, items, gentle: bool = False, skip: Optional[set] = None) -> int:
+    """New Tally stock items become medicines (marked as made by Tally, so Tally fills their details).
+    skip: names of Tally items that were renamed in Tally (already linked to a medicine): not new."""
     added = 0
     keys = MedicineKeys(conn)
     for n, (name, _group) in enumerate(items, 1):
         name = clean_med_name(name)
+        if name and skip and search_key(name) in skip:
+            continue
         if name and not keys.get(name) and not _is_deleted_name(conn, name):
             mid = new_id()
-            conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, '', NULL)", (mid, name))
+            conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id, from_tally) VALUES (?, ?, '', NULL, 1)", (mid, name))
             keys.add(name, mid)
             added += 1
         if gentle and n % GENTLE_BATCH_ITEMS == 0:
@@ -3672,90 +3680,15 @@ def _add_stock_items(conn: sqlite3.Connection, items, gentle: bool = False) -> i
     return added
 
 
-# ---------- Packing, MRP and company from Tally's stock items ----------
-_GENERIC_GROUP = re.compile(
-    r"tab|cap|syr|syp|inj|oint|drop|cream|gel|powder|lotion|liquid|medicine|general|ethical|generic|otc|surgical|"
-    r"cosmetic|fmcg|misc|other|sundr|item|goods|stock|primary|product|homeo|ayur|unani|vet|baby|food|diet|"
-    r"suppl|device|consum|^[a-z]$", re.I)
-TALLY_COMPANY_FROM = ("auto", "group", "category", "off")
+# ---------- Packing, MRP and company from Tally's stock items (see tally_enrich.py) ----------
+def _apply_tally_details(conn: sqlite3.Connection, details, company: str = "", gentle: bool = False) -> dict:
+    """Normal sync: remember what Tally says; refresh only values Tally looks after (never one typed in
+    Stockbook). Filling the other medicines is a bulk run the admin previews and approves."""
+    return tally_enrich.normal_sync(conn, details or [], company, _rest_fn(conn) if gentle else None)
 
 
-def _company_like_names(names: list) -> set:
-    """Of the stock groups (or categories) items are in, the ones that look like company names: not words
-    like "Tablets" / "Syrup" / "Primary", and only when items are spread over many of them (a shop that
-    groups by company has dozens; one that groups by form has a few)."""
-    from collections import Counter
-    counts = Counter(n for n in names if n)
-    total = sum(counts.values())
-    if not counts:
-        return set()
-    good = {n for n in counts if n.lower() not in ("primary", "not applicable") and not _GENERIC_GROUP.search(n)}
-    if total >= 50 and len(good) < 5:
-        return set()
-    return {n for n in good if total < 20 or counts[n] <= 0.4 * total}
-
-
-def _apply_tally_details(conn: sqlite3.Connection, details, force: Optional[bool] = None, gentle: bool = False) -> dict:
-    """Fill every medicine's packing, MRP and company from Tally's stock items (new and old ones alike).
-    A value is copied when Tally's value is new or has changed since the last sync; force (or the "fill
-    all again" button) copies every value Tally has. An MRP change keeps the old MRP in the history.
-    A company typed in Stockbook is kept; only an empty one, or one that came from Tally, is filled."""
-    out = {"details_items": len(details or []), "mrp_set": 0, "pack_set": 0, "company_set": 0}
-    if not details:
-        return out
-    st = _get_settings(conn, ["tally_company_from", "tally_details_force"])
-    if force is None:
-        force = st["tally_details_force"] == "1"
-    source = st["tally_company_from"] if st["tally_company_from"] in TALLY_COMPANY_FROM else "auto"
-    groups = _company_like_names([g for _n, g, _d in details]) if source in ("auto", "group") else set()
-    cats = _company_like_names([d.get("category", "") for _n, _g, d in details]) if source in ("auto", "category") else set()
-    by_key: dict = {}
-    for r in conn.execute("SELECT id, name, mrp, pack, company, tally_pack, tally_mrp, tally_company FROM medicines"):
-        by_key.setdefault(search_key(r["name"]), []).append(dict(r))
-    now = datetime.now(timezone.utc).isoformat()
-    changed = 0
-    for name, group, d in details:
-        rows_ = by_key.get(search_key(name))
-        if not rows_:
-            continue
-        company = ""
-        if source != "off":
-            company = d.get("company", "")
-            if source in ("auto", "category") and not company and d.get("category") in cats:
-                company = d["category"]
-            if source in ("auto", "group") and not company and group in groups:
-                company = group
-        company = clean_company(company)
-        mrp, pack = _clean_mrp(d.get("mrp")), _clean_pack(d.get("pack"))
-        for m in rows_:
-            sets = {}
-            if mrp and (force or mrp != m["tally_mrp"]):
-                sets["tally_mrp"] = mrp
-                if mrp != m["mrp"]:
-                    sets["mrp"] = mrp
-                    conn.execute("INSERT INTO medicine_mrps (medicine_id, mrp, set_at, by_name, source) VALUES (?, ?, ?, 'Tally', 'Tally')",
-                                 (m["id"], mrp, now))
-                    out["mrp_set"] += 1
-            if pack and (force or pack != m["tally_pack"]):
-                sets["tally_pack"] = pack
-                if pack != m["pack"]:
-                    sets["pack"] = pack
-                    out["pack_set"] += 1
-            if company and (force or company != m["tally_company"]):
-                sets["tally_company"] = company
-                if company != m["company"] and (force or not m["company"] or m["company"] == m["tally_company"]):
-                    sets["company"] = company
-                    out["company_set"] += 1
-            if sets:
-                conn.execute(f"UPDATE medicines SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?", (*sets.values(), m["id"]))
-                m.update(sets)
-                changed += 1
-                if gentle and changed % GENTLE_BATCH_ITEMS == 0:
-                    _rest(conn)
-    if out["mrp_set"] or out["pack_set"] or out["company_set"]:
-        log_activity(conn, None, "Tally filled item details",
-                     f"MRP {out['mrp_set']}, packing {out['pack_set']}, company {out['company_set']}")
-    return out
+def _rest_fn(conn):
+    return lambda: _rest(conn)
 
 
 # ---------- Direct Tally Prime sync ----------
@@ -3769,8 +3702,6 @@ TALLY_DEFAULTS = {
     "tally_last_status": "",         # human readable result
     "tally_last_ok": "",             # "1" / "0"
     "tally_resume": "",              # JSON {company: YYYY-MM-DD} where an interrupted first sync continues
-    "tally_company_from": "auto",    # where an item's company comes from: auto / group / category / off
-    "tally_details_force": "",       # "1": the next sync copies every packing / MRP / company Tally has
 }
 
 
@@ -3848,8 +3779,8 @@ def run_tally_sync() -> dict:
                 except tally_sync.TallyError:
                     dues = []
                 with open_db() as conn:
-                    result["new_medicines"] += _add_stock_items(conn, items)
-                    for k, v in _apply_tally_details(conn, details).items():
+                    result["new_medicines"] += _add_stock_items(conn, items, skip=tally_enrich.renamed_names(conn, details, company or ""))
+                    for k, v in _apply_tally_details(conn, details, company or "").items():
                         result[k] = result.get(k, 0) + v
                     pharmacy.save_stock_levels(conn, stock, search_key, company or "")
                     pharmacy.save_dues(conn, dues, search_key, company or "")
@@ -3871,7 +3802,8 @@ def run_tally_sync() -> dict:
                 _choose_defaults(conn, touched, False, result)
                 done = f" (saved so far: {result['bills_new']} bills, {result['new_medicines']} items; " \
                        f"the next sync continues from here)" if result["bills_new"] or result["new_medicines"] else ""
-                _put_settings(conn, {"tally_last_run": now_iso, "tally_last_status": str(e) + done, "tally_last_ok": "0"})
+                _put_settings(conn, {"tally_last_run": now_iso, "tally_last_status": str(e) + done, "tally_last_ok": "0",
+                                     "tally_last_fail_at": now_iso, "tally_last_fail": str(e)[:500]})
             raise HTTPException(status_code=502, detail=str(e))
         with open_db() as conn:
             _choose_defaults(conn, touched, False, result)
@@ -3883,8 +3815,7 @@ def run_tally_sync() -> dict:
             if filled:
                 status += f", {filled} item details filled"
             _put_settings(conn, {"tally_last_sync_date": f"{today:%Y-%m-%d}", "tally_last_run": now_iso,
-                                 "tally_last_status": status, "tally_last_ok": "1", "tally_resume": "",
-                                 "tally_details_force": ""})
+                                 "tally_last_status": status, "tally_last_ok": "1", "tally_resume": ""})
         logger.info("Tally sync: %s", status)
         return result
     finally:
@@ -3898,38 +3829,296 @@ def get_tally_settings(_: dict = Depends(require_admin), conn: sqlite3.Connectio
     out["tally_running"] = _tally_lock.locked()
     out["tally_progress"] = _tally_progress["text"]
     out.update(_agent_state(conn))
-    c = conn.execute("SELECT COUNT(*), SUM(tally_mrp != ''), SUM(tally_pack != ''), SUM(tally_company != '') FROM medicines").fetchone()
-    out["tally_details"] = {"items": c[0] or 0, "mrp": c[1] or 0, "pack": c[2] or 0, "company": c[3] or 0}
+    st = _get_settings(conn, ["tally_last_fail_at", "tally_last_fail", "tally_agent_version"])
+    out["tally_last_fail_at"], out["tally_last_fail"] = st["tally_last_fail_at"], st["tally_last_fail"]
+    out["tally_connector"] = {"running": st["tally_agent_version"], "offered": _agent_offer()[1],
+                              "in_this_version": _agent_script()[1]}
+    out["tally_details"] = tally_enrich.dashboard(conn)
+    out.update(tally_enrich.settings(conn))
     return out
 
 
-class TallyDetailsIn(BaseModel):
-    company_from: Optional[str] = None   # auto / group / category / off
-    refill: bool = False                 # copy every packing / MRP / company Tally has at the next sync
+# ---------- Packing / MRP / company: settings, bulk runs (preview -> apply -> roll back), review ----------
+class TallyDetailSettingsIn(BaseModel):
+    company_from: Optional[str] = None   # auto / field / group / category / mapping / off
+    pack_field: Optional[str] = None     # the shop's own Tally field for packing (e.g. PACKING), "" = none
+    maker_field: Optional[str] = None    # the shop's own Tally field for the manufacturer
 
 
-@api_router.post("/tally/details")
-def tally_details(payload: TallyDetailsIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    """Packing, MRP and company from Tally: where the company comes from, and "fill all items again"."""
-    values, queued = {}, False
+@api_router.put("/tally/details/settings")
+def tally_detail_settings(payload: TallyDetailSettingsIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    values = {}
     if payload.company_from is not None:
-        if payload.company_from not in TALLY_COMPANY_FROM:
+        if payload.company_from not in tally_enrich.COMPANY_FROM:
             raise HTTPException(status_code=400, detail="Unknown choice")
         values["tally_company_from"] = payload.company_from
-    if payload.refill:
-        values["tally_details_force"] = "1"
-        state = _agent_state(conn)
-        if state.get("tally_agent_seen") and not state["tally_agent_running"] and state["tally_agent_request"] not in ("new", "all"):
-            values.update({"tally_agent_request": "new", "tally_agent_requested_at": datetime.now(timezone.utc).isoformat()})
-            queued = True
-    _put_settings(conn, values)
-    if payload.refill:
-        log_activity(conn, admin, "Asked Tally for packing, MRP and company of all items")
-    elif payload.company_from is not None:
-        log_activity(conn, admin, "Company of items from Tally", payload.company_from)
-    out = get_tally_settings({}, conn)
-    out["queued"] = queued
+    for k, v in (("tally_pack_field", payload.pack_field), ("tally_maker_field", payload.maker_field)):
+        if v is not None:
+            v = re.sub(r"[^A-Za-z0-9_.]", "", v.strip().upper().removeprefix("UDF:").removeprefix("UDF_"))[:40]
+            values[k] = v
+    tally_enrich.put_settings(conn, values)
+    log_activity(conn, admin, "Tally item details settings", ", ".join(f"{k.removeprefix('tally_')}: {v or '-'}" for k, v in values.items()))
+    return get_tally_settings({}, conn)
+
+
+class TallyPreviewIn(BaseModel):
+    mode: str = "fill"                   # fill / refresh / full
+    fields: List[str] = ["mrp", "pack", "company"]
+
+
+@api_router.post("/tally/runs/preview")
+def tally_run_preview(payload: TallyPreviewIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """A dry run over what Tally said at the last sync: nothing in the medicines changes."""
+    if not conn.execute("SELECT 1 FROM tally_items LIMIT 1").fetchone():
+        raise HTTPException(status_code=400, detail="Tally hasn't sent item details yet. Sync with Tally first (connector version 5 or newer).")
+    try:
+        out = tally_enrich.preview(conn, payload.mode, payload.fields, admin.get("name", ""))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    conn.execute("UPDATE tally_runs SET status = 'cancelled' WHERE status = 'preview' AND id != ?", (out["id"],))
+    log_activity(conn, admin, "Tally bulk update previewed", f"Run {out['id']} ({payload.mode}): nothing changed yet")
     return out
+
+
+def _tally_run_or_404(conn, run_id: int) -> dict:
+    try:
+        return tally_enrich.run(conn, run_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+@api_router.get("/tally/runs/{run_id}")
+def tally_run_get(run_id: int, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    return _tally_run_or_404(conn, run_id)
+
+
+@api_router.get("/tally/runs/{run_id}/rows")
+def tally_run_rows(run_id: int, action: str = "", field: str = "", q: str = "", limit: int = 100, offset: int = 0,
+                   _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    _tally_run_or_404(conn, run_id)
+    return tally_enrich.rows_of(conn, run_id, action, field, q, limit, offset)
+
+
+@api_router.get("/tally/runs/{run_id}/report.csv")
+def tally_run_report(run_id: int, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    _tally_run_or_404(conn, run_id)
+    return Response(content="\ufeff" + tally_enrich.report_csv(conn, run_id), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="tally-update-{run_id}.csv"'})
+
+
+class TallyChooseIn(BaseModel):
+    row_ids: List[int] = []
+    field: str = ""
+    action: str = ""
+    include: bool = False
+
+
+@api_router.post("/tally/runs/{run_id}/choose")
+def tally_run_choose(run_id: int, payload: TallyChooseIn, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    _tally_run_or_404(conn, run_id)
+    try:
+        n = tally_enrich.choose(conn, run_id, payload.row_ids, payload.field, payload.action, payload.include)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    out = tally_enrich.run(conn, run_id)
+    out["changed_rows"] = n
+    return out
+
+
+class TallyApplyIn(BaseModel):
+    confirm: str = ""
+
+
+def _verified_shop_backup() -> str:
+    """A fresh copy of this shop's database, read back and checked, before a bulk update."""
+    st = _backup_shop()
+    path = Path(st["local_dir"]) / st["file"]
+    c = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        ok = c.execute("PRAGMA integrity_check").fetchone()[0]
+        n = c.execute("SELECT COUNT(*) FROM medicines").fetchone()[0]
+    finally:
+        c.close()
+    with open_db() as conn:
+        live = conn.execute("SELECT COUNT(*) FROM medicines").fetchone()[0]
+    if ok != "ok" or n != live:
+        raise HTTPException(status_code=500, detail="The backup made before the update did not check out, so nothing was changed.")
+    return st["file"]
+
+
+def _tally_apply_worker(sid, run_id: int, by: str, lock: threading.Lock):
+    try:
+        with shops.use(sid):
+            tally_enrich.apply_rows(open_db, run_id, by)
+    except Exception:
+        logger.exception("Tally bulk update %s stopped; it can be continued", run_id)
+    finally:
+        lock.release()
+
+
+def _start_tally_apply(run_id: int, admin: dict, wait: bool, check: Callable[[sqlite3.Connection], bool]):
+    """Take the shop's update lock, let `check` say whether this is the first start (then a checked backup is
+    made), and apply in the background (or here when wait=True)."""
+    sid = shops.current()
+    lock = tally_enrich.lock_for(sid)
+    if not lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="An update is already running")
+    started = False
+    try:
+        with open_db() as conn:
+            try:
+                first = check(conn)
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e))
+            except KeyError:
+                raise HTTPException(status_code=404, detail="Not found")
+        file = _verified_shop_backup() if first else ""
+        with open_db() as conn:
+            now = datetime.now(timezone.utc).isoformat()
+            if first:
+                conn.execute("UPDATE tally_runs SET status = 'applying', applied_at = ?, applied_by = ?, backup = ?, heartbeat = ? "
+                             "WHERE id = ?", (now, admin.get("name", ""), file, now, run_id))
+            else:
+                conn.execute("UPDATE tally_runs SET status = 'applying', heartbeat = ? WHERE id = ?", (now, run_id))
+        if wait:
+            started = True
+            _tally_apply_worker(sid, run_id, admin.get("name", ""), lock)
+        else:
+            threading.Thread(target=_tally_apply_worker, args=(sid, run_id, admin.get("name", ""), lock), daemon=True).start()
+            started = True
+    finally:
+        if not started:
+            lock.release()
+    with open_db() as conn:
+        return tally_enrich.run(conn, run_id)
+
+
+@api_router.post("/tally/runs/{run_id}/apply")
+def tally_run_apply(run_id: int, payload: TallyApplyIn, wait: bool = False, admin: dict = Depends(require_admin)):
+    """Apply the chosen rows of a previewed run (or continue one that was interrupted). A checked backup of the
+    shop is made first; a full refresh also needs REFRESH typed. Runs in the background in batches."""
+    def check(conn):
+        return tally_enrich.check_can_apply(conn, run_id, payload.confirm)["status"] == "preview"
+    return _start_tally_apply(run_id, admin, wait, check)
+
+
+@api_router.post("/tally/runs/{run_id}/cancel")
+def tally_run_cancel(run_id: int, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    if _tally_run_or_404(conn, run_id)["status"] != "preview":
+        raise HTTPException(status_code=400, detail="Only a preview can be cancelled")
+    conn.execute("UPDATE tally_runs SET status = 'cancelled' WHERE id = ?", (run_id,))
+    return tally_enrich.run(conn, run_id)
+
+
+class TallyRollbackIn(BaseModel):
+    fields: List[str] = ["mrp", "pack", "company"]
+
+
+@api_router.post("/tally/runs/{run_id}/rollback")
+def tally_run_rollback(run_id: int, payload: TallyRollbackIn, admin: dict = Depends(require_admin)):
+    lock = tally_enrich.lock_for(shops.current())
+    if not lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="An update is running; roll back when it has finished")
+    try:
+        with open_db() as conn:
+            _tally_run_or_404(conn, run_id)
+            try:
+                return tally_enrich.rollback(conn, run_id, admin.get("name", ""), payload.fields)
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e))
+    finally:
+        lock.release()
+
+
+@api_router.post("/tally/runs/{run_id}/retry")
+def tally_run_retry(run_id: int, wait: bool = False, admin: dict = Depends(require_admin)):
+    """Try the rows that failed in an applied run again (the backup made at its first start still covers them)."""
+    def check(conn):
+        _tally_run_or_404(conn, run_id)
+        if conn.execute("SELECT 1 FROM tally_runs WHERE status = 'applying' AND id != ?", (run_id,)).fetchone():
+            raise ValueError("Another update is still being applied")
+        if not tally_enrich.retry_failed(conn, run_id):
+            raise ValueError("No failed rows")
+        return False
+    return _start_tally_apply(run_id, admin, wait, check)
+
+
+@api_router.get("/tally/review")
+def tally_review(status: str = "open", _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    return tally_enrich.review_items(conn, status)
+
+
+class TallyReviewIn(BaseModel):
+    action: str                          # link / rename / ignore
+    medicine_id: str = ""
+
+
+@api_router.post("/tally/review/{review_id}")
+def tally_review_resolve(review_id: int, payload: TallyReviewIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    try:
+        r = tally_enrich.resolve_review(conn, review_id, payload.action, admin.get("name", ""), payload.medicine_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Not found")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    log_activity(conn, admin, "Tally item checked", f"{r['tally_name']}: {payload.action}")
+    return {"ok": True}
+
+
+@api_router.get("/tally/company-map")
+def tally_company_map(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    return tally_enrich.company_choices(conn)
+
+
+class TallyCompanyMapIn(BaseModel):
+    kind: str
+    value: str
+    company: Optional[str] = None        # "" = not a manufacturer; null = forget the choice
+
+
+@api_router.put("/tally/company-map")
+def tally_company_map_set(payload: TallyCompanyMapIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    try:
+        tally_enrich.set_company_map(conn, payload.kind, payload.value, payload.company)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    log_activity(conn, admin, "Tally manufacturer mapping", f"{payload.kind} {payload.value} → {payload.company if payload.company is not None else '(cleared)'}")
+    return tally_enrich.company_choices(conn)
+
+
+# Field discovery: the Tally computer reads ~25 stock items (read-only) and sends them; only a summary is kept
+@api_router.post("/tally/discovery/request")
+def tally_discovery_request(admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    state = _agent_state(conn)
+    if not state.get("tally_agent_seen"):
+        raise HTTPException(status_code=400, detail="The Tally computer has not connected yet")
+    if state["tally_agent_running"] or state["tally_agent_request"]:
+        raise HTTPException(status_code=409, detail="The Tally computer is busy; try again when it has finished")
+    _put_settings(conn, {"tally_agent_request": "discover", "tally_agent_requested_at": datetime.now(timezone.utc).isoformat()})
+    log_activity(conn, admin, "Asked the Tally computer which item fields Tally has")
+    return {"ok": True}
+
+
+@api_router.post("/tally/discovery")
+async def tally_discovery_upload(request: Request):
+    raw = await request.body()
+    if len(raw) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Too large")
+    with open_db() as conn:
+        _check_agent_key(conn, request)
+        if raw[:2] == b"\x1f\x8b":
+            d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            raw = d.decompress(raw, 60 * 1024 * 1024)  # a field check is small; never unpack more than this
+        report = tally_enrich.discover(raw)
+        report["connector"] = (request.headers.get("X-Stockbook-Version") or "")[:10]
+        _put_settings(conn, {"tally_discovery": json.dumps(report)})
+    return {"ok": True, "items_read": report["items_read"]}
+
+
+@api_router.get("/tally/discovery")
+def tally_discovery_get(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    v = _get_settings(conn, ["tally_discovery"])["tally_discovery"]
+    return json.loads(v) if v else None
 
 
 @api_router.put("/tally/settings")
@@ -6680,7 +6869,10 @@ def tally_agent(payload: TallyAgentEvent, request: Request, conn: sqlite3.Connec
         out["request"] = req or None
         out["auto"] = auto
         out["jobs"] = conn.execute("SELECT COUNT(*) FROM tally_jobs WHERE status = 'waiting'").fetchone()[0]
-        out["script_version"] = _agent_script()[1]
+        offer = _agent_offer()
+        out["script_version"] = offer[1]
+        if offer[2]:
+            out["script_sha256"] = offer[2]
         values["tally_agent_version"] = (payload.version or "")[:10]
         values["tally_agent_stop"] = ""  # a new run: an old "stop" no longer applies
         # Was this run asked for (Sync now / Read all old bills)? Needed when automatic sync is off.
@@ -6709,8 +6901,8 @@ def tally_agent(payload: TallyAgentEvent, request: Request, conn: sqlite3.Connec
             "open": bool(payload.tally_open), "at": now, "text": payload.text[:300],
             "companies": [str(c)[:200] for c in (payload.companies or [])[:20]]})
     elif payload.event in ("done", "error"):
-        if payload.event == "done":
-            values["tally_details_force"] = ""  # "fill all again" was done in this run
+        if payload.event == "error":
+            values.update({"tally_last_fail_at": now, "tally_last_fail": payload.text[:500] or "Failed"})
         values.update({"tally_agent_running": "", "tally_agent_progress": "", "tally_last_run": now,
                        "tally_last_status": payload.text[:500] or ("Done" if payload.event == "done" else "Failed"),
                        "tally_last_ok": "1" if payload.event == "done" else "0"})
@@ -6806,8 +6998,11 @@ async def tally_push(request: Request):
     from urllib.parse import unquote
     company = unquote(request.headers.get("X-Stockbook-Company", "")).strip()
     no_alter = request.headers.get("X-Stockbook-No-Alter") == "1"
+    # The worker thread does not inherit this request's shop by itself: hand it over, or a second shop's
+    # upload would be checked against (and saved into) the first shop's database.
+    ctx = contextvars.copy_context()
     return await asyncio.get_running_loop().run_in_executor(
-        _tally_push_pool, _tally_push_sync, raw, request.headers.get("X-Stockbook-Key"), company, no_alter)
+        _tally_push_pool, ctx.run, _tally_push_sync, raw, request.headers.get("X-Stockbook-Key"), company, no_alter)
 
 
 def _full_backup_zip(photos: bool = True, shop_id: Optional[int] = None) -> bytes:
@@ -7729,21 +7924,43 @@ def _agent_script() -> tuple:
     return data, (m.group(1).decode() if m else "")
 
 
+def _agent_release() -> str:
+    """The upload-script version the owner approved for Tally computers (Tally-Export/agent-release.json)."""
+    try:
+        return str(json.loads((updater.APP_DIR / "Tally-Export" / "agent-release.json").read_text()).get("approved_version", ""))
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def _agent_offer() -> tuple:
+    """(bytes, version, sha256) of the upload script Tally computers may update to. Only a version the owner
+    approved in Tally-Export/agent-release.json is offered; a newer script in the code waits until then."""
+    data, version = _agent_script()
+    approved = _agent_release()
+    if not data or not version or version != approved:
+        return b"", approved, ""
+    return data, version, hashlib.sha256(data).hexdigest()
+
+
 @api_router.get("/tally/agent-script", include_in_schema=False)
 def tally_agent_script(request: Request, conn: sqlite3.Connection = Depends(get_db)):
-    """The newest upload script, for the Tally computer to update itself (Tally upload key needed)."""
+    """The approved upload script, for the Tally computer to update itself (Tally upload key needed).
+    Its SHA-256 goes with it; the computer checks it, and that the script parses, before using it."""
     _check_agent_key(conn, request)
-    data, version = _agent_script()
+    data, version, sha = _agent_offer()
     if not data:
         raise HTTPException(status_code=404, detail="Not found")
-    return Response(content=data, media_type="text/plain; charset=utf-8", headers={"X-Script-Version": version})
+    return Response(content=data, media_type="text/plain; charset=utf-8",
+                    headers={"X-Script-Version": version, "X-Script-SHA256": sha})
 
 
+tally_enrich.setup(search_key=search_key, clean_pack=_clean_pack, clean_mrp=_clean_mrp, clean_company=clean_company,
+                   log_activity=log_activity)
 api_router.include_router(pharmacy.make_router({
     "get_db": get_db, "get_current_user": get_current_user, "require_admin": require_admin,
     "log_activity": log_activity, "new_id": new_id, "search_key": search_key, "natural_key": natural_key,
     "find_supplier": _find_supplier, "note_on_board": _note_on_board, "return_value": _return_value,
-    "check_agent_key": _check_agent_key, "wake_agent": lambda conn: None, "script_version": lambda: _agent_script()[1],
+    "check_agent_key": _check_agent_key, "wake_agent": lambda conn: None, "script_version": lambda: _agent_offer()[1],
     "quick_undo": lambda aid, user: _quick_undo_token(aid, user),
 }))
 api_router.include_router(desk.make_router({

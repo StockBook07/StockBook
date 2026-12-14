@@ -212,6 +212,10 @@ def test_two_way_tally_jobs(tmp_path, monkeypatch):
 
         # The script the Tally computer updates itself from
         assert c.get("/api/tally/agent-script").status_code == 401
+        # Only a version the owner approved (Tally-Export/agent-release.json) is handed out
+        if server._agent_release() != server._agent_script()[1]:
+            assert c.get("/api/tally/agent-script", headers=k).status_code == 404
+        monkeypatch.setattr(server, "_agent_release", lambda: server._agent_script()[1])
         s = c.get("/api/tally/agent-script", headers=k)
         assert s.status_code == 200 and b"$AgentVersion" in s.content
 

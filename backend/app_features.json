@@ -90,7 +90,7 @@
       "items": [
         { "title": "Two-way Tally link", "text": "Stock, batches and expiry come in from Tally. New medicines and purchase orders go back." },
         { "title": "Bring your list from Marg or Busy", "text": "Import items, suppliers and purchase rates from an Excel file made in Marg, Busy or any software.", "new": true },
-        { "title": "Packing, MRP and company from Tally", "text": "Every Tally sync fills each item's packing, MRP and company, for new and old items, with one button to refresh all items.", "new": true }
+        { "title": "Packing, MRP and manufacturer from Tally", "text": "New items get them on every sync. For old items: preview first, apply after a backup, roll back if needed. Your typed values stay.", "new": true }
       ]
     },
     {

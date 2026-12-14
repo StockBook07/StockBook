@@ -39,7 +39,7 @@ Doc keys: R = MASTER_ROADMAP, F = FEATURE_INVENTORY, S = SECURITY_AUDIT, A = ARC
 | DAT-03 | Monthly restore drill | T | automated drill **on branch** (`test_system_backup.py`); manual drill todo |
 | PRV-01 | Privacy page mentions Gemini; ask before first photo | S | todo (approved: privacy wording) |
 | PRV-02 | Terms/privacy acceptance with version and date | S | todo |
-| PRV-03 | Data-processing statement, customer deletion flow, breach plan | S | draft in Prompt 5 |
+| PRV-03 | Data-processing statement, customer deletion flow, breach plan | S | draft in Prompt 5; offline-entry incident review written (`HOTFIX_RELEASE_GATE.md`) — owner to ask shops and keep a record |
 | COM-01 | Plan limits (Free / Plus / Pro) set from Master | C | todo (approved for its phase) |
 | COM-02 | Free forever + one-time Pro trial | C | todo |
 | COM-03 | Payment + GST invoice | C | todo |
@@ -66,6 +66,12 @@ Business plan · PostgreSQL (only with evidence) · Vite instead of Create React
 | P2-C | Offline queue: owner-tagged, refused kept with reason, retry, legacy quarantine | on branch; hotfix version (v2 storage keys) merged into `commercial-readiness` |
 | HF-01 | Emergency hotfix branch + checks + browser compatibility test | ready, waiting for the owner's release approval |
 | P2-D | Feedback checks: private by default (was ticked), Master action log, markup-safe test | on branch |
+| TAL-01 | Packing/MRP/company from Tally, first version (`91396fa`) | in `commercial-readiness` (approved), **replaced by TAL-02** |
+| TAL-02 | Safe Tally enrichment (Prompt 2.2): GUID matching, review of unclear/renamed items, MRP rules (no future, no per-tablet), packing rules, manufacturer modes + mapping, 4 update modes, preview → backup → apply → field rollback, dashboard, field check, 16k scale test | on branch `claude/new-session-tdq4r3` — **not** in `commercial-readiness` yet (needs the owner's OK); see `TALLY_ENRICHMENT.md`; tests: TEST_PLAN "Results — Prompt 2.2" |
+| TAL-03 | Tally connector v5 offered only when approved (`Tally-Export/agent-release.json`, now "4"), SHA-256 check, keeps `.prev` for rollback | on branch; v5 not approved; PowerShell not syntax-checked here |
+| BUG-T1 | Tally upload from shops 2+ was refused (checked against shop 1's key) — no cross-shop data, but upload did not work | fixed on branch `claude/new-session-tdq4r3`; **live has the bug** |
+| HF-02 | Hotfix release gate: re-verified `46b543d`, off-server backup commands, device checklist, rollback, incident review | `HOTFIX_RELEASE_GATE.md`; waiting for the owner's release approval |
+| REPO-01 | Plan for making the repository private (dependencies, order, limits) | `PRIVATE_REPO_PLAN.md`; owner decides; nothing changed |
 
 ## Emergency hotfix (2026-12-14) — ready, **not merged, not deployed**
 
@@ -78,7 +84,8 @@ Business plan · PostgreSQL (only with evidence) · Vite instead of Create React
 | Not in it | feedback, design, dashboard, plans, release channels/updater, full encrypted backup, Android changes |
 | Phone app update needed | No — the phone apps load the web app from the server |
 | Database change | None — rollback = revert commit |
-| Tests on that commit | see TEST_PLAN "Results 2026-12-14" |
+| Tests on that commit | see TEST_PLAN "Results 2026-12-14"; re-run 2026-12-14 (Prompt 2.2): backend 132 passed, JS 26/26, build ok; GitHub checks all green |
+| Release steps | `HOTFIX_RELEASE_GATE.md` (A1–A11, incident review, exact procedure) |
 
 ## Production versions (recorded 2026-12-14, read-only)
 

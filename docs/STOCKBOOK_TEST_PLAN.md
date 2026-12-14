@@ -91,3 +91,30 @@ with known ownership" — the live app never stored an owner, so every old entry
 **`commercial-readiness` after merging the hotfix** — tested separately (see the progress tracker for the commit id):
 backend **143 passed**; offline JS tests 26/26; build OK; GitHub Checks: read from the commit page after the push.
 Checks that passed on older commits (e.g. `75b4ac6`, `8ad3991`) say nothing about later commits.
+
+## Results — Prompt 2.2 (safe Tally enrichment), 2026-12-14
+
+Branch `claude/new-session-tdq4r3` (based on `commercial-readiness` `91396fa`). Nothing merged, nothing deployed.
+No real Tally company was available: every Tally result below uses synthetic Tally XML shaped like Tally's export.
+
+| Check | Result |
+|---|---|
+| Backend tests (`pytest`, Python 3.13) | **159 passed**, 0 failed (7 min 43 s) |
+| `test_tally_details.py` (15 tests) | pass: packing rules, MRP rules (future / zero / per-tablet / batch MRP kept), normal sync keeps typed values, old connector does not wipe values, GUID rename → review, same name for two medicines → review, 4 modes in preview, apply makes a checked backup first, changed-since-preview skipped, field rollback, full refresh needs `REFRESH`, interrupted apply + retry, stale preview refused, 6 manufacturer modes + mapping, two shops kept apart, field check, connector offer only for the approved version |
+| `test_tally_scale.py` (16,000 medicines, 16,200 Tally items, 9 MB upload) | pass — numbers below |
+| Offline queue JS tests | 26/26 pass |
+| Frontend build (craco) | OK (`main.7eae7499.js`) |
+| PowerShell connector (`upload-to-stockbook.ps1` v5) | **not syntax-checked**: PowerShell could not be installed here |
+| Real Tally | **not tested** — needs the owner's shop computer (see `TALLY_ENRICHMENT.md`, "Field check") |
+
+Scale test (4 CPUs, SQLite file 29.5 MB at the end):
+
+| Step | Time | Peak extra memory |
+|---|---|---|
+| Normal sync (first) | 16.3 s | 44 MB |
+| Normal sync (again, nothing new) | 15.2 s | 43 MB |
+| Preview "Fill missing" | 3.2 s | 34 MB |
+| Apply (12,969 MRP + 11,428 packing changes) | 7.3 s | 1 MB |
+| Roll back the whole run | 2.1 s | 17 MB |
+
+Preview counts: 16,200 matched, 383 invalid values refused, 1,533 typed-by-hand values kept.

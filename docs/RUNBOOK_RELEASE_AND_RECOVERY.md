@@ -300,5 +300,8 @@ What can be done without exposing anyone's data:
    by hand, and note it in the progress tracker. That would count as a (small) data incident to the affected shop.
 4. Backups: on the server, read-only — `ls -lt data/shops/*/backups | head` and `ls -lt data/backups-accounts` (the
    latter exists only after the hotfix). Shops 2+ having no daily copy before the hotfix is expected (it was the bug).
-Recommendation: no formal incident response is needed unless step 1 or 3 finds a real case; then the owner informs the
-affected shop(s) in writing.
+Correction (2026-12-14): an earlier version said no formal incident response was needed until a case is found.
+No evidence is not proof that nothing happened. Treat this as a possible incident that is being reviewed: keep a
+written record of the questions asked and the answers, follow steps 1–4, and see `docs/HOTFIX_RELEASE_GATE.md`
+("Incident review") for the evidence, limits, data that could be affected, containment and when to get professional
+advice about informing shops or customers.

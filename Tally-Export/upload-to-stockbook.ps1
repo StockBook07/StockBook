@@ -299,7 +299,7 @@ function Daybook-Request($from, $to) {
 }
 
 # Item details for Stockbook: packing (units / description), MRP and company (category / group)
-$ItemFields = "Name,Parent,Category,ClosingBalance,BaseUnits,AdditionalUnits,Conversion,Denominator,Description,MRPDetails"
+$ItemFields = "Name,GUID,Parent,Category,ClosingBalance,BaseUnits,AdditionalUnits,Conversion,Denominator,Description,MRPDetails"
 $BasicItemFields = "Name,Parent,ClosingBalance"
 
 function StockItems-Request([string]$fields = $ItemFields) {
@@ -364,22 +364,66 @@ function Run-TallyJobs($cfg) {
 
 # A newer version of this script on the Stockbook server: replace this file (used from the next run)
 function Update-Self($cfg, [string]$ans) {
+    # The server offers only a version the owner approved (Tally-Export/agent-release.json) and says its SHA-256.
     if (-not ($ans -match '"script_version"\s*:\s*"([^"]+)"')) { return }
     $want = $Matches[1]
     if ($want -eq $AgentVersion -or -not $Self) { return }
     try {
+        # Going back to the version kept from the last update: use that copy, nothing is downloaded
+        if ((Test-Path "$Self.prev") -and ((Get-Content "$Self.prev" -Raw) -match ('\$AgentVersion = "' + [regex]::Escape($want) + '"'))) {
+            Copy-Item -Force $Self "$Self.newer"
+            Copy-Item -Force "$Self.prev" $Self
+            Log "Upload script put back to version $want"
+            return
+        }
         $wc = New-Object System.Net.WebClient
         $wc.Headers.Add("X-Stockbook-Key", $cfg["key"])
         $bytes = $wc.DownloadData("$($cfg['server'])/api/tally/agent-script")
+        $sha = $null
+        if ($ans -match '"script_sha256"\s*:\s*"([0-9a-fA-F]{64})"') { $sha = $Matches[1].ToLower() }
+        if (-not $sha) { Log "Stockbook did not say the new upload script's checksum - kept this one"; return }
+        $h = [System.Security.Cryptography.SHA256]::Create()
+        $got = -join ($h.ComputeHash($bytes) | ForEach-Object { $_.ToString("x2") })
+        if ($got -ne $sha) { Log "The new upload script did not match its checksum - kept this one"; return }
         $text = [System.Text.Encoding]::UTF8.GetString($bytes)
         if ($text -notmatch ('\$AgentVersion = "' + [regex]::Escape($want) + '"')) { return }
         $errs = $null
         $null = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$errs)
         if ($errs -and $errs.Count -gt 0) { Log "The new upload script from Stockbook has a mistake - kept this one"; return }
+        # Keep this version so it can be put back; settings (upload-settings.txt) and logs are separate files and stay as they are
+        Copy-Item -Force $Self "$Self.prev"
         [System.IO.File]::WriteAllBytes("$Self.new", $bytes)
         Move-Item -Force "$Self.new" $Self
-        Log "Upload script updated to version $want"
+        Log "Upload script updated to version $want (the old one is kept as $(Split-Path -Leaf $Self).prev)"
     } catch { Log "Could not update the upload script: $($_.Exception.Message)" }
+}
+
+# "Check Tally fields" in Stockbook: read about 25 stock items with every field Tally gives (read-only,
+# nothing is written in Tally). A copy is kept on this computer; Stockbook keeps only a summary.
+function Send-Discovery($cfg) {
+    $req = "<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE>" +
+        "<ID>StockbookFieldCheck</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>`$`$SysName:XML</SVEXPORTFORMAT>" +
+        (Sv-Company) + "</STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION NAME=`"StockbookFieldCheck`" ISMODIFY=`"No`">" +
+        "<TYPE>StockItem</TYPE><FETCH>*</FETCH><FILTERS>StockbookFew</FILTERS></COLLECTION>" +
+        "<SYSTEM TYPE=`"Formulae`" NAME=`"StockbookFew`">`$`$LineNumber &lt;= 25</SYSTEM></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>"
+    try { $bytes = Invoke-Tally $req } catch {
+        # Some Tally versions refuse the filter: read the normal item fields instead
+        $bytes = Invoke-Tally (StockItems-Request)
+    }
+    $n = [math]::Min($bytes.Length, 2000000)
+    $part = New-Object byte[] $n
+    [Array]::Copy($bytes, $part, $n)
+    [System.IO.File]::WriteAllBytes((Join-Path $Here "tally-fields-sample.xml"), $part)
+    $ms = New-Object System.IO.MemoryStream
+    $gz = New-Object System.IO.Compression.GZipStream($ms, [System.IO.Compression.CompressionMode]::Compress)
+    $gz.Write($part, 0, $part.Length)
+    $gz.Close()
+    $wc = New-Object System.Net.WebClient
+    $wc.Headers.Add("X-Stockbook-Key", $cfg["key"])
+    $wc.Headers.Add("X-Stockbook-Version", $AgentVersion)
+    $wc.Headers.Add("Content-Type", "application/gzip")
+    $null = $wc.UploadData("$($cfg['server'])/api/tally/discovery", "POST", $ms.ToArray())
+    Log "Sent the Tally field check (a copy is in tally-fields-sample.xml)"
 }
 
 # Send the bills of one period. If Tally is too slow, split the period in two and try again.
@@ -448,7 +492,7 @@ try {
     $mode = $null
     try {
         $ans = Agent-Event $cfg "check"
-        if ($ans -match '"request"\s*:\s*"(new|all|connect)"') { $mode = $Matches[1] }
+        if ($ans -match '"request"\s*:\s*"(new|all|connect|discover)"') { $mode = $Matches[1] }
         Update-Self $cfg $ans
         if ($ans -match '"jobs"\s*:\s*[1-9]') { Run-TallyJobs $cfg }
         # Automatic sync switched off in Stockbook: Tally is read only when Sync is pressed there
@@ -457,6 +501,14 @@ try {
         $we = Find-WebException $_.Exception
         if ($we -and $we.Response -and [int]$we.Response.StatusCode -eq 401) { throw "the Tally upload key is wrong (copy it again from Stockbook > Settings)" }
         # older server without "Sync now": just keep the 30-minute rhythm
+    }
+    if ($mode -eq "discover") {
+        try { Send-Discovery $cfg } catch {
+            $txt = if ($_.Exception.Message -eq "TALLY_CLOSED") { "Tally is not open on the shop computer" } else { $_.Exception.Message }
+            Log "Field check failed: $txt"
+            try { $null = Agent-Event $cfg "error" "Field check: $txt" } catch {}
+        }
+        exit 0
     }
     if ($mode -eq "connect") {
         # "Connect to Tally" in Stockbook: only check that Tally is open, sync nothing

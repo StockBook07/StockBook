@@ -29,7 +29,7 @@ def _static_vars(company: Optional[str], extra: str = "") -> str:
 
 # Besides name, group and closing stock: what gives the packing (units, description), the MRP and
 # the company (stock category) of each item.
-ITEM_FIELDS = "Name,Parent,Category,ClosingBalance,BaseUnits,AdditionalUnits,Conversion,Denominator,Description,MRPDetails"
+ITEM_FIELDS = "Name,GUID,Parent,Category,ClosingBalance,BaseUnits,AdditionalUnits,Conversion,Denominator,Description,MRPDetails"
 BASIC_ITEM_FIELDS = "Name,Parent,ClosingBalance"
 
 
