@@ -58,6 +58,7 @@ import monitor
 import updater
 import daily
 import app_features
+import feedback
 import upkeep
 import pharmacy
 import desk
@@ -98,6 +99,7 @@ PHOTOS_DIR = DATA_DIR / "photos"  # medicine photos attached to noted items
 PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
 shops.configure(DATA_DIR)  # many shops on one server: see shops.py (the first shop keeps the files above)
 devices.configure()  # which phones / computers each person is logged in on
+feedback.configure()  # reviews, ideas and problems shops send to the owner (read in Stockbook Master)
 
 
 def shop_dir() -> Path:
@@ -1803,6 +1805,7 @@ def master_purge_shop(sid: int, p: MasterDeleteShopIn, request: Request, m: dict
     _master_check_password(request, m, p.password)
     shops.purge(sid)
     devices.forget_shop(sid)
+    feedback.forget_shop(sid)
     logger.info("Master removed shop %s (%s) for good", sid, s["name"])
     return {"ok": True}
 
@@ -5879,28 +5882,36 @@ def _features_site(request: Request) -> str:
     return f"{host}/features" if host else ""
 
 
+def _brochure_settings() -> dict:
+    """The contact and reviews on the page / PDF belong to the owner of Stockbook (set in Stockbook Master),
+    the same for every shop. They are kept with the owner's shop (shop 1)."""
+    with shops.use(shops.MAIN), open_db() as c:
+        v = _get_settings(c, ["brochure_contact", "brochure_reviews"])
+    try:
+        reviews = json.loads(v["brochure_reviews"] or "[]")
+    except ValueError:
+        reviews = []
+    return {"contact": v["brochure_contact"] or "", "reviews": reviews if isinstance(reviews, list) else []}
+
+
+def _put_brochure(values: dict):
+    with shops.use(shops.MAIN), open_db() as c:
+        _put_settings(c, values)
+
+
 @api_router.get("/app-features")
-def get_app_features(request: Request, conn: sqlite3.Connection = Depends(get_db)):
+def get_app_features(request: Request):
     """Open to all: what Stockbook can do, to show other pharmacists. contact = the owner's name/phone for the brochure."""
     data = app_features.load()
-    data["contact"] = _get_settings(conn, ["brochure_contact"])["brochure_contact"]
+    data.update(_brochure_settings())
     data["site"] = _features_site(request)
-    data["reviews"] = _brochure_reviews(conn)
     return data
 
 
-def _brochure_reviews(conn: sqlite3.Connection) -> list:
-    try:
-        v = json.loads(_get_settings(conn, ["brochure_reviews"])["brochure_reviews"] or "[]")
-        return v if isinstance(v, list) else []
-    except ValueError:
-        return []
-
-
 @api_router.get("/app-features/pdf", include_in_schema=False)
-def app_features_pdf(request: Request, conn: sqlite3.Connection = Depends(get_db)):
-    contact = _get_settings(conn, ["brochure_contact"])["brochure_contact"]
-    pdf = app_features.brochure_pdf(contact, _features_site(request), _brochure_reviews(conn))
+def app_features_pdf(request: Request):
+    b = _brochure_settings()
+    pdf = app_features.brochure_pdf(b["contact"], _features_site(request), b["reviews"])
     return Response(pdf, media_type="application/pdf",
                     headers={"Content-Disposition": "attachment; filename=Stockbook-Features.pdf", "Cache-Control": "no-cache"})
 
@@ -5910,10 +5921,11 @@ class BrochureContactIn(BaseModel):
 
 
 @api_router.put("/app-features/contact")
-def put_brochure_contact(payload: BrochureContactIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def put_brochure_contact(payload: BrochureContactIn, owner: dict = Depends(require_owner)):
+    """Only the owner of Stockbook (Stockbook Master): shops can't change it."""
     contact = " ".join(payload.contact.split())[:110]
-    _put_settings(conn, {"brochure_contact": contact})
-    log_activity(conn, admin, "Changed the brochure contact", contact or "(none)")
+    _put_brochure({"brochure_contact": contact})
+    logger.info("Brochure contact changed by %s", owner.get("username"))
     return {"contact": contact}
 
 
@@ -5928,19 +5940,85 @@ class ReviewsIn(BaseModel):
     reviews: List[ReviewIn] = []
 
 
-@api_router.put("/app-features/reviews")
-def put_brochure_reviews(payload: ReviewsIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    """Real words from shops that use Stockbook, shown on the /features page and the brochure."""
+def _clean_reviews(items) -> list:
     out = []
-    for r in payload.reviews[:12]:
-        text = " ".join(r.text.split())[:300]
-        if not text:
-            continue
-        out.append({"name": " ".join(r.name.split())[:60], "shop": " ".join(r.shop.split())[:80],
-                    "city": " ".join(r.city.split())[:40], "text": text})
-    _put_settings(conn, {"brochure_reviews": json.dumps(out, ensure_ascii=False)})
-    log_activity(conn, admin, "Changed shop reviews on the brochure", f"{len(out)} review(s)")
+    for r in items[:12]:
+        text = " ".join((r.get("text") or "").split())[:300]
+        if text:
+            out.append({"name": " ".join((r.get("name") or "").split())[:60], "shop": " ".join((r.get("shop") or "").split())[:80],
+                        "city": " ".join((r.get("city") or "").split())[:40], "text": text})
+    return out
+
+
+@api_router.put("/app-features/reviews")
+def put_brochure_reviews(payload: ReviewsIn, owner: dict = Depends(require_owner)):
+    """Real words from shops that use Stockbook, shown on the /features page and the brochure (Stockbook Master only)."""
+    out = _clean_reviews([r.model_dump() if hasattr(r, "model_dump") else r.dict() for r in payload.reviews])
+    _put_brochure({"brochure_reviews": json.dumps(out, ensure_ascii=False)})
     return {"reviews": out}
+
+
+# ---------- Feedback: shops send a review, an idea or a problem to the owner (read in Stockbook Master) ----------
+class FeedbackIn(BaseModel):
+    kind: str = "review"
+    text: str
+    name: str = ""
+    city: str = ""
+    public: bool = False
+
+
+@api_router.post("/feedback")
+def send_feedback(p: FeedbackIn, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    text = (p.text or "").strip()
+    if len(text) < 3:
+        raise HTTPException(status_code=400, detail="Please write a few words")
+    sid = shops.current()
+    if feedback.sent_today(sid) >= feedback.PER_SHOP_PER_DAY:
+        raise HTTPException(status_code=429, detail="Thank you! That's enough for today. Please send more tomorrow.")
+    shop_name = _get_settings(conn, ["shop_name"])["shop_name"] or (shops.get(sid) or {}).get("name") or ""
+    feedback.add(sid, shop_name, user.get("name") or user.get("username") or "", p.kind, text,
+                 name=p.name or user.get("name") or "", city=p.city, public=p.public)
+    return {"ok": True}
+
+
+@api_router.get("/master/feedback")
+def master_feedback(m: dict = Depends(require_master)):
+    return {"items": feedback.list_all(), "new": feedback.count_new()}
+
+
+class FeedbackStatusIn(BaseModel):
+    status: str
+
+
+@api_router.put("/master/feedback/{fid}")
+def master_feedback_status(fid: int, p: FeedbackStatusIn, m: dict = Depends(require_master)):
+    if not feedback.set_status(fid, p.status):
+        raise HTTPException(status_code=404, detail="Not found")
+    return {"ok": True, "new": feedback.count_new()}
+
+
+@api_router.delete("/master/feedback/{fid}")
+def master_feedback_delete(fid: int, m: dict = Depends(require_master)):
+    if not feedback.remove(fid):
+        raise HTTPException(status_code=404, detail="Not found")
+    return {"ok": True, "new": feedback.count_new()}
+
+
+@api_router.post("/master/feedback/{fid}/show")
+def master_feedback_show(fid: int, m: dict = Depends(require_master)):
+    """Put a shop's review on the Stockbook page and PDF (only when the sender allowed it)."""
+    f = feedback.get(fid)
+    if not f:
+        raise HTTPException(status_code=404, detail="Not found")
+    if f["kind"] != "review" or not f["public"]:
+        raise HTTPException(status_code=400, detail="The shop didn't allow this to be shown on the page")
+    reviews = _brochure_settings()["reviews"]
+    if len(reviews) >= 12:
+        raise HTTPException(status_code=400, detail="The page has 12 reviews already. Remove one first.")
+    reviews = _clean_reviews(reviews + [{"name": f["name"], "shop": f["shop_name"], "city": f["city"], "text": f["text"]}])
+    _put_brochure({"brochure_reviews": json.dumps(reviews, ensure_ascii=False)})
+    feedback.set_status(fid, "shown")
+    return {"reviews": reviews, "new": feedback.count_new()}
 
 
 # ---------- Keys for other computers (Tally upload, backup download) ----------
@@ -6221,6 +6299,7 @@ def _upkeep_loop(stop: threading.Event):
             gone = shops.purge_old_deleted()
             for g in gone:
                 devices.forget_shop(g)
+                feedback.forget_shop(g)
             devices.cleanup()
             if gone:
                 logger.info("Removed shops deleted over %s days ago: %s", shops.KEEP_DELETED_DAYS, gone)

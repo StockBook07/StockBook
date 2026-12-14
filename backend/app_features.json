@@ -1,6 +1,6 @@
 {
   "_note": "The Features list shown in Settings, on the public /features page and in the brochure PDF. Add a line here whenever a feature worth telling shop owners about is added; set \"new\": true on it (and take \"new\" off older ones after a month), and change \"updated\".",
-  "updated": "2026-12-10",
+  "updated": "2026-12-14",
   "name": "Stockbook",
   "subtitle": "Pharmacy Shortbook",
   "tagline": "Your pharmacy’s shortlist, orders and returns in one simple app.",
@@ -104,6 +104,7 @@
         { "title": "Automatic backups", "text": "A full copy goes to your own Gmail every 12 hours." },
         { "title": "Looks after itself", "text": "Checks itself every few hours, emails you if something is wrong, and updates by itself." },
         { "title": "Help and WhatsApp support", "text": "Simple answers inside the app, and one tap to message or call for help.", "new": true },
+        { "title": "Tell us what you think", "text": "Send a review, an idea or a problem straight to the Stockbook team from Help or Settings.", "new": true },
         { "title": "Your data is yours", "text": "A clear page on how your shop's data is kept safe and private.", "new": true }
       ]
     },

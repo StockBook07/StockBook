@@ -7,6 +7,7 @@ import { useAppFeatures, contactPhone, contactWhatsapp } from "../lib/appFeature
 import { whatsappUrl, openExternal } from "../lib/device";
 import { PageHeader } from "../components/PageBits";
 import StaffGuide from "../components/StaffGuide";
+import SendFeedback from "../components/SendFeedback";
 
 // Short answers in simple English. admin: true = only the admin sees it.
 const FAQ = [
@@ -67,12 +68,12 @@ export default function HelpPage() {
             </>
           ) : (
             <p className="mt-1 text-[#D7F0EC] text-sm" data-testid="help-no-contact">
-              {isAdmin
-                ? <>Add your support name and phone in <Link to="/admin/settings" className="underline text-white">Settings → Features</Link> and a WhatsApp button shows here for your team.</>
-                : "Ask your shop admin for help."}
+              {isAdmin ? "Write to us below and we'll get back to you." : "Ask your shop admin for help."}
             </p>
           )}
         </section>
+
+        <SendFeedback className="mb-6 bg-white" />
 
         <button type="button" data-testid="help-show-guide" onClick={() => setGuide(true)}
           className="w-full mb-4 flex items-center gap-3 text-left rounded-2xl bg-white border border-[#D9E6E3] px-4 py-3.5 hover:bg-[#F5FAF9]">

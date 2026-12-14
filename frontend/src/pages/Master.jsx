@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Crown, Store, Sparkles, Server, UserCog, LogOut, KeyRound, Smartphone, Mail, Download, Monitor } from "lucide-react";
+import { Crown, Store, Sparkles, Server, UserCog, LogOut, KeyRound, Smartphone, Mail, Download, Monitor, MessagesSquare } from "lucide-react";
 import { api, formatApiError } from "../lib/api";
 import { MASTER_TOKEN } from "../lib/master";
 import PasswordInput from "../components/PasswordInput";
@@ -11,6 +11,7 @@ import StorageCard, { PhoneAppOnServer } from "../components/StorageCard";
 import HealthAlertsCard from "../components/HealthAlertsCard";
 import NotebookCard from "../components/NotebookCard";
 import { ShopsPanel } from "./OwnerShops";
+import MasterFeedback from "../components/MasterFeedback";
 
 // Stockbook Master: the server owner's own app (its own login and home-screen icon).
 // Everything about the server and all shops is here; no shop login (not even the owner's shop) can open it.
@@ -198,6 +199,7 @@ function AccountPanel({ me, onOut, onToken }) {
 
 const TABS = [
   { id: "shops", label: "Shops", icon: Store },
+  { id: "feedback", label: "Feedback", icon: MessagesSquare },
   { id: "updates", label: "Updates", icon: Sparkles },
   { id: "server", label: "Server", icon: Server },
   { id: "account", label: "Account", icon: UserCog },
@@ -206,6 +208,11 @@ const TABS = [
 function MasterHome({ me, onOut, onToken }) {
   const [tab, setTab] = useState(() => sessionStorage.getItem("master-tab") || "shops");
   const pick = (t) => { setTab(t); sessionStorage.setItem("master-tab", t); window.scrollTo(0, 0); };
+  const [fresh, setFresh] = useState(0); // new messages from shops (badge on the Feedback tab)
+  useEffect(() => { api.get("/master/feedback").then((r) => setFresh(r.data.new)).catch(() => {}); }, []);
+  const badge = (t) => t.id === "feedback" && fresh > 0 && (
+    <span className="min-w-[1.1rem] h-[1.1rem] px-1 rounded-full bg-[#F5C451] text-[#2A2170] text-[0.6875rem] font-bold grid place-items-center" data-testid="master-feedback-badge">{fresh}</span>
+  );
   return (
     <div className="min-h-screen bg-[#F6F5FC] pb-24 md:pb-10">
       <header className="bg-[#2A2170] text-white">
@@ -220,7 +227,7 @@ function MasterHome({ me, onOut, onToken }) {
           {TABS.map((t) => (
             <button key={t.id} type="button" onClick={() => pick(t.id)} data-testid={`master-tab-${t.id}`}
               className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm rounded-t-xl ${tab === t.id ? "bg-[#F6F5FC] text-[#2A2170] font-semibold" : "text-[#D9D5FF] hover:bg-white/10"}`}>
-              <t.icon size={16} /> {t.label}
+              <t.icon size={16} /> {t.label} {badge(t)}
             </button>
           ))}
         </nav>
@@ -231,6 +238,13 @@ function MasterHome({ me, onOut, onToken }) {
             <h2 className="font-serif font-bold text-2xl text-[#1E1A4D] mb-1">All shops</h2>
             <p className="text-sm text-[#5C5A7A] mb-4">Every shop on your server. Each shop sees only its own data.</p>
             <ShopsPanel master />
+          </>
+        )}
+        {tab === "feedback" && (
+          <>
+            <h2 className="font-serif font-bold text-2xl text-[#1E1A4D] mb-1">Feedback</h2>
+            <p className="text-sm text-[#5C5A7A] mb-4">What shops send you, and your name, phone and reviews on the Stockbook page.</p>
+            <MasterFeedback onNew={setFresh} />
           </>
         )}
         {tab === "updates" && (
@@ -256,11 +270,12 @@ function MasterHome({ me, onOut, onToken }) {
         )}
         {tab === "account" && <AccountPanel me={me} onOut={onOut} onToken={onToken} />}
       </main>
-      <nav className="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-[#E4E1F5] grid grid-cols-4 pb-[env(safe-area-inset-bottom)]">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-[#E4E1F5] grid grid-cols-5 pb-[env(safe-area-inset-bottom)]">
         {TABS.map((t) => (
           <button key={t.id} type="button" onClick={() => pick(t.id)} data-testid={`master-mtab-${t.id}`}
-            className={`flex flex-col items-center gap-0.5 py-2 text-xs ${tab === t.id ? "text-[#3B2F8F] font-semibold" : "text-[#7A789A]"}`}>
+            className={`relative flex flex-col items-center gap-0.5 py-2 text-xs ${tab === t.id ? "text-[#3B2F8F] font-semibold" : "text-[#7A789A]"}`}>
             <t.icon size={20} /> {t.label}
+            <span className="absolute top-1 left-1/2 ml-2">{badge(t)}</span>
           </button>
         ))}
       </nav>
