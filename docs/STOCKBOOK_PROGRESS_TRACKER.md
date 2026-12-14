@@ -1,6 +1,6 @@
 # Stockbook — Progress Tracker
 
-Last updated: 2026-12-14 (Prompt 2.3) · Every task has one ID; details are in the document named in "Doc". Status: `todo`, `in progress`, `on branch` (done, waiting for the owner to merge), `done` (in `main`), `blocked`.
+Last updated: 2026-12-14 (Prompt 2.4) · Every task has one ID; details are in the document named in "Doc". Status: `todo`, `in progress`, `on branch` (done, waiting for the owner to merge), `done` (in `main`), `blocked`.
 
 Doc key RUNBOOK = `RUNBOOK_RELEASE_AND_RECOVERY.md` (release, rollback, backups, recovery).
 
@@ -73,6 +73,10 @@ Business plan · PostgreSQL (only with evidence) · Vite instead of Create React
 | HF-02 | Hotfix release gate: re-verified `46b543d`, off-server backup commands, device checklist, rollback, incident review | `HOTFIX_RELEASE_GATE.md`; waiting for the owner's release approval |
 | REPO-01 | Plan for making the repository private (dependencies, order, limits) | `PRIVATE_REPO_PLAN.md`; visibility **not changed**; server's own APK copies checked (1.22); deploy key still to be confirmed by the owner in Master → Updates |
 | TAL-04 | Owner's guide for checking the Tally features on real Tally (test server, Tally copy, sample, preview only) | `TALLY_REAL_VALIDATION.md`; needs a test server (owner approval) |
+| HF-03 | Older cached app copies may not change the shortage list until they load the new app (answered 401, the one refusal the older app keeps entries for) | `hotfix/legacy-sync-guard` `9a1f4af` on top of `46b543d`; backend 134 passed, JS 27 passed; **waiting for the owner's choice: release #142 alone or #142 + this** |
+| STG-01 | Test server (staging) mode + installer + guide | on `commercial-readiness` (`5c04b90`, `STAGING_ENVIRONMENT.md`); **server not created yet** (owner: second Oracle Always Free server, ₹0) |
+| TST-12 | The old-Excel (.xls) test was skipped (test-only package `xlwt` missing) | `xlwt` added to `requirements-dev.txt` on `commercial-readiness`; passes on the hotfix, BUG-T1 and commercial-readiness copies |
+| BAK-01 | Off-server backup before the hotfix: login key + inventory + restore check | steps tested on test files (`HOTFIX_RELEASE_GATE.md` A5); **owner has not run them yet** |
 
 ## Emergency hotfix (2026-12-14) — ready, **not merged, not deployed**
 
