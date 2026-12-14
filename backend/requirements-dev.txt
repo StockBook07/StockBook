@@ -1,0 +1,4 @@
+# Only for running the tests (CI and developers), not needed on a shop server
+-r requirements.txt
+pytest>=7,<10
+httpx>=0.24,<1

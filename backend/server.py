@@ -6865,6 +6865,44 @@ def _backup_all() -> dict:
                 if sid == shops.MAIN:
                     raise
                 logger.exception("Backup of shop %s failed", sid)
+    try:
+        _backup_accounts()
+    except Exception:
+        logger.exception("Backup of the shop list (accounts.db) failed")
+    return out
+
+
+ACCOUNTS_BACKUP_DIR = "backups-accounts"
+
+
+def _backup_accounts() -> Path:
+    """A checked local copy of accounts.db (shop list, plans, login index, Master login), kept on the
+    server only (never sent to any shop's Gmail or download), same keep plan as the daily backups."""
+    folder = DATA_DIR / ACCOUNTS_BACKUP_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(folder, 0o700)
+    except OSError:
+        pass
+    out = folder / f"stockbook-{datetime.now():%Y-%m-%d_%H%M%S}.db"
+    src = sqlite3.connect(f"file:{shops.BASE / 'accounts.db'}?mode=ro", uri=True)
+    dst = sqlite3.connect(str(out))
+    try:
+        with dst:
+            src.backup(dst)
+        ok = dst.execute("PRAGMA integrity_check").fetchone()[0]
+        n = dst.execute("SELECT count(*) FROM shops").fetchone()[0]
+    finally:
+        src.close()
+        dst.close()
+    if ok != "ok" or n < 1:
+        out.unlink(missing_ok=True)
+        raise RuntimeError(f"the copy of accounts.db did not check out ({ok}, {n} shops)")
+    try:
+        os.chmod(out, 0o600)
+    except OSError:
+        pass
+    backup._prune(folder, 0)
     return out
 
 

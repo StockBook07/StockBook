@@ -3,6 +3,7 @@ import { api } from "../lib/api";
 import { setBackgroundAlerts } from "../lib/device";
 import { clearSavedCopies } from "../lib/savedCopy";
 import { refreshDaily } from "../lib/daily";
+import { setQueueOwner, mineWaiting, failed as failedEntries } from "../lib/offlineQueue";
 
 const AuthContext = createContext(null);
 
@@ -28,6 +29,9 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     refresh();
   }, [refresh]);
+
+  // Entries saved on this phone without internet belong to whoever made them: tell the queue who is here
+  useEffect(() => { setQueueOwner(user || null); }, [user]);
 
   // The app opened from the login saved on the phone, and the server says that login has ended
   useEffect(() => {
@@ -59,7 +63,17 @@ export function AuthProvider({ children }) {
     return accept(data);
   }, [accept]);
 
+  /** Returns false when the person chose to stay logged in (entries not sent yet). */
   const logout = useCallback(async () => {
+    const waiting = mineWaiting();
+    const notSent = failedEntries().length;
+    if (waiting || notSent) {
+      const parts = [];
+      if (waiting) parts.push(`${waiting} ${waiting === 1 ? "entry is" : "entries are"} saved on this phone and not sent yet (no internet).`);
+      if (notSent) parts.push(`${notSent} ${notSent === 1 ? "entry was" : "entries were"} refused by the server (see "Couldn't send").`);
+      const ok = window.confirm(`${parts.join("\n")}\n\nThey stay on this phone and are sent only when you log in here again — never under someone else's login.\n\nLog out anyway?`);
+      if (!ok) return false;
+    }
     setBackgroundAlerts(false); // phone app: stop checking for urgent items
     try {
       await api.post("/auth/logout");
@@ -70,6 +84,7 @@ export function AuthProvider({ children }) {
     await clearSavedCopies();
     setUser(false);
     refreshDaily(true);
+    return true;
   }, []);
 
   return (

@@ -90,7 +90,10 @@ def cmd_create_admin():
 
 
 def cmd_backup():
+    """The nightly backup (server-setup: stockbook-backup.timer): the owner's shop, then every other shop
+    in its own folder, then the shop list (accounts.db). Returns 3 if anything failed (the others still run)."""
     server.init_db()
+    code = 0
     st = backup.run_backup(server.DB_PATH, server.PHOTOS_DIR, server.DATA_DIR)
     print(f"Backup saved on this computer: {Path(st['local_dir']) / st['file']}"
           + (f" (+{st['photos_copied']} new photos)" if st["photos_copied"] else ""))
@@ -98,8 +101,23 @@ def cmd_backup():
         print(f"Extra copy saved on: {st['extra_dir']}")
     elif st["extra_ok"] is False:
         print(f"WARNING: could not save the extra copy to {st['extra_dir']}: {st['extra_error']}")
-        return 3
-    return 0
+        code = 3
+    for sid in server.shops.all_ids():
+        if sid == server.shops.MAIN:
+            continue
+        try:
+            with server.shops.use(sid):
+                server._backup_shop()
+            print(f"Shop {sid}: backup saved")
+        except Exception as e:  # one shop failing must not stop the others
+            print(f"WARNING: backup of shop {sid} failed: {e}")
+            code = 3
+    try:
+        print(f"Shop list (accounts.db) saved: {server._backup_accounts()}")
+    except Exception as e:
+        print(f"WARNING: backup of the shop list failed: {e}")
+        code = 3
+    return code
 
 
 def cmd_set_backup_dir(value: str):
