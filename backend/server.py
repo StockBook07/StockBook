@@ -7246,9 +7246,10 @@ def _shop_of_request(request: Request) -> int:
 
 # Shortage-list changes from an older copy of the app (cached on a phone before the offline fix) are refused
 # until that phone has loaded the new app, which then keeps its unsent entries aside for the owner instead of
-# sending them under whoever is logged in. 401 is the one answer the older app keeps an entry for (it drops
-# entries on any other refusal), so nothing waiting on such a phone is lost. Only the app sends X-Device-Id;
-# integrations (Tally, backup, supplier links) and other screens are not affected.
+# sending them under whoever is logged in. 401 is the one answer every older app version keeps an entry for
+# (it drops entries on any other refusal), so nothing waiting on such a phone is lost. The app is recognised by
+# X-Device-Id (app copies from 10 Dec 2026 on) or by being a browser / the phone app's web view (a "Mozilla/"
+# User-Agent, for older copies). Integrations (Tally, backup, supplier links) and other screens are not affected.
 SYNC_PROTOCOL = 2
 OLD_APP_MESSAGE = ("Stockbook has been updated. Please refresh the app (close it and open it again), then save again. "
                    "Nothing saved on this phone is lost.")
@@ -7260,7 +7261,7 @@ def _old_app_shortage_change(request: Request) -> bool:
     path = request.url.path
     if path != "/api/logs" and not path.startswith("/api/logs/"):
         return False
-    if not request.headers.get("X-Device-Id"):
+    if not request.headers.get("X-Device-Id") and "Mozilla/" not in (request.headers.get("User-Agent") or ""):
         return False
     try:
         return int(request.headers.get("X-Stockbook-Sync") or 0) < SYNC_PROTOCOL

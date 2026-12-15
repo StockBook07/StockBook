@@ -66,8 +66,19 @@ def test_old_app_cannot_change_the_shortage_list(tmp_path, monkeypatch):
         # The login is not ended by the refusal
         assert c.post("/api/logs", json=note("AFTER REFRESH", "c-after"), headers=new).status_code == 200
 
-        # Requests without a device id (integrations, scripts, tests) are not affected
-        assert c.post("/api/logs", json=note("NO DEVICE", "c-nodev"), headers=e).status_code == 200
+        # An app copy from before 10 Dec (no device id) in a browser or the phone app: also refused, with the message
+        for ua in ("Mozilla/5.0 (Linux; Android 13; SM-A145F) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36 StockbookApp/1.3",
+                   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36"):
+            r = c.post("/api/logs", json=note("VERY OLD APP", "c-veryold"), headers={**e, "User-Agent": ua})
+            assert r.status_code == 401 and r.json()["old_app"] is True
+            # the same browser with the new app works
+            assert c.post("/api/logs", json=note("NEW IN BROWSER", "c-nb-" + ua[-8:]),
+                          headers={**e, "User-Agent": ua, "X-Stockbook-Sync": "2"}).status_code == 200
+        assert "VERY OLD APP" not in names(c, new)
+
+        # Requests that are not from the app (scripts, integrations, tests: no device id, not a browser) are not affected
+        assert c.post("/api/logs", json=note("NO DEVICE", "c-nodev"), headers={**e, "User-Agent": "curl/8.5"}).status_code == 200
+        assert c.post("/api/logs", json=note("NO DEVICE 2", "c-nodev2"), headers=e).status_code == 200
 
 
 def test_other_screens_still_work_from_the_older_app(tmp_path, monkeypatch):
