@@ -39,7 +39,7 @@ def test_alert_settings_and_emails(tmp_path, monkeypatch):
         assert {ch["name"] for ch in first["checks"]} >= {"Disk space", "Backups", "Database health", "Login attacks"}
         n = len(sent)
         # A new admin login and many wrong passwords: one email with both
-        c.post("/api/users", json={"username": "boss2", "name": "Boss Two", "password": "x1234", "role": "admin"}, headers=a)
+        c.post("/api/users", json={"username": "boss2", "name": "Boss Two", "password": "x12345", "role": "admin"}, headers=a)
         for _ in range(25):
             c.post("/api/auth/login", json={"username": "papa", "password": "wrong"}, headers={"X-Forwarded-For": "9.9.9.9"})
         last = c.post("/api/monitor/check", headers=a).json()["last"]
@@ -209,11 +209,9 @@ def test_gmail_account_card(tmp_path, monkeypatch):
         assert c.get("/api/gmail-account", headers=e).status_code == 403
         assert c.put("/api/gmail-account", json={"user": "shop@gmail.com", "password": "short"}, headers=a).status_code == 400
         r = c.put("/api/gmail-account", json={"user": "shop@gmail.com", "password": "abcd efgh ijkl mnop"}, headers=a).json()
-        assert r == {"user": "shop@gmail.com", "password_saved": True}
-        # The eye shows the saved app password (admin only)
-        assert c.get("/api/gmail-account/password", headers=a).json() == {"password": "abcdefghijklmnop"}
-        assert c.get("/api/gmail-account/password", headers=e).status_code == 403
-        assert c.get("/api/gmail-account/password", params={"which": "alerts"}, headers=a).json() == {"password": "abcdefghijklmnop"}
+        assert r["user"] == "shop@gmail.com" and r["password_saved"] is True and "abcdefghijklmnop" not in str(r)
+        # The saved app password is never shown (no "eye" any more)
+        assert c.get("/api/gmail-account/password", headers=a).status_code in (404, 405)
         # Used by the Gmail backup and by the alert emails
         assert c.get("/api/gbackup", headers=a).json()["user"] == "shop@gmail.com"
         m = c.get("/api/monitor", headers=a).json()
@@ -222,9 +220,11 @@ def test_gmail_account_card(tmp_path, monkeypatch):
         assert c.post("/api/gmail-account/test", headers=a).json()["ok"] and checked[-1] == ("shop@gmail.com", "abcdefghijklmnop")
         # Changing only the address keeps the password; resetting replaces it
         c.put("/api/gmail-account", json={"user": "other@gmail.com"}, headers=a)
-        assert c.get("/api/gmail-account/password", headers=a).json()["password"] == "abcdefghijklmnop"
+        c.post("/api/gmail-account/test", headers=a)
+        assert checked[-1] == ("other@gmail.com", "abcdefghijklmnop")
         c.put("/api/gmail-account", json={"user": "other@gmail.com", "password": "qrstuvwxyzabcdef"}, headers=a)
-        assert c.get("/api/gmail-account/password", headers=a).json()["password"] == "qrstuvwxyzabcdef"
+        c.post("/api/gmail-account/test", headers=a)
+        assert checked[-1] == ("other@gmail.com", "qrstuvwxyzabcdef")
 
 
 def test_auto_health_check_every_6_hours_and_switch(tmp_path, monkeypatch):

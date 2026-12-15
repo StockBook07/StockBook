@@ -16,7 +16,7 @@ import { OwnerShopsLink, ShopPlanCard, MasterSetupCard } from "../components/Sho
 import { useAuth } from "../context/AuthContext";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { AlertTriangle, Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square, Eye, EyeOff, Contact, MessageCircle, Pencil, Search, X, Users, Truck, Languages, Type } from "lucide-react";
+import { AlertTriangle, Plus, Trash2, User, KeyRound, GitMerge, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square, Contact, MessageCircle, Pencil, Search, X, Users, Truck, Languages, Type, Ban, ShieldCheck, History } from "lucide-react";
 import { askNotificationPermission, notificationsSupported, notify, canPickContact, pickContact, whatsappUrl, openExternal, saveDownload } from "../lib/device";
 import { reloadToNewest } from "../lib/reload";
 import { CATEGORIES } from "../lib/categories";
@@ -29,6 +29,8 @@ import MotionCard from "../components/MotionCard";
 import FeaturesCard from "../components/FeaturesCard";
 import UpdateCard from "../components/UpdateCard";
 import DevicesPanel from "../components/DevicesPanel";
+import ComputerKey from "../components/ComputerKey";
+import { ResetPassword, ChangeMyPassword, BlockLogin, unblockLogin, LoginHistory, StatusChips } from "../components/StaffPasswordTools";
 
 // Every supplier with its sections, to check and change them in one place
 function SuppliersBySection({ suppliers, onChange }) {
@@ -196,31 +198,11 @@ function likelyDuplicates(suppliers) {
 
 
 function UserRow({ u, isMe, onDelete, onChanged }) {
-  const [shown, setShown] = useState(null);     // the password, once the eye is pressed
-  const [editing, setEditing] = useState(false);
-  const [pw, setPw] = useState("");
-  const [showNew, setShowNew] = useState(false);
-  const [busy, setBusy] = useState(false);
-
-  const toggleEye = async () => {
-    if (shown !== null) { setShown(null); return; }
-    try {
-      const { data } = await api.get(`/users/${u.id}/password`);
-      setShown(data.password ?? "");
-    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
-  };
-  const save = async (e) => {
-    e.preventDefault();
-    if (pw.length < 4) { toast.error("Password must be at least 4 characters"); return; }
-    setBusy(true);
-    try {
-      const { data } = await api.put(`/users/${u.id}/password`, { password: pw });
-      if (data.token) localStorage.setItem("access_token", data.token); // my own: stay logged in here
-      toast.success(isMe ? "Your password is changed. Other devices need to log in again." : `Password changed for ${u.name}. They need to log in again.`);
-      setEditing(false); setPw(""); setShown(null); onChanged();
-    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
-    finally { setBusy(false); }
-  };
+  // Nobody can see a password: the owner resets it (temporary or new), blocks a login, or looks at its history
+  const [open, setOpen] = useState(""); // "reset" | "mine" | "block" | "history"
+  const toggle = (k) => setOpen((v) => (v === k ? "" : k));
+  const done = () => { setOpen(""); onChanged(); };
+  const smallBtn = "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-[#1A2E2C] border border-[#D9E6E3] bg-white hover:bg-[#EAF3F1]";
 
   return (
     <li className="rounded-xl bg-[#F5FAF9] border border-[#D9E6E3] px-3 py-2.5" data-testid={`user-${u.id}`}>
@@ -236,22 +218,30 @@ function UserRow({ u, isMe, onDelete, onChanged }) {
           <div className="text-[0.6875rem] uppercase tracking-wider text-[#5B6F6B]">Username</div>
           <div className="text-[#1A2E2C] font-mono" data-testid={`username-${u.id}`}>{u.username}</div>
         </div>
-        <div className="text-sm min-w-[7.5rem]">
-          <div className="text-[0.6875rem] uppercase tracking-wider text-[#5B6F6B]">Password</div>
-          <div className="flex items-center gap-1.5">
-            <span className="font-mono text-[#1A2E2C]" data-testid={`password-${u.id}`}>
-              {shown === null ? "••••••••" : shown === "" ? <span className="font-sans text-xs text-[#5B6F6B]">Not saved — set a new one to see it</span> : shown}
-            </span>
-            <button type="button" onClick={toggleEye} title={shown === null ? "Show password" : "Hide password"} data-testid={`eye-${u.id}`}
-              className="p-1 rounded-full text-[#5B6F6B] hover:text-[#1A2E2C] hover:bg-white">
-              {shown === null ? <Eye size={16} strokeWidth={1.75} /> : <EyeOff size={16} strokeWidth={1.75} />}
+        <div className="min-w-[7.5rem]"><StatusChips u={u} /></div>
+        <div className="flex flex-wrap items-center gap-1 ml-auto">
+          {isMe ? (
+            <button data-testid={`change-my-password-${u.id}`} onClick={() => toggle("mine")} className={smallBtn}>
+              <KeyRound size={13} /> Change my password
             </button>
-          </div>
-        </div>
-        <div className="flex items-center gap-1 ml-auto">
-          <button data-testid={`reset-password-${u.id}`} onClick={() => setEditing((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-[#1A2E2C] border border-[#D9E6E3] bg-white hover:bg-[#EAF3F1]">
-            <KeyRound size={13} /> Change password
+          ) : (
+            <>
+              <button data-testid={`reset-password-${u.id}`} onClick={() => toggle("reset")} className={smallBtn}>
+                <KeyRound size={13} /> Reset password
+              </button>
+              {u.blocked ? (
+                <button data-testid={`unblock-user-${u.id}`} onClick={() => unblockLogin(u, done)} className={smallBtn}>
+                  <ShieldCheck size={13} /> Unblock
+                </button>
+              ) : (
+                <button data-testid={`block-user-${u.id}`} onClick={() => toggle("block")} className={smallBtn}>
+                  <Ban size={13} /> Block
+                </button>
+              )}
+            </>
+          )}
+          <button data-testid={`history-user-${u.id}`} onClick={() => toggle("history")} className={smallBtn} title="Logins and password changes">
+            <History size={13} /> History
           </button>
           {!isMe && (
             <button data-testid={`delete-user-${u.id}`} onClick={onDelete} title="Delete login" className="p-2 rounded-full text-[#5B6F6B] hover:text-[#B04A3A] hover:bg-[#F7E9E4]">
@@ -260,20 +250,10 @@ function UserRow({ u, isMe, onDelete, onChanged }) {
           )}
         </div>
       </div>
-      {editing && (
-        <form onSubmit={save} className="mt-3 flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#D9E6E3] bg-white">
-            <input autoFocus type={showNew ? "text" : "password"} value={pw} onChange={(e) => setPw(e.target.value)}
-              placeholder={`New password for ${u.name}`} data-testid={`new-password-${u.id}`}
-              className="w-52 text-sm bg-transparent focus:outline-none" />
-            <button type="button" onClick={() => setShowNew((v) => !v)} className="text-[#5B6F6B] hover:text-[#1A2E2C]" title={showNew ? "Hide" : "Show"}>
-              {showNew ? <EyeOff size={15} strokeWidth={1.75} /> : <Eye size={15} strokeWidth={1.75} />}
-            </button>
-          </div>
-          <button type="submit" disabled={busy} data-testid={`save-password-${u.id}`} className="pill-btn px-4 py-1.5 bg-[#0F766E] text-white text-xs disabled:opacity-50">Save</button>
-          <button type="button" onClick={() => { setEditing(false); setPw(""); }} className="px-3 py-1.5 text-xs text-[#5B6F6B]">Cancel</button>
-        </form>
-      )}
+      {open === "reset" && <ResetPassword u={u} onDone={done} onClose={() => setOpen("")} />}
+      {open === "mine" && <ChangeMyPassword onDone={done} onClose={() => setOpen("")} />}
+      {open === "block" && <BlockLogin u={u} onDone={done} onClose={() => setOpen("")} />}
+      {open === "history" && <LoginHistory u={u} onClose={() => setOpen("")} />}
     </li>
   );
 }
@@ -293,7 +273,7 @@ export default function Settings() {
   const [supplierName, setSupplierName] = useState("");
   const [newDeals, setNewDeals] = useState([]);
   const [users, setUsers] = useState([]);
-  const [newUser, setNewUser] = useState({ name: "", username: "", password: "", role: "employee" });
+  const [newUser, setNewUser] = useState({ name: "", username: "", password: "", role: "employee", must_change: true });
 
   const load = useCallback(async () => {
     try {
@@ -401,11 +381,6 @@ export default function Settings() {
       else await navigator.clipboard.writeText(text);
       toast.success(`${what} copied`);
     } catch { toast.error("Couldn't copy — select it and copy by hand"); }
-  };
-  const renewKey = async (name) => {
-    if (!window.confirm("Make a new key? The old key stops working, so you'll have to enter the new one on that computer.")) return;
-    try { await api.post(`/keys/${name}/new`); loadKeys(); toast.success("New key made"); }
-    catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
 
   // ---- Full backup download / restore ----
@@ -612,7 +587,7 @@ export default function Settings() {
     e.preventDefault();
     try {
       await api.post("/users", newUser);
-      setNewUser({ name: "", username: "", password: "", role: "employee" });
+      setNewUser({ name: "", username: "", password: "", role: "employee", must_change: true });
       load(); toast.success("Account created");
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
@@ -667,7 +642,7 @@ export default function Settings() {
           </p>
         </SettingsSection>
         <SettingsSection id="team-card" keywords="password login user staff employee account username role admin" title="Team accounts" icon={Users}
-          desc={<>Logins for father, staff and yourself. Tap the eye to see a password, or change it.</>}>
+          desc={<>Logins for father, staff and yourself. Passwords are never shown: to help someone who forgot theirs, tap Reset password.</>}>
           <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_17rem] items-start">
           <ul className="space-y-2" data-testid="users-list">
             {users.map((u) => (
@@ -684,7 +659,11 @@ export default function Settings() {
                 <option value="desk">Desk (shop phone for visiting suppliers)</option>
               </select>
               <input data-testid="new-user-email" type="text" autoCapitalize="none" required value={newUser.username} onChange={(e) => setNewUser({ ...newUser, username: e.target.value })} placeholder="Mobile number (used to log in)" className="px-4 py-2.5 rounded-xl border border-[#D9E6E3] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30" />
-              <PasswordInput testid="new-user-password" required value={newUser.password} onChange={(v) => setNewUser({ ...newUser, password: v })} placeholder="Password" className="w-full px-4 py-2.5 rounded-xl border border-[#D9E6E3] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30" />
+              <PasswordInput testid="new-user-password" required value={newUser.password} onChange={(v) => setNewUser({ ...newUser, password: v })} placeholder="Password (6 or more)" className="w-full px-4 py-2.5 rounded-xl border border-[#D9E6E3] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30" />
+              <label className="flex items-start gap-2 text-xs text-[#1A2E2C] sm:col-span-2 lg:col-span-1">
+                <input type="checkbox" className="mt-0.5" checked={newUser.must_change} onChange={(e) => setNewUser({ ...newUser, must_change: e.target.checked })} data-testid="new-user-must-change" />
+                They choose their own password at the first login
+              </label>
             </div>
             <button data-testid="create-user-btn" type="submit" className="pill-btn mt-3 w-full sm:w-auto lg:w-full px-6 py-2.5 bg-[#0F766E] text-white text-sm">Create account</button>
           </form>
@@ -875,7 +854,7 @@ export default function Settings() {
 
         {keys && (
           <SettingsSection id="keys-settings" keywords="key api token computer connect" title="Keys for other computers" icon={KeyRound}
-            desc={<>Type these into the helper scripts on the Tally computer and the shop laptop. Keep them private, like passwords.</>}>
+            desc={<>Type these into the helper scripts on the Tally computer and the shop laptop. Only their end shows; type your password to see a whole key. Keep them private, like passwords.</>}>
             <div className="mt-4 space-y-3 text-sm">
               <div className="rounded-xl bg-[#F5FAF9] border border-[#D9E6E3] p-3">
                 <div className="text-xs uppercase tracking-wider text-[#5B6F6B]">Server address</div>
@@ -885,17 +864,7 @@ export default function Settings() {
                 </div>
               </div>
               {[["tally_push_key", "Tally upload key"], ["backup_key", "Backup key"]].map(([name, label]) => (
-                <div key={name} className="rounded-xl bg-[#F5FAF9] border border-[#D9E6E3] p-3" data-testid={`key-${name}`}>
-                  <div className="text-xs uppercase tracking-wider text-[#5B6F6B]">{label}</div>
-                  <div className="text-xs text-[#5B6F6B]">{keys[name]?.about}</div>
-                  <div className="flex items-center justify-between gap-2 mt-1">
-                    <code className="break-all">{keys[name]?.key}</code>
-                    <div className="flex shrink-0">
-                      <button onClick={() => copy(keys[name]?.key, label)} className="p-2 rounded-full hover:bg-white" title="Copy"><Copy size={14} /></button>
-                      <button onClick={() => renewKey(name)} className="p-2 rounded-full hover:bg-white" title="Make a new key"><RefreshCw size={14} /></button>
-                    </div>
-                  </div>
-                </div>
+                <ComputerKey key={name} name={name} label={label} info={keys[name]} copy={copy} onChanged={loadKeys} />
               ))}
             </div>
           </SettingsSection>

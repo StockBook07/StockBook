@@ -48,7 +48,7 @@ def test_shops_are_kept_apart(tmp_path, monkeypatch):
         assert r.status_code == 503
         with server.open_db() as conn:
             server._put_settings(conn, {"smtp_host": "smtp.example.com", "alert_email": "owner@example.com", "shop_name": "Garg Medicos"})
-        c.post("/api/users", json={"username": "ravi", "name": "Ravi", "password": "p123"}, headers=a)
+        c.post("/api/users", json={"username": "ravi", "name": "Ravi", "password": "p12345"}, headers=a)
         c.post("/api/logs", json={"medicine_name": "Dolo 650", "quantity": "Nil", "category": "ethical"}, headers=a)
         stamp1 = c.get("/api/changes", headers=a).json()["stamp"]
 
@@ -78,13 +78,13 @@ def test_shops_are_kept_apart(tmp_path, monkeypatch):
             assert r.status_code == 200 and r.json()["shop"]["id"] == 2, login
         assert c.post("/api/auth/login", json={"username": "9876543210", "password": "wrong"}).status_code == 401
         # Shop 1 still logs in with its usernames
-        assert c.post("/api/auth/login", json={"username": "ravi", "password": "p123"}).json()["shop"]["id"] == 1
+        assert c.post("/api/auth/login", json={"username": "ravi", "password": "p12345"}).json()["shop"]["id"] == 1
 
         # Staff of the new shop: a name someone else uses is refused; their mobile number works
-        r = c.post("/api/users", json={"username": "ravi", "name": "Ravi 2", "password": "p123"}, headers=s)
+        r = c.post("/api/users", json={"username": "ravi", "name": "Ravi 2", "password": "p12345"}, headers=s)
         assert r.status_code == 400
-        assert c.post("/api/users", json={"username": "91234 56780", "name": "Amit", "password": "p123"}, headers=s).status_code == 200
-        st = c.post("/api/auth/login", json={"username": "9123456780", "password": "p123"}).json()
+        assert c.post("/api/users", json={"username": "91234 56780", "name": "Amit", "password": "p12345"}, headers=s).status_code == 200
+        st = c.post("/api/auth/login", json={"username": "9123456780", "password": "p12345"}).json()
         assert st["shop"]["id"] == 2 and st["role"] == "employee"
         r = c.post("/api/logs", json={"medicine_name": "Sharma Only Syrup", "quantity": "Nil", "category": "ethical"}, headers=H(st["token"]))
         assert r.status_code == 200, r.text
@@ -106,8 +106,8 @@ def test_shops_are_kept_apart(tmp_path, monkeypatch):
         assert c.get("/api/monitor", headers=s).status_code == 403
 
         # Keys and supplier links carry the shop
-        assert c.get("/api/keys", headers=s).json()["tally_push_key"]["key"].startswith("2.")
-        assert not c.get("/api/keys", headers=a).json()["tally_push_key"]["key"].startswith("1.")
+        assert c.post("/api/keys/tally_push_key/show", headers=s, json={"admin_password": "secret1"}).json()["key"].startswith("2.")
+        assert not c.post("/api/keys/tally_push_key/show", headers=a, json={"admin_password": "pw1234"}).json()["key"].startswith("1.")
         sup = c.post("/api/suppliers", json={"name": "Sharma Agency"}, headers=s).json()
         link = c.post(f"/api/supplier-links/{sup['id']}", json={}, headers=s).json()["token"]
         assert link.startswith("2.")
@@ -173,7 +173,7 @@ def test_forgot_password(tmp_path, monkeypatch):
         assert r.status_code == 200 and sent[-1][0] == "owner@example.com"
         # Staff without an email: ask the owner
         a = H(c.post("/api/auth/login", json={"username": "papa", "password": "pw1234"}).json()["token"])
-        c.post("/api/users", json={"username": "ravi", "name": "Ravi", "password": "p123"}, headers=a)
+        c.post("/api/users", json={"username": "ravi", "name": "Ravi", "password": "p12345"}, headers=a)
         r = c.post("/api/auth/forgot/start", json={"login": "ravi"})
         assert r.status_code == 400 and "shop owner" in r.json()["detail"]
 

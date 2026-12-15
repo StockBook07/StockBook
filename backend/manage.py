@@ -79,8 +79,8 @@ def cmd_create_admin():
         else:
             name = input("Display name (e.g. Papa): ").strip() or username
             conn.execute(
-                "INSERT INTO users (id, username, name, role, password_hash, password_view, created_at) VALUES (?, ?, ?, 'admin', ?, ?, ?)",
-                (server.new_id(), username, name, server.hash_password(pw), server.seal_password(pw), datetime.now(timezone.utc).isoformat()),
+                "INSERT INTO users (id, username, name, role, password_hash, created_at) VALUES (?, ?, ?, 'admin', ?, ?)",
+                (server.new_id(), username, name, server.hash_password(pw), datetime.now(timezone.utc).isoformat()),
             )
             print(f"Admin '{username}' created.")
     first = server.DATA_DIR / "FIRST_LOGIN.txt"
