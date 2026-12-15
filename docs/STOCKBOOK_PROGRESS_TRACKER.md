@@ -76,7 +76,7 @@ Business plan · PostgreSQL (only with evidence) · Vite instead of Create React
 | HF-03 | Older cached app copies (including those from before 10 Dec) may not change the shortage list until they load the new app (401, the one refusal every older version keeps entries for) | **approved** for the emergency release; `9a1f4af` + `6df3526` on `hotfix/legacy-sync-guard`; combined PR #143 (replaces #142), not merged |
 | STG-01 | Test server (staging) mode + installer + guide; live/test logins and keys do not cross (tested) | on `commercial-readiness`; **server not created yet** (owner: second Oracle Always Free server, ₹0) |
 | TST-12 | The old-Excel (.xls) test was skipped (test-only package `xlwt` missing) | `xlwt` added to `requirements-dev.txt` on `commercial-readiness`; passes on the hotfix, BUG-T1 and commercial-readiness copies |
-| BAK-01 | Off-server backup before the hotfix: databases, shop list, login key, photos, set-up files, inventory, restore check | `server-setup/pre-release-backup.sh` (`cd64a7f`), tested on test files; **owner has not run it yet** |
+| BAK-01 | Off-server backup before the hotfix: databases, shop list, login key, photos, set-up files, inventory, restore check | **done 2026-12-15 12:55 by the owner**: 1 shop, 16,613 medicines, all `check=ok`; locked copy on the owner's laptop, SHA-256 matched; opened again with the passphrase and every database checked ok; download copy removed, locked copy kept on the server. Not yet restored onto a separate server (staging drill later) |
 
 ## Emergency hotfix (2026-12-14) — ready, **not merged, not deployed**
 
