@@ -68,7 +68,7 @@ export default function AppShell({ children }) {
   }, [open]);
 
   const handleLogout = async () => {
-    await logout();
+    if (!(await logout())) return;
     navigate("/login");
   };
 

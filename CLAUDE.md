@@ -8,14 +8,32 @@
 - The owner doesn't code: explain things simply, without technical jargon.
 - In chat, use the 😊 emoji instead of 🙂.
 
-## Getting changes into the app
-- The app's **Update app** button only takes new versions from `main` (see `backend/updater.py`).
-- The owner wants every finished change in the app: once the build and tests pass, push the branch,
-  open the PR and **merge it into `main` yourself**, without asking first.
-- Use the REST API (`gh api repos/StockBook07/stockbook/pulls ...`, then
-  `gh api -X PUT repos/StockBook07/stockbook/pulls/<n>/merge -f merge_method=merge`).
-- If the merge is blocked, give the owner the PR link with simple steps:
-  open it → Merge pull request → Confirm merge → press Update app.
+## Getting changes into the app — owner approval required (since 2026-12-14)
+The owner decided on controlled releases. These rules replace the old "merge it yourself" rule.
+
+**Never, without the owner's explicit approval in the conversation for that specific change:**
+- merge anything into `main` (no PR merge through the API, no push to `main`);
+- move a release branch (`release/stable`, `release/beta`) or run the *Release* workflow;
+- run the *Publish Android app* workflow, or push to `apk-files` / `apk-files-beta`, or change the `apk-latest` release;
+- deploy to, restart or change the production server, its databases or any shop's data;
+- change repository settings, visibility, branch protection, or rewrite Git history (no force-push to shared branches).
+
+**What to do instead:**
+- Work on the development branch you were given (commercial-readiness work goes on `commercial-readiness`,
+  emergency fixes on a `hotfix/...` branch made from the live version).
+- Run the backend tests and the frontend build before every push; report the exact results.
+- Push the branch, then tell the owner what is ready and **ask** whether to open a PR / merge. When asking,
+  name the change and the target plainly (e.g. "Kya main feedback wala kaam `main` mein merge kar doon?").
+- An approval covers only the change it names.
+
+**Important until the switch to release branches is done:** the live server still follows `main`
+(its updater and the *tell-server* workflow), so a merge into `main` reaches every shop. Treat any merge
+into `main` as a production release and never do it without the owner's approval for that exact change.
+The planned controlled-release setup (`release/stable`, *Release* workflow) is described in
+`docs/RUNBOOK_RELEASE_AND_RECOVERY.md` on the `commercial-readiness` branch. Phone apps reach phones only
+through the owner-run Android workflow.
+
+Never print secrets (keys, passwords, tokens, `.env` values) in chat, docs or commits; name only where they live.
 
 ## Features list (Settings → Features, the public /features page and the brochure PDF)
 - It all comes from `backend/app_features.json`. Whenever you add a feature a shop owner would care about,

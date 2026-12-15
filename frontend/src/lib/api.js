@@ -5,6 +5,7 @@ import { MASTER_TOKEN, isMasterPage } from "./master";
 // Empty by default: the backend serves this app, so API calls go to the same address.
 export const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "";
 export const API = `${BACKEND_URL}/api`;
+export const SYNC_PROTOCOL = "2";
 
 export const api = axios.create({
   baseURL: API,
@@ -29,6 +30,9 @@ api.interceptors.request.use((config) => {
   if (token) config.headers.Authorization = `Bearer ${token}`;
   const device = deviceId();
   if (device) config.headers["X-Device-Id"] = device;
+  // This app's way of sending the shortage list (offline entries kept with their maker, see offlineQueue.js).
+  // The server refuses shortage-list changes from older app copies that don't send it (see server.py).
+  config.headers["X-Stockbook-Sync"] = SYNC_PROTOCOL;
   const model = localStorage.getItem(DEVICE_MODEL);
   if (model) config.headers["X-Device-Model"] = model;
   return config;
