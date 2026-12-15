@@ -7248,8 +7248,36 @@ def _shop_of_request(request: Request) -> int:
     return sid or shops.MAIN
 
 
+# Shortage-list changes from an older copy of the app (cached on a phone before the offline fix) are refused
+# until that phone has loaded the new app, which then keeps its unsent entries aside for the owner instead of
+# sending them under whoever is logged in. 401 is the one answer every older app version keeps an entry for
+# (it drops entries on any other refusal), so nothing waiting on such a phone is lost. The app is recognised by
+# X-Device-Id (app copies from 10 Dec 2026 on) or by being a browser / the phone app's web view (a "Mozilla/"
+# User-Agent, for older copies). Integrations (Tally, backup, supplier links) and other screens are not affected.
+SYNC_PROTOCOL = 2
+OLD_APP_MESSAGE = ("Stockbook has been updated. Please refresh the app (close it and open it again), then save again. "
+                   "Nothing saved on this phone is lost.")
+
+
+def _old_app_shortage_change(request: Request) -> bool:
+    if request.method not in ("POST", "PUT", "PATCH", "DELETE"):
+        return False
+    path = request.url.path
+    if path != "/api/logs" and not path.startswith("/api/logs/"):
+        return False
+    if not request.headers.get("X-Device-Id") and "Mozilla/" not in (request.headers.get("User-Agent") or ""):
+        return False
+    try:
+        return int(request.headers.get("X-Stockbook-Sync") or 0) < SYNC_PROTOCOL
+    except ValueError:
+        return True
+
+
 @app.middleware("http")
 async def _count_changes(request: Request, call_next):
+    if _old_app_shortage_change(request):
+        from fastapi.responses import JSONResponse
+        return JSONResponse(status_code=401, content={"detail": OLD_APP_MESSAGE, "old_app": True})
     if request.url.path.startswith("/api/"):
         shops.CURRENT.set(_shop_of_request(request))
     # The change is counted when it is written to disk (open_db), so a screen that updates at once
