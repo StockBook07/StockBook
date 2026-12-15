@@ -153,7 +153,6 @@ export default function HealthAlertsCard() {
         <label className="text-sm">
           <span className="text-xs uppercase tracking-wider text-[#5B6F6B]">Its app password (16 letters)</span>
           <PasswordInput value={form.smtp_password} onChange={(v) => setForm((f) => ({ ...f, smtp_password: v }))} testid="smtp-password" className={input} wrapClassName="mt-1"
-            reveal={st.password_saved ? () => api.get("/gmail-account/password", { params: { which: "alerts" } }).then((r) => r.data.password) : undefined}
             placeholder={st.password_saved ? "Saved — leave empty to keep it" : "abcd efgh ijkl mnop"} />
         </label>
         <details className="sm:col-span-2 text-xs text-[#5B6F6B]">
@@ -178,7 +177,7 @@ export default function HealthAlertsCard() {
       </form>
       <p className="text-xs text-[#5B6F6B] mt-3">
         App password for Gmail: open <b>myaccount.google.com</b> → Security → turn on <b>2-Step Verification</b> → search <b>App passwords</b> → make one named
-        "Stockbook" → copy the 16 letters here (or set it once in Team accounts → Gmail app password). Your normal Gmail password will not work. Tap the eye to see the saved one.
+        "Stockbook" → copy the 16 letters here (or set it once in Team accounts → Gmail app password). Your normal Gmail password will not work.
       </p>
     </SettingsSection>
   );

@@ -70,7 +70,7 @@ def test_expiry_from_tally_and_supplier_money(tmp_path, monkeypatch):
     server = make_app(tmp_path, monkeypatch)
     with TestClient(server.app) as c:
         a, e, _m = logins(c)
-        k = {"X-Stockbook-Key": c.get("/api/keys", headers=a).json()["tally_push_key"]["key"]}
+        k = {"X-Stockbook-Key": c.post("/api/keys/tally_push_key/show", headers=a, json={"admin_password": "pw1234"}).json()["key"]}
         today = date.today()
         soon = (today + timedelta(days=40)).strftime("%d-%b-%Y")
         later = (today + timedelta(days=400)).strftime("%d-%b-%Y")
@@ -179,7 +179,7 @@ def test_two_way_tally_jobs(tmp_path, monkeypatch):
     server = make_app(tmp_path, monkeypatch)
     with TestClient(server.app) as c:
         a, e, _m = logins(c)
-        k = {"X-Stockbook-Key": c.get("/api/keys", headers=a).json()["tally_push_key"]["key"]}
+        k = {"X-Stockbook-Key": c.post("/api/keys/tally_push_key/show", headers=a, json={"admin_password": "pw1234"}).json()["key"]}
         # Tally's item list arrives: the medicine Tally lacks is "new"
         c.post("/api/medicines", json={"name": "Brand New Tab"}, headers=a)
         assert c.post("/api/tally/push", content=envelope(stock([("Dolo 650", 3)])), headers=k).status_code == 200
@@ -234,7 +234,7 @@ def test_names_for_phone_search_and_quiet_agent(tmp_path, monkeypatch):
         c.post("/api/medicines", json={"name": "Pan 40"}, headers=a)
         assert "items" in c.get("/api/medicines/names", params={"v": full["v"]}, headers=a).json()
         # The Tally computer checking in doesn't make every screen fetch its lists again
-        k = {"X-Stockbook-Key": c.get("/api/keys", headers=a).json()["tally_push_key"]["key"]}
+        k = {"X-Stockbook-Key": c.post("/api/keys/tally_push_key/show", headers=a, json={"admin_password": "pw1234"}).json()["key"]}
         before = c.get("/api/changes", headers=a).json()["stamp"]
         c.post("/api/tally/agent", json={"event": "check"}, headers=k)
         c.post("/api/tally/agent", json={"event": "progress", "text": "Reading"}, headers=k)

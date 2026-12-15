@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { Smartphone, Monitor, Tablet, LogOut, Ban, KeyRound, ShieldCheck, RefreshCw, User } from "lucide-react";
 import { api, formatApiError } from "../lib/api";
 import PasswordInput from "./PasswordInput";
+import { ResetPassword, ChangeMyPassword, MIN_PASSWORD } from "./StaffPasswordTools";
 
 // Who is logged in on which phone or computer. base "" = this shop (its admin),
 // "/master/shops/<id>" = Stockbook Master looking at that shop.
@@ -31,18 +32,17 @@ function DeviceIcon({ label }) {
 
 const smallBtn = "inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[#D9E6E3] bg-white text-xs text-[#1A2E2C] hover:bg-[#F2F7F6] disabled:opacity-50";
 
-function NewPassword({ u, base, onDone, onCancel }) {
+// Stockbook Master sets a new password for someone in a shop (they choose their own at the next login if ticked)
+function MasterNewPassword({ u, base, onDone, onCancel }) {
   const [password, setPassword] = useState("");
+  const [mustChange, setMustChange] = useState(true);
   const [busy, setBusy] = useState(false);
   const save = async (e) => {
     e.preventDefault();
-    if (password.length < 4) { toast.error("Password must be at least 4 characters"); return; }
+    if (password.length < MIN_PASSWORD) { toast.error(`Password must be at least ${MIN_PASSWORD} characters`); return; }
     setBusy(true);
     try {
-      const { data } = base
-        ? await api.post(`${base}/users/${u.id}/password`, { password })
-        : await api.put(`/users/${u.id}/password`, { password });
-      if (data?.token) localStorage.setItem("access_token", data.token); // your own: this device stays logged in
+      await api.post(`${base}/users/${u.id}/password`, { password, must_change: mustChange });
       toast.success(`New password saved. ${u.name} is logged out everywhere and logs in with the new password.`);
       onDone();
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); setBusy(false); }
@@ -51,10 +51,19 @@ function NewPassword({ u, base, onDone, onCancel }) {
     <form onSubmit={save} className="mt-2 flex flex-wrap items-center gap-2" data-testid={`device-password-form-${u.id}`}>
       <PasswordInput testid={`device-password-${u.id}`} value={password} onChange={setPassword} placeholder="New password"
         className="w-48 px-3 py-1.5 rounded-xl border border-[#D9E6E3] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30" />
+      <label className="inline-flex items-center gap-1.5 text-xs text-[#1A2E2C]">
+        <input type="checkbox" checked={mustChange} onChange={(e) => setMustChange(e.target.checked)} /> Must choose own at next login
+      </label>
       <button type="submit" disabled={busy} className={`${smallBtn} !bg-[#0F766E] !text-white !border-[#0F766E]`} data-testid={`device-password-save-${u.id}`}>Save</button>
       <button type="button" onClick={onCancel} className={smallBtn}>Cancel</button>
     </form>
   );
+}
+
+function NewPassword({ u, base, me, onDone, onCancel }) {
+  if (base) return <MasterNewPassword u={u} base={base} onDone={onDone} onCancel={onCancel} />;
+  if (me && u.id === me) return <ChangeMyPassword onDone={onDone} onClose={onCancel} />;
+  return <ResetPassword u={u} onDone={onDone} onClose={onCancel} />;
 }
 
 export default function DevicesPanel({ base = "", me = null }) {
@@ -125,7 +134,7 @@ export default function DevicesPanel({ base = "", me = null }) {
               </button>
             </span>
           </div>
-          {pwFor === u.id && <NewPassword u={u} base={base} onCancel={() => setPwFor(null)} onDone={() => { setPwFor(null); load(); }} />}
+          {pwFor === u.id && <NewPassword u={u} base={base} me={me} onCancel={() => setPwFor(null)} onDone={() => { setPwFor(null); load(); }} />}
           {u.devices.length === 0 ? (
             <p className="mt-2 text-xs text-[#5B6F6B]">Not logged in anywhere.</p>
           ) : (

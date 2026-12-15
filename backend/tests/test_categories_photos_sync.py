@@ -29,9 +29,9 @@ def make_app(tmp_path, monkeypatch):
 def logins(c):
     a = {"Authorization": "Bearer " + c.post("/api/auth/login", json={"username": "papa", "password": "pw1234"}).json()["token"]}
     for u in ("ravi", "mohan"):
-        c.post("/api/users", json={"username": u, "name": u.title(), "password": "p123"}, headers=a)
-    e = {"Authorization": "Bearer " + c.post("/api/auth/login", json={"username": "ravi", "password": "p123"}).json()["token"]}
-    m = {"Authorization": "Bearer " + c.post("/api/auth/login", json={"username": "mohan", "password": "p123"}).json()["token"]}
+        c.post("/api/users", json={"username": u, "name": u.title(), "password": "p12345"}, headers=a)
+    e = {"Authorization": "Bearer " + c.post("/api/auth/login", json={"username": "ravi", "password": "p12345"}).json()["token"]}
+    m = {"Authorization": "Bearer " + c.post("/api/auth/login", json={"username": "mohan", "password": "p12345"}).json()["token"]}
     return a, e, m
 
 

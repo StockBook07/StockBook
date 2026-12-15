@@ -20,10 +20,10 @@ def test_login_protection(tmp_path, monkeypatch):
         logins(c)
         for _ in range(server.LOGIN_MAX_PER_USER):
             assert c.post("/api/auth/login", json={"username": "ravi", "password": "wrong"}).status_code == 401
-        r = c.post("/api/auth/login", json={"username": "ravi", "password": "p123"})
+        r = c.post("/api/auth/login", json={"username": "ravi", "password": "p12345"})
         assert r.status_code == 429 and "Try again in" in r.json()["detail"]  # even the right password waits
         # Other users are not blocked by Ravi's attempts
-        assert c.post("/api/auth/login", json={"username": "mohan", "password": "p123"}).status_code == 200
+        assert c.post("/api/auth/login", json={"username": "mohan", "password": "p12345"}).status_code == 200
 
 
 def test_tally_push_with_key(tmp_path, monkeypatch):
@@ -31,9 +31,9 @@ def test_tally_push_with_key(tmp_path, monkeypatch):
     with TestClient(server.app) as c:
         a, e, _ = logins(c)
         assert c.get("/api/keys", headers=e).status_code == 403
-        keys = c.get("/api/keys", headers=a).json()
-        key = keys["tally_push_key"]["key"]
-        assert len(key) > 20 and keys["backup_key"]["key"] != key
+        show = lambda n: c.post(f"/api/keys/{n}/show", headers=a, json={"admin_password": "pw1234"}).json()["key"]
+        key = show("tally_push_key")
+        assert len(key) > 20 and show("backup_key") != key
 
         month = tally_file([voucher("p1", "Purchase", "20261105", "P1", "KESHO RAM &amp; SONS", ["DOLO 650"])])
         assert c.post("/api/tally/push", content=month).status_code == 401
@@ -72,7 +72,7 @@ def test_tally_push_with_key(tmp_path, monkeypatch):
         assert "Upload from Tally computer" in st["tally_last_status"]
 
         # New key: the old one stops working
-        newk = c.post("/api/keys/tally_push_key/new", headers=a).json()["key"]
+        newk = c.post("/api/keys/tally_push_key/new", headers=a, json={"admin_password": "pw1234"}).json()["key"]
         assert newk != key
         assert c.post("/api/tally/push", content=month, headers={"X-Stockbook-Key": key}).status_code == 401
 
@@ -85,7 +85,7 @@ def test_backup_download_and_restore(tmp_path, monkeypatch):
         c.post(f"/api/logs/{log['id']}/photo", files={"file": ("a.png", PNG, "image/png")}, headers=e)
         assert c.get("/api/backup/download", headers=e).status_code == 403
         assert c.get("/api/backup/download", headers={"X-Stockbook-Key": "nope"}).status_code == 401
-        bkey = c.get("/api/keys", headers=a).json()["backup_key"]["key"]
+        bkey = c.post("/api/keys/backup_key/show", headers=a, json={"admin_password": "pw1234"}).json()["key"]
         r = c.get("/api/backup/download", headers={"X-Stockbook-Key": bkey})
         assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
         z = zipfile.ZipFile(io.BytesIO(r.content))
@@ -104,4 +104,4 @@ def test_backup_download_and_restore(tmp_path, monkeypatch):
         logs = c.get("/api/logs", headers=a3).json()
         assert [l["medicine_name"] for l in logs] == ["Kept Item"]
         assert c.get(f"/api/logs/{logs[0]['id']}/photo", headers=a3).content == PNG
-        assert c.post("/api/auth/login", json={"username": "ravi", "password": "p123"}).status_code == 200
+        assert c.post("/api/auth/login", json={"username": "ravi", "password": "p12345"}).status_code == 200

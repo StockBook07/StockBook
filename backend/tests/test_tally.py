@@ -73,8 +73,8 @@ def test_tally_import_and_copy(tmp_path, monkeypatch):
 
     with TestClient(server.app) as c:
         a = {"Authorization": "Bearer " + c.post("/api/auth/login", json={"username": "papa", "password": "pw1234"}).json()["token"]}
-        c.post("/api/users", json={"username": "ravi", "name": "Ravi", "password": "p123"}, headers=a)
-        e = {"Authorization": "Bearer " + c.post("/api/auth/login", json={"username": "ravi", "password": "p123"}).json()["token"]}
+        c.post("/api/users", json={"username": "ravi", "name": "Ravi", "password": "p12345"}, headers=a)
+        e = {"Authorization": "Bearer " + c.post("/api/auth/login", json={"username": "ravi", "password": "p12345"}).json()["token"]}
 
         # A medicine that already has a default supplier set by the admin
         manual = c.post("/api/suppliers", json={"name": "Manual Choice"}, headers=a).json()["id"]

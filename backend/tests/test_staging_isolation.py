@@ -14,7 +14,7 @@ from test_categories_photos_sync import make_app  # noqa: E402
 def creds(server):
     with TestClient(server.app) as c:
         tok = c.post("/api/auth/login", json={"username": "papa", "password": "pw1234"}).json()["token"]
-        key = c.get("/api/keys", headers={"Authorization": "Bearer " + tok}).json()["tally_push_key"]["key"]
+        key = c.post("/api/keys/tally_push_key/show", headers={"Authorization": "Bearer " + tok}, json={"admin_password": "pw1234"}).json()["key"]
     return tok, key
 
 

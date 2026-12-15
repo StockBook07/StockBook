@@ -32,6 +32,19 @@ CREATE TABLE IF NOT EXISTS sessions (
     ended_at TEXT                            -- logged out (by the person, the owner or Master)
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(shop_id, user_id);
+-- Each try to log in to a shop login (right or wrong password), for the owner's login history.
+-- Never holds a password; only which login, when, where from and the result.
+CREATE TABLE IF NOT EXISTS login_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    shop_id INTEGER NOT NULL,
+    user_id TEXT NOT NULL,
+    at TEXT NOT NULL,
+    ok INTEGER NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    label TEXT NOT NULL DEFAULT '',
+    ip TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_login_events_user ON login_events(shop_id, user_id, at);
 CREATE TABLE IF NOT EXISTS blocked_devices (
     shop_id INTEGER NOT NULL,
     device_id TEXT NOT NULL,
@@ -45,6 +58,7 @@ CREATE TABLE IF NOT EXISTS blocked_devices (
 SEEN_EVERY = 5 * 60       # last used is written at most this often per device
 CHECK_SECONDS = 60        # a session's state is read again after this long (ending one clears it at once)
 KEEP_ENDED_DAYS = 60      # ended sessions are kept this long (then forgotten)
+KEEP_LOGIN_EVENTS_DAYS = 180  # login history is kept this long
 _cache: dict = {}         # sid -> (time read, row or None)
 _lock = threading.Lock()
 
@@ -257,9 +271,32 @@ def blocked_of(shop_id: int) -> list:
 
 
 # ---------- Upkeep ----------
+# ---------- Login history ----------
+def login_event(shop_id: int, user_id: str, ok: bool, note: str = "", label: str = "", ip: str = ""):
+    """One try to log in to this login (ok = right password and allowed in)."""
+    with shops.accounts() as conn:
+        conn.execute("INSERT INTO login_events (shop_id, user_id, at, ok, note, label, ip) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                     (int(shop_id), user_id, _now(), 1 if ok else 0, note[:80], label[:80], ip[:64]))
+
+
+def login_history(shop_id: int, user_id: str, limit: int = 50) -> list:
+    with shops.accounts() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT at, ok, note, label, ip FROM login_events WHERE shop_id = ? AND user_id = ? ORDER BY id DESC LIMIT ?",
+            (int(shop_id), user_id, int(limit)))]
+
+
+def last_logins(shop_id: int) -> dict:
+    """user_id -> time of the last good login."""
+    with shops.accounts() as conn:
+        return {r["user_id"]: r["at"] for r in conn.execute(
+            "SELECT user_id, MAX(at) AS at FROM login_events WHERE shop_id = ? AND ok = 1 GROUP BY user_id", (int(shop_id),))}
+
+
 def forget_shop(shop_id: int):
     """A shop removed for good: forget its devices."""
     with shops.accounts() as conn:
+        conn.execute("DELETE FROM login_events WHERE shop_id = ?", (int(shop_id),))
         conn.execute("DELETE FROM sessions WHERE shop_id = ?", (int(shop_id),))
         conn.execute("DELETE FROM blocked_devices WHERE shop_id = ?", (int(shop_id),))
     _cache.clear()
@@ -270,6 +307,8 @@ def cleanup():
     cut = (datetime.now(timezone.utc) - timedelta(days=KEEP_ENDED_DAYS)).isoformat()
     with shops.accounts() as conn:
         conn.execute("DELETE FROM sessions WHERE ended_at IS NOT NULL AND ended_at < ?", (cut,))
+        conn.execute("DELETE FROM login_events WHERE at < ?",
+                     ((datetime.now(timezone.utc) - timedelta(days=KEEP_LOGIN_EVENTS_DAYS)).isoformat(),))
     with _lock:
         if len(_cache) > 5000:
             _cache.clear()

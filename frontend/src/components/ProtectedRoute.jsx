@@ -1,6 +1,7 @@
 import React from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import MustChangePassword from "./MustChangePassword";
 
 export default function ProtectedRoute({ children, requireAdmin = false, allowDesk = false }) {
   const { user, loading } = useAuth();
@@ -12,6 +13,8 @@ export default function ProtectedRoute({ children, requireAdmin = false, allowDe
     );
   }
   if (!user) return <Navigate to="/login" replace />;
+  // A temporary password (or "choose your own" from the owner): nothing else opens until they set their own
+  if (user.must_change) return <MustChangePassword />;
   // The Desk login (shop phone for visiting suppliers) only ever opens the Desk page
   if (user.role === "desk" && !allowDesk) return <Navigate to="/desk" replace />;
   if (allowDesk && user.role === "employee") return <Navigate to="/employee" replace />;

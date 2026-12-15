@@ -42,8 +42,8 @@ def details_of(*items):
     return {n: d for n, _g, d in extra["details"]}
 
 
-def key_of(c, a):
-    return {"X-Stockbook-Key": c.get("/api/keys", headers=a).json()["tally_push_key"]["key"]}
+def key_of(c, a, password="pw1234"):
+    return {"X-Stockbook-Key": c.post("/api/keys/tally_push_key/show", headers=a, json={"admin_password": password}).json()["key"]}
 
 
 def push(c, k, *items):
@@ -515,7 +515,7 @@ def test_each_shop_sees_only_its_own_tally_data(tmp_path, monkeypatch):
         with server.open_db() as conn:
             server._put_settings(conn, {"smtp_host": "smtp.example.com", "alert_email": "owner@example.com", "shop_name": "Garg Medicos"})
         s = H(new_shop(c, sent)["token"])
-        ka, ks = key_of(c, a), key_of(c, s)
+        ka, ks = key_of(c, a), key_of(c, s, "secret1")
         assert ka != ks
         c.cookies.clear()  # the Tally computer has no login cookie; its key alone says which shop
         new_med(c, a, "SHARED NAME")
