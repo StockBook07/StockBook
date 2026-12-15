@@ -24,7 +24,7 @@ def test_find_and_merge_duplicates(tmp_path, monkeypatch):
     server = make_app(tmp_path, monkeypatch)
     with TestClient(server.app) as c:
         a, _, _ = logins(c)
-        k = {"X-Stockbook-Key": c.get("/api/keys", headers=a).json()["tally_push_key"]["key"]}
+        k = {"X-Stockbook-Key": c.post("/api/keys/tally_push_key/show", headers=a, json={"admin_password": "pw1234"}).json()["key"]}
         s = {n: c.post("/api/suppliers", json={"name": n}, headers=a).json()["id"] for n in ("HPT", "JAI")}
         good = c.post("/api/medicines", json={"name": "ARIP-MT 2", "default_supplier_id": s["HPT"]}, headers=a).json()
         dup = raw_medicine(server, "ARIP MT 2", s["JAI"])
@@ -66,7 +66,7 @@ def test_no_new_duplicates_and_automatic_merge(tmp_path, monkeypatch):
     server = make_app(tmp_path, monkeypatch)
     with TestClient(server.app) as c:
         a, _, _ = logins(c)
-        k = {"X-Stockbook-Key": c.get("/api/keys", headers=a).json()["tally_push_key"]["key"]}
+        k = {"X-Stockbook-Key": c.post("/api/keys/tally_push_key/show", headers=a, json={"admin_password": "pw1234"}).json()["key"]}
         hpt = c.post("/api/suppliers", json={"name": "HPT"}, headers=a).json()["id"]
         keep = c.post("/api/medicines", json={"name": "ARIP-MT 2", "default_supplier_id": hpt}, headers=a).json()
         # Adding the same name written another way is refused

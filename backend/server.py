@@ -67,6 +67,7 @@ import credit
 import soft_import
 import notebook
 import shops
+import secretbox
 from collections import deque
 
 JWT_ALGORITHM = "HS256"
@@ -452,9 +453,14 @@ def init_db():
         user_cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)")}
         if "token_version" not in user_cols:
             conn.execute("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0")
-        if "password_view" not in user_cols:
-            # The password an admin set, kept so admins can look it up (sealed with the server's key)
-            conn.execute("ALTER TABLE users ADD COLUMN password_view TEXT")
+        for col, kind in (("must_change", "INTEGER NOT NULL DEFAULT 0"),  # must set a new password at next login
+                          ("temp_until", "TEXT"),       # a temporary password works until then (UTC)
+                          ("blocked_at", "TEXT"),       # the owner blocked this login
+                          ("password_set_at", "TEXT")):
+            if col not in user_cols:
+                conn.execute(f"ALTER TABLE users ADD COLUMN {col} {kind}")
+        _forget_readable_passwords(conn, user_cols)
+        _lock_saved_secrets(conn)
         # The Desk login (shop phone for visiting suppliers) is a third role: older databases only allow two
         users_sql = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").fetchone()[0]
         if "'desk'" not in users_sql and "CHECK (role IN ('admin', 'employee'))" in users_sql:
@@ -524,6 +530,7 @@ def init_db():
         notebook.migrate(conn)  # paid plans for notebook photo (owner's server)
         _give_return_lists_ids(conn)
         _install_undo_triggers(conn)
+        _forget_readable_passwords_in_undo(conn)
         conn.execute("DELETE FROM undo_rows WHERE activity_id IS NULL")  # start-up fixes are not undoable activities
         _prune_activity(conn)
         _prune_undo(conn)
@@ -532,6 +539,21 @@ def init_db():
         _seed_homeopathy_once(conn)
         _seed_surgical_once(conn)
         _learn_old_returns_once(conn)
+    _flush_wal()
+
+
+def _flush_wal():
+    """After start-up changes (e.g. wiping old readable copies), copy the WAL file into the database and
+    empty it, so old page images don't stay in it."""
+    try:
+        conn = connect()
+        try:
+            conn.execute("PRAGMA secure_delete = ON")
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            conn.close()
+    except Exception:
+        logger.warning("Could not flush the database log at start", exc_info=True)
 
 
 # The owner's sections for the shop's suppliers (set once; changeable later in Settings)
@@ -720,6 +742,8 @@ UNDO_TABLES = ("users", "suppliers", "medicines", "logs", "medicine_suppliers", 
                "deleted_logs", "deleted_medicines", "returns", "tally_bills", "medicine_mrps", "return_pool",
                "supplier_rates") + credit.TABLES + pharmacy.UNDO_TABLES
 UNDO_KEEP_DAYS = 30
+# Login columns of users that Undo never changes (see _apply_undo)
+USER_LOGIN_COLUMNS = ("password_hash", "token_version", "must_change", "temp_until", "blocked_at", "password_set_at")
 ACTIVITY_KEEP_DAYS = 90  # older Activity rows are deleted to keep the app small and fast
 _activity_pruned_at = 0.0
 
@@ -732,7 +756,7 @@ def _prune_activity(conn: sqlite3.Connection):
 def _install_undo_triggers(conn: sqlite3.Connection):
     """Each change to these tables writes the old row into undo_rows (rebuilt at start, so new columns are included)."""
     for t in UNDO_TABLES:
-        cols = [r["name"] for r in conn.execute(f"PRAGMA table_info({t})")]
+        cols = [r["name"] for r in conn.execute(f"PRAGMA table_info({t})") if r["name"] != "password_view"]
         if not cols:
             continue
         old = "json_object(" + ", ".join(f"'{c}', OLD.\"{c}\"" for c in cols) + ")"
@@ -793,10 +817,19 @@ def _apply_undo(conn: sqlite3.Connection, aid: int) -> int:
         if it["op"] == "I":
             n += conn.execute(f"DELETE FROM {t} WHERE rowid = ?", (it["rid"],)).rowcount
         else:
-            d = {k: v for k, v in json.loads(it["data"] or "{}").items() if k in have[t]}
+            d = {k: v for k, v in json.loads(it["data"] or "{}").items() if k in have[t] and k != "password_view"}
+            if t == "users":
+                if it["op"] == "U":  # undo never puts back an old password, a lifted block or ended logins
+                    d = {k: v for k, v in d.items() if k not in USER_LOGIN_COLUMNS}
+                else:  # a deleted login comes back, but its old logins stay ended
+                    d["token_version"] = int(d.get("token_version") or 0) + 1
             if not d:
                 continue
             cols = list(d)
+            if t == "users" and it["op"] == "U":  # the login columns it leaves out stay as they are now
+                n += conn.execute(f"UPDATE users SET {', '.join(chr(34) + c + chr(34) + ' = ?' for c in cols)} WHERE rowid = ?",
+                                  [d[c] for c in cols] + [it["rid"]]).rowcount
+                continue
             conn.execute(f"INSERT OR REPLACE INTO {t} (rowid, {', '.join(chr(34) + c + chr(34) for c in cols)}) "
                          f"VALUES (?, {', '.join('?' * len(cols))})", [it["rid"]] + [d[c] for c in cols])
             n += 1
@@ -828,6 +861,7 @@ def _load_jwt_secret() -> str:
     if f.exists():
         return f.read_text().strip()
     s = secrets.token_hex(32)
+    f.touch(mode=0o600)
     f.write_text(s)
     return s
 
@@ -835,46 +869,65 @@ def _load_jwt_secret() -> str:
 JWT_SECRET = _load_jwt_secret()
 
 
-# Passwords set by an admin are also kept sealed, so an admin can see them later (eye icon).
-# Sealed with a key made from the server's secret; unreadable without this server's data folder.
-def _pw_key() -> bytes:
-    return hashlib.sha256(b"stockbook-password-view:" + JWT_SECRET.encode()).digest()
+# Secrets Stockbook itself must use later (Gmail app password, Gemini key, Tally / backup computer keys) are
+# kept locked in the settings (secretbox.py) and never sent whole to a browser. Login passwords are NEVER kept
+# readable: only their bcrypt hash is kept, so nobody can read them.
+secretbox.configure(JWT_SECRET)
 
 
-def _keystream(key: bytes, nonce: bytes, n: int) -> bytes:
-    out, i = b"", 0
-    while len(out) < n:
-        out += hmac.new(key, nonce + i.to_bytes(4, "big"), hashlib.sha256).digest()
-        i += 1
-    return out[:n]
-
-
-def seal_password(password: str) -> str:
-    key, nonce, data = _pw_key(), secrets.token_bytes(16), password.encode("utf-8")
-    ct = bytes(a ^ b for a, b in zip(data, _keystream(key, nonce, len(data))))
-    tag = hmac.new(key, nonce + ct, hashlib.sha256).digest()[:16]
-    return base64.urlsafe_b64encode(nonce + tag + ct).decode()
-
-
-def unseal_password(sealed: Optional[str]) -> Optional[str]:
-    if not sealed:
-        return None
+def _forget_readable_passwords(conn: sqlite3.Connection, user_cols: set):
+    """Earlier versions also kept a readable (sealed) copy of passwords set by an admin. It is wiped and its
+    column removed; SQLite overwrites the freed space (secure_delete). Logins keep working (the hash stays)."""
+    if "password_view" not in user_cols:
+        return
+    conn.execute("PRAGMA secure_delete = ON")
+    conn.execute("DROP TRIGGER IF EXISTS undo_users_update")  # this clean-up is not an undoable change
+    conn.execute("UPDATE users SET password_view = NULL WHERE password_view IS NOT NULL")
     try:
-        raw = base64.urlsafe_b64decode(sealed.encode())
-        nonce, tag, ct = raw[:16], raw[16:32], raw[32:]
-        key = _pw_key()
-        if not hmac.compare_digest(tag, hmac.new(key, nonce + ct, hashlib.sha256).digest()[:16]):
-            return None
-        return bytes(a ^ b for a, b in zip(ct, _keystream(key, nonce, len(ct)))).decode("utf-8")
-    except Exception:
-        return None
+        conn.execute("ALTER TABLE users DROP COLUMN password_view")
+    except sqlite3.OperationalError:
+        pass  # older SQLite: the column stays, always empty
 
 
-def set_user_password(conn: sqlite3.Connection, user_id: str, password: str) -> int:
-    """New password (signs that person out everywhere). Returns rows changed."""
+def _lock_saved_secrets(conn: sqlite3.Connection):
+    """Secrets saved by earlier versions (old seal, or as typed) are locked in the current format."""
+    found = {r["key"]: r["value"] for r in conn.execute(
+        f"SELECT key, value FROM settings WHERE key IN ({','.join('?' * len(secretbox.SECRET_SETTINGS))})",
+        list(secretbox.SECRET_SETTINGS))}
+    for k, v in found.items():
+        if v and not secretbox.is_sealed(v):
+            plain = secretbox.plain_of(k, v)
+            conn.execute("UPDATE settings SET value = ? WHERE key = ?", (secretbox.seal(plain) if plain else "", k))
+
+
+def _forget_readable_passwords_in_undo(conn: sqlite3.Connection):
+    """Undo records of logins made by earlier versions may hold the readable copy too: remove it."""
+    conn.execute("PRAGMA secure_delete = ON")
+    conn.execute("UPDATE undo_rows SET data = json_remove(data, '$.password_view') "
+                 "WHERE tbl = 'users' AND data IS NOT NULL AND json_extract(data, '$.password_view') IS NOT NULL")
+
+
+TEMP_PASSWORD_HOURS = 48   # a temporary password made by the owner works this long
+MIN_PASSWORD = 6           # new passwords (older, shorter ones keep working)
+
+
+def set_user_password(conn: sqlite3.Connection, user_id: str, password: str, must_change: bool = False,
+                      temp_hours: Optional[int] = None) -> int:
+    """New password (signs that person out everywhere). Only its hash is kept. must_change: they choose their
+    own at the next login; temp_hours: the password stops working after that long. Returns rows changed."""
+    now = datetime.now(timezone.utc)
+    until = (now + timedelta(hours=temp_hours)).isoformat() if temp_hours else None
     return conn.execute(
-        "UPDATE users SET password_hash = ?, password_view = ?, token_version = token_version + 1 WHERE id = ?",
-        (hash_password(password), seal_password(password), user_id)).rowcount
+        "UPDATE users SET password_hash = ?, must_change = ?, temp_until = ?, password_set_at = ?, "
+        "token_version = token_version + 1 WHERE id = ?",
+        (hash_password(password), 1 if must_change else 0, until, now.isoformat(), user_id)).rowcount
+
+
+_TEMP_LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"  # no 0/o, 1/l/i: easy to read out on the phone
+
+
+def make_temp_password() -> str:
+    return "".join(secrets.choice(_TEMP_LETTERS) for _ in range(10))
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "false").lower() == "true"
 # A login stays valid until that person's password is changed (or the user is deleted):
 # both sign them out on every phone/computer straight away (token_version check).
@@ -917,12 +970,18 @@ def get_current_user(request: Request, conn: sqlite3.Connection = Depends(get_db
     if payload.get("type") != "access" or int(payload.get("shop") or shops.MAIN) != shops.current():
         raise HTTPException(status_code=401, detail="Invalid token")
     user = row(conn.execute(
-        "SELECT id, username, name, role, created_at, token_version FROM users WHERE id = ?", (payload["sub"],)
-    ).fetchone())
+        "SELECT id, username, name, role, created_at, token_version, blocked_at, must_change FROM users WHERE id = ?",
+        (payload["sub"],)).fetchone())
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
     if payload.get("tv", 0) != (user.pop("token_version") or 0):
         raise HTTPException(status_code=401, detail="Signed out — please log in again")
+    if user.pop("blocked_at"):
+        raise HTTPException(status_code=401, detail=BLOCKED_MESSAGE)
+    user["must_change"] = bool(user["must_change"])
+    if user["must_change"] and request.url.path not in MUST_CHANGE_OPEN:
+        # 401 (not 403): entries saved on the phone wait for this person instead of being refused
+        raise HTTPException(status_code=401, detail=MUST_CHANGE_MESSAGE)
     sid = payload.get("sid")
     if sid:
         if not devices.valid(sid, shops.current(), user["id"]):
@@ -935,6 +994,11 @@ def get_current_user(request: Request, conn: sqlite3.Connection = Depends(get_db
     if shops.current() != shops.MAIN:
         shops.seen(shops.current())
     return user
+
+
+BLOCKED_MESSAGE = "This login is blocked. Please ask the shop owner."
+MUST_CHANGE_MESSAGE = "Please set your own new password first."
+MUST_CHANGE_OPEN = ("/api/auth/me", "/api/auth/logout", "/api/auth/password")  # all a must-change login may use
 
 
 def require_admin(user: dict = Depends(get_current_user)) -> dict:
@@ -1017,10 +1081,28 @@ class UserCreate(BaseModel):
     name: str
     password: str
     role: str = "employee"
+    must_change: bool = False  # they choose their own password at the first login
 
 
 class PasswordReset(BaseModel):
     password: str
+    admin_password: Optional[str] = None  # the owner's own password, typed again
+
+
+class UserResetIn(BaseModel):
+    admin_password: str
+    mode: str = "temporary"           # "temporary" (made by Stockbook, shown once) or "set"
+    new_password: Optional[str] = None
+    must_change: bool = True
+
+
+class MyPasswordIn(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class AdminRecheckIn(BaseModel):
+    admin_password: str
 
 
 class UserOut(BaseModel):
@@ -1029,7 +1111,12 @@ class UserOut(BaseModel):
     name: str
     role: str
     created_at: str
-    password_saved: bool = False
+    must_change: bool = False
+    temp_until: Optional[str] = None
+    temp_expired: bool = False
+    blocked: bool = False
+    last_login: Optional[str] = None
+    password_set_at: Optional[str] = None
 
 
 class SupplierIn(BaseModel):
@@ -1234,8 +1321,9 @@ def _login_reply(user: dict, response: Response, request: Request) -> dict:
     sid = _new_session(user, request)
     token = create_access_token(user["id"], user["role"], user.get("token_version") or 0, sid)
     _set_login_cookie(response, token)
+    devices.login_event(shops.current(), user["id"], True, "", _device_label(request), _client_address(request))
     return {"id": user["id"], "username": user["username"], "name": user["name"], "role": user["role"],
-            "token": token, "shop": _shop_info(user)}
+            "token": token, "shop": _shop_info(user), "must_change": bool(user.get("must_change"))}
 
 
 def _shop_info(user: dict) -> dict:
@@ -1276,7 +1364,16 @@ def login(payload: LoginIn, request: Request, response: Response):
                 conn.close()
         if not user or not verify_password(payload.password, user["password_hash"]):
             _login_failed(address, username)
+            if user:
+                devices.login_event(sid, user["id"], False, "Wrong password", _device_label(request), address)
             raise HTTPException(status_code=401, detail="Wrong mobile number / email or password")
+        if user.get("blocked_at"):
+            devices.login_event(sid, user["id"], False, "Login is blocked", _device_label(request), address)
+            raise HTTPException(status_code=403, detail=BLOCKED_MESSAGE)
+        if user.get("temp_until") and user["temp_until"] < datetime.now(timezone.utc).isoformat():
+            devices.login_event(sid, user["id"], False, "Temporary password expired", _device_label(request), address)
+            raise HTTPException(status_code=401, detail="This temporary password has expired. "
+                                                        "Please ask the shop owner for a new one.")
         _login_ok(address, username)
         stop = shops.problem(sid)
         if stop:
@@ -1306,7 +1403,7 @@ def logout(request: Request, response: Response):
 def me(request: Request, response: Response, user: dict = Depends(get_current_user),
        conn: sqlite3.Connection = Depends(get_db)):
     out = {"id": user["id"], "username": user["username"], "name": user["name"], "role": user["role"],
-           "shop": _shop_info(user)}
+           "shop": _shop_info(user), "must_change": user.get("must_change", False)}
     if not getattr(request.state, "sid", None):
         # Logged in before devices were listed: this device gets its own login now (a new key)
         tv = conn.execute("SELECT token_version FROM users WHERE id = ?", (user["id"],)).fetchone()[0] or 0
@@ -1409,7 +1506,7 @@ def signup_start(p: SignupIn, request: Request):
     _code_limit(request)
     try:
         code = shops.new_code(email, "signup", {"shop_name": shop_name, "owner_name": owner, "mobile": mobile, "email": email,
-                                                "password_hash": hash_password(p.password), "sealed": seal_password(p.password)})
+                                                "password_hash": hash_password(p.password)})
     except ValueError as e:
         raise HTTPException(status_code=429, detail=str(e))
     _send_code(email, f"Your Stockbook code: {code}",
@@ -1433,8 +1530,8 @@ def signup_verify(p: CodeIn, request: Request, response: Response):
         user = {"id": new_id(), "username": d["mobile"], "name": d["owner_name"], "role": "admin", "token_version": 0}
         with open_db() as conn:
             conn.execute(
-                "INSERT INTO users (id, username, name, role, password_hash, password_view, created_at) VALUES (?, ?, ?, 'admin', ?, ?, ?)",
-                (user["id"], user["username"], user["name"], d["password_hash"], d["sealed"], datetime.now(timezone.utc).isoformat()))
+                "INSERT INTO users (id, username, name, role, password_hash, created_at) VALUES (?, ?, ?, 'admin', ?, ?)",
+                (user["id"], user["username"], user["name"], d["password_hash"], datetime.now(timezone.utc).isoformat()))
             _put_settings(conn, {"shop_name": d["shop_name"]})
             log_activity(conn, user, "Shop created", f"{d['shop_name']} — free trial of {shops.TRIAL_DAYS} days")
         shops.add_login(d["mobile"], sid, user["id"])
@@ -1814,6 +1911,7 @@ class DeviceBlockIn(BaseModel):
 
 class UserPasswordIn(BaseModel):
     password: str
+    must_change: bool = False  # they choose their own password at the next login
 
 
 def _devices_view(shop_id: int, this_sid: Optional[str] = None) -> dict:
@@ -1970,11 +2068,11 @@ def master_user_logout_all(shop_id: int, user_id: str, m: dict = Depends(require
 def master_user_password(shop_id: int, user_id: str, p: UserPasswordIn, m: dict = Depends(require_master)):
     """A new password for someone in a shop: they are logged out everywhere and log in with the new one."""
     _master_shop(shop_id)
-    if len(p.password) < 4:
-        raise HTTPException(status_code=400, detail="Password must be at least 4 characters")
+    if len(p.password) < MIN_PASSWORD:
+        raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD} characters")
     with shops.use(shop_id):
         with open_db() as conn:
-            if not set_user_password(conn, user_id, p.password):
+            if not set_user_password(conn, user_id, p.password, must_change=p.must_change):
                 raise HTTPException(status_code=404, detail="User not found")
             u = conn.execute("SELECT name, role FROM users WHERE id = ?", (user_id,)).fetchone()
             log_activity(conn, m, "Changed password", f"{u['name']} (Stockbook Master)")
@@ -1985,12 +2083,45 @@ def master_user_password(shop_id: int, user_id: str, p: UserPasswordIn, m: dict 
 
 
 # ---------- Users (Admin) ----------
+# Nobody can see a password: only its hash is kept. To help someone who forgot it, the owner makes a
+# temporary password (shown once) or sets a new one; the person then chooses their own at the next login.
+def _check_admin_password(request: Request, admin: dict, password: str, conn: sqlite3.Connection):
+    """The owner types their own password again before changing someone else's login."""
+    address = _client_address(request)
+    key = f"recheck:{admin['id']}"
+    _login_check(address, key)
+    r = conn.execute("SELECT password_hash FROM users WHERE id = ?", (admin["id"],)).fetchone()
+    if not r or not verify_password(password or "", r["password_hash"]):
+        _login_failed(address, key)
+        raise HTTPException(status_code=403, detail="Your own password is not right")
+    _login_ok(address, key)
+
+
+def _other_user(conn: sqlite3.Connection, user_id: str, admin: dict) -> dict:
+    if user_id == admin["id"]:
+        raise HTTPException(status_code=400, detail="For your own login use Change my password")
+    u = row(conn.execute("SELECT id, name, username, role FROM users WHERE id = ?", (user_id,)).fetchone())
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+    return u
+
+
 @api_router.get("/users", response_model=List[UserOut])
 def list_users(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    return rows(conn.execute(
-        "SELECT id, username, name, role, created_at, password_view IS NOT NULL AS password_saved "
-        "FROM users ORDER BY name COLLATE NOCASE"
-    ))
+    last = devices.last_logins(shops.current())
+    now = datetime.now(timezone.utc).isoformat()
+    out = []
+    for u in rows(conn.execute(
+            "SELECT id, username, name, role, created_at, must_change, temp_until, blocked_at, password_set_at "
+            "FROM users ORDER BY name COLLATE NOCASE")):
+        until = u.pop("temp_until")
+        u["must_change"] = bool(u["must_change"])
+        u["temp_until"] = until if until and u["must_change"] else None
+        u["temp_expired"] = bool(u["temp_until"] and u["temp_until"] < now)
+        u["blocked"] = bool(u.pop("blocked_at"))
+        u["last_login"] = last.get(u["id"])
+        out.append(u)
+    return out
 
 
 @api_router.post("/users", response_model=UserOut)
@@ -1998,6 +2129,8 @@ def create_user(payload: UserCreate, admin: dict = Depends(require_admin), conn:
     username = payload.username.strip()
     if not username or not payload.name.strip() or not payload.password:
         raise HTTPException(status_code=400, detail="Name, username and password are required")
+    if len(payload.password) < MIN_PASSWORD:
+        raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD} characters")
     if payload.role not in ("admin", "employee", "desk"):
         raise HTTPException(status_code=400, detail="Invalid role")
     username = shops.login_key(username)  # "+91 98765 43210" -> "9876543210"
@@ -2007,59 +2140,139 @@ def create_user(payload: UserCreate, admin: dict = Depends(require_admin), conn:
     if taken and (taken[0] != shops.current()
                   or conn.execute("SELECT 1 FROM users WHERE id = ?", (taken[1],)).fetchone()):
         raise HTTPException(status_code=400, detail="Someone else already logs in with this. Use the person's own mobile number.")
+    now = datetime.now(timezone.utc).isoformat()
     doc = {
         "id": new_id(),
         "username": username,
         "name": payload.name.strip(),
         "role": payload.role,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": now,
     }
     conn.execute(
-        "INSERT INTO users (id, username, name, role, password_hash, password_view, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO users (id, username, name, role, password_hash, must_change, password_set_at, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (doc["id"], doc["username"], doc["name"], doc["role"], hash_password(payload.password),
-         seal_password(payload.password), doc["created_at"]),
+         1 if payload.must_change else 0, now, doc["created_at"]),
     )
     shops.add_login(username, shops.current(), doc["id"], replace=True)
     log_activity(conn, admin, "Added user", f"{doc['name']} ({doc['username']}, {doc['role']})")
     if doc["role"] == "admin":
         monitor_poke()
-    return {**doc, "password_saved": True}
+    return {**doc, "must_change": bool(payload.must_change)}
 
 
-@api_router.get("/users/{user_id}/password")
-def view_password(user_id: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    """The password an admin set for this login (eye icon). None if it was set before this existed."""
-    u = conn.execute("SELECT name, password_view FROM users WHERE id = ?", (user_id,)).fetchone()
-    if not u:
-        raise HTTPException(status_code=404, detail="User not found")
-    password = unseal_password(u["password_view"])
-    log_activity(conn, admin, "Looked at a password", u["name"])
-    return {"password": password}
+@api_router.post("/users/{user_id}/reset-password")
+def reset_user_password(user_id: str, p: UserResetIn, request: Request, admin: dict = Depends(require_admin),
+                        conn: sqlite3.Connection = Depends(get_db)):
+    """Owner helps someone who forgot their password: a temporary password (shown once, works 48 hours) or a
+    new one. They are logged out everywhere; entries waiting on their phone stay theirs and are sent after they
+    log in again."""
+    _check_admin_password(request, admin, p.admin_password, conn)
+    u = _other_user(conn, user_id, admin)
+    if p.mode == "temporary":
+        password, must, hours = make_temp_password(), True, TEMP_PASSWORD_HOURS
+    elif p.mode == "set":
+        password, must, hours = p.new_password or "", bool(p.must_change), None
+        if len(password) < MIN_PASSWORD:
+            raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD} characters")
+    else:
+        raise HTTPException(status_code=400, detail="Choose a temporary password or a new password")
+    set_user_password(conn, user_id, password, must_change=must, temp_hours=hours)
+    devices.end_user(shops.current(), user_id)
+    log_activity(conn, admin, "Reset password",
+                 f"{u['name']} — " + ("temporary password (48 hours)" if hours else "new password set")
+                 + (", must change at next login" if must else ""))
+    if u["role"] == "admin":
+        monitor_poke()
+    out = {"ok": True, "must_change": must}
+    if hours:  # shown once; only its hash is kept
+        out["temporary_password"] = password
+        out["valid_hours"] = hours
+    return out
+
+
+@api_router.post("/auth/password")
+def change_my_password(p: MyPasswordIn, request: Request, response: Response, user: dict = Depends(get_current_user),
+                       conn: sqlite3.Connection = Depends(get_db)):
+    """Anyone changes their own password (also the first time after a temporary one). Other devices are logged
+    out; this one stays logged in."""
+    address = _client_address(request)
+    key = f"recheck:{user['id']}"
+    _login_check(address, key)
+    r = conn.execute("SELECT password_hash, role FROM users WHERE id = ?", (user["id"],)).fetchone()
+    if not verify_password(p.current_password or "", r["password_hash"]):
+        _login_failed(address, key)
+        raise HTTPException(status_code=403, detail="Your current password is not right")
+    _login_ok(address, key)
+    if len(p.new_password) < MIN_PASSWORD:
+        raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD} characters")
+    if p.new_password == p.current_password:
+        raise HTTPException(status_code=400, detail="Please choose a password different from the old one")
+    set_user_password(conn, user["id"], p.new_password)
+    tv = conn.execute("SELECT token_version FROM users WHERE id = ?", (user["id"],)).fetchone()[0] or 0
+    sid = getattr(request.state, "sid", None)
+    devices.end_user(shops.current(), user["id"], sid or "")
+    if sid:
+        devices.set_tv(sid, tv)
+    log_activity(conn, user, "Changed own password", user["name"])
+    if r["role"] == "admin":
+        monitor_poke()
+    token = create_access_token(user["id"], r["role"], tv, sid)
+    _set_login_cookie(response, token)
+    return {"ok": True, "token": token}
 
 
 @api_router.put("/users/{user_id}/password")
 def reset_password(user_id: str, payload: PasswordReset, request: Request, response: Response,
                    admin: dict = Depends(require_admin),
                    conn: sqlite3.Connection = Depends(get_db)):
-    if len(payload.password) < 4:
-        raise HTTPException(status_code=400, detail="Password must be at least 4 characters")
-    if set_user_password(conn, user_id, payload.password) == 0:  # signs them out everywhere
-        raise HTTPException(status_code=404, detail="User not found")
-    who = conn.execute("SELECT name, role, token_version FROM users WHERE id = ?", (user_id,)).fetchone()
-    if who and who["role"] == "admin":
-        monitor_poke()
-    log_activity(conn, admin, "Changed password", who["name"] if who else "")
-    out = {"ok": True}
+    """Older app screens: a new password for someone, now only with the owner's own password typed again."""
     if user_id == admin["id"]:
-        # Your own password: stay logged in on this device (other devices are signed out)
-        sid = getattr(request.state, "sid", None)
-        if sid:
-            devices.set_tv(sid, who["token_version"] or 0)
-        token = create_access_token(user_id, who["role"], who["token_version"] or 0, sid)
-        response.set_cookie(key="access_token", value=token, httponly=True, secure=COOKIE_SECURE,
-                            samesite="lax", max_age=COOKIE_MAX_AGE, path="/")
-        out["token"] = token
-    return out
+        return change_my_password(MyPasswordIn(current_password=payload.admin_password or "", new_password=payload.password),
+                                  request, response, admin, conn)
+    return reset_user_password(user_id, UserResetIn(admin_password=payload.admin_password or "", mode="set",
+                                                    new_password=payload.password, must_change=True),
+                               request, admin, conn)
+
+
+@api_router.post("/users/{user_id}/block")
+def block_user(user_id: str, p: AdminRecheckIn, request: Request, admin: dict = Depends(require_admin),
+               conn: sqlite3.Connection = Depends(get_db)):
+    """The login can't be used (on any device) until unblocked. Its entries and history stay."""
+    _check_admin_password(request, admin, p.admin_password, conn)
+    u = _other_user(conn, user_id, admin)
+    conn.execute("UPDATE users SET blocked_at = ?, token_version = token_version + 1 WHERE id = ?",
+                 (datetime.now(timezone.utc).isoformat(), user_id))
+    devices.end_user(shops.current(), user_id)
+    log_activity(conn, admin, "Blocked login", u["name"])
+    return {"ok": True}
+
+
+@api_router.post("/users/{user_id}/unblock")
+def unblock_user(user_id: str, request: Request, admin: dict = Depends(require_admin),
+                 conn: sqlite3.Connection = Depends(get_db)):
+    """Unblocks the login and clears the wait after too many wrong passwords."""
+    u = _other_user(conn, user_id, admin)
+    conn.execute("UPDATE users SET blocked_at = NULL WHERE id = ?", (user_id,))
+    with _login_lock:
+        for k in [k for k in _login_failures if k[1] == (u["username"] or "").lower()]:
+            _login_failures.pop(k, None)
+    log_activity(conn, admin, "Unblocked login", u["name"])
+    return {"ok": True}
+
+
+@api_router.get("/users/{user_id}/history")
+def user_history(user_id: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Logins (right and wrong passwords) and password changes of one person. Never shows a password."""
+    u = row(conn.execute("SELECT id, name FROM users WHERE id = ?", (user_id,)).fetchone())
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+    pw = rows(conn.execute(
+        "SELECT at, user_name AS by_name, action, details FROM activity WHERE action IN "
+        "('Reset password', 'Changed password', 'Changed own password', 'Blocked login', 'Unblocked login', "
+        "'Logged out everywhere') AND (details = ? OR details LIKE ?) ORDER BY id DESC LIMIT 50",
+        (u["name"], u["name"] + " %")))
+    return {"logins": devices.login_history(shops.current(), user_id), "password_changes": pw}
 
 
 @api_router.delete("/users/{user_id}")
@@ -3661,7 +3874,11 @@ TALLY_DEFAULTS = {
 def _get_settings(conn: sqlite3.Connection, keys) -> dict:
     found = {r["key"]: r["value"] for r in conn.execute(
         f"SELECT key, value FROM settings WHERE key IN ({','.join('?' * len(keys))})", list(keys))}
-    return {k: found.get(k, TALLY_DEFAULTS.get(k, "")) for k in keys}
+    out = {k: found.get(k, TALLY_DEFAULTS.get(k, "")) for k in keys}
+    for k in secretbox.SECRET_SETTINGS:
+        if k in out:
+            out[k] = secretbox.plain_of(k, out[k])
+    return out
 
 
 def _put_settings(conn: sqlite3.Connection, values: dict):
@@ -3671,6 +3888,8 @@ def _put_settings(conn: sqlite3.Connection, values: dict):
         except Exception:
             logger.exception("Couldn't save the shop name in the list of shops")
     for k, v in values.items():
+        if k in secretbox.SECRET_SETTINGS and v and not secretbox.is_sealed(str(v)):
+            v = secretbox.seal(str(v))  # never kept as typed
         conn.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                      (k, "" if v is None else str(v)))
 
@@ -5951,9 +6170,9 @@ INTEGRATION_KEYS = {
 
 
 def _integration_key(conn: sqlite3.Connection, name: str) -> str:
-    found = conn.execute("SELECT value FROM settings WHERE key = ?", (name,)).fetchone()
-    if found and found["value"]:
-        return found["value"]
+    found = _get_settings(conn, [name])[name]
+    if found:
+        return found
     value = shops.tag(secrets.token_urlsafe(24))
     _put_settings(conn, {name: value})
     return value
@@ -5962,22 +6181,52 @@ def _integration_key(conn: sqlite3.Connection, name: str) -> str:
 def _key_matches(conn: sqlite3.Connection, name: str, given: Optional[str]) -> bool:
     if not given:
         return False
-    found = conn.execute("SELECT value FROM settings WHERE key = ?", (name,)).fetchone()
-    return bool(found and found["value"]) and secrets.compare_digest(found["value"], given.strip())
+    found = _get_settings(conn, [name])[name]
+    return bool(found) and secrets.compare_digest(found.encode(), given.strip().encode())
 
 
 @api_router.get("/keys")
 def get_keys(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    return {name: {"key": _integration_key(conn, name), "about": about} for name, about in INTEGRATION_KEYS.items()}
+    """Only the end of each key; the whole key is shown after the owner types their password (POST .../show)."""
+    st = _get_settings(conn, list(INTEGRATION_KEYS))
+    return {name: {"set": bool(st[name]), "masked": secretbox.mask(st[name]), "about": about}
+            for name, about in INTEGRATION_KEYS.items()}
+
+
+@api_router.post("/keys/{name}/show")
+def show_key(name: str, p: AdminRecheckIn, request: Request, admin: dict = Depends(require_admin),
+             conn: sqlite3.Connection = Depends(get_db)):
+    """The whole key, to type into the helper script on that computer (made now if there is none)."""
+    if name not in INTEGRATION_KEYS:
+        raise HTTPException(status_code=404, detail="Unknown key")
+    _check_admin_password(request, admin, p.admin_password, conn)
+    key = _integration_key(conn, name)
+    log_activity(conn, admin, "Looked at a computer key", "Tally upload key" if name == "tally_push_key" else "Backup download key")
+    return {"key": key}
 
 
 @api_router.post("/keys/{name}/new")
-def new_key(name: str, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    """Make a new key; the old one stops working (e.g. if it was shared by mistake)."""
+def new_key(name: str, p: AdminRecheckIn, request: Request, admin: dict = Depends(require_admin),
+            conn: sqlite3.Connection = Depends(get_db)):
+    """Make a new key; the old one stops working (e.g. if it was shared by mistake). Shown once here."""
     if name not in INTEGRATION_KEYS:
         raise HTTPException(status_code=404, detail="Unknown key")
+    _check_admin_password(request, admin, p.admin_password, conn)
     _put_settings(conn, {name: shops.tag(secrets.token_urlsafe(24))})
+    log_activity(conn, admin, "Made a new computer key", "Tally upload key" if name == "tally_push_key" else "Backup download key")
     return {"key": _integration_key(conn, name)}
+
+
+@api_router.delete("/keys/{name}")
+def revoke_key(name: str, p: AdminRecheckIn, request: Request, admin: dict = Depends(require_admin),
+               conn: sqlite3.Connection = Depends(get_db)):
+    """Stop the key working (the computer that uses it can't send / download until a new key is made)."""
+    if name not in INTEGRATION_KEYS:
+        raise HTTPException(status_code=404, detail="Unknown key")
+    _check_admin_password(request, admin, p.admin_password, conn)
+    _put_settings(conn, {name: ""})
+    log_activity(conn, admin, "Removed a computer key", "Tally upload key" if name == "tally_push_key" else "Backup download key")
+    return {"ok": True}
 
 
 def _alter_key(company: str) -> str:
@@ -6645,13 +6894,13 @@ _gbackup_lock = threading.Lock()
 def _gbackup_creds(st: dict) -> tuple:
     """Gmail address + app password: the backup card's own, or the alert email's Gmail account."""
     user = (st["gbackup_user"] or "").strip()
-    pw = unseal_password(st["gbackup_password"]) if st["gbackup_password"] else ""
+    pw = st["gbackup_password"] or ""
     alert_user = (st["smtp_user"] or "").strip()
     if "gmail" in (st["smtp_host"] or "") and alert_user:
         if not user:
             user = alert_user
         if not pw and user.lower() == alert_user.lower():
-            pw = unseal_password(st["smtp_password"]) or ""
+            pw = st["smtp_password"] or ""
     return user, pw
 
 
@@ -6748,7 +6997,7 @@ def gbackup_settings(payload: GmailBackupIn, admin: dict = Depends(require_admin
     values = {"gbackup_on": "1" if payload.on else "0", "gbackup_user": user}
     if payload.password is not None:
         pw = payload.password.replace(" ", "")
-        values["gbackup_password"] = seal_password(pw) if pw else ""
+        values["gbackup_password"] = pw or ""
     _put_settings(conn, values)
     log_activity(conn, admin, "Changed Gmail backup", ("on" if payload.on else "off") + (f", {user}" if user else ""))
     return _gbackup_status(conn)
@@ -6761,9 +7010,13 @@ class GmailAccountIn(BaseModel):
 
 
 def _gmail_account(conn: sqlite3.Connection) -> dict:
+    """Never the password itself: whether one is saved, and the last connection test."""
     st = _get_settings(conn, GBACKUP_KEYS)
     user, pw = _gbackup_creds(st)
-    return {"user": user, "password_saved": bool(pw)}
+    t = _get_settings(conn, ["gmail_test_ok", "gmail_test_at", "gmail_test_error"])
+    return {"user": user, "password_saved": bool(pw), "last_test_at": t["gmail_test_at"] or None,
+            "last_test_ok": t["gmail_test_ok"] == "1", "last_test_error": t["gmail_test_error"] or "",
+            "last_backup_ok": st["gbackup_last_ok"] or None}
 
 
 @api_router.get("/gmail-account")
@@ -6771,18 +7024,17 @@ def gmail_account(_: dict = Depends(require_admin), conn: sqlite3.Connection = D
     return _gmail_account(conn)
 
 
-@api_router.get("/gmail-account/password")
-def gmail_account_password(which: str = "backup", admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    """The saved app password (eye icon), for the admin only; every look is in Activity.
-    which=alerts gives the alert-email password (Health & alerts card), otherwise the Gmail backup one."""
+@api_router.delete("/gmail-account/password")
+def remove_gmail_password(admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Forget the saved Gmail app password (Gmail backup and alert emails stop until a new one is saved).
+    Also remove it in the Google account (Manage your Google Account → Security → App passwords)."""
     st = _get_settings(conn, GBACKUP_KEYS)
-    if which == "alerts":
-        pw = unseal_password(st["smtp_password"]) if st["smtp_password"] else ""
-        pw = pw or ""
-    else:
-        _, pw = _gbackup_creds(st)
-    log_activity(conn, admin, "Looked at the alert email password" if which == "alerts" else "Looked at the Gmail app password")
-    return {"password": pw or ""}
+    values = {"gbackup_password": "", "gmail_test_ok": "", "gmail_test_at": ""}
+    if "gmail" in (st["smtp_host"] or ""):
+        values["smtp_password"] = ""
+    _put_settings(conn, values)
+    log_activity(conn, admin, "Removed the Gmail app password")
+    return _gmail_account(conn)
 
 
 @api_router.put("/gmail-account")
@@ -6795,10 +7047,10 @@ def set_gmail_account(payload: GmailAccountIn, admin: dict = Depends(require_adm
         pw = payload.password.replace(" ", "")
         if pw and len(pw) != 16:
             raise HTTPException(status_code=400, detail=f"A Gmail app password has 16 letters — this one has {len(pw)}")
-        sealed = seal_password(pw) if pw else ""
+        sealed = pw or ""
     else:
         _, old = _gbackup_creds(st)
-        sealed = seal_password(old) if old else ""
+        sealed = old or ""
     values = {"gbackup_user": user, "gbackup_password": sealed}
     if not st["smtp_host"] or "gmail" in st["smtp_host"]:  # the alert emails use the same Gmail account
         values.update({"smtp_host": "smtp.gmail.com", "smtp_port": "587", "smtp_user": user, "smtp_password": sealed})
@@ -6812,12 +7064,16 @@ def test_gmail_account(_: dict = Depends(require_admin), conn: sqlite3.Connectio
     user, pw = _gbackup_creds(_get_settings(conn, GBACKUP_KEYS))
     if not user or not pw:
         raise HTTPException(status_code=400, detail="Save the Gmail address and app password first")
+    now = datetime.now(timezone.utc).isoformat()
     try:
         gmail_backup.check_login(user, pw)
-    except RuntimeError as e:
-        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Could not reach Gmail: {e}")
+        msg = str(e) if isinstance(e, RuntimeError) else f"Could not reach Gmail: {e}"
+        msg = msg.replace(pw, "•" * 8)  # never echo the password back
+        _put_settings(conn, {"gmail_test_ok": "0", "gmail_test_at": now, "gmail_test_error": msg[:300]})
+        conn.commit()
+        raise HTTPException(status_code=400, detail=msg)
+    _put_settings(conn, {"gmail_test_ok": "1", "gmail_test_at": now, "gmail_test_error": ""})
     return {"ok": True, "user": user}
 
 
@@ -6922,8 +7178,8 @@ def seed_admin():
                 "Stockbook first admin login (delete this file after you change the password)\n" + note
             )
         conn.execute(
-            "INSERT INTO users (id, username, name, role, password_hash, password_view, created_at) VALUES (?, ?, ?, 'admin', ?, ?, ?)",
-            (new_id(), username, "Admin", hash_password(password), seal_password(password), datetime.now(timezone.utc).isoformat()),
+            "INSERT INTO users (id, username, name, role, password_hash, created_at) VALUES (?, ?, ?, 'admin', ?, ?)",
+            (new_id(), username, "Admin", hash_password(password), datetime.now(timezone.utc).isoformat()),
         )
         logger.info("Created first admin user '%s'%s", username, " — see data/FIRST_LOGIN.txt" if note else "")
 
@@ -6958,7 +7214,7 @@ def monitor_poke():
 
 def _email_cfg(st: dict) -> dict:
     return {"host": st["smtp_host"], "port": st["smtp_port"] or 587, "user": st["smtp_user"],
-            "password": unseal_password(st["smtp_password"]) or "", "to": st["alert_email"]}
+            "password": st["smtp_password"] or "", "to": st["alert_email"]}
 
 
 def run_monitor(heavy: Optional[bool] = None, send: bool = True) -> dict:
@@ -7114,7 +7370,7 @@ def monitor_settings(payload: MonitorSettingsIn, admin: dict = Depends(require_o
               "site_host": payload.site_host.strip().lower()}
     if payload.smtp_password is not None:
         pw = payload.smtp_password.replace(" ", "") if "gmail" in values["smtp_host"] else payload.smtp_password
-        values["smtp_password"] = seal_password(pw) if pw else ""
+        values["smtp_password"] = pw or ""
     _put_settings(conn, values)
     log_activity(conn, admin, "Changed alert email settings", values["alert_email"] or "no email")
     return _monitor_status(conn)
@@ -7281,7 +7537,13 @@ async def _count_changes(request: Request, call_next):
     if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/api/") \
             and not request.url.path.startswith("/api/auth/"):
         _SAVING_REQUEST.set({"told": False})
-    return await call_next(request)
+    response = await call_next(request)
+    if _NO_STORE.match(request.url.path):
+        response.headers["Cache-Control"] = "no-store"  # logins, keys and passwords are never kept by a browser
+    return response
+
+
+_NO_STORE = re.compile(r"^/api/(auth/|keys|users|gmail-account|master/(login|shops/[^/]+/users))")
 
 
 @api_router.get("/changes")

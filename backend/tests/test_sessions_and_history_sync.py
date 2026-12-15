@@ -16,6 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_tally import tally_file, voucher  # noqa: E402
 from test_categories_photos_sync import make_app, logins  # noqa: E402
 
+ADMIN_PW = "pw1234"
+
 
 def test_login_lasts_until_password_changes(tmp_path, monkeypatch):
     server = make_app(tmp_path, monkeypatch)
@@ -26,7 +28,8 @@ def test_login_lasts_until_password_changes(tmp_path, monkeypatch):
         assert c.get("/api/auth/me", headers=e).status_code == 200
         ravi = [u for u in c.get("/api/users", headers=a).json() if u["username"] == "ravi"][0]
         # Admin changes Ravi's password -> Ravi's old login stops working everywhere
-        c.put(f"/api/users/{ravi['id']}/password", json={"password": "new-pass"}, headers=a)
+        c.post(f"/api/users/{ravi['id']}/reset-password", headers=a,
+               json={"admin_password": ADMIN_PW, "mode": "set", "new_password": "new-pass", "must_change": False})
         r = c.get("/api/auth/me", headers=e)
         assert r.status_code == 401 and "log in again" in r.json()["detail"]
         assert c.get("/api/auth/me", headers=m).status_code == 200  # others unaffected

@@ -17,8 +17,8 @@ def test_merge_suppliers(tmp_path, monkeypatch):
 
     with TestClient(server.app) as c:
         a = {"Authorization": "Bearer " + c.post("/api/auth/login", json={"username": "papa", "password": "pw1234"}).json()["token"]}
-        c.post("/api/users", json={"username": "ravi", "name": "Ravi", "password": "p123"}, headers=a)
-        e = {"Authorization": "Bearer " + c.post("/api/auth/login", json={"username": "ravi", "password": "p123"}).json()["token"]}
+        c.post("/api/users", json={"username": "ravi", "name": "Ravi", "password": "p12345"}, headers=a)
+        e = {"Authorization": "Bearer " + c.post("/api/auth/login", json={"username": "ravi", "password": "p12345"}).json()["token"]}
         c.post("/api/medicines/import/paste", json={"text": "\n".join([
             "name,company,supplier",
             "AVAS 40,,HIND PHARMACEUTICAL TRADERS",

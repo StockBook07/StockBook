@@ -16,10 +16,15 @@ export default function GmailAccountCard() {
   useEffect(() => { api.get("/gmail-account").then((r) => fill(r.data)).catch(() => {}); }, []);
   if (!st) return null;
 
-  const reveal = async () => {
-    if (!st.password_saved) return "";
-    const { data } = await api.get("/gmail-account/password");
-    return data.password;
+  const remove = async () => {
+    if (!window.confirm("Forget the saved Gmail app password?\n\nThe Gmail backup and alert emails stop until you save a new one. Also delete it in your Google account (Security → App passwords).")) return;
+    setBusy("remove"); setTested(null);
+    try {
+      const { data } = await api.delete("/gmail-account/password");
+      fill(data); toast.success("Gmail app password removed");
+      window.dispatchEvent(new Event("stockbook-gmail-account"));
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setBusy(""); }
   };
   const save = async (e) => {
     e?.preventDefault();
@@ -37,6 +42,7 @@ export default function GmailAccountCard() {
     try {
       await api.post("/gmail-account/test");
       setTested("ok");
+      api.get("/gmail-account").then((r) => setSt(r.data)).catch(() => {});
       toast.success("Gmail accepted it — backups and alert emails will work");
     } catch (err) {
       const msg = formatApiError(err.response?.data?.detail);
@@ -50,12 +56,12 @@ export default function GmailAccountCard() {
     <form onSubmit={save} className="mt-4 rounded-2xl border border-[#D9E6E3] bg-[#F5FAF9] p-4" data-testid="gmail-account-card">
       <div className="text-sm font-semibold text-[#1A2E2C] flex items-center gap-2"><Mail size={15} /> Gmail app password</div>
       <p className="text-xs text-[#5B6F6B] mt-1">
-        The shop's Gmail account, used for the Gmail backup and the alert emails. Set or reset it here; tap the eye to see it.
+        The shop's Gmail account, used for the Gmail backup and the alert emails. The saved password is never shown (only whether it works): to change it, make a new app password and save it here.
       </p>
       <div className="mt-3 grid gap-2 sm:grid-cols-2">
         <input type="email" value={user} onChange={(e) => setUser(e.target.value)} placeholder="shop@gmail.com" autoComplete="off"
           autoCapitalize="none" data-testid="gmail-user" className={input} />
-        <PasswordInput value={pw} onChange={setPw} reveal={reveal} testid="gmail-password" className={input}
+        <PasswordInput value={pw} onChange={setPw} testid="gmail-password" className={input}
           placeholder={st.password_saved ? "Saved — type a new one to reset" : "16-letter app password"} />
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -64,8 +70,17 @@ export default function GmailAccountCard() {
         </button>
         <button type="button" onClick={test} disabled={!!busy || !st.password_saved} data-testid="gmail-test"
           className="pill-btn px-5 py-2 border border-[#D9E6E3] bg-white text-sm disabled:opacity-40">{busy === "test" ? "Testing…" : "Test"}</button>
+        {st.password_saved && (
+          <button type="button" onClick={remove} disabled={!!busy} data-testid="gmail-remove"
+            className="pill-btn px-4 py-2 border border-[#D9E6E3] bg-white text-sm text-[#B04A3A] disabled:opacity-40">{busy === "remove" ? "Removing…" : "Remove"}</button>
+        )}
         {tested === "ok" && <span className="text-xs text-[#115E59] inline-flex items-center gap-1"><CheckCircle2 size={14} /> Works</span>}
       </div>
+      {st.password_saved && !tested && st.last_test_at && (
+        <div className={`text-xs mt-2 ${st.last_test_ok ? "text-[#115E59]" : "text-[#B04A3A]"}`} data-testid="gmail-last-test">
+          Last test {new Date(st.last_test_at).toLocaleString()}: {st.last_test_ok ? "worked" : st.last_test_error || "failed"}
+        </div>
+      )}
       {tested && tested !== "ok" && <div className="text-xs text-[#B04A3A] mt-2" data-testid="gmail-test-error">{tested}</div>}
       <details className="mt-3 text-xs text-[#5B6F6B]">
         <summary className="cursor-pointer">How to make an app password</summary>

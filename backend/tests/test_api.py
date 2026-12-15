@@ -27,11 +27,11 @@ def test_full_flow(tmp_path, monkeypatch):
         H=lambda t:{"Authorization":f"Bearer {t}"}
         ok("bad login 401", c.post("/api/auth/login",json={"username":"papa","password":"x"}).status_code==401)
         a=H(c.post("/api/auth/login",json={"username":"PAPA","password":"pw1234"}).json()["token"])
-        r=c.post("/api/users",json={"username":"ravi","name":"Ravi","password":"p123"},headers=a); ok("create user", r.status_code==200)
+        r=c.post("/api/users",json={"username":"ravi","name":"Ravi","password":"p12345"},headers=a); ok("create user", r.status_code==200)
         uid=r.json()["id"]
-        ok("dup user 400", c.post("/api/users",json={"username":"Ravi","name":"R","password":"p123"},headers=a).status_code==400)
-        ok("reset pw", c.put(f"/api/users/{uid}/password",json={"password":"newpw"},headers=a).status_code==200)
-        e=H(c.post("/api/auth/login",json={"username":"ravi","password":"newpw"}).json()["token"])
+        ok("dup user 400", c.post("/api/users",json={"username":"Ravi","name":"R","password":"p12345"},headers=a).status_code==400)
+        ok("reset pw", c.post(f"/api/users/{uid}/reset-password",json={"admin_password":"pw1234","mode":"set","new_password":"newpw1","must_change":False},headers=a).status_code==200)
+        e=H(c.post("/api/auth/login",json={"username":"ravi","password":"newpw1"}).json()["token"])
         ok("me", c.get("/api/auth/me",headers=e).json()["username"]=="ravi")
         ok("emp no users 403", c.get("/api/users",headers=e).status_code==403)
         imp=c.post("/api/medicines/import/paste",json={"text":"name,company,supplier\nDolo 650,Micro Labs,Shree Agencies\nPan 40,Alkem,Mahaveer Pharma\n50%_test,X,"},headers=a).json()

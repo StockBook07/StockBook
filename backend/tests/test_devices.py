@@ -31,8 +31,8 @@ def test_devices(tmp_path, monkeypatch):
         own = login(c, "papa", "pw1234", LAPTOP).json()
         a = A(own["token"], LAPTOP)
         assert jwt.decode(own["token"], options={"verify_signature": False})["sid"]
-        c.post("/api/users", json={"username": "ravi", "name": "Ravi", "password": "p123"}, headers=a)
-        ravi = login(c, "ravi", "p123", PHONE).json()
+        c.post("/api/users", json={"username": "ravi", "name": "Ravi", "password": "p12345"}, headers=a)
+        ravi = login(c, "ravi", "p12345", PHONE).json()
         r1 = A(ravi["token"], PHONE)
         assert c.get("/api/logs", headers=r1).status_code == 200
 
@@ -50,11 +50,11 @@ def test_devices(tmp_path, monkeypatch):
         assert c.post(f"/api/devices/{users['papa']['devices'][0]['id']}/logout", headers=a).status_code == 400
         assert c.post(f"/api/devices/{sid}/logout", headers=a).status_code == 200
         assert c.get("/api/logs", headers=r1).status_code == 401
-        ravi = login(c, "ravi", "p123", PHONE).json()
+        ravi = login(c, "ravi", "p12345", PHONE).json()
         r1 = A(ravi["token"], PHONE)
         assert c.get("/api/logs", headers=r1).status_code == 200
         # A second login on the same phone replaces the first (one row per device)
-        again = login(c, "ravi", "p123", PHONE).json()
+        again = login(c, "ravi", "p12345", PHONE).json()
         assert c.get("/api/logs", headers=r1).status_code == 401
         r1 = A(again["token"], PHONE)
         view = c.get("/api/devices", headers=a).json()
@@ -64,14 +64,14 @@ def test_devices(tmp_path, monkeypatch):
         sid = {u["username"]: u for u in view["users"]}["ravi"]["devices"][0]["id"]
         assert c.post(f"/api/devices/{sid}/block", headers=a).json() == {"ok": True, "blocked": True}
         assert c.get("/api/logs", headers=r1).status_code == 401
-        r = login(c, "ravi", "p123", PHONE)
+        r = login(c, "ravi", "p12345", PHONE)
         assert r.status_code == 403 and "blocked" in r.json()["detail"]
-        assert login(c, "ravi", "p123", LAPTOP).status_code == 200
+        assert login(c, "ravi", "p12345", LAPTOP).status_code == 200
         view = c.get("/api/devices", headers=a).json()
         assert [b["device_id"] for b in view["blocked"]] == ["phone-111"]
         assert view["blocked"][0]["user_name"] == "Ravi"
         assert c.post("/api/devices/unblock", json={"device_id": "phone-111"}, headers=a).status_code == 200
-        ravi = login(c, "ravi", "p123", PHONE).json()
+        ravi = login(c, "ravi", "p12345", PHONE).json()
         r1 = A(ravi["token"], PHONE)
 
         # Log Ravi out everywhere
@@ -126,7 +126,7 @@ def test_devices(tmp_path, monkeypatch):
         assert c.post(f"/api/master/shops/{sid2}/devices/{dev[0]['id']}/block", headers=M).status_code == 200
         assert c.get("/api/logs", headers=s).status_code == 401
         assert login(c, "9876543210", "newpass9", PHONE).status_code == 403
-        assert login(c, "ravi", "p123", PHONE).status_code == 200  # the phone still works for shop 1
+        assert login(c, "ravi", "p12345", PHONE).status_code == 200  # the phone still works for shop 1
         assert c.post(f"/api/master/shops/{sid2}/devices/unblock", json={"device_id": "phone-111"}, headers=M).status_code == 200
         shop = login(c, "9876543210", "newpass9", PHONE).json()
         # Log out everywhere from Master

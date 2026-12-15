@@ -85,7 +85,6 @@ export default function GmailBackupCard() {
         <label className="text-sm">
           <span className="text-xs uppercase tracking-wider text-[#5B6F6B]">Its app password (16 letters)</span>
           <PasswordInput value={password} onChange={setPassword} testid="gbackup-password" className={input} wrapClassName="mt-1"
-            reveal={st.password_saved ? () => api.get("/gmail-account/password").then((r) => r.data.password) : undefined}
             placeholder={st.password_saved ? "Saved — leave empty to keep it" : "abcd efgh ijkl mnop"} />
         </label>
       </div>

@@ -25,7 +25,7 @@ def test_sync_now_through_tally_computer(tmp_path, monkeypatch):
     server = make_app(tmp_path, monkeypatch)
     with TestClient(server.app) as c:
         a, e, _ = logins(c)
-        key = c.get("/api/keys", headers=a).json()["tally_push_key"]["key"]
+        key = c.post("/api/keys/tally_push_key/show", headers=a, json={"admin_password": "pw1234"}).json()["key"]
         k = {"X-Stockbook-Key": key}
 
         st = c.get("/api/tally/settings", headers=a).json()
@@ -98,7 +98,7 @@ def test_connect_to_tally_without_syncing(tmp_path, monkeypatch):
     server = make_app(tmp_path, monkeypatch)
     with TestClient(server.app) as c:
         a, e, _ = logins(c)
-        k = {"X-Stockbook-Key": c.get("/api/keys", headers=a).json()["tally_push_key"]["key"]}
+        k = {"X-Stockbook-Key": c.post("/api/keys/tally_push_key/show", headers=a, json={"admin_password": "pw1234"}).json()["key"]}
         assert c.post("/api/tally/connect", headers=e).status_code == 403
         r = c.post("/api/tally/connect", headers=a).json()
         assert r["queued"] and r["tally_agent_request"] == "connect" and r["tally_agent_running"] is False
@@ -133,7 +133,7 @@ def test_big_upload_saved_in_small_batches(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "_rest", lambda conn: (rests.append(1), real_rest(conn)))
     with TestClient(server.app) as c:
         a, _, _ = logins(c)
-        k = {"X-Stockbook-Key": c.get("/api/keys", headers=a).json()["tally_push_key"]["key"]}
+        k = {"X-Stockbook-Key": c.post("/api/keys/tally_push_key/show", headers=a, json={"admin_password": "pw1234"}).json()["key"]}
         data = xml(*[bill(f"g{i}", "20260101", 100 + i, f"AGENCY {i % 3}", f"ITEM {i}") for i in range(50)])
         r = c.post("/api/tally/push", content=data, headers=k).json()
         assert r["bills_new"] == 50 and r["new_medicines"] == 50
@@ -146,7 +146,7 @@ def test_company_without_bills_is_not_read_again(tmp_path, monkeypatch):
     server = make_app(tmp_path, monkeypatch)
     with TestClient(server.app) as c:
         a, _, _ = logins(c)
-        k = {"X-Stockbook-Key": c.get("/api/keys", headers=a).json()["tally_push_key"]["key"]}
+        k = {"X-Stockbook-Key": c.post("/api/keys/tally_push_key/show", headers=a, json={"admin_password": "pw1234"}).json()["key"]}
         old = "GARG MEDICOS - (from 1-Apr-17)"
         state = lambda co: c.get("/api/tally/push-state", params={"company": co}, headers=k).json()["max_alter_id"]  # noqa: E731
         assert state(old) == 0
@@ -168,7 +168,7 @@ def test_automatic_sync_switch(tmp_path, monkeypatch):
     server = make_app(tmp_path, monkeypatch)
     with TestClient(server.app) as c:
         a, e, _ = logins(c)
-        k = {"X-Stockbook-Key": c.get("/api/keys", headers=a).json()["tally_push_key"]["key"]}
+        k = {"X-Stockbook-Key": c.post("/api/keys/tally_push_key/show", headers=a, json={"admin_password": "pw1234"}).json()["key"]}
         ev = lambda kind, text="": c.post("/api/tally/agent", json={"event": kind, "text": text}, headers=k).json()  # noqa: E731
         assert c.get("/api/tally/settings", headers=a).json()["tally_agent_auto"] is True
         assert ev("check")["auto"] is True
