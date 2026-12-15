@@ -43,76 +43,23 @@ Before the hotfix (today): only the owner's shop was copied every night; shops 2
 
 ## A5. Off-server backup BEFORE deploying (owner runs this; Claude cannot)
 
-Updated 2026-12-14 (Prompt 2.4): adds the login key file (`jwt_secret.txt`) and an inventory, fixes the home-folder
-copy, and adds a restore check. All three commands were tried here on test files (and a wrong passphrase was
-refused). The passphrase is typed only in the server window when `openssl` asks; it is never stored in a file, a
-script, GitHub or a chat.
+Updated 2026-12-15 (Prompt 2.4 final): one script, `server-setup/pre-release-backup.sh`, tried here end to end on
+test files (including a wrong passphrase, which is refused). It covers every shop database, the shop list
+(`accounts.db`), the login key (`jwt_secret.txt`), all photos, the server set-up files (service and web server
+files) and an inventory. Everything is readable by root only; the unlocked copy is deleted as soon as it is locked.
+The passphrase is typed only in the server window when `openssl` asks; it is never stored or sent anywhere.
 
-**Step 2 — consistent copy of every shop database, the shop list and the login key (SSH to the live server):**
-```bash
-sudo -u stockbook bash -c '
-set -e
-D=/var/lib/stockbook; OUT=$D/pre-hotfix-$(date +%Y%m%d-%H%M); mkdir -m 700 "$OUT"
-python3 - "$D" "$OUT" <<PY
-import sqlite3, sys, pathlib, shutil
-d, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-dbs = [d/"stockbook.db", d/"accounts.db"] + sorted(d.glob("shops/*/stockbook.db"))
-lines = []
-for src in dbs:
-    if not src.exists(): continue
-    name = str(src.relative_to(d)).replace("/", "__")
-    a = sqlite3.connect(f"file:{src}?mode=ro", uri=True); b = sqlite3.connect(str(out/name))
-    with b: a.backup(b)
-    ok = b.execute("PRAGMA integrity_check").fetchone()[0]
-    t = "shops" if name == "accounts.db" else "medicines"
-    try: n = b.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
-    except sqlite3.Error: n = "?"
-    a.close(); b.close()
-    lines.append(f"{name}  check={ok}  {t}={n}  bytes={(out/name).stat().st_size}")
-    assert ok == "ok", name
-if (d/"jwt_secret.txt").exists():
-    shutil.copy2(d/"jwt_secret.txt", out/"jwt_secret.txt"); lines.append("jwt_secret.txt  (login key, needed for recovery)")
-(out/"INVENTORY.txt").write_text("\n".join(lines) + "\n")
-print("\n".join(lines))
-PY
-tar -C "$OUT" -czf "$OUT.tar.gz" . && rm -rf "$OUT"
-'
-```
-Every line must say `check=ok`. The medicine counts are the inventory (kept inside the copy as `INVENTORY.txt`).
+| Step | Where | What |
+|---|---|---|
+| 1 | Laptop PowerShell | `ssh -i <key file> ubuntu@<server>`; on the first connection compare the fingerprint with the one in Oracle Cloud (instance → console connection / boot log) before typing `yes` |
+| 2 | Server | download the script from a fixed commit (link given by Claude), then `sudo bash pre-release-backup.sh copy` — every line `check=ok` |
+| 3 | Server | `sudo bash pre-release-backup.sh lock` — passphrase twice; note the SHA-256 |
+| 4 | Laptop PowerShell | `scp -i <key file> ubuntu@<server>:pre-release-*.tar.enc C:\Stockbook-Backups\` then `Get-FileHash ... -Algorithm SHA256` = the same value |
+| 5 | Server | `sudo bash pre-release-backup.sh check` — opens the locked copy in a temporary folder, checks every database, counts photos, deletes the folder |
+| 6 | Server | only after 4 and 5 passed: `sudo bash pre-release-backup.sh clean` (removes the download copy; the locked copy in `/var/lib/stockbook` stays) |
 
-**Step 3 — lock it with a passphrase and put a copy in the admin's home folder:**
-```bash
-sudo bash -c 'cd /var/lib/stockbook && f=$(ls -t pre-hotfix-*.tar.gz | head -1) &&
-  H=$(getent passwd "$SUDO_USER" | cut -d: -f6) &&
-  openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in "$f" -out "$f.enc" && shred -u "$f" &&
-  install -m 600 -o "$SUDO_USER" "$f.enc" "$H/" && sha256sum "$H/$f.enc"'
-```
-Write down the long sha256 line.
-
-**Step 4 — on the laptop (new PowerShell window):** `scp -i <key file> <admin>@<server>:pre-hotfix-*.tar.gz.enc C:\Stockbook-Backups\`
-then `Get-FileHash C:\Stockbook-Backups\pre-hotfix-*.enc -Algorithm SHA256` must show the same value (letter case
-does not matter).
-
-**Step 5 — restore check (opens the copy into a temporary folder on the server, checks every database, deletes the folder):**
-```bash
-sudo bash -c 'H=$(getent passwd "$SUDO_USER" | cut -d: -f6); f=$(ls -t "$H"/pre-hotfix-*.tar.gz.enc | head -1); T=$(mktemp -d); chmod 700 "$T";
-  openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in "$f" | tar -xzf - -C "$T" && echo "--- Inventory:" && cat "$T/INVENTORY.txt" && echo "--- Restore check:" &&
-  for x in "$T"/*.db; do python3 -c "import sqlite3,sys,os; c=sqlite3.connect(sys.argv[1]); print(os.path.basename(sys.argv[1]), c.execute(\"PRAGMA integrity_check\").fetchone()[0], c.execute(\"SELECT count(*) FROM sqlite_master\").fetchone()[0], \"tables\")" "$x"; done;
-  test -s "$T/jwt_secret.txt" && echo "jwt_secret.txt present"; rm -rf "$T"'
-```
-It asks for the passphrase once. Every database must say `ok`, and `jwt_secret.txt present`.
-This proves the passphrase works and the databases open; the checksum only proves the laptop copy is identical.
-A full restore into a new server is the runbook's monthly drill, not this step.
-
-**Step 6:** delete the copy in the admin's home folder on the server (`rm ~/pre-hotfix-*.tar.gz.enc`); the one in
-`/var/lib/stockbook` stays.
-
-**Not in this copy, and where they are protected:**
-- **Photos** (`photos/`, `shops/*/photos/`): the hotfix does not change them. They are in the nightly server backup
-  folders and in each shop's own Gmail or laptop backup (where set up).
-- **Server set-up** (service files, web server file): recreated by `server-setup/install.sh`; nothing secret.
-- **GitHub access key** (`github-access/`): can be made again in Master → Updates and re-added on GitHub.
-- **Phone-app copy** (`phone-app/`): fetched again from GitHub automatically.
+Step 5 proves the passphrase works and the databases open; the checksum only proves the laptop copy is identical.
+A restore onto a separate server is the runbook's restore drill (can be done on the staging server, never on live).
 Never restore this copy over the live data; it is only for an emergency (runbook section 4, into a new folder).
 
 ## A6. Protection on the server against old phones (old cached app)
