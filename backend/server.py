@@ -73,6 +73,7 @@ import notebook
 import shops
 import staging
 import secretbox
+import master_auth
 from collections import deque
 
 JWT_ALGORITHM = "HS256"
@@ -106,6 +107,7 @@ PHOTOS_DIR = DATA_DIR / "photos"  # medicine photos attached to noted items
 PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
 shops.configure(DATA_DIR)  # many shops on one server: see shops.py (the first shop keeps the files above)
 devices.configure()  # which phones / computers each person is logged in on
+master_auth.configure()  # Master's 2-step login (authenticator app) and recovery codes
 feedback.configure()  # reviews, ideas and problems shops send to the owner (read in Stockbook Master)
 
 
@@ -947,6 +949,7 @@ COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "false").lower() == "true"
 # both sign them out on every phone/computer straight away (token_version check).
 # Optional SESSION_DAYS=<n> in .env makes logins expire after n days instead.
 SESSION_DAYS = max(0, int(os.environ.get("SESSION_DAYS", "0") or 0))
+SHOP_IDLE_DAYS = max(1, int(os.environ.get("SHOP_IDLE_DAYS", "60") or 60))  # unused this long: log in again
 COOKIE_MAX_AGE = (SESSION_DAYS or 3650) * 86400
 
 
@@ -1000,6 +1003,9 @@ def get_current_user(request: Request, conn: sqlite3.Connection = Depends(get_db
     if sid:
         if not devices.valid(sid, shops.current(), user["id"]):
             raise HTTPException(status_code=401, detail="Signed out — please log in again")
+        if devices.idle_days(sid) > SHOP_IDLE_DAYS:  # a phone not used for months logs in again
+            devices.end(sid)
+            raise HTTPException(status_code=401, detail="Signed out after a long time without use — please log in again")
         devices.seen(sid, _client_address(request), devices.clean_id(request.headers.get("X-Device-Id")),
                      _device_label(request))
     request.state.sid = sid
@@ -1022,13 +1028,31 @@ def require_admin(user: dict = Depends(get_current_user)) -> dict:
 
 
 # ---------- Stockbook Master: the server owner's own login, apart from every shop ----------
-MASTER_DAYS = 180  # Master asks for its password again after this many days
+MASTER_DAYS = 7          # a Master login lasts at most this long, then asks for the password (and code) again
+MASTER_IDLE_HOURS = 24   # ... or after this long without use
+MASTER_SHOP_ID = 0       # Master's own logins in the sessions / login history tables (shops start at 1)
+MASTER_2STEP_MINUTES = 5 # time to type the 6-digit code after the password
 
 
-def create_master_token(master: dict) -> str:
-    payload = {"sub": str(master["id"]), "type": "master", "tv": master.get("token_version") or 0,
+def _master_uid(master_id) -> str:
+    return f"master-{int(master_id)}"
+
+
+def create_master_token(master: dict, sid: str = "") -> str:
+    payload = {"sub": str(master["id"]), "type": "master", "tv": master.get("token_version") or 0, "sid": sid,
                "exp": datetime.now(timezone.utc) + timedelta(days=MASTER_DAYS)}
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+
+def _master_session_ok(sid: str, master_id: int) -> bool:
+    """A Master login is good while not logged out, younger than MASTER_DAYS and used in the last MASTER_IDLE_HOURS."""
+    s = devices.get(sid) if sid else None
+    if not s or s["ended_at"] or s["shop_id"] != MASTER_SHOP_ID or s["user_id"] != _master_uid(master_id):
+        return False
+    now = time.time()
+    created = devices._ts(s["created_at"])
+    seen = max(devices._ts(s["last_seen"]), s.get("_seen") or 0)
+    return now - created < MASTER_DAYS * 86400 and now - seen < MASTER_IDLE_HOURS * 3600
 
 
 def _master_of(request: Request) -> Optional[dict]:
@@ -1045,7 +1069,13 @@ def _master_of(request: Request) -> Optional[dict]:
         return None
     if not m or (payload.get("tv") or 0) != (m.get("token_version") or 0):
         return None
-    return {"id": f"master-{m['id']}", "username": m["username"], "name": m["name"] or "Stockbook Master", "role": "master"}
+    # Every Master login is a session that can be ended and that expires (older keys without one: log in again)
+    sid = payload.get("sid") or ""
+    if not _master_session_ok(sid, m["id"]):
+        return None
+    devices.seen(sid, _client_address(request), label=_device_label(request))
+    return {"id": f"master-{m['id']}", "username": m["username"], "name": m["name"] or "Stockbook Master", "role": "master",
+            "sid": sid}
 
 
 def require_master(request: Request) -> dict:
@@ -1735,8 +1765,49 @@ class MasterPasswordIn(BaseModel):
     new_password: str
 
 
-def _master_reply(m: dict) -> dict:
-    return {"token": create_master_token(m), "username": m["username"], "name": m["name"] or "Stockbook Master"}
+def _master_reply(m: dict, request: Request, how: str = "") -> dict:
+    """Logs Master in on this device: a new session (listed in Master → Account → Logged-in devices)."""
+    sid = devices.start(MASTER_SHOP_ID, _master_uid(m["id"]), m.get("token_version") or 0,
+                        devices.clean_id(request.headers.get("X-Device-Id")), _device_label(request), _client_address(request))
+    devices.login_event(MASTER_SHOP_ID, _master_uid(m["id"]), True, how, _device_label(request), _client_address(request))
+    return {"token": create_master_token(m, sid), "username": m["username"], "name": m["name"] or "Stockbook Master"}
+
+
+def _master_2step_ticket(m: dict) -> dict:
+    """Password right, 2-step on: a short-lived ticket that only the 6-digit code can turn into a login."""
+    t = jwt.encode({"sub": str(m["id"]), "type": "master-2step", "tv": m.get("token_version") or 0,
+                    "jti": secrets.token_urlsafe(8),
+                    "exp": datetime.now(timezone.utc) + timedelta(minutes=MASTER_2STEP_MINUTES)},
+                   JWT_SECRET, algorithm=JWT_ALGORITHM)
+    return {"two_step": True, "ticket": t, "minutes": MASTER_2STEP_MINUTES}
+
+
+def _master_password_ok(m: dict, request: Request, how: str) -> dict:
+    """After the right password: logged in, or (2-step on) asked for the code."""
+    if master_auth.is_on(m["id"]):
+        return _master_2step_ticket(m)
+    return _master_reply(m, request, how)
+
+
+def _two_step_check(request: Request, master_id: int, code: str) -> str:
+    """A code from the authenticator app or a recovery code. Wrong codes count like wrong passwords,
+    from each address and from everywhere together (so guessing from many places doesn't help)."""
+    address = _client_address(request)
+    key = f"2step:{master_id}"
+    _login_check(address, key)
+    _login_check("everywhere", key)
+    how = master_auth.check(master_id, code, verify_password)
+    if not how:
+        _login_failed(address, key)
+        _login_failed("everywhere", key)
+        devices.login_event(MASTER_SHOP_ID, _master_uid(master_id), False, "wrong 2-step code",
+                            _device_label(request), address)
+        raise HTTPException(status_code=401, detail="That code is not right (or was already used). Try the newest code.")
+    _login_ok(address, key)
+    _login_ok("everywhere", key)
+    if how == "recovery":
+        master_log({"username": (shops.get_master(master_id) or {}).get("username", "")}, "Logged in with a recovery code")
+    return how
 
 
 @api_router.get("/master/setup")
@@ -1766,7 +1837,7 @@ def master_setup(p: MasterSetupIn, request: Request, conn: sqlite3.Connection = 
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     log_activity(conn, user, "Set up Stockbook Master", f"Login: {username}")
-    return _master_reply(shops.get_master(mid))
+    return _master_reply(shops.get_master(mid), request, "set up")
 
 
 @api_router.post("/master/login")
@@ -1777,14 +1848,143 @@ def master_login(p: MasterLoginIn, request: Request):
     m = shops.master_by_username(p.username)
     if not m or not verify_password(p.password, m["password_hash"]):
         _login_failed(address, key)
+        if m:
+            devices.login_event(MASTER_SHOP_ID, _master_uid(m["id"]), False, "wrong password",
+                                _device_label(request), address)
         raise HTTPException(status_code=401, detail="Wrong login name or password")
     _login_ok(address, key)
-    return _master_reply(m)
+    return _master_password_ok(m, request, "password")
+
+
+class MasterCodeIn(BaseModel):
+    ticket: str
+    code: str
+
+
+@api_router.post("/master/login/code")
+def master_login_code(p: MasterCodeIn, request: Request):
+    """Second step: the 6-digit code from the authenticator app, or a recovery code."""
+    try:
+        t = jwt.decode(p.ticket, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        if t.get("type") != "master-2step":
+            raise ValueError
+        m = shops.get_master(int(t["sub"]))
+    except (jwt.InvalidTokenError, KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=401, detail="Please log in again (the 5 minutes for the code are over)")
+    if not m or (t.get("tv") or 0) != (m.get("token_version") or 0) or not master_auth.is_on(m["id"]):
+        raise HTTPException(status_code=401, detail="Please log in again")
+    how = _two_step_check(request, m["id"], p.code)
+    return _master_reply(m, request, "password + " + ("recovery code" if how == "recovery" else "app code"))
 
 
 @api_router.get("/master/me")
 def master_me(m: dict = Depends(require_master)):
-    return m
+    return {k: v for k, v in m.items() if k != "sid"}
+
+
+# ---------- Master → Account → Security: 2-step login, logged-in devices, login history ----------
+class MasterRecheckIn(BaseModel):
+    password: str
+    code: Optional[str] = None
+
+
+class MasterCodeOnlyIn(BaseModel):
+    code: str
+
+
+def _mid(m: dict) -> int:
+    return int(m["id"].split("-", 1)[1])
+
+
+def _master_recheck(request: Request, m: dict, p: MasterRecheckIn, need_code: bool = True):
+    """Big security changes: the Master password again, and (2-step on) a fresh code too."""
+    _master_check_password(request, m, p.password)
+    if need_code and master_auth.is_on(_mid(m)):
+        _two_step_check(request, _mid(m), p.code or "")
+
+
+@api_router.get("/master/security")
+def master_security(m: dict = Depends(require_master)):
+    mid = _mid(m)
+    uid = _master_uid(mid)
+    with shops.accounts() as c:
+        rows = [dict(r) for r in c.execute(
+            "SELECT id, label, ip, created_at, last_seen FROM sessions "
+            "WHERE shop_id = ? AND user_id = ? AND ended_at IS NULL ORDER BY last_seen DESC", (MASTER_SHOP_ID, uid))]
+    devs = [{"id": r["id"], "label": r["label"] or "Phone or computer", "ip": r["ip"], "since": r["created_at"],
+             "last_seen": r["last_seen"], "this": r["id"] == m["sid"]}
+            for r in rows if _master_session_ok(r["id"], mid)]
+    logins = devices.login_history(MASTER_SHOP_ID, uid, 30)
+    return {"two_step": master_auth.status(mid), "devices": devs, "logins": logins,
+            "failed_24h": sum(1 for x in logins if not x.get("ok") and time.time() - devices._ts(x.get("at")) < 86400),
+            "rules": {"days": MASTER_DAYS, "idle_hours": MASTER_IDLE_HOURS}}
+
+
+@api_router.post("/master/2step/start")
+def master_2step_start(p: MasterRecheckIn, request: Request, m: dict = Depends(require_master)):
+    """Step 1 of turning 2-step on: a new secret for the authenticator app (QR code). Not on until confirmed."""
+    _master_check_password(request, m, p.password)
+    if master_auth.is_on(_mid(m)):
+        raise HTTPException(status_code=400, detail="2-step login is already on")
+    secret = master_auth.start_setup(_mid(m))
+    return {"secret": secret, "uri": master_auth.uri(secret, m["username"])}
+
+
+@api_router.post("/master/2step/confirm")
+def master_2step_confirm(p: MasterCodeOnlyIn, request: Request, m: dict = Depends(require_master)):
+    """Step 2: the code the app shows now. 2-step is then on; recovery codes are shown this once."""
+    address = _client_address(request)
+    key = f"2step:{_mid(m)}"
+    _login_check(address, key)
+    codes = master_auth.confirm_setup(_mid(m), p.code, hash_password)
+    if not codes:
+        _login_failed(address, key)
+        raise HTTPException(status_code=400, detail="That code is not right. Check the phone's time and type the newest code.")
+    master_log(m, "Turned on 2-step login")
+    return {"recovery_codes": codes, "status": master_auth.status(_mid(m))}
+
+
+@api_router.post("/master/2step/recovery-codes")
+def master_2step_new_codes(p: MasterRecheckIn, request: Request, m: dict = Depends(require_master)):
+    _master_recheck(request, m, p)
+    if not master_auth.is_on(_mid(m)):
+        raise HTTPException(status_code=400, detail="2-step login is off")
+    codes = master_auth.new_recovery_codes(_mid(m), hash_password)
+    master_log(m, "Made new recovery codes (the old ones stop working)")
+    return {"recovery_codes": codes, "status": master_auth.status(_mid(m))}
+
+
+@api_router.post("/master/2step/off")
+def master_2step_off(p: MasterRecheckIn, request: Request, m: dict = Depends(require_master)):
+    _master_recheck(request, m, p)
+    master_auth.turn_off(_mid(m))
+    master_log(m, "Turned off 2-step login")
+    return master_auth.status(_mid(m))
+
+
+@api_router.post("/master/devices/{sid}/logout")
+def master_device_logout(sid: str, m: dict = Depends(require_master)):
+    with shops.accounts() as c:
+        r = c.execute("SELECT label FROM sessions WHERE id = ? AND shop_id = ? AND user_id = ?",
+                      (sid, MASTER_SHOP_ID, _master_uid(_mid(m)))).fetchone()
+    if not r:
+        raise HTTPException(status_code=404, detail="Not found")
+    devices.end(sid, MASTER_SHOP_ID)
+    master_log(m, "Logged Master out on a device", r["label"] or "")
+    return {"ok": True}
+
+
+@api_router.post("/master/devices/logout-others")
+def master_logout_others(m: dict = Depends(require_master)):
+    devices.end_user(MASTER_SHOP_ID, _master_uid(_mid(m)), keep=m["sid"])
+    master_log(m, "Logged Master out on all other devices")
+    return {"ok": True}
+
+
+@api_router.post("/master/logout")
+def master_logout(m: dict = Depends(require_master)):
+    devices.end(m["sid"], MASTER_SHOP_ID)
+    return {"ok": True}
 
 
 @api_router.put("/master/password")
@@ -1800,7 +2000,11 @@ def master_password(p: MasterPasswordIn, request: Request, m: dict = Depends(req
     if len(p.new_password) < 8:
         raise HTTPException(status_code=400, detail="The new password needs at least 8 letters or numbers")
     shops.set_master_password(mid, hash_password(p.new_password))
-    return _master_reply(shops.get_master(mid))  # this device stays logged in; others are signed out
+    devices.end_user(MASTER_SHOP_ID, _master_uid(mid), keep=m["sid"])
+    devices.set_tv(m["sid"], shops.get_master(mid)["token_version"])
+    master_log(m, "Changed the Master password")
+    new = shops.get_master(mid)  # this device stays logged in; others are signed out
+    return {"token": create_master_token(new, m["sid"]), "username": new["username"], "name": new["name"] or "Stockbook Master"}
 
 
 class MasterForgotIn(BaseModel):
@@ -1834,7 +2038,7 @@ def master_forgot_start(request: Request):
 
 
 @api_router.post("/master/forgot/verify")
-def master_forgot_verify(p: MasterForgotIn):
+def master_forgot_verify(p: MasterForgotIn, request: Request):
     if len(p.password) < 8:
         raise HTTPException(status_code=400, detail="The Master password needs at least 8 letters or numbers")
     email = _master_email()
@@ -1845,7 +2049,10 @@ def master_forgot_verify(p: MasterForgotIn):
     with shops.accounts() as c:
         r = c.execute("SELECT id FROM masters ORDER BY id LIMIT 1").fetchone()
     shops.set_master_password(r["id"], hash_password(p.password))
-    return _master_reply(shops.get_master(r["id"]))
+    devices.end_user(MASTER_SHOP_ID, _master_uid(r["id"]))
+    master_log({"username": shops.get_master(r["id"])["username"]}, "Set a new Master password with an email code")
+    # A new password never skips the 2-step code: with 2-step on, the code is still asked
+    return _master_password_ok(shops.get_master(r["id"]), request, "email code")
 
 
 @api_router.get("/master/shops/{sid}/backup")
@@ -8161,7 +8368,7 @@ async def _count_changes(request: Request, call_next):
     return response
 
 
-_NO_STORE = re.compile(r"^/api/(auth/|keys|users|gmail-account|master/(login|shops/[^/]+/users))")
+_NO_STORE = re.compile(r"^/api/(auth/|keys|users|gmail-account|master/(login|2step|security|setup|forgot|me|password|shops/[^/]+/users))")
 
 
 @api_router.get("/changes")

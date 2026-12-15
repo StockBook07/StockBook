@@ -6,6 +6,8 @@
     python manage.py set-backup-dir E   keep an extra copy of every backup on another drive, e.g. E:
     python manage.py restore FILE    replace all data with a backup (stop the app first)
     python manage.py verify-backup FILE   check a full server backup (.sbk) opens and is complete
+    python manage.py master-2step-off   lost phone AND recovery codes: turn off Master's 2-step login
+    python manage.py master-logout-all  log Stockbook Master out on every phone and computer
     python manage.py restore-system FILE EMPTY_FOLDER   unpack a full server backup into a NEW, empty
                                      data folder (for a new or spare server; never over live data)
 """
@@ -228,6 +230,34 @@ def cmd_restore(path: str):
     return 0
 
 
+def cmd_master_2step_off():
+    """Only from the server itself (needs the server's SSH key): for a lost phone and lost recovery codes.
+    Also logs Master out everywhere; the next login needs only the password, then 2-step can be set up again."""
+    import master_auth
+    with server.shops.accounts() as c:
+        ids = [r["id"] for r in c.execute("SELECT id FROM masters")]
+    for mid in ids:
+        master_auth.turn_off(mid)
+        with server.shops.accounts() as c:
+            c.execute("UPDATE masters SET token_version = token_version + 1 WHERE id = ?", (mid,))
+        server.devices.end_user(server.MASTER_SHOP_ID, server._master_uid(mid))
+    server.shops.master_log("server (SSH)", "Turned off 2-step login from the server and logged Master out everywhere")
+    print("2-step login is off and Stockbook Master is logged out everywhere. Log in with the Master password,")
+    print("then turn 2-step on again in Master -> Account -> Security.")
+    return 0
+
+
+def cmd_master_logout_all():
+    with server.shops.accounts() as c:
+        ids = [r["id"] for r in c.execute("SELECT id FROM masters")]
+        c.execute("UPDATE masters SET token_version = token_version + 1")
+    for mid in ids:
+        server.devices.end_user(server.MASTER_SHOP_ID, server._master_uid(mid))
+    server.shops.master_log("server (SSH)", "Logged Master out everywhere from the server")
+    print("Stockbook Master is logged out on every phone and computer.")
+    return 0
+
+
 def main(argv):
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(__doc__)
@@ -243,6 +273,10 @@ def main(argv):
         return cmd_run()
     if cmd == "create-admin":
         return cmd_create_admin()
+    if cmd == "master-2step-off":
+        return cmd_master_2step_off()
+    if cmd == "master-logout-all":
+        return cmd_master_logout_all()
     if cmd == "backup":
         return cmd_backup()
     if cmd == "set-backup-dir" and len(argv) == 2:

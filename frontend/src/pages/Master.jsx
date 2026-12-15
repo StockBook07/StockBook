@@ -13,6 +13,7 @@ import NotebookCard from "../components/NotebookCard";
 import { ShopsPanel } from "./OwnerShops";
 import MasterFeedback from "../components/MasterFeedback";
 import MasterBackups from "../components/MasterBackups";
+import MasterSecurity from "../components/MasterSecurity";
 
 // Stockbook Master: the server owner's own app (its own login and home-screen icon).
 // Everything about the server and all shops is here; no shop login (not even the owner's shop) can open it.
@@ -34,7 +35,9 @@ function Brand({ small }) {
 }
 
 function MasterLogin({ onIn }) {
-  const [mode, setMode] = useState("login"); // login / forgot / code
+  const [mode, setMode] = useState("login"); // login / forgot / code / twostep
+  const [ticket, setTicket] = useState("");
+  const [twoCode, setTwoCode] = useState("");
   const [exists, setExists] = useState(null);
   const [f, setF] = useState({ username: "", password: "", code: "", newPassword: "" });
   const [sentTo, setSentTo] = useState("");
@@ -49,7 +52,16 @@ function MasterLogin({ onIn }) {
   };
   const login = (e) => {
     e.preventDefault();
-    run(async () => onIn((await api.post("/master/login", { username: f.username.trim(), password: f.password })).data));
+    run(async () => after((await api.post("/master/login", { username: f.username.trim(), password: f.password })).data));
+  };
+  // With 2-step login on, the password gives only a ticket: the 6-digit code (or a recovery code) logs in
+  const after = (data) => {
+    if (data.two_step) { setTicket(data.ticket); setTwoCode(""); setMode("twostep"); return; }
+    onIn(data);
+  };
+  const sendTwoStep = (e) => {
+    e.preventDefault();
+    run(async () => onIn((await api.post("/master/login/code", { ticket, code: twoCode.trim() })).data));
   };
   const sendCode = () => run(async () => {
     const { data } = await api.post("/master/forgot/start");
@@ -61,7 +73,7 @@ function MasterLogin({ onIn }) {
     run(async () => {
       const { data } = await api.post("/master/forgot/verify", { code: f.code.trim(), password: f.newPassword });
       toast.success("New password saved");
-      onIn(data);
+      after(data);
     });
   };
 
@@ -85,6 +97,15 @@ function MasterLogin({ onIn }) {
                 autoComplete="current-password" testid="master-password" required />
               <button type="submit" disabled={busy} className={mainBtn} data-testid="master-login">{busy ? "Logging in…" : "Log in"}</button>
               <button type="button" onClick={() => setMode("forgot")} className="w-full text-sm text-[#3B2F8F] font-medium py-1" data-testid="master-forgot">Forgot password?</button>
+            </form>
+          ) : mode === "twostep" ? (
+            <form onSubmit={sendTwoStep} className="space-y-3" data-testid="master-twostep-form">
+              <h1 className="font-semibold text-lg text-[#1E1A4D]">6-digit code</h1>
+              <p className="text-sm text-[#5C5A7A]">Open the authenticator app on your phone and type the code for Stockbook Master. Lost the phone? Type one of your recovery codes.</p>
+              <input className={box} placeholder="Code" inputMode="text" autoComplete="one-time-code" autoFocus value={twoCode}
+                onChange={(e) => setTwoCode(e.target.value)} data-testid="master-twostep-code" required />
+              <button type="submit" disabled={busy} className={mainBtn} data-testid="master-twostep-submit">{busy ? "Checking…" : "Log in"}</button>
+              <button type="button" onClick={() => setMode("login")} className="w-full text-sm text-[#5C5A7A] py-1">Back</button>
             </form>
           ) : mode === "forgot" ? (
             <div className="space-y-3">
@@ -183,6 +204,7 @@ function AccountPanel({ me, onOut, onToken }) {
             className="pill-btn inline-flex items-center gap-2 px-4 py-2 border border-[#D6D3EE] text-sm"><LogOut size={15} /> Log out</button>
         </div>
       </div>
+      <MasterSecurity />
       <MasterDesktopApp />
       <MasterPhoneApp />
       <form onSubmit={change} className="bg-white rounded-2xl border border-[#E4E1F5] p-4 sm:p-5 space-y-3">
@@ -296,7 +318,9 @@ export default function Master() {
   }, []);
   useEffect(() => { check(); }, [check]);
   const onIn = (data) => { localStorage.setItem(MASTER_TOKEN, data.token); check(); };
-  const onOut = () => { localStorage.removeItem(MASTER_TOKEN); setMe(null); };
+  const onOut = () => {
+    api.post("/master/logout").catch(() => {}).finally(() => { localStorage.removeItem(MASTER_TOKEN); setMe(null); });
+  };
   const onToken = (t) => localStorage.setItem(MASTER_TOKEN, t);
   if (me === undefined) return null;
   return me ? <MasterHome me={me} onOut={onOut} onToken={onToken} /> : <MasterLogin onIn={onIn} />;
