@@ -1,6 +1,6 @@
 # Stockbook — Progress Tracker
 
-Last updated: 2026-12-14 (Prompt 2.4) · Every task has one ID; details are in the document named in "Doc". Status: `todo`, `in progress`, `on branch` (done, waiting for the owner to merge), `done` (in `main`), `blocked`.
+Last updated: 2026-12-15 (Prompt 2.4 final) · Every task has one ID; details are in the document named in "Doc". Status: `todo`, `in progress`, `on branch` (done, waiting for the owner to merge), `done` (in `main`), `blocked`.
 
 Doc key RUNBOOK = `RUNBOOK_RELEASE_AND_RECOVERY.md` (release, rollback, backups, recovery).
 
@@ -64,7 +64,7 @@ Business plan · PostgreSQL (only with evidence) · Vite instead of Create React
 | P2-A | Release protection: CI, release channels, owner-run Release/Publish, CLAUDE.md, runbook | on branch `commercial-readiness` |
 | P2-B | Full encrypted server backup + `accounts.db` + every shop nightly + Master → Backups + restore tested | on branch |
 | P2-C | Offline queue: owner-tagged, refused kept with reason, retry, legacy quarantine | on branch; hotfix version (v2 storage keys) merged into `commercial-readiness` |
-| HF-01 | Emergency hotfix branch + checks + browser compatibility test | **approved 2026-12-14**; PR #142 open, not merged; waiting for the owner's off-server backup (A5) and an agreed quiet time |
+| HF-01 | Emergency hotfix branch + checks + browser compatibility test | **approved**; now released as combined PR #143 (`46b543d` + guard); waiting for the owner's backup and "Backup verified, release approved." |
 | P2-D | Feedback checks: private by default (was ticked), Master action log, markup-safe test | on branch |
 | TAL-01 | Packing/MRP/company from Tally, first version (`91396fa`) | in `commercial-readiness` (approved), **replaced by TAL-02** |
 | TAL-02 | Safe Tally enrichment (Prompt 2.2): GUID matching, review of unclear/renamed items, MRP rules (no future, no per-tablet), packing rules, manufacturer modes + mapping, 4 update modes, preview → backup → apply → field rollback, dashboard, field check, 16k scale test | **in `commercial-readiness`** (`8adfda4`, approved 2026-12-14, Prompt 2.3); **not released**; real-Tally check: `TALLY_REAL_VALIDATION.md`; see `TALLY_ENRICHMENT.md`; tests: TEST_PLAN "Results — Prompt 2.2" |
@@ -73,10 +73,10 @@ Business plan · PostgreSQL (only with evidence) · Vite instead of Create React
 | HF-02 | Hotfix release gate: re-verified `46b543d`, off-server backup commands, device checklist, rollback, incident review | `HOTFIX_RELEASE_GATE.md`; waiting for the owner's release approval |
 | REPO-01 | Plan for making the repository private (dependencies, order, limits) | `PRIVATE_REPO_PLAN.md`; visibility **not changed**; server's own APK copies checked (1.22); deploy key still to be confirmed by the owner in Master → Updates |
 | TAL-04 | Owner's guide for checking the Tally features on real Tally (test server, Tally copy, sample, preview only) | `TALLY_REAL_VALIDATION.md`; needs a test server (owner approval) |
-| HF-03 | Older cached app copies may not change the shortage list until they load the new app (answered 401, the one refusal the older app keeps entries for) | `hotfix/legacy-sync-guard` `9a1f4af` on top of `46b543d`; backend 134 passed, JS 27 passed; **waiting for the owner's choice: release #142 alone or #142 + this** |
-| STG-01 | Test server (staging) mode + installer + guide | on `commercial-readiness` (`5c04b90`, `STAGING_ENVIRONMENT.md`); **server not created yet** (owner: second Oracle Always Free server, ₹0) |
+| HF-03 | Older cached app copies (including those from before 10 Dec) may not change the shortage list until they load the new app (401, the one refusal every older version keeps entries for) | **approved** for the emergency release; `9a1f4af` + `6df3526` on `hotfix/legacy-sync-guard`; combined PR #143 (replaces #142), not merged |
+| STG-01 | Test server (staging) mode + installer + guide; live/test logins and keys do not cross (tested) | on `commercial-readiness`; **server not created yet** (owner: second Oracle Always Free server, ₹0) |
 | TST-12 | The old-Excel (.xls) test was skipped (test-only package `xlwt` missing) | `xlwt` added to `requirements-dev.txt` on `commercial-readiness`; passes on the hotfix, BUG-T1 and commercial-readiness copies |
-| BAK-01 | Off-server backup before the hotfix: login key + inventory + restore check | steps tested on test files (`HOTFIX_RELEASE_GATE.md` A5); **owner has not run them yet** |
+| BAK-01 | Off-server backup before the hotfix: databases, shop list, login key, photos, set-up files, inventory, restore check | `server-setup/pre-release-backup.sh` (`cd64a7f`), tested on test files; **owner has not run it yet** |
 
 ## Emergency hotfix (2026-12-14) — ready, **not merged, not deployed**
 
