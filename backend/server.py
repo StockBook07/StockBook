@@ -553,6 +553,21 @@ def init_db():
         _seed_homeopathy_once(conn)
         _seed_surgical_once(conn)
         _learn_old_returns_once(conn)
+    _flush_wal()
+
+
+def _flush_wal():
+    """After start-up changes (e.g. wiping old readable copies), copy the WAL file into the database and
+    empty it, so old page images don't stay in it."""
+    try:
+        conn = connect()
+        try:
+            conn.execute("PRAGMA secure_delete = ON")
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            conn.close()
+    except Exception:
+        logger.warning("Could not flush the database log at start", exc_info=True)
 
 
 # The owner's sections for the shop's suppliers (set once; changeable later in Settings)
@@ -860,6 +875,7 @@ def _load_jwt_secret() -> str:
     if f.exists():
         return f.read_text().strip()
     s = secrets.token_hex(32)
+    f.touch(mode=0o600)
     f.write_text(s)
     return s
 
@@ -8139,7 +8155,13 @@ async def _count_changes(request: Request, call_next):
     if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/api/") \
             and not request.url.path.startswith("/api/auth/"):
         _SAVING_REQUEST.set({"told": False})
-    return await call_next(request)
+    response = await call_next(request)
+    if _NO_STORE.match(request.url.path):
+        response.headers["Cache-Control"] = "no-store"  # logins, keys and passwords are never kept by a browser
+    return response
+
+
+_NO_STORE = re.compile(r"^/api/(auth/|keys|users|gmail-account|master/(login|shops/[^/]+/users))")
 
 
 @api_router.get("/changes")

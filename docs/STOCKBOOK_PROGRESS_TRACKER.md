@@ -1,6 +1,6 @@
 # Stockbook — Progress Tracker
 
-Last updated: 2026-12-15 (Prompt 3, Batch 1) · Every task has one ID; details are in the document named in "Doc". Status: `todo`, `in progress`, `on branch` (done, waiting for the owner to merge), `done` (in `main`), `blocked`.
+Last updated: 2026-12-15 (Prompt 3, Batch 1 release preparation) · Every task has one ID; details are in the document named in "Doc". Status: `todo`, `in progress`, `on branch` (done, waiting for the owner to merge), `done` (in `main`), `blocked`.
 
 Doc key RUNBOOK = `RUNBOOK_RELEASE_AND_RECOVERY.md` (release, rollback, backups, recovery).
 
@@ -21,7 +21,7 @@ Doc keys: R = MASTER_ROADMAP, F = FEATURE_INVENTORY, S = SECURITY_AUDIT, A = ARC
 | DAT-06 | Full server backup must not go to any shop's Gmail; server must not be able to open its own backups | RUNBOOK §3 | **on branch** `commercial-readiness` (public-key lock, `SYSTEM_BACKUP_COPY_DIR`) | To merge (track 2) |
 | REL-08 | Repository is **public** (code + security docs readable by anyone) | RUNBOOK §2 | **owner decides** | Yes |
 | REL-09 | Release / Publish workflows run only for the owner's account | RUNBOOK §1.1 | **on branch** | To merge |
-| SEC-01 | Remove recoverable passwords and password viewing (incl. Gmail app-password eye, SEC-13); owner reset tools (temporary password, must-change, block/unblock, login history); integration secrets locked; computer keys masked | S | **on branch** `security/batch1` (Prompt 3 Batch 1), tests pass; not released | Release needs the owner's OK (changes stored data at start) |
+| SEC-01 | Remove recoverable passwords and password viewing (incl. Gmail app-password eye, SEC-13); owner reset tools (temporary password, must-change, block/unblock, login history); integration secrets locked; computer keys masked | S | **release ready, not released** — draft PR #144 (`hotfix/security-batch1`, one commit `b64892b` on the live `main`; Batch 1 only). Backend 149 pass / 0 fail / 0 skip, frontend 27 pass, migration of a database made by the live version passes. Dev copy on `security/batch1` | Needs: fresh encrypted backup, quiet time, the owner's written approval; after release the owner rotates staff, Gmail and Tally passwords/keys (instructions given privately) |
 
 ## P1 — Essential
 
