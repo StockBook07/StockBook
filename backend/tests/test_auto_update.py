@@ -30,7 +30,7 @@ def test_update_by_itself(tmp_path, monkeypatch):
     monkeypatch.setattr(up, "current_version", lambda: {"commit": "aaaaaaa"})
     latest = {"v": "aaaaaaa"}
     monkeypatch.setattr(up, "latest_commit", lambda: latest["v"])
-    monkeypatch.setattr(up, "start", lambda make_backup, exit_after=True: started.append(1))
+    monkeypatch.setattr(up, "start", lambda make_backup, exit_after=True, approved="": started.append(1))
     with TestClient(server.app) as c:
         a, e, _m = logins(c)
         assert c.get("/api/system/version", headers=a).json()["auto_update"] is True  # on unless turned off

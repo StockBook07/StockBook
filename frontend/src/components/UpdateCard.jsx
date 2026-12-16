@@ -5,6 +5,47 @@ import SettingsSection from "./SettingsSection";
 import { api, formatApiError } from "../lib/api";
 import { openExternal } from "../lib/device";
 import { reloadToNewest } from "../lib/reload";
+import { useMasterTwoStep, MASTER_TOKEN } from "../lib/master";
+
+/** Controlled release (Stockbook Master): the server only puts in the one version approved here. */
+function ReleasePin({ pin, onSaved }) {
+  const twoStep = useMasterTwoStep(api);
+  const [commit, setCommit] = useState("");
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const save = async (value) => {
+    setBusy(true);
+    try {
+      const { data } = await api.put("/master/release-pin", { commit: value, password, code });
+      onSaved(data.release_pin);
+      setCommit(""); setPassword(""); setCode("");
+      toast.success(data.release_pin ? "Approved: only this version will be put in" : "Controlled release off: the newest version is used");
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setBusy(false); }
+  };
+  const input = "w-full px-3 py-2 rounded-xl bg-white border border-[#D9E6E3] text-sm";
+  return (
+    <div className="mt-4 rounded-2xl border border-[#D9E6E3] bg-[#F5FAF9] p-4 text-sm" data-testid="release-pin">
+      <div className="font-semibold text-[#1A2E2C]">Controlled release</div>
+      <p className="text-xs text-[#5B6F6B] mt-1">
+        {pin ? <>On. Only the approved version <b>{pin.slice(0, 7)}</b> is put in. Anything newer on GitHub waits for your approval.</>
+          : "Off. The newest version on GitHub is put in. Turn it on by approving one exact version (the full commit id)."}
+      </p>
+      <div className="mt-2 grid gap-2 sm:grid-cols-3">
+        <input value={commit} onChange={(e) => setCommit(e.target.value.trim())} placeholder="Full commit id (40 letters)" className={`${input} sm:col-span-3 font-mono`} data-testid="release-pin-commit" />
+        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Master password" className={input} autoComplete="current-password" />
+        {twoStep && <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="2-step code" inputMode="numeric" className={input} />}
+      </div>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button type="button" disabled={busy || commit.length !== 40 || !password} onClick={() => save(commit)}
+          className="pill-btn px-4 py-2 bg-[#0F766E] text-white text-sm disabled:opacity-50">Approve this version</button>
+        {pin && <button type="button" disabled={busy || !password} onClick={() => save("")}
+          className="pill-btn px-4 py-2 border border-[#D9E6E3] text-sm disabled:opacity-50">Turn off</button>}
+      </div>
+    </div>
+  );
+}
 
 /** Update Stockbook (the server): the server owner only — Stockbook Master, or the owner's shop
  *  before Master is set up. */
@@ -110,6 +151,9 @@ export default function UpdateCard() {
             </button>
           </div>
           <p className="text-xs text-[#5B6F6B] mt-2">Works from a phone too. A safety backup is made first; your data is kept. Nobody has to stop working — every device switches to the new version by itself.</p>
+          {version.release_pin !== undefined && localStorage.getItem(MASTER_TOKEN) !== null && (
+            <ReleasePin pin={version.release_pin} onSaved={(p) => setVersion((v) => ({ ...v, release_pin: p }))} />
+          )}
           {version.auto_update !== undefined && (
             <label className="mt-4 flex items-start gap-3 cursor-pointer">
               <input type="checkbox" checked={!!version.auto_update} onChange={toggleAutoUpdate} data-testid="auto-update" className="mt-1 h-4 w-4 accent-[#0F766E]" />

@@ -25,6 +25,7 @@ function busyTyping() {
 
 export default function VersionWatcher() {
   const [reconnecting, setReconnecting] = useState(false);
+  const [isolated, setIsolated] = useState(false);
   const pending = useRef(false);
   const lastInput = useRef(Date.now());
 
@@ -58,7 +59,8 @@ export default function VersionWatcher() {
       try {
         const res = await fetch("/api/health", { cache: "no-store" });
         if (!res.ok) return;
-        const { build } = await res.json();
+        const { build, isolated: iso } = await res.json();
+        setIsolated(!!iso);
         if (build && build !== mine) pending.current = true;
       } catch { /* offline or restarting: try later */ }
       tryReload();
@@ -77,10 +79,18 @@ export default function VersionWatcher() {
     };
   }, []);
 
-  if (!reconnecting) return null;
+  const testCopy = isolated ? (
+    <div className="fixed top-0 inset-x-0 z-[70] bg-[#B45309] text-white text-xs font-semibold text-center py-1" data-testid="test-copy-banner">
+      TEST COPY · not the real shop · nothing here is sent anywhere
+    </div>
+  ) : null;
+  if (!reconnecting) return testCopy;
   return (
+    <>
+    {testCopy}
     <div className="fixed bottom-20 md:bottom-4 left-1/2 -translate-x-1/2 z-[60] pill-btn inline-flex items-center gap-2 px-4 py-2 bg-[#1A2E2C] text-white text-xs shadow-lg" data-testid="reconnecting">
       <RefreshCw size={13} className="animate-spin" /> Reconnecting…
     </div>
+    </>
   );
 }
