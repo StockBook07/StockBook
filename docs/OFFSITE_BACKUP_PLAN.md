@@ -53,12 +53,17 @@ private key) or delete them during the 30 days.
 
 ## Recommended destination (free)
 
-**Oracle Cloud Object Storage, in the owner's existing Oracle account (Always Free: 20 GB).**
+**Oracle Cloud Object Storage, in the owner's existing Oracle account.** Always Free in the home region
+(Mumbai): **10 GiB of Standard storage + 10 GiB of Archive storage** (20 GiB in total, as the Oracle console
+says). The bucket is Standard, so the limit that matters is **10 GiB**; the monitor warns at 80% of it.
+Oracle's console also says: above 20 GiB after the free trial ends (1 Jan 2027) without upgrading, data is
+deleted. Never press Upgrade unless the owner decides to pay.
 
 - It is a different system from the server's disk, run by Oracle, and it is free within the limit.
 - The server gets a write-only key for one storage bucket. It can add files, but it can't read or delete them.
 - Keep 30 nightly copies. Older ones are removed by a storage rule, not by the server.
-- About 15 MB a night today, so 30 nights is about 0.5 GB. That is far under 20 GB.
+- Measured 16 Dec 2026: 2.8 MB a night (the plan guessed 15 MB), so 31 nights is about 87 MB: under 1% of
+  the free 10 GiB. Uploads: 2 a night, about 60 a month (the free tier allows 50,000 requests a month).
 
 **Second copy:** the owner's laptop pulls a locked copy once a week. The pre-release steps already do this.
 
