@@ -138,7 +138,12 @@ def test_lost_phone_server_command(tmp_path, monkeypatch):
     manage.server = server
     assert manage.main(["master-2step-off"]) == 0
     assert c.get("/api/master/me", headers=M(tok)).status_code == 401
-    assert c.post("/api/master/login", json={"username": "boss", "password": PW}).json().get("token")
+    new = c.post("/api/master/login", json={"username": "boss", "password": PW}).json().get("token")
+    assert new
+    # It is written in Master's record, and 2-step is off until turned on again
+    st = c.get("/api/master/security", headers=M(new)).json()
+    assert st["two_step"]["on"] is False
+    assert any(x["who"] == "server (SSH)" and "Turned off 2-step" in x["action"] for x in st["steps"])
 
 
 def test_master_logins_expire_and_can_be_ended(tmp_path, monkeypatch):
@@ -231,3 +236,32 @@ def test_big_steps_need_a_code_when_2step_is_on(tmp_path, monkeypatch):
     # A recovery code works once only
     assert c.post(f"/api/master/shops/{sid2}/delete-forever", headers=M(tok), json={"password": PW, "code": codes[0]}).status_code == 401
     assert c.post(f"/api/master/shops/{sid2}/delete-forever", headers=M(tok), json={"password": PW, "code": codes[2]}).status_code == 200
+
+
+def test_turning_on_2step_logs_out_password_only_devices(tmp_path, monkeypatch):
+    """A login made earlier with the password alone can't skip the code once 2-step is on."""
+    server, _, c, tok = start(tmp_path, monkeypatch)
+    old = c.post("/api/master/login", json={"username": "boss", "password": PW}).json()["token"]
+    assert c.get("/api/master/me", headers=M(old)).status_code == 200
+    turn_on(server, c, tok)
+    assert c.get("/api/master/me", headers=M(old)).status_code == 401
+    assert c.get("/api/owner/shops", headers=M(old)).status_code == 401
+    assert c.get("/api/master/me", headers=M(tok)).status_code == 200  # the device that turned it on stays
+    steps = c.get("/api/master/security", headers=M(tok)).json()["steps"]
+    assert steps[0]["action"] == "Turned on 2-step login"
+
+
+def test_recovery_codes_are_hashed_and_replaced(tmp_path, monkeypatch):
+    server, _, c, tok = start(tmp_path, monkeypatch)
+    secret, codes = turn_on(server, c, tok)
+    with server.shops.accounts() as conn:
+        stored = [r["code_hash"] for r in conn.execute("SELECT code_hash FROM master_recovery_codes")]
+        sealed = conn.execute("SELECT secret FROM master_2step").fetchone()["secret"]
+    assert len(stored) == 10 and not set(codes) & set(stored) and all(h.startswith("$2") for h in stored)
+    assert secret not in (sealed or "")
+    # New codes: the old ones stop working
+    new = c.post("/api/master/2step/recovery-codes", headers=M(tok),
+                 json={"password": PW, "code": now_code(server, secret, 30)}).json()["recovery_codes"]
+    t = c.post("/api/master/login", json={"username": "boss", "password": PW}).json()["ticket"]
+    assert c.post("/api/master/login/code", json={"ticket": t, "code": codes[5]}).status_code == 401
+    assert c.post("/api/master/login/code", json={"ticket": t, "code": new[0]}).status_code == 200

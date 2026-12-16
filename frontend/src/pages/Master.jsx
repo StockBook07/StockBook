@@ -310,6 +310,19 @@ export default function Master() {
     window.addEventListener(MASTER_LOGIN_ENDED, ended);
     return () => window.removeEventListener(MASTER_LOGIN_ENDED, ended);
   }, []);
+  // Typing or tapping counts as use: while the owner works on a screen, the login is kept alive
+  // (a quiet check every few minutes), so a long form is never lost to the 30-minute rule.
+  useEffect(() => {
+    if (!me) return undefined;
+    let used = false;
+    const mark = () => { used = true; };
+    const events = ["keydown", "pointerdown", "input"];
+    events.forEach((e) => window.addEventListener(e, mark, { passive: true }));
+    const timer = setInterval(() => {
+      if (used && document.visibilityState === "visible") { used = false; api.get("/master/me").catch(() => {}); }
+    }, 4 * 60 * 1000);
+    return () => { clearInterval(timer); events.forEach((e) => window.removeEventListener(e, mark)); };
+  }, [me]);
   const onIn = (data) => { localStorage.setItem(MASTER_TOKEN, data.token); check(); };
   const onOut = () => {
     api.post("/master/logout").catch(() => {}).finally(() => { localStorage.removeItem(MASTER_TOKEN); setMe(null); });

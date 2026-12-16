@@ -1928,7 +1928,9 @@ def master_2step_confirm(p: MasterCodeOnlyIn, request: Request, m: dict = Depend
     if not codes:
         _login_failed(address, key)
         raise HTTPException(status_code=400, detail="That code is not right. Check the phone's time and type the newest code.")
-    master_log(m, "Turned on 2-step login")
+    # Logins made before with the password alone end now: from here on every login needs the code too
+    devices.end_user(MASTER_SHOP_ID, _master_uid(_mid(m)), keep=m["sid"])
+    master_log(m, "Turned on 2-step login", "other devices logged out")
     return {"recovery_codes": codes, "status": master_auth.status(_mid(m))}
 
 
