@@ -136,5 +136,11 @@ live and verified 2026-12-16, Batches 3–4 next); Prompts 4–15 planned. Knowl
 | B3-04 | Master record of shop-level steps; Master security checklist; emergency log-out-everywhere | **on branch**, tested |
 | B3-05 | Supplier links: 144-bit random token, guessing limit, only today's needs (no prices), owner-only to make or stop | reviewed, no change needed |
 | B3-06 | Unknown shop numbers in keys or links: refused, nothing created on disk | reviewed and tested |
-| B3-07 | Master can't manage logins/devices of a **paused** shop (it gets "shop is paused") | found; P2, not a security gap; to fix later |
+| B3-07 | Master can't manage logins/devices of a **paused** shop | **fixed on branch**: Master can see / log out / block / set password; the shop's own logins, keys and offline entries stay stopped; paused shops now backed up nightly and kept up to date at start |
 | B3-08 | Tally upload for shops other than shop 1 (BUG-T1) | kept separate (`hotfix/tally-multishop-upload`) |
+| B3-09 | Writes from another shop (every POST/PUT/PATCH/DELETE, also with a forged shop number) never change a shop's records; blocked / deleted logins and old tokens refused; open routes show nothing private | **tested on branch** (`tests/test_access_more.py`) |
+| B3-10 | Security records: Undo refuses login / security changes (a deleted login can't come back with its old password); database refuses changes, skips deletes before a year | **on branch**, tested |
+| B3-11 | Master checklist measured from the real backup file: ok / failed / none yet / too old / can't be checked / Gmail not set up (grey, never green unless checked) | **on branch**, tested |
+| B3-12 | Emergency Master logout: one server step ends every Master login, this one too, recorded | **on branch**, tested |
+| B3-13 | API access inventory `docs/API_ACCESS_INVENTORY.md` (175 paths, 196 path + method pairs), made from code by `backend/tools_route_inventory.py` | on branch |
+| **Batch 3 status** | Release candidate **PR #146**, commit `cce565872b535bc8461e5c3a387659857c487e46`, on `main` `1e5433a`. Backend 173 pass / 0 fail / 0 skip, frontend 27 pass, build OK, 5 GitHub checks green; upgrade test 12/12 and rollback start OK | **not merged, not live**; needs fresh backup + owner approval |
