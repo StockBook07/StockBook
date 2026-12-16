@@ -16,6 +16,8 @@ Each entry: **ID · Topic · Applies to (version) · Verified how · Content**.
 | KB-F005 | Master 2-step login | live since 2026-12-16 (PR #145) | owner set it up on the live server and checked: app code, recovery code once only, old login logged out, one device logged out | Master → Account → Security → Turn on. Scan the QR with any free authenticator app, type the code, write the 10 recovery codes on paper. Turning it on logs out other devices. |
 | KB-F006 | Master login time limit | live since 2026-12-16 | automatic + browser tests | Master logs out after 24 hours, or 30 minutes without use; the screen returns to the login page with a message. |
 
+| KB-F007 | Security records in Activity | on branch (Batch 3), not live | automatic tests | Entries about logins, passwords, keys and blocks can't be deleted from Activity; they are kept a year. Other entries can be deleted. |
+
 ## Messages and what they mean
 | ID | Message | Meaning / what to do |
 |---|---|---|

@@ -1,6 +1,6 @@
 # Stockbook — Progress Tracker
 
-Last updated: 2026-12-16 (Prompt 3: Batch 2 live and verified; Master 2-step on; Batch 3 started)
+Last updated: 2026-12-16 (Prompt 3: Batch 2 live and verified; Batch 3 on branch security/batch3)
 
 Doc key RUNBOOK = `RUNBOOK_RELEASE_AND_RECOVERY.md` (release, rollback, backups, recovery).
 
@@ -30,7 +30,7 @@ Doc keys: R = MASTER_ROADMAP, F = FEATURE_INVENTORY, S = SECURITY_AUDIT, A = ARC
 | ID | Task | Doc | Status |
 |---|---|---|---|
 | SEC-02 | Logins expire after N days without use | S | **done (live 2026-12-16)**: shop logins unused for 60 days and Master logins (24 h, or 30 min unused) must log in again |
-| SEC-03 | Master two-step login, shorter Master sessions, **Master action log** | S | log **on branch**; two-step todo |
+| SEC-03 | Master two-step login, shorter Master sessions, **Master action log** | S | **done** — 2-step and short sessions live 2026-12-16 (PR #145); Master record of shop-level steps (shop changes, backup downloads, password sets, device logouts/blocks, shop brought back) and a security checklist + emergency "log out everywhere" **on branch** `security/batch3` (`cecbcfe`), tests pass, not released |
 | SEC-04 | Login limits survive restarts; review every sign-in path | S | todo |
 | SEC-05 | Encrypted backups | S | **partly on branch**: full server backup is encrypted (AES-256-GCM); per-shop daily/Gmail copies still plain |
 | TST-01 | Cross-shop and route × role tests | T | todo |
@@ -50,7 +50,7 @@ Doc keys: R = MASTER_ROADMAP, F = FEATURE_INVENTORY, S = SECURITY_AUDIT, A = ARC
 
 ## P2 — Improvement
 
-SEC-06 supplier-link expiry · SEC-09 Android http only on local network + minify · SEC-12 route permission table · ARC-01 split `server.py` · ARC-02 stop committing built files · ARC-05 shared state out of memory · TST-02 browser smoke tests · TST-09 plan-limit tests · INV-01 one "Works without internet" entry · INV-02 retire old owner shop page · INV-03 health tips: source + disclaimer, or off by default · INV-04/OPS-02 one backup status in Master · PRV-04 which Gmail holds server backups · PRV-05 "check with pharmacist" note on substitutes · PRV-06 H1 format check · COM-04 usage per shop · COM-05 announcements · COM-06 referrals · OPS-01 health/disk alerts · DAT-04 written rule for offline edit conflicts.
+SEC-06 supplier-link expiry · SEC-09 Android http only on local network + minify · SEC-12 route permission table (**Batch 3, on branch `security/batch3`**: automatic test of every route — no login, staff, Master, cross-shop, forged shop number; `tests/test_access_control.py`) · ARC-01 split `server.py` · ARC-02 stop committing built files · ARC-05 shared state out of memory · TST-02 browser smoke tests · TST-09 plan-limit tests · INV-01 one "Works without internet" entry · INV-02 retire old owner shop page · INV-03 health tips: source + disclaimer, or off by default · INV-04/OPS-02 one backup status in Master · PRV-04 which Gmail holds server backups · PRV-05 "check with pharmacist" note on substitutes · PRV-06 H1 format check · COM-04 usage per shop · COM-05 announcements · COM-06 referrals · OPS-01 health/disk alerts · DAT-04 written rule for offline edit conflicts.
 
 ## P3 — Deferred
 
@@ -126,3 +126,15 @@ The 5-prompt plan became the **15-prompt master roadmap** on 2026-12-16: see `ST
 live and verified 2026-12-16, Batches 3–4 next); Prompts 4–15 planned. Knowledge collection for the future assistant has started
 (`KNOWLEDGE_BASE.md`).
 
+## Prompt 3 Batch 3 (on branch `security/batch3`, commit `cecbcfe`, not released)
+
+| ID | Task | Status |
+|---|---|---|
+| B3-01 | Every API route checked by an automatic test: none answers without a login (except the listed open ones), staff can't use owner or Master routes, shop and Master logins don't mix, a shop never sees another shop's records (also with a forged shop number), staff never see supplier names or download backups | **tested on branch** (`tests/test_access_control.py`) |
+| B3-02 | Login page's daily quote no longer shows a shop's name to someone not logged in to that shop | **fixed on branch** |
+| B3-03 | Security records in Activity (logins, passwords, keys, blocks, restores) can't be deleted from the app; kept 1 year (others 90 days); backup restore recorded | **on branch**, tested |
+| B3-04 | Master record of shop-level steps; Master security checklist; emergency log-out-everywhere | **on branch**, tested |
+| B3-05 | Supplier links: 144-bit random token, guessing limit, only today's needs (no prices), owner-only to make or stop | reviewed, no change needed |
+| B3-06 | Unknown shop numbers in keys or links: refused, nothing created on disk | reviewed and tested |
+| B3-07 | Master can't manage logins/devices of a **paused** shop (it gets "shop is paused") | found; P2, not a security gap; to fix later |
+| B3-08 | Tally upload for shops other than shop 1 (BUG-T1) | kept separate (`hotfix/tally-multishop-upload`) |
