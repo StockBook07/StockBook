@@ -1,6 +1,6 @@
 # Stockbook — Master Roadmap
 
-Audit date: 2026-12-14 · Branch audited: `claude/new-session-tdq4r3` (main + the Master feedback change) · Status: **draft for the owner's review**
+Audit date: 2026-12-14 · Branch audited: `claude/new-session-tdq4r3` (main + the Master feedback change) · Status: **owner-approved; updated 2026-12-17**
 
 This is the one place that says *what we do next and why*. The details live in the other documents; this file only links to them by task ID so nothing is written twice.
 
@@ -13,6 +13,8 @@ This is the one place that says *what we do next and why*. The details live in t
 | [STOCKBOOK_COMMERCIAL_READINESS.md](STOCKBOOK_COMMERCIAL_READINESS.md) | Plans, prices, costs, launch checklist (COM-) |
 | [STOCKBOOK_PROGRESS_TRACKER.md](STOCKBOOK_PROGRESS_TRACKER.md) | Every task ID with its priority and status |
 | [RUNBOOK_RELEASE_AND_RECOVERY.md](RUNBOOK_RELEASE_AND_RECOVERY.md) | How to release, roll back, back up and recover (step by step) |
+| [ENGINEERING_STANDARDS.md](ENGINEERING_STANDARDS.md) | Permanent engineering principles and how every change is made |
+| [KNOWLEDGE_BASE.md](KNOWLEDGE_BASE.md) | Verified support knowledge (features, messages, fixes) for the future Help Centre and assistant |
 
 ## Update after Prompt 2 (2026-12-14)
 
@@ -20,6 +22,64 @@ Done on branch `commercial-readiness` (not merged, not live): REL-01, REL-03, RE
 SEC-07, DAT-01, DAT-02, **DAT-05** (new: nightly backup missed every shop but the owner's), encrypted full server backup
 (part of SEC-05), Master action log (part of SEC-03), feedback private by default. Still P0: **REL-02** (owner's GitHub
 settings) and **SEC-01 + SEC-13** (Prompt 3). All P0s are present in the live version; see the hotfix proposal in the tracker.
+
+## Owner's 15-prompt master roadmap (consolidated 2026-12-17)
+
+This replaces the earlier 5-prompt plan. Nothing from earlier prompts is dropped: every task ID in the tracker keeps its
+place and is now filed under the prompt below that owns it. **Status words:** *done* (released and checked live),
+*developed* (on a branch), *tested* (automatic tests pass on a branch), *deployed* (live), *verified* (checked live by
+the owner or on the live server), *planned* (not started). A planned item is **not** built yet.
+
+| # | Prompt | Status (2026-12-17) |
+|---|---|---|
+| 1 | Application audit | done |
+| 2 | Emergency protection, backup and release safety | done: PR #143 live and verified; pre-release backups in use |
+| 3 | Authentication, security and infrastructure protection | **in progress** — Batch 1 live and verified (PR #144); Batch 2 deployed (PR #145, build `66e8551f`), owner checks and 2-step set-up pending; Batch 3 (multi-shop authorization audit, audit logs, Security Centre) and Batch 4 (per-pharmacy backup encryption, controlled release, private repository, staging) next |
+| 4 | Database reliability, offline functionality, scalability and data portability | planned |
+| 5 | Legal protection, privacy, AI data governance and integration licensing (also the earlier medicine-safety drafts) | planned |
+| 6 | Modern UI/UX, accessibility, multilingual support and Help Centre | planned |
+| 7 | Intelligent digital shortbook | planned |
+| 8 | Supplier, ordering, returns and procurement management | planned |
+| 9 | Universal accounting integrations and smart inventory intelligence | planned (Tally enrichment developed on `commercial-readiness`, not released; BUG-T1 fix developed separately, not released) |
+| 10 | Subscriptions, payments and support benefits | planned |
+| 11 | SB Master: Customer Support Centre, Security Centre, Integration Management Centre, Technology Health Centre | planned (a first, small Master security screen ships with Prompt 3 Batch 2) |
+| 12 | AI Assistant, RAG, Knowledge Centre, diagnostics and AI cost management | planned (only knowledge collection has started — see `KNOWLEDGE_BASE.md`) |
+| 13 | Official website, customer onboarding, growth and vendor partnerships | planned |
+| 14 | Complete testing, compatibility, scalability and pharmacy pilot | planned |
+| 15 | Commercial launch, continuous modernization and long-term maintenance | planned |
+
+### Permanent requirements (all planned unless a status says otherwise)
+
+| Requirement | Prompt |
+|---|---|
+| Stockbook AI Support Assistant | 12 |
+| Own knowledge base: versioned, exportable, verified entries only | 12 (collection started now: `KNOWLEDGE_BASE.md`) |
+| RAG-based AI design; provider-independent AI gateway; optional later fine-tuning; AI cost limits | 12 |
+| AI data governance (what the assistant may see; no customer secrets or records) | 5, 12 |
+| Official Stockbook website; Help Centre; Contact Us; support tickets | 6 (Help Centre), 13 (website), 11 (tickets) |
+| SB Master: Customer Support Centre, AI Knowledge Centre, Security Centre, Integration Management Centre, Technology Health Centre | 11, 12 |
+| Modern, accessible, multilingual interface | 6 |
+| Continuous modernization; dependency lifecycle and vulnerability monitoring | 15 (monitoring started: dependency audit check in CI) |
+| Long-term maintainability; developer succession and business continuity; affordable step-by-step scaling | 4, 15 (`ENGINEERING_STANDARDS.md`) |
+| Universal accounting, billing, POS and ERP integration through separate adapters (Tally first) | 9 |
+| Universal import and export; no customer data lock-in | 4, 9 |
+| Connector SDK for other software | 9 (later) |
+| Integration licensing and terms | 5 |
+
+### Six default synchronization categories (Prompt 9)
+
+Only the minimum needed for these uses: shortage prediction, smart purchasing, supplier comparison, scheme
+calculations, expiry management, dead stock, working capital and savings. Stockbook does **not** become a second
+accounting program (no ledgers, vouchers, GST returns or customer bills are copied).
+
+| # | Category | Fields | Today |
+|---|---|---|---|
+| 1 | Medicine master | name, stable ID, packing, MRP, optional manufacturer | name + ID live (Tally v4); packing/MRP/manufacturer developed (Tally v5), not released |
+| 2 | Current stock | quantity and unit per medicine | planned |
+| 3 | Purchase history | rate, quantity, date, supplier | partly live (Tally purchase bills) |
+| 4 | Sales summary | quantity sold per medicine (no customer details) | planned |
+| 5 | Purchase schemes | discount, free quantity | planned |
+| 6 | Batch and expiry | batch, remaining quantity, expiry date, alerts | planned (manual expiry list is live) |
 
 ## How findings are marked
 

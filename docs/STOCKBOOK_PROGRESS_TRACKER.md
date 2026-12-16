@@ -119,12 +119,10 @@ The phone apps open the server's web app, so **offline and web fixes reach phone
 | 4 | Cosmetic | none pending | — |
 | 5 | Commercial | Plans, payments, terms | Later prompts |
 
-## Owner's 5-prompt plan
+## Owner's plan
 
-| Prompt | Topic | Status |
-|---|---|---|
-| 1 | Audit and roadmap | **done (this document set)** |
-| 2 | Repository and data protection, release rules | **done on branch `commercial-readiness`, waiting for review** |
-| 3 | Security and login | waiting |
-| 4 | Database, offline sync, disaster recovery | waiting |
-| 5 | Legal, privacy, medicine-safety drafts | waiting |
+The 5-prompt plan became the **15-prompt master roadmap** on 2026-12-17: see `STOCKBOOK_MASTER_ROADMAP.md`
+("Owner's 15-prompt master roadmap"). Prompts 1–2 done; Prompt 3 in progress (Batch 1 live and verified, Batch 2
+deployed 2026-12-17, Batches 3–4 next); Prompts 4–15 planned. Knowledge collection for the future assistant has started
+(`KNOWLEDGE_BASE.md`).
+
