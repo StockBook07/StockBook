@@ -133,3 +133,28 @@ def test_opens_without_the_server(tmp_path):
     assert (tmp_path / "stockbook-backup.zip").read_bytes() == b"PK-the-backup"
     out = subprocess.run([sys.executable, "-I", "-c", code, str(f), "wrong-pass-1"], capture_output=True, text=True, cwd=tmp_path)
     assert out.returncode == 2
+
+
+def test_moved_to_a_new_server_asks_to_set_the_password_again(tmp_path, monkeypatch):
+    """B4-11: after a restore onto a server with another secret file, the saved key can't be opened. Backups
+    must not quietly go out unlocked: Settings and Master's checklist say to set the password again."""
+    server, sent = setup(tmp_path, monkeypatch)
+    import secretbox
+    with TestClient(server.app) as c:
+        a = _login(c)
+        assert c.put("/api/backup/lock", json={"admin_password": "pw1234", "password": "shop-backup-9"}, headers=a).status_code == 200
+        st = c.get("/api/backup/lock", headers=a).json()
+        assert st["set"] is True and st["broken"] is False
+        old = secretbox._master
+        monkeypatch.setattr(secretbox, "_master", old + "-another-server")  # the new server's own secret file
+        st = c.get("/api/backup/lock", headers=a).json()
+        assert st["set"] is False and st["broken"] is True
+        items = server._security_checks(1, [])
+        bad = [x for x in items if "must be set again" in x["text"]]
+        assert bad and bad[0]["ok"] is False
+        # Setting it again fixes it
+        monkeypatch.setattr(secretbox, "_master", old + "-another-server")
+        assert c.put("/api/backup/lock", json={"admin_password": "pw1234", "password": "shop-backup-10"}, headers=a).status_code == 200
+        st = c.get("/api/backup/lock", headers=a).json()
+        assert st["set"] is True and st["broken"] is False
+        assert not [x for x in server._security_checks(1, []) if "must be set again" in x["text"]]

@@ -1952,19 +1952,23 @@ def _security_checks(mid: int, logins: list) -> list:
         out.append({"ok": False, "text": "Last nightly backup is older than 36 hours: " + names(by["old"])})
     if by["unverifiable"]:
         out.append({"ok": None, "text": "Backup said done, but the file can't be checked here: " + names(by["unverifiable"])})
-    unlocked = []
+    unlocked, broken = [], []
     for sid in shops.all_ids():
         s = shops.get(sid) or {}
         if s.get("deleted_at"):
             continue
         try:
             with shops.care_for(sid), open_db() as conn:
-                if _backup_lock(conn) is None:
+                if _backup_lock_broken(conn):
+                    broken.append(s.get("name") or f"shop {sid}")
+                elif _backup_lock(conn) is None:
                     unlocked.append(s.get("name") or f"shop {sid}")
         except Exception:
             unlocked.append((s.get("name") or f"shop {sid}") + " (can't check)")
     out.append({"ok": True, "text": "Every shop locks its Gmail / downloaded backups with a backup password"} if not unlocked
                else {"ok": None, "text": "No backup password yet (backups not locked): " + names(unlocked)})
+    if broken:
+        out.append({"ok": False, "text": "Backup password must be set again (backups are going out unlocked): " + names(broken)})
     with shops.use(shops.MAIN), open_db() as conn:
         g = _get_settings(conn, ["gbackup_on", "gbackup_last_ok", "gbackup_error"])
     if g["gbackup_on"] != "1":
@@ -7237,6 +7241,14 @@ def _backup_lock(conn: sqlite3.Connection) -> Optional[tuple]:
     return (key, salt) if len(key) == 32 and len(salt) == backup_lock.SALT_LEN else None
 
 
+def _backup_lock_broken(conn: sqlite3.Connection) -> bool:
+    """A backup password was set, but its key can't be opened here any more (e.g. the shop moved to a new server
+    with another secret file). Backups then go out unlocked until the owner sets the backup password again,
+    so this is shown as a warning in Settings and in Master's checklist."""
+    raw = conn.execute("SELECT value FROM settings WHERE key = 'backup_lock_key'").fetchone()
+    return bool(raw and raw[0]) and _backup_lock(conn) is None
+
+
 def _lock_if_set(conn: sqlite3.Connection, data: bytes) -> tuple:
     """The backup, locked with the shop's backup password if it has one. Returns (bytes, locked)."""
     lk = _backup_lock(conn)
@@ -7247,7 +7259,7 @@ def _lock_if_set(conn: sqlite3.Connection, data: bytes) -> tuple:
 def backup_lock_status(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     st = _get_settings(conn, ["backup_lock_set_at"])
     return {"set": _backup_lock(conn) is not None, "set_at": st["backup_lock_set_at"] or None,
-            "min_length": backup_lock.MIN_PASSWORD}
+            "broken": _backup_lock_broken(conn), "min_length": backup_lock.MIN_PASSWORD}
 
 
 @api_router.put("/backup/lock")

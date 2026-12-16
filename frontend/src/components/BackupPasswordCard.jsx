@@ -43,12 +43,19 @@ export default function BackupPasswordCard() {
   const input = "w-full px-3 py-2 rounded-xl bg-white border border-[#D9E6E3] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30";
   return (
     <SettingsSection id="backup-password-card" keywords="backup password lock encrypt gmail download" title="Backup password" icon={Lock}
-      desc={st.set ? `On · Gmail and downloaded backups are locked (since ${when(st.set_at)})`
+      desc={st.broken ? <span className="text-[#B04A3A]">Set it again · backups are not locked now</span>
+        : st.set ? `On · Gmail and downloaded backups are locked (since ${when(st.set_at)})`
         : <span className="text-[#B04A3A]">Off · backups are not locked</span>}>
       <p className="text-sm text-[#5B6F6B]">
         With a backup password, the Gmail backup and "Download full backup" are locked. Nobody can open them without this
         password, even if they get the file or your Gmail. Restoring asks for it.
       </p>
+      {st.broken && (
+        <div className="mt-3 rounded-2xl border border-[#E8B4AA] bg-[#FDF0EC] p-3 text-sm text-[#8A2E1F]" data-testid="backup-password-broken">
+          <b>Please set the backup password again.</b> This server can't use the backup password saved earlier (for example after
+          moving to a new server), so new backups are not locked. Older backups still open with the old password.
+        </div>
+      )}
       <div className="mt-3 rounded-2xl border border-[#F0D9A8] bg-[#FFF8E8] p-3 text-sm text-[#6B4E16]" data-testid="backup-password-warning">
         <b>Write it on paper and keep it safe.</b> If it is forgotten, locked backups can't be opened by anyone, not even Stockbook.
         After a change, older backups still open with the old password.
