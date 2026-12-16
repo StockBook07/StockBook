@@ -114,8 +114,11 @@ function ActivityList() {
     setDeleting(true);
     try {
       const { data } = await api.post("/activity/delete", { ids });
-      toast.success(`${data.deleted} deleted`);
-      setItems((p) => p.filter((a) => !ids.includes(a.id)));
+      const kept = new Set(data.kept || []);
+      toast.success(kept.size
+        ? `${data.deleted} deleted. ${kept.size} security record${kept.size === 1 ? " was" : "s were"} kept: logins, passwords and keys can't be deleted.`
+        : `${data.deleted} deleted`);
+      setItems((p) => p.filter((a) => !ids.includes(a.id) || kept.has(a.id)));
       setTotal((n) => Math.max(0, n - data.deleted));
       t.clear();
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }

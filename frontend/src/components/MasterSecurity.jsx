@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import QRCode from "qrcode";
+import { MASTER_TOKEN } from "../lib/master";
 import { ShieldCheck, ShieldAlert, Smartphone, LogOut, Copy, KeyRound, History } from "lucide-react";
 import { api, formatApiError } from "../lib/api";
 import PasswordInput from "./PasswordInput";
@@ -144,6 +145,14 @@ export default function MasterSecurity() {
     if (!window.confirm("Log Stockbook Master out on every other phone and computer?")) return;
     try { await api.post("/master/devices/logout-others"); toast.success("Logged out everywhere else"); load(); } catch (e) { toast.error(errText(e)); }
   };
+  const endEverywhere = async () => {
+    if (!window.confirm("Emergency: log Stockbook Master out on EVERY phone and computer, this one too? You then log in again with your password (and code).")) return;
+    try {
+      await api.post("/master/logout-everywhere");
+    } catch (e) { /* logged out anyway below */ }
+    localStorage.removeItem(MASTER_TOKEN);
+    window.location.reload();
+  };
   if (!st) return null;
   const on = st.two_step.on;
   return (
@@ -160,6 +169,21 @@ export default function MasterSecurity() {
         {on ? <WhenOn st={st.two_step} onChanged={load} /> : <TurnOn onChanged={load} />}
       </div>
 
+      {!!(st.checks || []).length && (
+        <div className={card} data-testid="master-security-checks">
+          <div className="font-semibold text-[#1E1A4D]">Security checklist</div>
+          <ul className="mt-2 space-y-1 text-sm">
+            {st.checks.map((x, i) => (
+              <li key={i} className="flex gap-2">
+                <span className={x.ok === true ? "text-[#2E7D4F]" : x.ok === false ? "text-[#B04A3A]" : "text-[#8A88A6]"}>
+                  {x.ok === true ? "✓" : x.ok === false ? "!" : "–"}</span>
+                <span className={x.ok === false ? "text-[#B04A3A]" : x.ok === true ? "text-[#1E1A4D]" : "text-[#5C5A7A]"}>{x.text}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <div className={card}>
         <div className="font-semibold text-[#1E1A4D] flex items-center gap-2"><Smartphone size={16} /> Logged-in devices</div>
         <p className="text-sm text-[#5C5A7A] mt-1">For safety, Master logs you out after {st.rules.hours} hours, or after {st.rules.idle_minutes} minutes without use.</p>
@@ -174,7 +198,10 @@ export default function MasterSecurity() {
             </li>
           ))}
         </ul>
-        {st.devices.length > 1 && <button type="button" className={`${lightBtn} mt-2`} onClick={endOthers} data-testid="master-logout-others"><LogOut size={13} /> Log out all others</button>}
+        <div className="mt-2 flex flex-wrap gap-2">
+          {st.devices.length > 1 && <button type="button" className={lightBtn} onClick={endOthers} data-testid="master-logout-others"><LogOut size={13} /> Log out all others</button>}
+          <button type="button" className={`${lightBtn} text-[#B04A3A]`} onClick={endEverywhere} data-testid="master-logout-everywhere"><LogOut size={13} /> Emergency: log out everywhere (also here)</button>
+        </div>
       </div>
 
       <div className={card}>

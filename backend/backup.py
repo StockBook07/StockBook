@@ -182,9 +182,56 @@ def run_backup(db_path: Path, photos_dir: Path, data_dir: Path, local: Optional[
             status["extra_error"] = str(e)
     try:
         (data_dir / STATUS_FILE).write_text(json.dumps(status))
+        (Path(data_dir) / FAILED_FILE).unlink(missing_ok=True)
     except OSError:
         pass
     return status
+
+
+FAILED_FILE = "backup_failed.json"
+
+
+def record_failure(data_dir: Path, error: str):
+    """The nightly backup of this shop did not work: kept so Stockbook Master can show it (no secrets in it)."""
+    try:
+        (Path(data_dir) / FAILED_FILE).write_text(json.dumps(
+            {"time": datetime.now().isoformat(timespec="seconds"), "error": str(error)[:200]}))
+    except OSError:
+        pass
+
+
+def read_failure(data_dir: Path) -> dict:
+    try:
+        return json.loads((Path(data_dir) / FAILED_FILE).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def state(data_dir: Path, hours: int = 36) -> str:
+    """What is measured about this shop's last nightly backup:
+    ok (a copy from the last `hours`, and the file is really there), failed (the last try did not work),
+    missing (no backup ever), old (the last good one is older than `hours`), unverifiable (it says a copy was
+    made but the file can't be found or read here)."""
+    st, bad = read_status(data_dir), read_failure(data_dir)
+    if not st:
+        return "failed" if bad else "missing"
+    try:
+        when = datetime.fromisoformat(st.get("time", ""))
+    except (TypeError, ValueError):
+        return "unverifiable"
+    if bad:
+        try:
+            if datetime.fromisoformat(bad.get("time", "")) >= when:
+                return "failed"
+        except (TypeError, ValueError):
+            pass
+    try:
+        f = Path(st.get("local_dir") or "") / (st.get("file") or "")
+        if not st.get("file") or not f.is_file() or f.stat().st_size == 0:
+            return "unverifiable"
+    except OSError:
+        return "unverifiable"
+    return "ok" if (datetime.now() - when).total_seconds() < hours * 3600 else "old"
 
 
 def read_status(data_dir: Path) -> dict:
