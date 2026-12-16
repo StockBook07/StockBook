@@ -41,7 +41,7 @@ package is older and can't use these keys. Because the public key is long, it go
 `mlkem768x25519`: a hybrid of ML-KEM-768 (the NIST post-quantum standard, FIPS 203) and X25519. A random
 file key is wrapped for that recipient; the data is encrypted with ChaCha20-Poly1305 in 64 KiB chunks
 (authenticated: any change to the file makes opening fail). Public key: `age1pq1...` (1,959 letters).
-Private key: `AGE-SECRET-KEY-PQ-1...` (77 letters), kept only on the owner's laptop and pen drive.
+The private key (a 77-letter line that begins with the words AGE SECRET KEY PQ) is kept only on the owner's laptop and pen drive.
 `age-inspect FILE` shows the recipient type of any copy without opening it.
 
 **What the server can do in the bucket:** only add new files, through a write-only pre-authenticated
