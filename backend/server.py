@@ -2075,6 +2075,7 @@ def master_shop_backup(sid: int, m: dict = Depends(require_master)):
 class MasterDeleteShopIn(BaseModel):
     password: str
     name: str = ""  # the shop's name, typed again (for delete)
+    code: str = ""  # 2-step code, when Master has 2-step on
 
 
 def _master_check_password(request: Request, m: dict, password: str):
@@ -2087,6 +2088,13 @@ def _master_check_password(request: Request, m: dict, password: str):
     if not row_ or not verify_password(password or "", row_["password_hash"]):
         _login_failed(address, key)
         raise HTTPException(status_code=400, detail="The Master password is wrong")
+
+
+def _master_big_step(request: Request, m: dict, password: str, code: str):
+    """Big steps: the Master password again, and a fresh 2-step code when 2-step is on."""
+    _master_check_password(request, m, password)
+    if master_auth.is_on(_mid(m)):
+        _two_step_check(request, _mid(m), code or "")
 
 
 def _other_shop(sid: int) -> dict:
@@ -2110,7 +2118,7 @@ def master_delete_shop(sid: int, p: MasterDeleteShopIn, request: Request, m: dic
         raise HTTPException(status_code=400, detail="This shop is already deleted")
     if _squash(p.name) != _squash(s["name"]):
         raise HTTPException(status_code=400, detail="Type the shop's name exactly as shown")
-    _master_check_password(request, m, p.password)
+    _master_big_step(request, m, p.password, p.code)
     shops.delete(sid)
     logger.info("Master deleted shop %s (%s)", sid, s["name"])
     master_log(m, "Deleted a shop", f"{sid} {s['name']}")
@@ -2136,7 +2144,7 @@ def master_purge_shop(sid: int, p: MasterDeleteShopIn, request: Request, m: dict
     s = _other_shop(sid)
     if not s.get("deleted_at"):
         raise HTTPException(status_code=400, detail="Delete the shop first")
-    _master_check_password(request, m, p.password)
+    _master_big_step(request, m, p.password, p.code)
     shops.purge(sid)
     devices.forget_shop(sid)
     feedback.forget_shop(sid)
@@ -7944,6 +7952,7 @@ def _master_backup_view() -> dict:
 class SystemBackupPasswordIn(BaseModel):
     master_password: str
     backup_password: str
+    code: str = ""  # 2-step code, when Master has 2-step on
 
 
 @api_router.get("/master/activity")
@@ -7958,7 +7967,7 @@ def master_backups(_: dict = Depends(require_master)):
 
 @api_router.put("/master/backups/password")
 def master_backup_password(p: SystemBackupPasswordIn, request: Request, m: dict = Depends(require_master)):
-    _master_check_password(request, m, p.master_password)
+    _master_big_step(request, m, p.master_password, p.code)
     try:
         system_backup.set_password(DATA_DIR, p.backup_password)
     except system_backup.BackupError as e:

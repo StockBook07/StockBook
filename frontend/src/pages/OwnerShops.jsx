@@ -6,6 +6,7 @@ import AppShell from "../components/AppShell";
 import { PageHeader, Card, input, lightBtn } from "../components/PageBits";
 import { api, formatApiError } from "../lib/api";
 import { saveDownload } from "../lib/device";
+import { useMasterTwoStep } from "../lib/master";
 
 const size = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round((b || 0) / 1024))} KB`);
 const day = (s) => {
@@ -25,14 +26,16 @@ function Status({ s }) {
 function DeleteShopDialog({ s, forever, onClose, onDone }) {
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const twoStep = useMasterTwoStep(api);
   const [busy, setBusy] = useState(false);
   const ok = forever || name.trim().replace(/\s+/g, " ").toLowerCase() === s.name.trim().replace(/\s+/g, " ").toLowerCase();
   const go = async (e) => {
     e.preventDefault();
-    if (!ok || !password) return;
+    if (!ok || !password || (twoStep && !code.trim())) return;
     setBusy(true);
     try {
-      await api.post(`/master/shops/${s.id}/${forever ? "delete-forever" : "delete"}`, { name, password });
+      await api.post(`/master/shops/${s.id}/${forever ? "delete-forever" : "delete"}`, { name, password, code: code.trim() });
       toast.success(forever ? `${s.name} removed for good` : `${s.name} deleted. You can restore it for 30 days.`);
       onDone();
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); setBusy(false); }
@@ -59,9 +62,14 @@ function DeleteShopDialog({ s, forever, onClose, onDone }) {
         <label className="block text-sm">Your Master password
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className={`${input} mt-1`} autoComplete="current-password" autoFocus={forever} data-testid="delete-shop-password" />
         </label>
+        {twoStep && (
+          <label className="block text-sm">6-digit code from your authenticator app (or a recovery code)
+            <input value={code} onChange={(e) => setCode(e.target.value)} className={`${input} mt-1`} inputMode="numeric" autoComplete="one-time-code" data-testid="delete-shop-code" />
+          </label>
+        )}
         <div className="flex gap-2 justify-end pt-1">
           <button type="button" onClick={onClose} className={lightBtn}>Cancel</button>
-          <button type="submit" disabled={busy || !ok || !password} data-testid="delete-shop-confirm"
+          <button type="submit" disabled={busy || !ok || !password || (twoStep && !code.trim())} data-testid="delete-shop-confirm"
             className="pill-btn inline-flex items-center gap-2 px-4 py-2 bg-[#B04A3A] text-white text-sm disabled:opacity-40">
             <Trash2 size={14} /> {busy ? "Deleting…" : forever ? "Remove for good" : "Delete shop"}
           </button>

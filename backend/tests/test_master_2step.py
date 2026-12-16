@@ -198,3 +198,26 @@ def test_shop_login_unused_for_long_logs_in_again(tmp_path, monkeypatch):
         conn.execute("UPDATE sessions SET last_seen = '2000-01-01T00:00:00+00:00' WHERE shop_id = 1")
     server.devices._cache.clear()
     assert c.get("/api/logs", headers=H(t)).status_code == 401
+
+
+def test_big_steps_need_a_code_when_2step_is_on(tmp_path, monkeypatch):
+    """Deleting a shop and changing the backup password: the password alone is not enough once 2-step is on."""
+    from test_multishop import new_shop
+    server, sent, c, tok = start(tmp_path, monkeypatch)
+    # 2-step off: the password alone still works for the backup password (nothing changes for the owner yet)
+    assert c.put("/api/master/backups/password", headers=M(tok),
+                 json={"master_password": PW, "backup_password": "long-backup-pass-1"}).status_code == 200
+    secret, codes = turn_on(server, c, tok)
+    sid2 = new_shop(c, sent)["shop"]["id"]
+    c.cookies.clear()
+    body = {"password": PW, "name": "Sharma Medical"}
+    assert c.post(f"/api/master/shops/{sid2}/delete", headers=M(tok), json=body).status_code == 401
+    assert c.post(f"/api/master/shops/{sid2}/delete", headers=M(tok), json={**body, "code": "000000"}).status_code == 401
+    assert c.post(f"/api/master/shops/{sid2}/delete", headers=M(tok), json={**body, "password": "wrong-pass", "code": codes[0]}).status_code == 400
+    assert c.post(f"/api/master/shops/{sid2}/delete", headers=M(tok), json={**body, "code": codes[0]}).status_code == 200
+    # A recovery code works once only
+    assert c.post(f"/api/master/shops/{sid2}/delete-forever", headers=M(tok), json={"password": PW, "code": codes[0]}).status_code == 401
+    bp = {"master_password": PW, "backup_password": "long-backup-pass-2"}
+    assert c.put("/api/master/backups/password", headers=M(tok), json=bp).status_code == 401
+    assert c.put("/api/master/backups/password", headers=M(tok), json={**bp, "code": codes[1]}).status_code == 200
+    assert c.post(f"/api/master/shops/{sid2}/delete-forever", headers=M(tok), json={"password": PW, "code": codes[2]}).status_code == 200

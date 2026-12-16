@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { ShieldCheck, Download, KeyRound, History, AlertTriangle } from "lucide-react";
 import { api, formatApiError } from "../lib/api";
 import PasswordInput from "./PasswordInput";
+import { useMasterTwoStep } from "../lib/master";
 
 // Stockbook Master → Server: the full server backup (every shop + the shop list, plans, Master login and
 // feedback), locked with a backup password, checked after it is made, kept 14 days / 8 weeks / 12 months.
@@ -24,6 +25,8 @@ function PasswordForm({ min, isSet, onSaved }) {
   const [masterPw, setMasterPw] = useState("");
   const [pw, setPw] = useState("");
   const [again, setAgain] = useState("");
+  const [code, setCode] = useState("");
+  const twoStep = useMasterTwoStep(api);
   const [busy, setBusy] = useState(false);
   useEffect(() => setOpen(!isSet), [isSet]);
   const save = async () => {
@@ -31,8 +34,8 @@ function PasswordForm({ min, isSet, onSaved }) {
     if (pw !== again) { toast.error("The two backup passwords are not the same"); return; }
     setBusy(true);
     try {
-      const { data } = await api.put("/master/backups/password", { master_password: masterPw, backup_password: pw });
-      onSaved(data); setMasterPw(""); setPw(""); setAgain(""); setOpen(false);
+      const { data } = await api.put("/master/backups/password", { master_password: masterPw, backup_password: pw, code: code.trim() });
+      onSaved(data); setMasterPw(""); setPw(""); setAgain(""); setCode(""); setOpen(false);
       toast.success("Backup password saved. Write it down and keep it safe — without it a backup can't be opened.");
     } catch (e) { toast.error(errText(e)); }
     setBusy(false);
@@ -49,8 +52,12 @@ function PasswordForm({ min, isSet, onSaved }) {
       <PasswordInput value={masterPw} onChange={setMasterPw} placeholder="Your Master password" testid="backup-master-password" autoComplete="current-password" className="w-full px-3 py-2 rounded-xl border border-[#D6D3EE] bg-white text-sm" />
       <PasswordInput value={pw} onChange={setPw} placeholder={`New backup password (at least ${min})`} testid="backup-new-password" className="w-full px-3 py-2 rounded-xl border border-[#D6D3EE] bg-white text-sm" />
       <PasswordInput value={again} onChange={setAgain} placeholder="Backup password again" testid="backup-new-password-again" className="w-full px-3 py-2 rounded-xl border border-[#D6D3EE] bg-white text-sm" />
+      {twoStep && (
+        <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="6-digit code from your authenticator app" inputMode="numeric" autoComplete="one-time-code"
+          data-testid="backup-2step-code" className="w-full px-3 py-2 rounded-xl border border-[#D6D3EE] bg-white text-sm" />
+      )}
       <div className="flex gap-2">
-        <button type="button" className={btn} onClick={save} disabled={busy || !masterPw || !pw} data-testid="backup-password-save">{busy ? "Saving…" : "Save backup password"}</button>
+        <button type="button" className={btn} onClick={save} disabled={busy || !masterPw || !pw || (twoStep && !code.trim())} data-testid="backup-password-save">{busy ? "Saving…" : "Save backup password"}</button>
         {isSet && <button type="button" className={ghost} onClick={() => setOpen(false)}>Cancel</button>}
       </div>
       {isSet && <p className="text-xs text-[#7A789A]">Older backups still need the old password.</p>}
