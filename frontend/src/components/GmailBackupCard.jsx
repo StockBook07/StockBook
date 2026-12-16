@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { CloudUpload, Mail } from "lucide-react";
+import { CheckCircle2, CloudUpload, Mail } from "lucide-react";
 import PasswordInput from "./PasswordInput";
 import SettingsSection from "./SettingsSection";
 
@@ -44,6 +44,22 @@ export default function GmailBackupCard() {
       toast.error(formatApiError(err.response?.data?.detail));
       api.get("/gbackup").then((r) => fill(r.data)).catch(() => {});
     } finally { setBusy(""); }
+  };
+
+  // Checks the saved Gmail address + app password with Gmail itself (nothing is sent; no backup is made)
+  const testLogin = async () => {
+    // only what was typed is saved first; the On / Off switch stays as it is
+    if (password || user.trim() !== (st.user || "")) { if (!(await save(st.on))) return; }
+    setBusy("test");
+    try {
+      await api.post("/gmail-account/test");
+      toast.success("Gmail accepted the app password — backups will work");
+    } catch (err) {
+      toast.error(formatApiError(err.response?.data?.detail));
+    } finally {
+      setBusy("");
+      api.get("/gbackup").then((r) => fill(r.data)).catch(() => {});
+    }
   };
 
   const input = "w-full px-3 py-2 rounded-xl bg-white border border-[#D9E6E3] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30";
@@ -94,6 +110,11 @@ export default function GmailBackupCard() {
         <button onClick={backupNow} disabled={!!busy || (!ready && !(user && password))} data-testid="gbackup-now"
           className="pill-btn inline-flex items-center gap-1.5 px-5 py-2 border border-[#D9E6E3] text-sm disabled:opacity-40">
           <Mail size={14} /> {busy === "now" ? "Backing up…" : "Back up now"}
+        </button>
+        <button onClick={testLogin} disabled={!!busy || (!ready && !(user && password))} data-testid="gbackup-test"
+          title="Check the app password with Gmail, without making a backup"
+          className="pill-btn inline-flex items-center gap-1.5 px-5 py-2 border border-[#D9E6E3] text-sm disabled:opacity-40">
+          <CheckCircle2 size={14} /> {busy === "test" ? "Testing…" : "Test"}
         </button>
       </div>
 

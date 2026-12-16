@@ -83,6 +83,16 @@ const setReconnecting = (delta) => {
   reconnecting = Math.max(0, reconnecting + delta);
   if (was !== reconnecting > 0) window.dispatchEvent(new CustomEvent("stockbook-reconnecting", { detail: reconnecting > 0 }));
 };
+// Stockbook Master: the login ran out (24 hours, or 30 minutes unused) or was ended from another device.
+// Go back to the login screen at once instead of showing errors.
+export const MASTER_LOGIN_ENDED = "stockbook-master-login-ended";
+api.interceptors.response.use(undefined, (error) => {
+  if (isMasterPage() && error.response?.status === 401 && error.response?.data?.detail === "Please log in to Stockbook Master") {
+    window.dispatchEvent(new Event(MASTER_LOGIN_ENDED));
+  }
+  throw error;
+});
+
 api.interceptors.response.use(undefined, async (error) => {
   const config = error.config;
   const status = error.response?.status;

@@ -84,6 +84,10 @@ def _old_style_db(tmp_path, server):
     conn = sqlite3.connect(tmp_path / "stockbook.db")
     conn.execute("ALTER TABLE users ADD COLUMN password_view TEXT")
     conn.execute("UPDATE users SET password_view = 'OLD-SEALED-COPY'")
+    # as in the live version: the undo trigger on users names every column, the readable copy too
+    conn.execute("DROP TRIGGER IF EXISTS undo_users_delete")
+    conn.execute("CREATE TRIGGER undo_users_delete AFTER DELETE ON users BEGIN INSERT INTO undo_rows (tbl, op, rid, data) "
+                 "VALUES ('users', 'D', OLD.rowid, json_object('id', OLD.id, 'password_view', OLD.password_view)); END")
     conn.execute("INSERT INTO settings (key, value) VALUES ('tally_push_key', ?) "
                  "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (OLD_KEY,))
     conn.commit()
@@ -121,7 +125,7 @@ def test_start_up_cleanup_is_all_or_nothing_and_repeatable(tmp_path, monkeypatch
     assert "password_view" in {r[1] for r in conn.execute("PRAGMA table_info(users)")}
     conn.close()
 
-    # 2. Next start: done; 3. and again: nothing more changes
+    # 2. Next start: done at once (column gone after ONE start); 3. and again: nothing more changes
     for _ in range(2):
         server = make_app(tmp_path, monkeypatch)
         with TestClient(server.app) as c:
