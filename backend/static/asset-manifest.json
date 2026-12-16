@@ -1,7 +1,7 @@
 {
   "files": {
     "main.css": "/static/css/main.248019a4.css",
-    "main.js": "/static/js/main.5d5449bb.js",
+    "main.js": "/static/js/main.0fbcb83e.js",
     "static/js/490.be6b145c.chunk.js": "/static/js/490.be6b145c.chunk.js",
     "static/js/994.8e5065a9.chunk.js": "/static/js/994.8e5065a9.chunk.js",
     "static/js/280.eeeebfee.chunk.js": "/static/js/280.eeeebfee.chunk.js",
@@ -27,7 +27,7 @@
     "static/js/342.18329c92.chunk.js": "/static/js/342.18329c92.chunk.js",
     "static/js/266.9014fb49.chunk.js": "/static/js/266.9014fb49.chunk.js",
     "static/js/314.9cbfe0cb.chunk.js": "/static/js/314.9cbfe0cb.chunk.js",
-    "static/js/714.9f5d3a3c.chunk.js": "/static/js/714.9f5d3a3c.chunk.js",
+    "static/js/714.e2f8e72a.chunk.js": "/static/js/714.e2f8e72a.chunk.js",
     "static/js/719.53c4af42.chunk.js": "/static/js/719.53c4af42.chunk.js",
     "static/js/757.b5722a8a.chunk.js": "/static/js/757.b5722a8a.chunk.js",
     "static/media/tiro-devanagari-sanskrit-devanagari-400-normal.woff2": "/static/media/tiro-devanagari-sanskrit-devanagari-400-normal.b40b2dbe6b1417d03265.woff2",
@@ -136,7 +136,7 @@
     "static/media/plus-jakarta-sans-cyrillic-ext-600-normal.woff2": "/static/media/plus-jakarta-sans-cyrillic-ext-600-normal.e1e17320580c3cad3aa8.woff2",
     "static/media/plus-jakarta-sans-cyrillic-ext-700-normal.woff2": "/static/media/plus-jakarta-sans-cyrillic-ext-700-normal.a0e96d83baf4846fa06c.woff2",
     "main.248019a4.css.map": "/static/css/main.248019a4.css.map",
-    "main.5d5449bb.js.map": "/static/js/main.5d5449bb.js.map",
+    "main.0fbcb83e.js.map": "/static/js/main.0fbcb83e.js.map",
     "490.be6b145c.chunk.js.map": "/static/js/490.be6b145c.chunk.js.map",
     "994.8e5065a9.chunk.js.map": "/static/js/994.8e5065a9.chunk.js.map",
     "280.eeeebfee.chunk.js.map": "/static/js/280.eeeebfee.chunk.js.map",
@@ -162,12 +162,12 @@
     "342.18329c92.chunk.js.map": "/static/js/342.18329c92.chunk.js.map",
     "266.9014fb49.chunk.js.map": "/static/js/266.9014fb49.chunk.js.map",
     "314.9cbfe0cb.chunk.js.map": "/static/js/314.9cbfe0cb.chunk.js.map",
-    "714.9f5d3a3c.chunk.js.map": "/static/js/714.9f5d3a3c.chunk.js.map",
+    "714.e2f8e72a.chunk.js.map": "/static/js/714.e2f8e72a.chunk.js.map",
     "719.53c4af42.chunk.js.map": "/static/js/719.53c4af42.chunk.js.map",
     "757.b5722a8a.chunk.js.map": "/static/js/757.b5722a8a.chunk.js.map"
   },
   "entrypoints": [
     "static/css/main.248019a4.css",
-    "static/js/main.5d5449bb.js"
+    "static/js/main.0fbcb83e.js"
   ]
 }

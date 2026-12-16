@@ -6645,12 +6645,13 @@ def system_version(request: Request, check: bool = False, conn: sqlite3.Connecti
     if check and info["commit"]:
         latest = updater.latest_commit()
         info["latest"] = latest
-        info["update_available"] = bool(latest) and latest != info["commit"]
+        info["update_available"] = bool(latest) and latest != info["commit"] and not _waits_for_approval(latest)
     info["update"] = dict(updater.status)
     if owner:
         info["access"] = updater.access_info()
         with shops.use(shops.MAIN), open_db() as c:
             info["auto_update"] = _auto_update_on(c)
+        info["release_pin"] = _release_pin()
     else:  # shops (employees, other shops' admins): only what the "Update app" button needs
         info = {k: info[k] for k in ("commit", "can_update", "latest", "update_available", "update") if k in info}
     return info
@@ -6866,6 +6867,37 @@ _update_wake = threading.Event()
 _new_version_told_at = [0.0]
 
 
+def _release_pin() -> str:
+    """Controlled release: the full commit id the owner approved ('' = off: the newest on main is used)."""
+    with shops.use(shops.MAIN), open_db() as c:
+        return _get_settings(c, ["release_pin"])["release_pin"] or ""
+
+
+def _waits_for_approval(latest: str) -> bool:
+    """With a controlled release on, a newer version on GitHub that isn't the approved one is not put in."""
+    pin = _release_pin()
+    return bool(pin) and bool(latest) and not pin.lower().startswith(latest.lower())
+
+
+class ReleasePinIn(BaseModel):
+    commit: str = ""  # full 40-letter commit id; empty = turn controlled release off
+    password: str
+    code: str = ""
+
+
+@api_router.put("/master/release-pin")
+def master_release_pin(p: ReleasePinIn, request: Request, m: dict = Depends(require_master)):
+    """Stockbook Master approves the exact version the server may update to (password + 2-step code)."""
+    _master_big_step(request, m, p.password, p.code)
+    sha = p.commit.strip().lower()
+    if sha and not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise HTTPException(status_code=400, detail="Give the full 40-letter commit id of the approved version")
+    with shops.use(shops.MAIN), open_db() as c:
+        _put_settings(c, {"release_pin": sha})
+    master_log(m, "Approved a release" if sha else "Turned off controlled release", sha[:12])
+    return {"release_pin": sha}
+
+
 def _auto_update_on(conn: sqlite3.Connection) -> bool:
     return _get_settings(conn, ["auto_update"])["auto_update"] != "0"
 
@@ -6894,9 +6926,11 @@ def auto_update_once(failed: dict) -> str:
     latest = updater.latest_commit()
     if not latest or not commit or latest == commit:
         return "newest"
+    if _waits_for_approval(latest):
+        return "waiting for approval"
     if failed.get("version") == latest and time.time() - failed.get("at", 0) < 6 * 3600:
         return "failed before"
-    err = updater.start(_backup_all)
+    err = updater.start(_backup_all, approved=_release_pin())
     if err:
         return err
     with open_db() as conn:
@@ -6928,7 +6962,7 @@ def _auto_update_loop(stop: threading.Event):
             logger.info("Phone app copy: %s", e)
         try:
             what = auto_update_once(failed)
-            if what not in ("off", "can't", "newest", "failed before", "started"):
+            if what not in ("off", "can't", "newest", "failed before", "started", "waiting for approval"):
                 logger.info("Update by itself: %s", what)
         except Exception:
             logger.exception("Update by itself failed")
@@ -6953,7 +6987,9 @@ def system_update(request: Request, conn: sqlite3.Connection = Depends(get_db)):
         latest = updater.latest_commit()
         if not latest or latest == commit:
             raise HTTPException(status_code=400, detail="Stockbook is already the newest version.")
-    err = updater.start(_backup_all)
+        if _waits_for_approval(latest):
+            raise HTTPException(status_code=400, detail="The new version is waiting for the owner's approval.")
+    err = updater.start(_backup_all, approved=_release_pin())
     if err:
         raise HTTPException(status_code=400, detail=err)
     log_activity(conn, user, "Started a Stockbook update", updater.current_version().get("commit", ""))

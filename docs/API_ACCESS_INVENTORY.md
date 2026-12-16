@@ -2,7 +2,7 @@
 
 Made by `backend/tools_route_inventory.py` from the code. `tests/test_access_control.py` and `tests/test_access_more.py` check every route on each test run.
 
-Routes: **177** paths, **199** path + method pairs.
+Routes: **178** paths, **200** path + method pairs.
 
 | Method | Path | Who may use it |
 |---|---|---|
@@ -101,6 +101,7 @@ Routes: **177** paths, **199** path + method pairs.
 | POST | `/api/master/logout-everywhere` | Stockbook Master |
 | GET | `/api/master/me` | Stockbook Master |
 | PUT | `/api/master/password` | Stockbook Master |
+| PUT | `/api/master/release-pin` | Stockbook Master |
 | GET | `/api/master/security` | Stockbook Master |
 | GET | `/api/master/setup` | Open on purpose |
 | POST | `/api/master/setup` | Open on purpose |
