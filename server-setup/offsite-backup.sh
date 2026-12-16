@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Stockbook - nightly off-site backup to the owner's private Oracle Object Storage bucket.
 #
-#   sudo bash offsite-backup.sh setup     # once: the owner pastes the PUBLIC key (age1...) and the bucket's
-#                                         #  write-only upload link (both asked here, never shown again)
+#   sudo bash offsite-backup.sh install-age            # once: the age tool, pinned version, checksum checked
+#   sudo bash offsite-backup.sh setup PUBLIC-KEY-FILE  # once: the owner's PUBLIC key file (age1...) and the
+#                                                      #  bucket's write-only upload link (pasted, not shown)
 #   sudo bash offsite-backup.sh run       # one backup now: copy -> lock -> upload -> status (the timer runs this)
 #   sudo bash offsite-backup.sh timer     # once: run it every night at 02:30 (systemd timer)
 #   sudo bash offsite-backup.sh status    # the last result
@@ -20,6 +21,10 @@ ETC="${SB_ETC:-/etc}"
 CONF="${SB_OFFSITE_CONF:-$ETC/stockbook/offsite.conf}"
 STATUS="$D/offsite_status.json"
 PREFIX="${SB_OFFSITE_PREFIX:-stockbook-offsite}"
+BIN="${SB_BIN:-/usr/local/bin}"
+# age v1.4.0 (post-quantum keys by default). Ubuntu's own age package is older and can't use those keys.
+AGE_URL="https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz"
+AGE_SHA256="63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd"
 
 die() { echo "STOP: $*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || [ -n "${SB_TEST:-}" ] || die "run it with sudo"
@@ -44,18 +49,33 @@ PY
 }
 
 case "${1:-}" in
+install-age)
+  [ "$(uname -m)" = "x86_64" ] || die "this server is not x86_64; ask for the right age build"
+  T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+  curl -fsSL --retry 3 -o "$T/age.tgz" "$AGE_URL" || die "could not download age"
+  echo "$AGE_SHA256  $T/age.tgz" | sha256sum -c --quiet - || die "the age download does not match the expected checksum"
+  tar -xzf "$T/age.tgz" -C "$T"
+  install -m 755 "$T/age/age" "$BIN/age"
+  echo "Installed: $("$BIN/age" --version) in $BIN/age (checksum ok)"
+  ;;
 setup)
-  command -v age >/dev/null || die "the 'age' tool is missing. Run first: sudo apt-get install -y age"
+  command -v age >/dev/null || die "the 'age' tool is missing. Run first: sudo bash $0 install-age"
+  KEYFILE="${2:-}"
+  [ -n "$KEYFILE" ] && [ -f "$KEYFILE" ] || die "give the public key file: sudo bash $0 setup stockbook-offsite-public.txt"
+  TXT=$(LC_ALL=C tr -d '\000\r\357\273\277\376\377 ' < "$KEYFILE")   # also a Windows UTF-16 or BOM file
+  ! grep -q "AGE-SECRET-KEY" <<<"$TXT" || die "that file holds the PRIVATE key. Never copy it to the server. Delete it here now: rm $KEYFILE"
+  PUB=$(grep -v '^#' <<<"$TXT" | grep -m1 '^age1' || true)
+  [[ "$PUB" =~ ^age1(pq1)?[0-9a-z]{50,2500}$ ]] || die "no age public key (age1...) found in $KEYFILE"
+  echo test | age -r "$PUB" >/dev/null 2>&1 || die "age can't lock with that key. If it starts with age1pq, run: sudo bash $0 install-age"
   mkdir -p "$(dirname "$CONF")"; chmod 700 "$(dirname "$CONF")"
-  echo "Paste the PUBLIC key (one line starting with age1), then press Enter:"
-  read -r PUB
-  [[ "$PUB" =~ ^age1[0-9a-z]{50,70}$ ]] || die "that is not an age public key (it starts with age1). Never paste the private key (AGE-SECRET-KEY-...) here."
+  REC="$(dirname "$CONF")/offsite-recipient.txt"
+  printf '%s\n' "$PUB" > "$REC"; chmod 600 "$REC"
   echo "Paste the bucket upload link (it starts with https://objectstorage. and ends with /o/), then press Enter."
   echo "(Nothing shows while you paste. That is normal.)"
   read -rs PAR; echo
   [[ "$PAR" =~ ^https://objectstorage\.[a-z0-9-]+\.oraclecloud\.com/p/.+/o/$ ]] || die "that is not an Oracle upload link ending with /o/"
-  printf 'PUBLIC_KEY=%s\nUPLOAD_URL=%s\n' "$PUB" "$PAR" > "$CONF"; chmod 600 "$CONF"
-  echo "Saved in $CONF (root only). Next: sudo bash $0 run"
+  printf 'RECIPIENTS=%s\nUPLOAD_URL=%s\n' "$REC" "$PAR" > "$CONF"; chmod 600 "$CONF"
+  echo "Saved in $CONF (root only). Public key: ${PUB:0:16}... (${#PUB} letters). Next: sudo bash $0 run"
   ;;
 run)
   [ -f "$CONF" ] || die "not set up yet: sudo bash $0 setup"
@@ -108,7 +128,7 @@ PY
     [ -f "$f" ] && cp -p "$f" "$W/copy/config/"
   done
   OBJ="$PREFIX-$TAG.tar.gz.age"
-  tar -C "$W/copy" -czf - . | age -r "$PUBLIC_KEY" -o "$W/$OBJ" || { status failed "locking failed"; die "locking failed"; }
+  tar -C "$W/copy" -czf - . | age ${RECIPIENTS:+-R "$RECIPIENTS"} ${PUBLIC_KEY:+-r "$PUBLIC_KEY"} -o "$W/$OBJ" || { status failed "locking failed"; die "locking failed"; }
   BYTES=$(stat -c %s "$W/$OBJ"); SHA=$(sha256sum "$W/$OBJ" | cut -d' ' -f1)
   MD5=$(openssl dgst -md5 -binary "$W/$OBJ" | base64)
   sha256sum "$W/$OBJ" | sed "s#  .*/#  #" > "$W/$OBJ.sha256"
@@ -123,13 +143,14 @@ PY
   echo "Uploaded $OBJ ($((BYTES / 1024)) KB). SHA-256: $SHA"
   ;;
 timer)
+  install -m 700 "$(readlink -f "$0")" /usr/local/sbin/stockbook-offsite-backup.sh
   cat > "$ETC/systemd/system/stockbook-offsite.service" <<EOF
 [Unit]
 Description=Stockbook off-site backup (locked, to Oracle Object Storage)
 After=network-online.target
 [Service]
 Type=oneshot
-ExecStart=/bin/bash $(readlink -f "$0") run
+ExecStart=/bin/bash /usr/local/sbin/stockbook-offsite-backup.sh run
 EOF
   cat > "$ETC/systemd/system/stockbook-offsite.timer" <<'EOF'
 [Unit]
@@ -148,5 +169,5 @@ status)
   cat "$STATUS" 2>/dev/null || echo "No off-site backup yet"
   ;;
 *)
-  echo "Use: sudo bash $0 setup | run | timer | status"; exit 1;;
+  echo "Use: sudo bash $0 install-age | setup PUBLIC-KEY-FILE | run | timer | status"; exit 1;;
 esac

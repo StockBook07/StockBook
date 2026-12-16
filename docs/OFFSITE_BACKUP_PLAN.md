@@ -32,6 +32,10 @@ The nightly job can't ask anyone for a password. So the off-site copy uses a **k
 
 Someone who breaks into the server gets locked files and a key that can't open them. The tool: `age`
 (free, small, widely used), or `openssl` with an RSA key if `age` can't be installed.
+We use **age v1.4.0**, pinned by checksum (`offsite-backup.sh install-age`). Its keys are post-quantum by
+default (`age1pq1...`, about 1,960 letters), so the locked copies stay safe for many years. Ubuntu's own `age`
+package is older and can't use these keys. Because the public key is long, it goes to the server as a file
+(`age-keygen -y -o stockbook-offsite-public.txt`, then `scp`), not by pasting.
 
 ## Recommended destination (free)
 
