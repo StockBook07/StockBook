@@ -1969,6 +1969,13 @@ def _security_checks(mid: int, logins: list) -> list:
                else {"ok": None, "text": "No backup password yet (backups not locked): " + names(unlocked)})
     if broken:
         out.append({"ok": False, "text": "Backup password must be set again (backups are going out unlocked): " + names(broken)})
+    off = _offsite_status()
+    if not off:
+        out.append({"ok": None, "text": "Off-site backup (outside this server) is not set up yet"})
+    else:
+        name, found = monitor.check_offsite(off)
+        out.append({"ok": False, "text": found[0]["title"] + ": " + found[0]["detail"]} if found
+                   else {"ok": True, "text": "Off-site backup worked in the last 36 hours (" + (off.get("object") or "") + ")"})
     with shops.use(shops.MAIN), open_db() as conn:
         g = _get_settings(conn, ["gbackup_on", "gbackup_last_ok", "gbackup_error"])
     if g["gbackup_on"] != "1":
@@ -7712,6 +7719,14 @@ def _email_cfg(st: dict) -> dict:
             "password": st["smtp_password"] or "", "to": st["alert_email"]}
 
 
+def _offsite_status() -> dict:
+    """The last result of the nightly off-site backup (server-setup/offsite-backup.sh), {} if not set up."""
+    try:
+        return json.loads((DATA_DIR / "offsite_status.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
 def _every_shop_backup() -> tuple:
     """(name, backup state) of every shop that is not deleted, and the shops whose backup password key can't
     be opened here. Paused shops are included (their data is still kept)."""
@@ -7748,6 +7763,7 @@ def run_monitor(heavy: Optional[bool] = None, send: bool = True) -> dict:
             monitor.check_backups(backup.read_status(DATA_DIR), max(st["backup_last_download"], st["gbackup_last_ok"]), db_age_days, now),
             monitor.check_gmail_backup(st["gbackup_on"] == "1", st["gbackup_last_ok"], st["gbackup_error"], now),
             monitor.check_every_shop_backup(*_every_shop_backup()),
+            monitor.check_offsite(_offsite_status(), now),
             monitor.check_logins(list(_failed_logins), now),
             monitor.check_errors(list(_server_errors), now),
         ]

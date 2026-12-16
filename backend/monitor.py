@@ -122,6 +122,23 @@ def check_every_shop_backup(states: list, broken: list) -> Tuple[str, list]:
     return "Every shop's backup", out
 
 
+def check_offsite(status: dict, now: Optional[float] = None) -> Tuple[str, list]:
+    """status: offsite_status.json written by server-setup/offsite-backup.sh ({} = off-site backup not set up)."""
+    if not status:
+        return "Off-site backup", []
+    now = now or time.time()
+    got = _parse_time(status.get("last_ok"))
+    if not status.get("ok"):
+        return "Off-site backup", [issue("offsite-failed", "critical", "Off-site backup failed",
+                                         "Last try: " + (status.get("message") or "unknown error") + ".",
+                                         "Open the server and run: sudo bash offsite-backup.sh run. " + BACKUP_FIRST, 12)]
+    if got is None or now - got > 36 * 3600:
+        hours = "never" if got is None else f"{int((now - got) // 3600)} hours ago"
+        return "Off-site backup", [issue("offsite-stale", "warning", "Off-site backup did not run",
+                                         f"Last good off-site backup: {hours}.", BACKUP_FIRST, 24)]
+    return "Off-site backup", []
+
+
 def check_database(conn) -> Tuple[str, list]:
     try:
         res = [r[0] for r in conn.execute("PRAGMA quick_check").fetchall()]

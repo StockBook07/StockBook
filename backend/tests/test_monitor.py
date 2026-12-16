@@ -292,3 +292,14 @@ def test_failed_nightly_backup_of_any_shop_is_emailed_at_once(tmp_path, monkeypa
         last = c.post("/api/monitor/check", headers=a).json()["last"]
         assert "Nightly backup failed" in [i["title"] for i in last["issues"]]
         assert len(sent) == n + 1 and "Nightly backup failed" in sent[-1][1]
+
+
+def test_offsite_backup_status():
+    now = time.time()
+    assert monitor.check_offsite({}, now)[1] == []  # not set up: nothing to alert
+    ok = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now - 3600))
+    assert monitor.check_offsite({"ok": True, "last_ok": ok}, now)[1] == []
+    bad = monitor.check_offsite({"ok": False, "message": "upload refused (HTTP 403)", "last_ok": ok}, now)[1]
+    assert bad[0]["key"] == "offsite-failed" and "403" in bad[0]["detail"]
+    old = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now - 50 * 3600))
+    assert monitor.check_offsite({"ok": True, "last_ok": old}, now)[1][0]["key"] == "offsite-stale"
