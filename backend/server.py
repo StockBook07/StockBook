@@ -772,8 +772,8 @@ def _prune_activity(conn: sqlite3.Connection):
 
 
 def _protect_security_records(conn: sqlite3.Connection):
-    """In the database itself: a security record (SECURITY_ACTIONS) can't be changed, and can't be deleted
-    until it is SECURITY_KEEP_DAYS old. Only "undone" may be marked on it. Rebuilt at every start."""
+    """In the database itself: a security record (SECURITY_ACTIONS) can't be changed (refused), and a delete
+    before it is SECURITY_KEEP_DAYS old is skipped. Only "undone" may be marked on it. Rebuilt at every start."""
     marks = ", ".join("'" + a.replace("'", "''") + "'" for a in SECURITY_ACTIONS)
     conn.execute("DROP TRIGGER IF EXISTS keep_security_update")
     conn.execute("DROP TRIGGER IF EXISTS keep_security_delete")
@@ -781,7 +781,7 @@ def _protect_security_records(conn: sqlite3.Connection):
                  f"WHEN OLD.action IN ({marks}) BEGIN SELECT RAISE(ABORT, 'security records can not be changed'); END")
     conn.execute(f"CREATE TRIGGER keep_security_delete BEFORE DELETE ON activity "
                  f"WHEN OLD.action IN ({marks}) AND substr(OLD.at, 1, 10) > date('now', '-{SECURITY_KEEP_DAYS} days') "
-                 f"BEGIN SELECT RAISE(ABORT, 'security records are kept for a year'); END")
+                 f"BEGIN SELECT RAISE(IGNORE); END")  # skipped quietly, so an older app copy's clean-up still runs
 
 
 def _install_undo_triggers(conn: sqlite3.Connection):
@@ -7774,7 +7774,9 @@ def _start_shops():
     if name and main and main["name"] != name:
         shops.update(shops.MAIN, name=name)
     for sid in shops.all_ids():
-        with shops.use(sid):
+        if (shops.get(sid) or {}).get("deleted_at"):
+            continue
+        with shops.care_for(sid):  # a paused shop is brought up to date too, ready for when it starts again
             try:
                 if sid != shops.MAIN:
                     init_db()

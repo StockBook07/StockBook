@@ -159,8 +159,8 @@ def test_security_records_cant_be_undone_changed_or_deleted_early(tmp_path, monk
         with server.open_db() as conn:
             with pytest.raises(sqlite3.DatabaseError):
                 conn.execute("UPDATE activity SET details = 'x' WHERE action = 'Added user'")
-            with pytest.raises(sqlite3.DatabaseError):
-                conn.execute("DELETE FROM activity WHERE action = 'Deleted user'")
+            conn.execute("DELETE FROM activity WHERE action = 'Deleted user'")  # skipped, not deleted
+            assert conn.execute("SELECT 1 FROM activity WHERE action = 'Deleted user'").fetchone()
             # A year later it may go
             conn.execute("UPDATE activity SET undone_at = 'x' WHERE action = 'Added user'")  # marking is allowed
         with server.open_db() as conn:
