@@ -163,6 +163,15 @@ def valid(sid: str, shop_id: int, user_id: str) -> bool:
     return bool(s and not s["ended_at"] and s["shop_id"] == int(shop_id) and s["user_id"] == user_id)
 
 
+def idle_days(sid: str) -> float:
+    """Days since this session was last used (0 if unknown)."""
+    s = get(sid)
+    if not s:
+        return 0.0
+    last = max(_ts(s["last_seen"]), s.get("_seen") or 0)
+    return max(0.0, (time.time() - last) / 86400) if last else 0.0
+
+
 def seen(sid: str, ip: str = "", device_id: str = "", label: str = ""):
     """This device was used just now (written at most every few minutes)."""
     s = get(sid)

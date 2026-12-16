@@ -81,6 +81,13 @@ CREATE TABLE IF NOT EXISTS masters (
     token_version INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS master_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    who TEXT NOT NULL DEFAULT '',
+    action TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT ''
+);
 """
 
 
@@ -470,3 +477,18 @@ def set_master_password(master_id: int, password_hash: str):
     with accounts() as conn:
         conn.execute("UPDATE masters SET password_hash = ?, token_version = token_version + 1 WHERE id = ?",
                      (password_hash, int(master_id)))
+
+
+# ---------- What Stockbook Master did (kept a year; never holds passwords, codes or keys) ----------
+def master_log(who: str, action: str, detail: str = ""):
+    now = datetime.now(timezone.utc)
+    with accounts() as conn:
+        conn.execute("INSERT INTO master_log (at, who, action, detail) VALUES (?, ?, ?, ?)",
+                     (now.isoformat(), (who or "")[:60], action[:80], (detail or "")[:300]))
+        conn.execute("DELETE FROM master_log WHERE at < ?", ((now - timedelta(days=366)).isoformat(),))
+
+
+def master_log_list(limit: int = 200) -> list:
+    with accounts() as conn:
+        return [dict(r) for r in conn.execute("SELECT at, who, action, detail FROM master_log ORDER BY id DESC LIMIT ?",
+                                              (int(limit),))]
