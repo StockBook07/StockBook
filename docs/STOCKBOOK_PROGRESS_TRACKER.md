@@ -143,9 +143,18 @@ live and verified 2026-12-16, Batches 3–4 next); Prompts 4–15 planned. Knowl
 | B3-11 | Master checklist measured from the real backup file: ok / failed / none yet / too old / can't be checked / Gmail not set up (grey, never green unless checked) | **on branch**, tested |
 | B3-12 | Emergency Master logout: one server step ends every Master login, this one too, recorded | **on branch**, tested |
 | B3-13 | API access inventory `docs/API_ACCESS_INVENTORY.md` (175 paths, 196 path + method pairs), made from code by `backend/tools_route_inventory.py` | on branch |
-| **Batch 3 status** | Release candidate **PR #146**, commit `cce565872b535bc8461e5c3a387659857c487e46`, on `main` `1e5433a`. Backend 173 pass / 0 fail / 0 skip, frontend 27 pass, build OK, 5 GitHub checks green; upgrade test 12/12 and rollback start OK | **not merged, not live**; needs fresh backup + owner approval |
+| **Batch 3 status** | Release candidate **PR #146**, commit `cce565872b535bc8461e5c3a387659857c487e46`, on `main` `1e5433a`. Backend 173 pass / 0 fail / 0 skip, frontend 27 pass, build OK, 5 GitHub checks green; upgrade test 12/12 and rollback start OK | **not merged, not live**; candidate rechecked 16 Dec (live `66e8551f`, no Batch 4 files); pre-release backup in progress; checklist `docs/BATCH3_RELEASE_CHECKLIST.md` |
 
-### Prompt 3 Batch 4 (branch `security/batch4`, draft PR #147, not merged, not live)
+### Prompt 3 Batch 4 (branch `security/batch4`, draft PR #147, not merged, not live; kept in draft)
+
+Encryption review (16 Dec), plain answers:
+- The backup password is not kept. The key made from it (scrypt + the shop's random salt) **is** kept in the shop's settings, sealed with AES-256-GCM using a key from the server secret (`jwt_secret.txt`, root-only). That is how night backups are locked without the password. Someone with the whole server (database + server secret) could open them, but such a person can already read the live data. Someone with only the backup file or the Gmail account cannot.
+- Backups made before the password was set stay **unlocked** (old downloads, the previous Gmail copy until it goes to Gmail Trash, the server's own nightly copies). They still restore.
+- Forgotten password: locked backups can't be opened by anyone. While the server is alive the owner sets a new one (login password needed) and makes a fresh backup. Forgotten **and** server lost means locked backups are lost. A recovery copy of the key held by Master is a possible later choice, not built.
+- Two shops with the same password: each has its own random salt, so the keys differ, but the password still opens any file locked with it (the salt is in the file). The password is the secret. One shop can't get another's file through Stockbook.
+- **Found in this review (B4-11, to fix before Batch 4 is released):** after restoring onto a new server (different server secret), the sealed key can't be opened, so later backups would quietly stop being locked. Fix: notice it and ask the owner to set the password again.
+- Windows: restore runs in the app (any browser) and was tested automatically on Linux only. The `python backup_lock.py` opener and the PowerShell download script were **not run on Windows**. To test on staging or a Windows computer before release.
+
 
 | # | What | Status |
 |---|---|---|
@@ -158,4 +167,5 @@ live and verified 2026-12-16, Batches 3–4 next); Prompts 4–15 planned. Knowl
 | B4-07 | Controlled release: Master approves one exact version; newer pushes wait; update refuses any other version before changing anything; **off by default** | **on branch**, tested (`tests/test_release_pin.py`); turning it on needs owner approval |
 | B4-08 | GitHub review (read-only): public, `main` unprotected, no rulesets; collaborators / deploy keys / Actions settings not readable here | owner steps in `PRIVATE_REPO_PLAN.md` |
 | B4-09 | Staging server | code ready earlier (`STAGING_ENVIRONMENT.md`); **server not created** (owner's Oracle step) |
+| B4-11 | After a restore onto a new server the stored key can't be opened, so backups would silently stop being locked | **found in review, not fixed yet** |
 | B4-10 | Full-server backup (`pre-release-backup.sh`) and platform backups: kept separate from shops' Gmail | unchanged; done in Prompt 2 |
