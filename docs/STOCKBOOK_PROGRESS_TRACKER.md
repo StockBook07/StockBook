@@ -144,3 +144,18 @@ live and verified 2026-12-16, Batches 3–4 next); Prompts 4–15 planned. Knowl
 | B3-12 | Emergency Master logout: one server step ends every Master login, this one too, recorded | **on branch**, tested |
 | B3-13 | API access inventory `docs/API_ACCESS_INVENTORY.md` (175 paths, 196 path + method pairs), made from code by `backend/tools_route_inventory.py` | on branch |
 | **Batch 3 status** | Release candidate **PR #146**, commit `cce565872b535bc8461e5c3a387659857c487e46`, on `main` `1e5433a`. Backend 173 pass / 0 fail / 0 skip, frontend 27 pass, build OK, 5 GitHub checks green; upgrade test 12/12 and rollback start OK | **not merged, not live**; needs fresh backup + owner approval |
+
+### Prompt 3 Batch 4 (branch `security/batch4`, draft PR #147, not merged, not live)
+
+| # | What | Status |
+|---|---|---|
+| B4-01 | Shop backup password: Gmail and downloaded backups locked (AES-256-GCM, scrypt key); password never kept; owner password needed to set; security record | **on branch**, tested (`tests/test_backup_lock.py`) |
+| B4-02 | Restore asks for the backup password; wrong password / changed file refused, data untouched | **on branch**, tested |
+| B4-03 | Server lost: a locked backup opens on any computer with only the password (`python backup_lock.py FILE`, `manage.py open-backup`) | tested on a plain computer copy (automatic); not tried on Windows |
+| B4-04 | One shop's backup never opens with another shop's password; each shop its own salt and key | **on branch**, tested |
+| B4-05 | Daily download script names locked files `.sblock`; old copies of the script still work (restore reads the file, not the name) | on branch; **PowerShell not run here** |
+| B4-06 | Master checklist: shops without a backup password (grey, not red) | on branch, tested |
+| B4-07 | Controlled release: Master approves one exact version; newer pushes wait; update refuses any other version before changing anything; **off by default** | **on branch**, tested (`tests/test_release_pin.py`); turning it on needs owner approval |
+| B4-08 | GitHub review (read-only): public, `main` unprotected, no rulesets; collaborators / deploy keys / Actions settings not readable here | owner steps in `PRIVATE_REPO_PLAN.md` |
+| B4-09 | Staging server | code ready earlier (`STAGING_ENVIRONMENT.md`); **server not created** (owner's Oracle step) |
+| B4-10 | Full-server backup (`pre-release-backup.sh`) and platform backups: kept separate from shops' Gmail | unchanged; done in Prompt 2 |

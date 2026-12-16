@@ -50,3 +50,42 @@ Changing visibility, deleting branches or rewriting history needs the owner's ex
 
 Alternatives if private is not wanted yet: keep the repository public but keep business-sensitive documents out of
 it; or keep a private copy for development and publish only release snapshots.
+
+## Batch 4 review (16 Dec 2026, read-only; nothing changed)
+
+What could be read from here:
+
+| Item | Found |
+|---|---|
+| Visibility | public |
+| Branch protection on `main` | none |
+| Rulesets | none |
+| Workflow permissions | `ci.yml` read-only, `tell-server.yml` none, `android-apk.yml` write (it publishes the app files) |
+| Phone app (APK) builds | only on a push to `main` that changes `android/`, so only after an approved merge |
+| Collaborators, deploy keys, Actions settings, repository secrets | **not readable from this session**: the owner checks them (steps below) |
+
+New in Batch 4 (on branch, not live): **Controlled release**. Stockbook Master can approve one exact version
+(full commit id, Master password + 2-step code). While it is on, the server only puts in that version, even if
+something else reaches `main`. It is off by default. Turning it on is the owner's decision. Until then the
+protection is: nothing is merged into `main` without the owner's written approval.
+
+### Owner steps on GitHub (free, about 10 minutes; nothing is bought)
+
+1. **Protect `main`.** Repository → Settings → Rules → Rulesets → New branch ruleset. Name: `main`.
+   - Enforcement: Active.
+   - Target: Default branch.
+   - Tick:
+     - Restrict deletions;
+     - Block force pushes;
+     - Require a pull request before merging;
+     - Require status checks to pass: Backend tests, Python 3.9 start, Frontend build and tests, Secret scan.
+   - Save.
+2. **Who can write.** Settings → Collaborators. Only people you know should be there. Remove anyone you don't.
+3. **Workflow permissions.** Settings → Actions → General → Workflow permissions: choose **Read repository
+   contents**. The app-build workflow asks for its own write permission, so it keeps working.
+4. **Deploy keys.** Settings → Deploy keys. Only the server's own key should be there, marked **Read-only**.
+5. **Secrets.** Settings → Secrets and variables → Actions. Expected: the app signing key only. Never paste
+   these values anywhere else.
+
+Then tell Claude "GitHub steps done". The next merge will show whether the rules work. Private visibility is
+a separate decision, using the safer order above.
