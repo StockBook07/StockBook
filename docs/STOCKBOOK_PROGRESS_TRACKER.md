@@ -1,6 +1,6 @@
 # Stockbook — Progress Tracker
 
-Last updated: 2026-12-16 (Prompt 3: Batch 2 live and verified; Batch 3 on branch security/batch3)
+Last updated: 2026-12-16 (Prompt 3: Batches 1-3 live and verified; Batch 4 on branch security/batch4, draft PR #147)
 
 Doc key RUNBOOK = `RUNBOOK_RELEASE_AND_RECOVERY.md` (release, rollback, backups, recovery).
 
@@ -126,7 +126,7 @@ The 5-prompt plan became the **15-prompt master roadmap** on 2026-12-16: see `ST
 live and verified 2026-12-16, Batches 3–4 next); Prompts 4–15 planned. Knowledge collection for the future assistant has started
 (`KNOWLEDGE_BASE.md`).
 
-## Prompt 3 Batch 3 (on branch `security/batch3`, commit `cecbcfe`, not released)
+## Prompt 3 Batch 3 (LIVE: PR #146, commit `cce5658`, merge `62916dd`, build `85970555`, verified 16 Dec)
 
 | ID | Task | Status |
 |---|---|---|
@@ -143,7 +143,7 @@ live and verified 2026-12-16, Batches 3–4 next); Prompts 4–15 planned. Knowl
 | B3-11 | Master checklist measured from the real backup file: ok / failed / none yet / too old / can't be checked / Gmail not set up (grey, never green unless checked) | **on branch**, tested |
 | B3-12 | Emergency Master logout: one server step ends every Master login, this one too, recorded | **on branch**, tested |
 | B3-13 | API access inventory `docs/API_ACCESS_INVENTORY.md` (175 paths, 196 path + method pairs), made from code by `backend/tools_route_inventory.py` | on branch |
-| **Batch 3 status** | Release candidate **PR #146**, commit `cce565872b535bc8461e5c3a387659857c487e46`, on `main` `1e5433a`. Backend 173 pass / 0 fail / 0 skip, frontend 27 pass, build OK, 5 GitHub checks green; upgrade test 12/12 and rollback start OK | **not merged, not live**; candidate rechecked 16 Dec (live `66e8551f`, no Batch 4 files); pre-release backup in progress; checklist `docs/BATCH3_RELEASE_CHECKLIST.md` |
+| **Batch 3 status** | PR #146 merged at `cce565872b535bc8461e5c3a387659857c487e46` (merge `62916dd`); live build `85970555` | **Live and verified 16 Dec.** Server: both services active, no errors, both databases `ok`, every count equal to the pre-release backup (activity +1), both security-record locks present, Tally sync and Gmail backup working, nightly timer set. Outside: no-login, Master and forged-key requests refused. Owner: Master Security checklist and shop devices (Chrome), shop app steps 1-8 all OK. Found: the phone **Stockbook Master app** sends no login to the server (laptop and phone Chrome work) — to look at in Batch 4 (B4-12). Yatin's shop password was visible in a screenshot: owner asked to reset it |
 
 ### Prompt 3 Batch 4 (branch `security/batch4`, draft PR #147, not merged, not live; kept in draft)
 
@@ -169,3 +169,5 @@ Encryption review (16 Dec), plain answers:
 | B4-09 | Staging server | code ready earlier (`STAGING_ENVIRONMENT.md`); **server not created** (owner's Oracle step) |
 | B4-11 | After a restore onto a new server the stored key can't be opened, so backups would silently stop being locked | **found in review, not fixed yet** |
 | B4-10 | Full-server backup (`pre-release-backup.sh`) and platform backups: kept separate from shops' Gmail | unchanged; done in Prompt 2 |
+
+| B4-12 | Phone Stockbook Master app: login press never reaches the server (no login record, no request in the log); Chrome on the same phone works | to check: app's built-in copy / address / cache |

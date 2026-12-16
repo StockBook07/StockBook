@@ -60,3 +60,9 @@ Phone and computer (owner):
   database is checked, but it is not started as a running app.
 - A real Android phone, and a real Windows Tally computer, on the new version: only after release, by the owner.
 - Behaviour with more than one real shop: the live server has one shop, so the paused-shop parts were tested on test data only.
+
+## Result (16 Dec 2026)
+
+Merged at `cce5658` (merge `62916dd`), live build `85970555`. Server checks, outside checks and the owner's
+10 phone and Master steps all passed. Counts equal the pre-release backup. Open item: the phone Stockbook Master
+app does not send its login (Chrome works) — tracked as B4-12.
