@@ -140,6 +140,22 @@ def use(shop_id: int):
         CURRENT.reset(token)
 
 
+# Stockbook Master looking after a paused / ended shop (its logins and devices): only Master's own routes turn this
+# on, so the shop's own staff, keys and supplier links stay stopped while Master can still see and log them out.
+CARETAKER: contextvars.ContextVar = contextvars.ContextVar("stockbook_caretaker", default=False)
+
+
+@contextmanager
+def care_for(shop_id: int):
+    """Like use(), but works on a paused / ended shop too. Only for Stockbook Master's routes."""
+    t1, t2 = CURRENT.set(int(shop_id)), CARETAKER.set(True)
+    try:
+        yield
+    finally:
+        CARETAKER.reset(t2)
+        CURRENT.reset(t1)
+
+
 def folder(shop_id: Optional[int] = None) -> Path:
     sid = current() if shop_id is None else int(shop_id)
     return BASE if sid == MAIN else BASE / "shops" / str(sid)

@@ -148,8 +148,7 @@ export default function MasterSecurity() {
   const endEverywhere = async () => {
     if (!window.confirm("Emergency: log Stockbook Master out on EVERY phone and computer, this one too? You then log in again with your password (and code).")) return;
     try {
-      await api.post("/master/devices/logout-others");
-      await api.post("/master/logout");
+      await api.post("/master/logout-everywhere");
     } catch (e) { /* logged out anyway below */ }
     localStorage.removeItem(MASTER_TOKEN);
     window.location.reload();
@@ -176,8 +175,9 @@ export default function MasterSecurity() {
           <ul className="mt-2 space-y-1 text-sm">
             {st.checks.map((x, i) => (
               <li key={i} className="flex gap-2">
-                <span className={x.ok ? "text-[#2E7D4F]" : "text-[#B04A3A]"}>{x.ok ? "✓" : "!"}</span>
-                <span className={x.ok ? "text-[#1E1A4D]" : "text-[#B04A3A]"}>{x.text}</span>
+                <span className={x.ok === true ? "text-[#2E7D4F]" : x.ok === false ? "text-[#B04A3A]" : "text-[#8A88A6]"}>
+                  {x.ok === true ? "✓" : x.ok === false ? "!" : "–"}</span>
+                <span className={x.ok === false ? "text-[#B04A3A]" : x.ok === true ? "text-[#1E1A4D]" : "text-[#5C5A7A]"}>{x.text}</span>
               </li>
             ))}
           </ul>

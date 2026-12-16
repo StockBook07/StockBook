@@ -112,7 +112,7 @@ def shop_dir() -> Path:
     if not f.is_dir() or not shops.get(sid):
         raise HTTPException(status_code=401, detail="This shop is not on Stockbook any more.")
     stop = shops.problem(sid)
-    if stop:
+    if stop and not (shops.CARETAKER.get() and not shops.get(sid).get("deleted_at")):
         raise HTTPException(status_code=401, detail=stop)
     return f
 
@@ -532,6 +532,7 @@ def init_db():
         notebook.migrate(conn)  # paid plans for notebook photo (owner's server)
         _give_return_lists_ids(conn)
         _install_undo_triggers(conn)
+        _protect_security_records(conn)
         _forget_readable_passwords_in_undo(conn)
         conn.execute("DELETE FROM undo_rows WHERE activity_id IS NULL")  # start-up fixes are not undoable activities
         _prune_activity(conn)
@@ -768,6 +769,19 @@ def _prune_activity(conn: sqlite3.Connection):
                  ((now - timedelta(days=ACTIVITY_KEEP_DAYS)).isoformat(), *SECURITY_ACTIONS))
     conn.execute(f"DELETE FROM activity WHERE at < ? AND action IN ({marks})",
                  ((now - timedelta(days=SECURITY_KEEP_DAYS)).isoformat(), *SECURITY_ACTIONS))
+
+
+def _protect_security_records(conn: sqlite3.Connection):
+    """In the database itself: a security record (SECURITY_ACTIONS) can't be changed, and can't be deleted
+    until it is SECURITY_KEEP_DAYS old. Only "undone" may be marked on it. Rebuilt at every start."""
+    marks = ", ".join("'" + a.replace("'", "''") + "'" for a in SECURITY_ACTIONS)
+    conn.execute("DROP TRIGGER IF EXISTS keep_security_update")
+    conn.execute("DROP TRIGGER IF EXISTS keep_security_delete")
+    conn.execute(f"CREATE TRIGGER keep_security_update BEFORE UPDATE OF at, user_name, action, details ON activity "
+                 f"WHEN OLD.action IN ({marks}) BEGIN SELECT RAISE(ABORT, 'security records can not be changed'); END")
+    conn.execute(f"CREATE TRIGGER keep_security_delete BEFORE DELETE ON activity "
+                 f"WHEN OLD.action IN ({marks}) AND substr(OLD.at, 1, 10) > date('now', '-{SECURITY_KEEP_DAYS} days') "
+                 f"BEGIN SELECT RAISE(ABORT, 'security records are kept for a year'); END")
 
 
 def _install_undo_triggers(conn: sqlite3.Connection):
@@ -1915,26 +1929,42 @@ def _security_checks(mid: int, logins: list) -> list:
     failed = sum(1 for x in logins if not x.get("ok") and time.time() - devices._ts(x.get("at")) < 86400)
     out.append({"ok": failed == 0, "text": "No failed Master logins in the last 24 hours" if not failed
                 else f"{failed} failed Master login tries in the last 24 hours"})
-    old = []
+    by = {"failed": [], "missing": [], "old": [], "unverifiable": []}
     for sid in shops.all_ids():
-        st = backup.read_status(DATA_DIR if sid == shops.MAIN else shops.folder(sid))
-        try:
-            fresh = time.time() - datetime.fromisoformat(st.get("time", "")).timestamp() < 36 * 3600
-        except (TypeError, ValueError):
-            fresh = False
-        if not fresh:
-            old.append((shops.get(sid) or {}).get("name") or f"shop {sid}")
-    out.append({"ok": not old, "text": "Every shop has a nightly backup from the last 36 hours" if not old
-                else "No backup in the last 36 hours: " + ", ".join(old[:5]) + (" …" if len(old) > 5 else "")})
+        s = shops.get(sid) or {}
+        if s.get("deleted_at"):
+            continue
+        st = backup.state(DATA_DIR if sid == shops.MAIN else shops.folder(sid))
+        if st in by:
+            by[st].append(s.get("name") or f"shop {sid}")
+
+    def names(xs):
+        return ", ".join(xs[:5]) + (" …" if len(xs) > 5 else "")
+    if not any(by.values()):
+        out.append({"ok": True, "text": "Every shop has a nightly backup from the last 36 hours (the file was found)"})
+    if by["failed"]:
+        out.append({"ok": False, "text": "Nightly backup failed: " + names(by["failed"])})
+    if by["missing"]:
+        out.append({"ok": False, "text": "No nightly backup yet: " + names(by["missing"])})
+    if by["old"]:
+        out.append({"ok": False, "text": "Last nightly backup is older than 36 hours: " + names(by["old"])})
+    if by["unverifiable"]:
+        out.append({"ok": None, "text": "Backup said done, but the file can't be checked here: " + names(by["unverifiable"])})
     with shops.use(shops.MAIN), open_db() as conn:
         g = _get_settings(conn, ["gbackup_on", "gbackup_last_ok", "gbackup_error"])
-    if g["gbackup_on"] == "1":
+    if g["gbackup_on"] != "1":
+        out.append({"ok": None, "text": "Gmail backup of your shop is not set up"})
+    else:
         try:
             ok = time.time() - datetime.fromisoformat(g["gbackup_last_ok"]).timestamp() < 36 * 3600
         except (TypeError, ValueError):
             ok = False
-        out.append({"ok": ok, "text": "Gmail backup of your shop worked in the last 36 hours" if ok
-                    else "Gmail backup of your shop has not worked in the last 36 hours"})
+        if ok:
+            out.append({"ok": True, "text": "Gmail backup of your shop worked in the last 36 hours"})
+        elif g["gbackup_error"]:
+            out.append({"ok": False, "text": "Gmail backup of your shop failed: " + g["gbackup_error"][:120]})
+        else:
+            out.append({"ok": False, "text": "Gmail backup of your shop has not worked in the last 36 hours"})
     return out
 
 
@@ -2023,6 +2053,14 @@ def master_activity(_: dict = Depends(require_master)):
 def master_logout_others(m: dict = Depends(require_master)):
     devices.end_user(MASTER_SHOP_ID, _master_uid(_mid(m)), keep=m["sid"])
     master_log(m, "Logged Master out on all other devices")
+    return {"ok": True}
+
+
+@api_router.post("/master/logout-everywhere")
+def master_logout_everywhere(m: dict = Depends(require_master)):
+    """Emergency: end every Master login, this one too (someone else may have the password)."""
+    devices.end_user(MASTER_SHOP_ID, _master_uid(_mid(m)))
+    master_log(m, "Emergency: logged Master out everywhere")
     return {"ok": True}
 
 
@@ -2317,65 +2355,71 @@ def _master_shop(shop_id: int) -> dict:
 
 @api_router.get("/master/shops/{shop_id}/devices")
 def master_shop_devices(shop_id: int, _: dict = Depends(require_master)):
-    _master_shop(shop_id)
-    return _devices_view(shop_id)
+    with shops.care_for(shop_id):  # works on a paused shop too
+        _master_shop(shop_id)
+        return _devices_view(shop_id)
 
 
 @api_router.post("/master/shops/{shop_id}/devices/{sid}/logout")
 def master_device_logout(shop_id: int, sid: str, m: dict = Depends(require_master)):
-    _master_shop(shop_id)
-    name = _session_user_name(shop_id, sid)
-    devices.end(sid, shop_id)
-    with shops.use(shop_id):
-        with open_db() as conn:
-            log_activity(conn, m, "Logged out a device", name)
-    master_log(m, "Logged out a shop's device", f"{_master_shop(shop_id)['name']}: {name}")
-    return {"ok": True}
+    with shops.care_for(shop_id):  # works on a paused shop too
+        _master_shop(shop_id)
+        name = _session_user_name(shop_id, sid)
+        devices.end(sid, shop_id)
+        with shops.use(shop_id):
+            with open_db() as conn:
+                log_activity(conn, m, "Logged out a device", name)
+        master_log(m, "Logged out a shop's device", f"{_master_shop(shop_id)['name']}: {name}")
+        return {"ok": True}
 
 
 @api_router.post("/master/shops/{shop_id}/devices/{sid}/block")
 def master_device_block(shop_id: int, sid: str, m: dict = Depends(require_master)):
-    s = _master_shop(shop_id)
-    out = _block_device(shop_id, sid, m)
-    master_log(m, "Blocked a shop's device", s["name"])
-    return out
+    with shops.care_for(shop_id):  # works on a paused shop too
+        s = _master_shop(shop_id)
+        out = _block_device(shop_id, sid, m)
+        master_log(m, "Blocked a shop's device", s["name"])
+        return out
 
 
 @api_router.post("/master/shops/{shop_id}/devices/unblock")
 def master_device_unblock(shop_id: int, p: DeviceBlockIn, m: dict = Depends(require_master)):
-    s = _master_shop(shop_id)
-    if not devices.unblock(shop_id, p.device_id):
-        raise HTTPException(status_code=404, detail="This device is not blocked")
-    master_log(m, "Unblocked a shop's device", s["name"])
-    return {"ok": True}
+    with shops.care_for(shop_id):  # works on a paused shop too
+        s = _master_shop(shop_id)
+        if not devices.unblock(shop_id, p.device_id):
+            raise HTTPException(status_code=404, detail="This device is not blocked")
+        master_log(m, "Unblocked a shop's device", s["name"])
+        return {"ok": True}
 
 
 @api_router.post("/master/shops/{shop_id}/users/{user_id}/logout-all")
 def master_user_logout_all(shop_id: int, user_id: str, m: dict = Depends(require_master)):
-    s = _master_shop(shop_id)
-    _shop_user(shop_id, user_id)
-    _logout_everywhere(shop_id, user_id, m)
-    master_log(m, "Logged a shop login out everywhere", s["name"])
-    return {"ok": True}
+    with shops.care_for(shop_id):  # works on a paused shop too
+        s = _master_shop(shop_id)
+        _shop_user(shop_id, user_id)
+        _logout_everywhere(shop_id, user_id, m)
+        master_log(m, "Logged a shop login out everywhere", s["name"])
+        return {"ok": True}
 
 
 @api_router.post("/master/shops/{shop_id}/users/{user_id}/password")
 def master_user_password(shop_id: int, user_id: str, p: UserPasswordIn, m: dict = Depends(require_master)):
     """A new password for someone in a shop: they are logged out everywhere and log in with the new one."""
-    _master_shop(shop_id)
-    if len(p.password) < MIN_PASSWORD:
-        raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD} characters")
-    with shops.use(shop_id):
-        with open_db() as conn:
-            if not set_user_password(conn, user_id, p.password, must_change=p.must_change):
-                raise HTTPException(status_code=404, detail="User not found")
-            u = conn.execute("SELECT name, role FROM users WHERE id = ?", (user_id,)).fetchone()
-            log_activity(conn, m, "Changed password", f"{u['name']} (Stockbook Master)")
-            master_log(m, "Set a shop login's password", f"{_master_shop(shop_id)['name']}: {u['name']}")
-            if u["role"] == "admin" and shop_id == shops.MAIN:
-                monitor_poke()
-    devices.end_user(shop_id, user_id)
-    return {"ok": True}
+    with shops.care_for(shop_id):  # works on a paused shop too
+        _master_shop(shop_id)
+        if len(p.password) < MIN_PASSWORD:
+            raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD} characters")
+        with shops.use(shop_id):
+            with open_db() as conn:
+                if not set_user_password(conn, user_id, p.password, must_change=p.must_change):
+                    raise HTTPException(status_code=404, detail="User not found")
+                u = conn.execute("SELECT name, role FROM users WHERE id = ?", (user_id,)).fetchone()
+                log_activity(conn, m, "Changed password", f"{u['name']} (Stockbook Master)")
+                master_log(m, "Set a shop login's password", f"{_master_shop(shop_id)['name']}: {u['name']}")
+                if u["role"] == "admin" and shop_id == shops.MAIN:
+                    monitor_poke()
+        devices.end_user(shop_id, user_id)
+        return {"ok": True}
 
 
 # ---------- Users (Admin) ----------
@@ -5917,6 +5961,9 @@ def _undo_activity(conn: sqlite3.Connection, activity_id: int, force: bool, admi
     if not conn.execute("SELECT 1 FROM undo_rows WHERE activity_id = ? LIMIT 1", (activity_id,)).fetchone():
         raise HTTPException(status_code=400, detail=f"This can't be undone (nothing was changed, or it is older than {UNDO_KEEP_DAYS} days)")
     later = _undo_conflicts(conn, activity_id)
+    if a["action"] in SECURITY_ACTIONS or any(x["action"] in SECURITY_ACTIONS for x in later):
+        raise HTTPException(status_code=400, detail="Login and security changes can't be undone. Make the change "
+                            "again instead (for a deleted login: add it again with a new password).")
     if len(later) > 50:
         raise HTTPException(status_code=400, detail="Too many later changes to the same items to undo this one")
     if later and not force:
@@ -7423,7 +7470,9 @@ def _backup_all() -> dict:
     """Before an update: a backup of every shop. Returns the owner's shop's result."""
     out = {}
     for sid in shops.all_ids():
-        with shops.use(sid):
+        if (shops.get(sid) or {}).get("deleted_at"):
+            continue
+        with shops.care_for(sid):  # a paused shop is backed up too
             try:
                 res = _backup_shop()
                 if sid == shops.MAIN:

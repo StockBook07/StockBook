@@ -96,7 +96,11 @@ def cmd_backup():
     in its own folder, then the shop list (accounts.db). Returns 3 if anything failed (the others still run)."""
     server.init_db()
     code = 0
-    st = backup.run_backup(server.DB_PATH, server.PHOTOS_DIR, server.DATA_DIR)
+    try:
+        st = backup.run_backup(server.DB_PATH, server.PHOTOS_DIR, server.DATA_DIR)
+    except Exception as e:
+        backup.record_failure(server.DATA_DIR, e)
+        raise
     print(f"Backup saved on this computer: {Path(st['local_dir']) / st['file']}"
           + (f" (+{st['photos_copied']} new photos)" if st["photos_copied"] else ""))
     if st["extra_ok"] is True:
@@ -107,11 +111,15 @@ def cmd_backup():
     for sid in server.shops.all_ids():
         if sid == server.shops.MAIN:
             continue
+        s = server.shops.get(sid) or {}
+        if s.get("deleted_at"):
+            continue  # a deleted shop keeps its last copies; nothing new to save
         try:
-            with server.shops.use(sid):
+            with server.shops.care_for(sid):  # a paused shop is still backed up
                 server._backup_shop()
             print(f"Shop {sid}: backup saved")
         except Exception as e:  # one shop failing must not stop the others
+            backup.record_failure(server.shops.folder(sid), getattr(e, "detail", None) or e)
             print(f"WARNING: backup of shop {sid} failed: {e}")
             code = 3
     try:
