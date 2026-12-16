@@ -170,4 +170,8 @@ Encryption review (16 Dec), plain answers:
 | B4-11 | After a restore onto a new server the stored key can't be opened, so backups would silently stop being locked | **found in review, not fixed yet** |
 | B4-10 | Full-server backup (`pre-release-backup.sh`) and platform backups: kept separate from shops' Gmail | unchanged; done in Prompt 2 |
 
-| B4-12 | Phone Stockbook Master app: login press never reaches the server (no login record, no request in the log); Chrome on the same phone works | to check: app's built-in copy / address / cache |
+| B4-12 | Phone Stockbook Master app: login press never reached the server; Chrome on the same phone worked | **resolved by owner**: the app logs in again (screenshot 16 Dec 17:40). Cause most likely the app's old saved copy; no server change needed |
+| B4-11 fix | Backup password key that can't be opened (shop moved to a new server) | **fixed on `security/batch4`**: Settings asks to set it again, Master checklist shows a problem, 15-minute check emails it; test added |
+| B4-13 | Backup failure alerts | **on `security/batch4`**: a failed nightly backup of any shop (paused ones too) is emailed at once; missing backup file and "set backup password again" are warnings; test added |
+| B4-14 | Off-site backup | **plan only** (`docs/OFFSITE_BACKUP_PLAN.md` on `security/batch4`): free Oracle storage bucket, write-only key, files locked with a key pair (server can lock, only the owner's private key opens). Needs owner approval to create the bucket and keys |
+| Batch 4 status | Branch `security/batch4` commit `4358ce2`, draft PR #147 | Backend 182 pass / 0 fail / 0 skip, frontend 27 pass, build OK. **Not merged, not live** |
