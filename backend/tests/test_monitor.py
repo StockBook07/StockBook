@@ -266,3 +266,29 @@ def test_website_and_app_checks(monkeypatch):
     assert monitor.check_android_app()[1][0]["key"] == "android-update"
     monkeypatch.setattr(monitor, "_fetch", lambda url, timeout=12, method="GET": (200, b'{"version": "1.8"}'))
     assert monitor.check_android_app() == ("Phone app updates", [])
+
+
+def test_failed_nightly_backup_of_any_shop_is_emailed_at_once(tmp_path, monkeypatch):
+    """Batch 4: a failed nightly backup is an alert straight away (not only when it is 30 hours old)."""
+    name, found = monitor.check_every_shop_backup([("A", "ok"), ("B", "failed"), ("C", "unverifiable")], ["D"])
+    keys = {i["key"]: i for i in found}
+    assert set(keys) == {"backup-failed", "backup-unverifiable", "backup-password-reset"}
+    assert keys["backup-failed"]["level"] == "critical" and "B" in keys["backup-failed"]["detail"]
+    assert monitor.check_every_shop_backup([("A", "ok"), ("B", "missing")], [])[1] == []
+
+    import backup
+    server = make_app(tmp_path, monkeypatch)
+    sent = []
+    monkeypatch.setattr(monitor, "send_email", lambda cfg, subject, body: sent.append((cfg, subject, body)))
+    monkeypatch.setattr(monitor, "check_certificate", lambda host, now=None: ("HTTPS certificate", []))
+    with TestClient(server.app) as c:
+        a, e, _ = logins(c)
+        c.put("/api/monitor/settings", headers=a, json={
+            "alert_email": "owner@example.com", "smtp_host": "smtp.gmail.com", "smtp_port": 587,
+            "smtp_user": "shop@example.com", "smtp_password": "abcd efgh ijkl mnop", "site_host": "shop.example.org"})
+        c.post("/api/monitor/check", headers=a)
+        n = len(sent)
+        backup.record_failure(server.DATA_DIR, RuntimeError("disk full"))
+        last = c.post("/api/monitor/check", headers=a).json()["last"]
+        assert "Nightly backup failed" in [i["title"] for i in last["issues"]]
+        assert len(sent) == n + 1 and "Nightly backup failed" in sent[-1][1]

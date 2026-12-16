@@ -101,6 +101,27 @@ def check_gmail_backup(on: bool, last_ok: str, error: str, now: Optional[float] 
     return "Gmail backup", []
 
 
+def check_every_shop_backup(states: list, broken: list) -> Tuple[str, list]:
+    """states: (shop name, backup.state()) for every shop that is not deleted; broken: shops whose backup
+    password must be set again. A failed nightly backup is reported at once, not only after 30 hours."""
+    out = []
+    failed = [n for n, s in states if s == "failed"]
+    unseen = [n for n, s in states if s == "unverifiable"]
+    if failed:
+        out.append(issue("backup-failed", "critical", "Nightly backup failed",
+                         "The last nightly backup did not work for: " + ", ".join(failed) + ".",
+                         "Open Stockbook Master → Security to see which shop. " + BACKUP_FIRST, 12))
+    if unseen:
+        out.append(issue("backup-unverifiable", "warning", "Backup file not found",
+                         "A backup was reported, but its file can't be found for: " + ", ".join(unseen) + ".",
+                         BACKUP_FIRST, 24))
+    if broken:
+        out.append(issue("backup-password-reset", "warning", "Backup password must be set again",
+                         "New backups are going out without their password lock for: " + ", ".join(broken) + ".",
+                         "Open Settings → Backup password in that shop and set it again.", 72))
+    return "Every shop's backup", out
+
+
 def check_database(conn) -> Tuple[str, list]:
     try:
         res = [r[0] for r in conn.execute("PRAGMA quick_check").fetchall()]

@@ -7712,6 +7712,26 @@ def _email_cfg(st: dict) -> dict:
             "password": st["smtp_password"] or "", "to": st["alert_email"]}
 
 
+def _every_shop_backup() -> tuple:
+    """(name, backup state) of every shop that is not deleted, and the shops whose backup password key can't
+    be opened here. Paused shops are included (their data is still kept)."""
+    states, broken = [], []
+    for sid in shops.all_ids():
+        s = shops.get(sid) or {}
+        if s.get("deleted_at"):
+            continue
+        name = s.get("name") or f"shop {sid}"
+        try:
+            with shops.care_for(sid):
+                states.append((name, backup.state(DATA_DIR if sid == shops.MAIN else shops.folder(sid))))
+                with open_db() as c2:
+                    if _backup_lock_broken(c2):
+                        broken.append(name)
+        except Exception:
+            states.append((name, "unverifiable"))
+    return states, broken
+
+
 def run_monitor(heavy: Optional[bool] = None, send: bool = True) -> dict:
     """Run every check, email new problems, and remember the result for the Settings card."""
     with _monitor_lock, open_db() as conn:
@@ -7727,6 +7747,7 @@ def run_monitor(heavy: Optional[bool] = None, send: bool = True) -> dict:
             monitor.check_memory(),
             monitor.check_backups(backup.read_status(DATA_DIR), max(st["backup_last_download"], st["gbackup_last_ok"]), db_age_days, now),
             monitor.check_gmail_backup(st["gbackup_on"] == "1", st["gbackup_last_ok"], st["gbackup_error"], now),
+            monitor.check_every_shop_backup(*_every_shop_backup()),
             monitor.check_logins(list(_failed_logins), now),
             monitor.check_errors(list(_server_errors), now),
         ]
