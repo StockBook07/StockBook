@@ -122,6 +122,9 @@ def check_every_shop_backup(states: list, broken: list) -> Tuple[str, list]:
     return "Every shop's backup", out
 
 
+OFFSITE_FREE_BYTES = 10 * 1024 ** 3
+
+
 def check_offsite(status: dict, now: Optional[float] = None) -> Tuple[str, list]:
     """status: offsite_status.json written by server-setup/offsite-backup.sh ({} = off-site backup not set up)."""
     if not status:
@@ -136,6 +139,15 @@ def check_offsite(status: dict, now: Optional[float] = None) -> Tuple[str, list]
         hours = "never" if got is None else f"{int((now - got) // 3600)} hours ago"
         return "Off-site backup", [issue("offsite-stale", "warning", "Off-site backup did not run",
                                          f"Last good off-site backup: {hours}.", BACKUP_FIRST, 24)]
+    # The bucket keeps 31 nightly copies. The free Oracle storage is 10 GB standard (+10 GB archive):
+    # warn well before 31 copies of today's size would pass the free 10 GB.
+    size = int(status.get("bytes") or 0)
+    if size * 31 > OFFSITE_FREE_BYTES * 0.8:
+        return "Off-site backup", [issue("offsite-space", "warning", "Off-site storage is getting full",
+                                         f"Each copy is {size // (1024 * 1024)} MB; 31 copies need about "
+                                         f"{size * 31 // (1024 ** 3)} GB of the free 10 GB.",
+                                         "Ask for help to keep fewer days or move old copies to archive storage, "
+                                         "before Oracle charges anything.", 72)]
     return "Off-site backup", []
 
 

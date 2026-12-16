@@ -303,3 +303,7 @@ def test_offsite_backup_status():
     assert bad[0]["key"] == "offsite-failed" and "403" in bad[0]["detail"]
     old = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now - 50 * 3600))
     assert monitor.check_offsite({"ok": True, "last_ok": old}, now)[1][0]["key"] == "offsite-stale"
+    small = {"ok": True, "last_ok": ok, "bytes": 2_879_501}  # the real first copy: 2.8 MB
+    assert monitor.check_offsite(small, now)[1] == []
+    big = monitor.check_offsite({"ok": True, "last_ok": ok, "bytes": 300 * 1024 ** 2}, now)[1]
+    assert big[0]["key"] == "offsite-space" and "300 MB" in big[0]["detail"]
