@@ -37,6 +37,20 @@ default (`age1pq1...`, about 1,960 letters), so the locked copies stay safe for 
 package is older and can't use these keys. Because the public key is long, it goes to the server as a file
 (`age-keygen -y -o stockbook-offsite-public.txt`, then `scp`), not by pasting.
 
+**How the lock works (exact):** age format v1 (age-encryption.org/v1). The recipient type is
+`mlkem768x25519`: a hybrid of ML-KEM-768 (the NIST post-quantum standard, FIPS 203) and X25519. A random
+file key is wrapped for that recipient; the data is encrypted with ChaCha20-Poly1305 in 64 KiB chunks
+(authenticated: any change to the file makes opening fail). Public key: `age1pq1...` (1,959 letters).
+Private key: `AGE-SECRET-KEY-PQ-1...` (77 letters), kept only on the owner's laptop and pen drive.
+`age-inspect FILE` shows the recipient type of any copy without opening it.
+
+**What the server can do in the bucket:** only add new files, through a write-only pre-authenticated
+link (object listing off). `offsite-backup.sh verify-locks` proves it: adding works; overwriting (blocked by
+the 30-day retention rule), listing, downloading and deleting are refused. The link is a secret: it is kept
+only in `/etc/stockbook/offsite.conf` (root only), never in GitHub, chat or screenshots. If it leaks: delete
+it in Oracle, make a new one, run `setup` again. Even then nobody can read the copies (they need the
+private key) or delete them during the 30 days.
+
 ## Recommended destination (free)
 
 **Oracle Cloud Object Storage, in the owner's existing Oracle account (Always Free: 20 GB).**

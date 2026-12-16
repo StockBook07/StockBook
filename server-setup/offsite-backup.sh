@@ -5,6 +5,7 @@
 #   sudo bash offsite-backup.sh setup PUBLIC-KEY-FILE  # once: the owner's PUBLIC key file (age1...) and the
 #                                                      #  bucket's write-only upload link (pasted, not shown)
 #   sudo bash offsite-backup.sh run       # one backup now: copy -> lock -> upload -> status (the timer runs this)
+#   sudo bash offsite-backup.sh verify-locks  # shows the server can only add files, nothing else
 #   sudo bash offsite-backup.sh timer     # once: run it every night at 02:30 (systemd timer)
 #   sudo bash offsite-backup.sh status    # the last result
 #
@@ -142,6 +143,29 @@ PY
   status ok "uploaded" "$OBJ" "$BYTES" "$SHA"
   echo "Uploaded $OBJ ($((BYTES / 1024)) KB). SHA-256: $SHA"
   ;;
+verify-locks)
+  # Shows that this server can only ADD files: it can't list, read, delete or overwrite them.
+  # Leaves one tiny file (lock-check-....txt) that the 30-day rule keeps, then the lifecycle rule removes.
+  [ -f "$CONF" ] || die "not set up yet: sudo bash $0 setup"
+  # shellcheck disable=SC1090
+  . "$CONF"
+  P="lock-check-$(date +%Y%m%d-%H%M%S).txt"; T=$(mktemp); echo "Stockbook lock check" > "$T"
+  try() { curl -sS -o /dev/null -w '%{http_code}' "$@" 2>/dev/null || true; }
+  add=$(try -X PUT --upload-file "$T" "$UPLOAD_URL$P"); add=${add:-000}
+  over=$(try -X PUT --upload-file "$T" "$UPLOAD_URL$P"); over=${over:-000}
+  list=$(try "$UPLOAD_URL"); list=${list:-000}
+  read=$(try "$UPLOAD_URL$P"); read=${read:-000}
+  del=$(try -X DELETE "$UPLOAD_URL$P"); del=${del:-000}
+  rm -f "$T"
+  bad=0
+  line() { printf '  %-22s HTTP %s  %s\n' "$1" "$2" "$3"; }
+  if [ "$add" = 200 ]; then line "add a new file" "$add" "allowed (needed)"; else line "add a new file" "$add" "FAILED"; bad=1; fi
+  for x in "overwrite it:$over" "list the files:$list" "download a file:$read" "delete a file:$del"; do
+    c=${x##*:}; n=${x%:*}
+    case "$c" in 2*) line "$n" "$c" "ALLOWED - not safe"; bad=1;; *) line "$n" "$c" "refused (good)";; esac
+  done
+  [ $bad = 0 ] && echo "RESULT: this server can only add new files" || die "something is not locked as it should be"
+  ;;
 timer)
   install -m 700 "$(readlink -f "$0")" /usr/local/sbin/stockbook-offsite-backup.sh
   cat > "$ETC/systemd/system/stockbook-offsite.service" <<EOF
@@ -169,5 +193,5 @@ status)
   cat "$STATUS" 2>/dev/null || echo "No off-site backup yet"
   ;;
 *)
-  echo "Use: sudo bash $0 install-age | setup PUBLIC-KEY-FILE | run | timer | status"; exit 1;;
+  echo "Use: sudo bash $0 install-age | setup PUBLIC-KEY-FILE | run | verify-locks | timer | status"; exit 1;;
 esac

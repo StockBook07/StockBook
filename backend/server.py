@@ -38,6 +38,8 @@ from datetime import datetime, timezone, timedelta
 from typing import List, Optional, Sequence
 
 import bcrypt
+import isolation
+isolation.install()  # restore / test copy: no internet, no background jobs
 import jwt
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, Response, UploadFile, File, Form
 from fastapi.responses import StreamingResponse, FileResponse
@@ -1324,7 +1326,10 @@ BUILD_ID = _build_id()
 
 @api_router.get("/health")
 def health():
-    return {"ok": True, "build": BUILD_ID}
+    out = {"ok": True, "build": BUILD_ID}
+    if isolation.ON:
+        out["isolated"] = True  # a restore / test copy, not the real shop
+    return out
 
 
 # ---------- Auth ----------
