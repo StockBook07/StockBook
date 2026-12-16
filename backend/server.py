@@ -897,7 +897,10 @@ def _forget_readable_passwords(conn: sqlite3.Connection, user_cols: set):
     if "password_view" not in user_cols:
         return
     conn.execute("PRAGMA secure_delete = ON")
-    conn.execute("DROP TRIGGER IF EXISTS undo_users_update")  # this clean-up is not an undoable change
+    # this clean-up is not an undoable change; the old undo triggers also name the column, so SQLite
+    # can't drop it while they exist (they are made again, without it, later in start-up)
+    for op in ("insert", "update", "delete"):
+        conn.execute(f"DROP TRIGGER IF EXISTS undo_users_{op}")
     conn.execute("UPDATE users SET password_view = NULL WHERE password_view IS NOT NULL")
     try:
         conn.execute("ALTER TABLE users DROP COLUMN password_view")
