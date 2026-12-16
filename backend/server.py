@@ -750,9 +750,24 @@ ACTIVITY_KEEP_DAYS = 90  # older Activity rows are deleted to keep the app small
 _activity_pruned_at = 0.0
 
 
+# Security records (logins, passwords, keys, blocks): nobody can delete them from the app, and they are kept a year
+SECURITY_ACTIONS = (
+    "Added user", "Deleted user", "Reset password", "Changed password", "Changed own password",
+    "Blocked login", "Unblocked login", "Blocked a device", "Unblocked a device", "Logged out a device",
+    "Logged out everywhere", "Looked at a computer key", "Made a new computer key", "Removed a computer key",
+    "Made the GitHub access key", "Set the Gmail app password", "Removed the Gmail app password",
+    "Changed Gmail backup", "Changed alert email settings", "Set up Stockbook Master", "Restored a backup",
+)
+SECURITY_KEEP_DAYS = 366
+
+
 def _prune_activity(conn: sqlite3.Connection):
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=ACTIVITY_KEEP_DAYS)).isoformat()
-    conn.execute("DELETE FROM activity WHERE at < ?", (cutoff,))
+    now = datetime.now(timezone.utc)
+    marks = ",".join("?" * len(SECURITY_ACTIONS))
+    conn.execute(f"DELETE FROM activity WHERE at < ? AND action NOT IN ({marks})",
+                 ((now - timedelta(days=ACTIVITY_KEEP_DAYS)).isoformat(), *SECURITY_ACTIONS))
+    conn.execute(f"DELETE FROM activity WHERE at < ? AND action IN ({marks})",
+                 ((now - timedelta(days=SECURITY_KEEP_DAYS)).isoformat(), *SECURITY_ACTIONS))
 
 
 def _install_undo_triggers(conn: sqlite3.Connection):
@@ -1732,6 +1747,8 @@ def owner_change_shop(sid: int, p: ShopChange, admin: dict = Depends(require_own
     else:
         raise HTTPException(status_code=400, detail="Unknown change")
     log_activity(conn, admin, "Shop changed", f"{s['name']}: {what}")
+    if admin.get("role") == "master":
+        master_log(admin, "Changed a shop", f"{s['name']}: {what}")
     return {**shops.get(sid, fresh=True), "days_left": shops.days_left(shops.get(sid)), "problem": shops.problem(sid)}
 
 
@@ -1890,6 +1907,37 @@ def _master_recheck(request: Request, m: dict, p: MasterRecheckIn, need_code: bo
         _two_step_check(request, _mid(m), p.code or "")
 
 
+def _security_checks(mid: int, logins: list) -> list:
+    """Master's short security checklist: what is fine and what needs a look. No secrets in it."""
+    out = []
+    on = master_auth.is_on(mid)
+    out.append({"ok": on, "text": "2-step login is on" if on else "Turn on 2-step login (below)"})
+    failed = sum(1 for x in logins if not x.get("ok") and time.time() - devices._ts(x.get("at")) < 86400)
+    out.append({"ok": failed == 0, "text": "No failed Master logins in the last 24 hours" if not failed
+                else f"{failed} failed Master login tries in the last 24 hours"})
+    old = []
+    for sid in shops.all_ids():
+        st = backup.read_status(DATA_DIR if sid == shops.MAIN else shops.folder(sid))
+        try:
+            fresh = time.time() - datetime.fromisoformat(st.get("time", "")).timestamp() < 36 * 3600
+        except (TypeError, ValueError):
+            fresh = False
+        if not fresh:
+            old.append((shops.get(sid) or {}).get("name") or f"shop {sid}")
+    out.append({"ok": not old, "text": "Every shop has a nightly backup from the last 36 hours" if not old
+                else "No backup in the last 36 hours: " + ", ".join(old[:5]) + (" …" if len(old) > 5 else "")})
+    with shops.use(shops.MAIN), open_db() as conn:
+        g = _get_settings(conn, ["gbackup_on", "gbackup_last_ok", "gbackup_error"])
+    if g["gbackup_on"] == "1":
+        try:
+            ok = time.time() - datetime.fromisoformat(g["gbackup_last_ok"]).timestamp() < 36 * 3600
+        except (TypeError, ValueError):
+            ok = False
+        out.append({"ok": ok, "text": "Gmail backup of your shop worked in the last 36 hours" if ok
+                    else "Gmail backup of your shop has not worked in the last 36 hours"})
+    return out
+
+
 @api_router.get("/master/security")
 def master_security(m: dict = Depends(require_master)):
     mid = _mid(m)
@@ -1905,7 +1953,8 @@ def master_security(m: dict = Depends(require_master)):
     return {"two_step": master_auth.status(mid), "devices": devs, "logins": logins,
             "failed_24h": sum(1 for x in logins if not x.get("ok") and time.time() - devices._ts(x.get("at")) < 86400),
             "rules": {"hours": MASTER_HOURS, "idle_minutes": MASTER_IDLE_MINUTES},
-            "steps": shops.master_log_list(10)}
+            "steps": shops.master_log_list(10),
+            "checks": _security_checks(mid, logins)}
 
 
 @api_router.post("/master/2step/start")
@@ -2052,12 +2101,13 @@ def master_forgot_verify(p: MasterForgotIn, request: Request):
 
 
 @api_router.get("/master/shops/{sid}/backup")
-def master_shop_backup(sid: int, _: dict = Depends(require_master)):
+def master_shop_backup(sid: int, m: dict = Depends(require_master)):
     """Download one shop's full backup (.zip), even when the shop is paused."""
     s = shops.get(sid, fresh=True)
     if not s or not shops.db_path(sid).exists():
         raise HTTPException(status_code=404, detail="Shop not found")
     data = _full_backup_zip(shop_id=sid)
+    master_log(m, "Downloaded a shop's backup", s["name"])
     safe = re.sub(r"[^A-Za-z0-9]+", "-", s["name"]).strip("-")[:40] or f"shop-{sid}"
     name = f"stockbook-{safe}-{datetime.now():%Y-%m-%d_%H%M}.zip"
     return Response(content=data, media_type="application/zip",
@@ -2118,7 +2168,7 @@ def master_delete_shop(sid: int, p: MasterDeleteShopIn, request: Request, m: dic
 
 
 @api_router.post("/master/shops/{sid}/restore")
-def master_restore_shop(sid: int, _: dict = Depends(require_master)):
+def master_restore_shop(sid: int, m: dict = Depends(require_master)):
     s = _other_shop(sid)
     if not s.get("deleted_at"):
         raise HTTPException(status_code=400, detail="This shop is not deleted")
@@ -2126,6 +2176,7 @@ def master_restore_shop(sid: int, _: dict = Depends(require_master)):
         raise HTTPException(status_code=400, detail="This shop's data is gone; it can't be brought back")
     shops.restore(sid)
     logger.info("Master restored shop %s (%s)", sid, s["name"])
+    master_log(m, "Brought back a deleted shop", s["name"])
     return {"ok": True}
 
 
@@ -2278,28 +2329,33 @@ def master_device_logout(shop_id: int, sid: str, m: dict = Depends(require_maste
     with shops.use(shop_id):
         with open_db() as conn:
             log_activity(conn, m, "Logged out a device", name)
+    master_log(m, "Logged out a shop's device", f"{_master_shop(shop_id)['name']}: {name}")
     return {"ok": True}
 
 
 @api_router.post("/master/shops/{shop_id}/devices/{sid}/block")
 def master_device_block(shop_id: int, sid: str, m: dict = Depends(require_master)):
-    _master_shop(shop_id)
-    return _block_device(shop_id, sid, m)
+    s = _master_shop(shop_id)
+    out = _block_device(shop_id, sid, m)
+    master_log(m, "Blocked a shop's device", s["name"])
+    return out
 
 
 @api_router.post("/master/shops/{shop_id}/devices/unblock")
 def master_device_unblock(shop_id: int, p: DeviceBlockIn, m: dict = Depends(require_master)):
-    _master_shop(shop_id)
+    s = _master_shop(shop_id)
     if not devices.unblock(shop_id, p.device_id):
         raise HTTPException(status_code=404, detail="This device is not blocked")
+    master_log(m, "Unblocked a shop's device", s["name"])
     return {"ok": True}
 
 
 @api_router.post("/master/shops/{shop_id}/users/{user_id}/logout-all")
 def master_user_logout_all(shop_id: int, user_id: str, m: dict = Depends(require_master)):
-    _master_shop(shop_id)
+    s = _master_shop(shop_id)
     _shop_user(shop_id, user_id)
     _logout_everywhere(shop_id, user_id, m)
+    master_log(m, "Logged a shop login out everywhere", s["name"])
     return {"ok": True}
 
 
@@ -2315,6 +2371,7 @@ def master_user_password(shop_id: int, user_id: str, p: UserPasswordIn, m: dict 
                 raise HTTPException(status_code=404, detail="User not found")
             u = conn.execute("SELECT name, role FROM users WHERE id = ?", (user_id,)).fetchone()
             log_activity(conn, m, "Changed password", f"{u['name']} (Stockbook Master)")
+            master_log(m, "Set a shop login's password", f"{_master_shop(shop_id)['name']}: {u['name']}")
             if u["role"] == "admin" and shop_id == shops.MAIN:
                 monitor_poke()
     devices.end_user(shop_id, user_id)
@@ -5883,15 +5940,23 @@ class ActivityDeleteIn(BaseModel):
 
 @api_router.post("/activity/delete")
 def delete_activity(payload: ActivityDeleteIn, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    """Delete activity entries for good (frees space). What they could undo goes with them."""
+    """Delete activity entries for good (frees space). What they could undo goes with them.
+    Security records (SECURITY_ACTIONS) are kept: they can't be deleted from the app."""
     ids = list(dict.fromkeys(payload.ids))[:10000]
-    n = 0
+    n, kept = 0, []
+    sec = ",".join("?" * len(SECURITY_ACTIONS))
     for start in range(0, len(ids), 500):
         chunk = ids[start:start + 500]
         marks = ",".join("?" * len(chunk))
-        conn.execute(f"DELETE FROM undo_rows WHERE activity_id IN ({marks})", chunk)
-        n += conn.execute(f"DELETE FROM activity WHERE id IN ({marks})", chunk).rowcount
-    return {"deleted": n}
+        kept += [r[0] for r in conn.execute(f"SELECT id FROM activity WHERE id IN ({marks}) AND action IN ({sec})",
+                                            (*chunk, *SECURITY_ACTIONS))]
+        free = [i for i in chunk if i not in set(kept)]
+        if not free:
+            continue
+        marks = ",".join("?" * len(free))
+        conn.execute(f"DELETE FROM undo_rows WHERE activity_id IN ({marks})", free)
+        n += conn.execute(f"DELETE FROM activity WHERE id IN ({marks})", free).rowcount
+    return {"deleted": n, "kept": kept}
 
 
 class TrashDeleteIn(BaseModel):
@@ -6293,9 +6358,15 @@ class DailyIn(BaseModel):
 
 
 @api_router.get("/daily")
-def get_daily(conn: sqlite3.Connection = Depends(get_db)):
-    """Open to all (also the login page): nothing private in it. festivals: null = the app's built-in list."""
-    return _daily_settings(conn)
+def get_daily(request: Request, conn: sqlite3.Connection = Depends(get_db)):
+    """Open to all (also the login page): quote and festival settings. festivals: null = the app's built-in list.
+    The shop's name only for someone logged in to that shop (so nobody can list shop names from outside)."""
+    out = _daily_settings(conn)
+    try:
+        get_current_user(request, conn)
+    except HTTPException:
+        out["shop_name"] = ""
+    return out
 
 
 @api_router.put("/daily")
@@ -7120,6 +7191,7 @@ def backup_restore(file: UploadFile = File(...), admin: dict = Depends(require_a
             conn.execute(f"INSERT OR REPLACE INTO users ({','.join(r)}) VALUES ({','.join('?' * len(r))})", list(r.values()))
         for u in conn.execute("SELECT id, username FROM users").fetchall():
             shops.add_login(u["username"], shops.current(), u["id"])
+        log_activity(conn, admin, "Restored a backup", (file.filename or "")[:80])
     monitor_poke()
     return {"ok": True, "photos": len(photos)}
 

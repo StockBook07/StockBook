@@ -13,7 +13,7 @@ def test_activity_can_be_deleted_for_good(tmp_path, monkeypatch):
         noted = [x["id"] for x in acts if x["action"] == "Noted item"]
         assert len(noted) == 2
         assert c.post("/api/activity/delete", json={"ids": noted}, headers=e).status_code == 403
-        assert c.post("/api/activity/delete", json={"ids": noted}, headers=a).json() == {"deleted": 2}
+        assert c.post("/api/activity/delete", json={"ids": noted}, headers=a).json() == {"deleted": 2, "kept": []}
         left = c.get("/api/activity", headers=a).json()
         assert not [x for x in left if x["id"] in noted]
         with server.open_db() as conn:
