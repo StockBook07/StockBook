@@ -22,7 +22,8 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 PREFIX = "sb2:"
 # Settings that hold such a secret (see server._get_settings / _put_settings)
-SECRET_SETTINGS = ("gbackup_password", "smtp_password", "gemini_key", "tally_push_key", "backup_key")
+SECRET_SETTINGS = ("gbackup_password", "smtp_password", "gemini_key", "tally_push_key", "backup_key",
+                   "backup_lock_key")
 # Of those, the ones earlier versions kept sealed in the old format (the others were kept as typed)
 OLD_SEALED = ("gbackup_password", "smtp_password")
 

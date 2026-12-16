@@ -76,7 +76,7 @@ export default function GmailBackupCard() {
           <span className="hidden sm:inline">12 AM &amp; 12 PM</span><span className="sm:hidden">On</span>
         </label>}>
       <p className="text-sm text-[#5B6F6B]">
-        All data and medicine photos go into your Gmail, in the label <b>{st.label}</b>, as one <b>.zip</b> file.
+        All data and medicine photos go into your Gmail, in the label <b>{st.label}</b>, as one file{st.locked ? " locked with your backup password" : ""}.
         Every 12 hours — at 12:00 AM and 12:00 PM — the new backup replaces the old one; the old one goes to Gmail's Trash for 30 days, just in case.
       </p>
 
@@ -89,6 +89,10 @@ export default function GmailBackupCard() {
           <div className="text-[#5B6F6B]">No Gmail backup yet.</div>
         )}
         {st.on && ready && <div className="text-xs text-[#5B6F6B] mt-1">Next: {new Date().getHours() < 12 ? "today at 12:00 PM" : "tonight at 12:00 AM"}{!st.last_ok && " (the first one goes as soon as you turn it on)"}.</div>}
+        <div className="text-xs mt-1" data-testid="gbackup-locked">
+          {st.locked ? <span className="text-[#2E7D4F]">🔒 Locked with your backup password</span>
+            : <span className="text-[#B04A3A]">Not locked: set a backup password (card below) so nobody can open it without you</span>}
+        </div>
         {st.error && <div className="text-xs text-[#B04A3A] mt-1" data-testid="gbackup-error">Last try failed — {st.error}</div>}
       </div>
 

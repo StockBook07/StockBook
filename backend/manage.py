@@ -5,6 +5,7 @@
     python manage.py backup          save a dated copy of all data (also on the USB drive, if set)
     python manage.py set-backup-dir E   keep an extra copy of every backup on another drive, e.g. E:
     python manage.py restore FILE    replace all data with a backup (stop the app first)
+    python manage.py open-backup FILE   open a locked backup (.sblock) with its backup password
     python manage.py master-2step-off   lost phone AND recovery codes: turn off Master's 2-step login
     python manage.py master-logout-all  log Stockbook Master out on every phone and computer
 """
@@ -88,6 +89,25 @@ def cmd_create_admin():
     first = server.DATA_DIR / "FIRST_LOGIN.txt"
     if first.exists():
         first.unlink()
+    return 0
+
+
+def cmd_open_backup(path: str):
+    """A locked backup (.sblock, from Gmail or Download) opened with its backup password, on any computer:
+    writes the .zip next to it. Needs no server, no login and no server secret."""
+    import backup_lock
+    src = Path(path)
+    blob = src.read_bytes()
+    if not backup_lock.is_locked(blob):
+        print("This file is not locked; it can be restored as it is.")
+        return 1
+    data = backup_lock.unlock(blob, getpass.getpass("Backup password: "))
+    if data is None:
+        print("Wrong backup password, or the file is damaged.")
+        return 2
+    out = src.with_name(src.name[:-len(backup_lock.SUFFIX)] if src.name.endswith(backup_lock.SUFFIX) else src.name + ".zip")
+    out.write_bytes(data)
+    print(f"Opened: {out}")
     return 0
 
 
@@ -230,6 +250,8 @@ def main(argv):
         return cmd_master_logout_all()
     if cmd == "backup":
         return cmd_backup()
+    if cmd == "open-backup" and len(argv) == 2:
+        return cmd_open_backup(argv[1])
     if cmd == "set-backup-dir" and len(argv) == 2:
         return cmd_set_backup_dir(argv[1])
     if cmd == "restore" and len(argv) == 2:

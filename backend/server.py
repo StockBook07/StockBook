@@ -68,6 +68,7 @@ import soft_import
 import notebook
 import shops
 import secretbox
+import backup_lock
 import master_auth
 from collections import deque
 
@@ -753,6 +754,7 @@ _activity_pruned_at = 0.0
 
 # Security records (logins, passwords, keys, blocks): nobody can delete them from the app, and they are kept a year
 SECURITY_ACTIONS = (
+    "Set the backup password", "Removed the backup password",
     "Added user", "Deleted user", "Reset password", "Changed password", "Changed own password",
     "Blocked login", "Unblocked login", "Blocked a device", "Unblocked a device", "Logged out a device",
     "Logged out everywhere", "Looked at a computer key", "Made a new computer key", "Removed a computer key",
@@ -1950,6 +1952,19 @@ def _security_checks(mid: int, logins: list) -> list:
         out.append({"ok": False, "text": "Last nightly backup is older than 36 hours: " + names(by["old"])})
     if by["unverifiable"]:
         out.append({"ok": None, "text": "Backup said done, but the file can't be checked here: " + names(by["unverifiable"])})
+    unlocked = []
+    for sid in shops.all_ids():
+        s = shops.get(sid) or {}
+        if s.get("deleted_at"):
+            continue
+        try:
+            with shops.care_for(sid), open_db() as conn:
+                if _backup_lock(conn) is None:
+                    unlocked.append(s.get("name") or f"shop {sid}")
+        except Exception:
+            unlocked.append((s.get("name") or f"shop {sid}") + " (can't check)")
+    out.append({"ok": True, "text": "Every shop locks its Gmail / downloaded backups with a backup password"} if not unlocked
+               else {"ok": None, "text": "No backup password yet (backups not locked): " + names(unlocked)})
     with shops.use(shops.MAIN), open_db() as conn:
         g = _get_settings(conn, ["gbackup_on", "gbackup_last_ok", "gbackup_error"])
     if g["gbackup_on"] != "1":
@@ -7170,6 +7185,63 @@ def _full_backup_zip(photos: bool = True, shop_id: Optional[int] = None) -> byte
         return buf.getvalue()
 
 
+# ---------- Backup password: the Gmail backup and the downloaded backup are locked with it (backup_lock.py) ----------
+class BackupLockIn(BaseModel):
+    admin_password: str
+    password: str = ""
+
+
+def _backup_lock(conn: sqlite3.Connection) -> Optional[tuple]:
+    """(key, salt) if this shop has a backup password, else None."""
+    st = _get_settings(conn, ["backup_lock_key", "backup_lock_salt"])
+    try:
+        key, salt = base64.b64decode(st["backup_lock_key"] or ""), base64.b64decode(st["backup_lock_salt"] or "")
+    except ValueError:
+        return None
+    return (key, salt) if len(key) == 32 and len(salt) == backup_lock.SALT_LEN else None
+
+
+def _lock_if_set(conn: sqlite3.Connection, data: bytes) -> tuple:
+    """The backup, locked with the shop's backup password if it has one. Returns (bytes, locked)."""
+    lk = _backup_lock(conn)
+    return (backup_lock.lock(data, lk[0], lk[1]), True) if lk else (data, False)
+
+
+@api_router.get("/backup/lock")
+def backup_lock_status(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    st = _get_settings(conn, ["backup_lock_set_at"])
+    return {"set": _backup_lock(conn) is not None, "set_at": st["backup_lock_set_at"] or None,
+            "min_length": backup_lock.MIN_PASSWORD}
+
+
+@api_router.put("/backup/lock")
+def backup_lock_set(p: BackupLockIn, request: Request, admin: dict = Depends(require_admin),
+                    conn: sqlite3.Connection = Depends(get_db)):
+    """Set or change the backup password (the owner's own login password typed again first)."""
+    _check_admin_password(request, admin, p.admin_password, conn)
+    if len(p.password) < backup_lock.MIN_PASSWORD:
+        raise HTTPException(status_code=400, detail=f"The backup password needs at least {backup_lock.MIN_PASSWORD} letters or numbers")
+    if verify_password(p.password, conn.execute("SELECT password_hash FROM users WHERE id = ?",
+                                                (admin["id"],)).fetchone()["password_hash"]):
+        raise HTTPException(status_code=400, detail="Please use a different password from your login password")
+    salt = backup_lock.new_salt()
+    had = _backup_lock(conn) is not None
+    _put_settings(conn, {"backup_lock_key": base64.b64encode(backup_lock.key_of(p.password, salt)).decode(),
+                         "backup_lock_salt": base64.b64encode(salt).decode(),
+                         "backup_lock_set_at": datetime.now(timezone.utc).isoformat()})
+    log_activity(conn, admin, "Set the backup password", "changed" if had else "new")
+    return {"set": True}
+
+
+@api_router.post("/backup/lock/remove")
+def backup_lock_remove(p: BackupLockIn, request: Request, admin: dict = Depends(require_admin),
+                       conn: sqlite3.Connection = Depends(get_db)):
+    _check_admin_password(request, admin, p.admin_password, conn)
+    _put_settings(conn, {"backup_lock_key": "", "backup_lock_salt": "", "backup_lock_set_at": ""})
+    log_activity(conn, admin, "Removed the backup password", "backups are not locked any more")
+    return {"set": False}
+
+
 @api_router.get("/backup/download")
 def backup_download(request: Request, conn: sqlite3.Connection = Depends(get_db)):
     """Full backup (.zip). Allowed for an admin, or with the backup key (for the daily download script)."""
@@ -7181,18 +7253,26 @@ def backup_download(request: Request, conn: sqlite3.Connection = Depends(get_db)
         user = get_current_user(request, conn)
         if user.get("role") != "admin":
             raise HTTPException(status_code=403, detail="Admin only")
-    data = _full_backup_zip()
+    data, locked = _lock_if_set(conn, _full_backup_zip())
     _put_settings(conn, {"backup_last_download": datetime.now(timezone.utc).isoformat()})
-    name = f"stockbook-full-backup-{datetime.now():%Y-%m-%d_%H%M}.zip"
-    return Response(content=data, media_type="application/zip",
-                    headers={"Content-Disposition": f"attachment; filename={name}"})
+    name = f"stockbook-full-backup-{datetime.now():%Y-%m-%d_%H%M}.zip" + (backup_lock.SUFFIX if locked else "")
+    return Response(content=data, media_type="application/octet-stream" if locked else "application/zip",
+                    headers={"Content-Disposition": f"attachment; filename={name}", "Cache-Control": "no-store",
+                             "X-Stockbook-Locked": "1" if locked else "0"})
 
 
 @api_router.post("/backup/restore")
-def backup_restore(file: UploadFile = File(...), admin: dict = Depends(require_admin)):
-    """Replace ALL data with a backup (.zip from 'Download full backup', or a .db backup file).
-    A safety backup of the current data is made first. Everyone has to log in again afterwards."""
+def backup_restore(file: UploadFile = File(...), password: str = Form(""), admin: dict = Depends(require_admin)):
+    """Replace ALL data with a backup (.zip from 'Download full backup', or a .db backup file; a locked
+    .sblock file opens with its backup password). A safety backup of the current data is made first.
+    Everyone has to log in again afterwards."""
     raw = file.file.read()
+    if backup_lock.is_locked(raw):
+        if not password:
+            raise HTTPException(status_code=400, detail="This backup is locked. Type its backup password.")
+        raw = backup_lock.unlock(raw, password)
+        if raw is None:
+            raise HTTPException(status_code=400, detail="Wrong backup password, or the file is damaged.")
     with tempfile.TemporaryDirectory() as tmp:
         db_file = Path(tmp) / "restore.db"
         photos = {}
@@ -7277,11 +7357,15 @@ def run_gmail_backup(actor: Optional[dict] = None) -> dict:
             data, with_photos = _full_backup_zip(photos=False), False  # too big for Gmail: data only
         if len(data) > gmail_backup.MAX_ATTACHMENT:
             raise RuntimeError(f"The backup is {len(data) // 2**20} MB — too big for Gmail. Use Download full backup.")
-        name = f"stockbook-backup-{datetime.now():%Y-%m-%d}.zip"
+        with open_db() as conn:
+            data, locked = _lock_if_set(conn, data)
+        name = f"stockbook-backup-{datetime.now():%Y-%m-%d}.zip" + (backup_lock.SUFFIX if locked else "")
         body = ("Stockbook backup — all data" + (" and medicine photos" if with_photos else " (photos left out: too big for Gmail)")
-                + f", made {datetime.now():%d %b %Y %H:%M}.\n\n"
-                "To put it back: download the attached .zip, then in Stockbook open Settings > Backups > "
-                "Restore from a backup file and choose it.\n\n"
+                + f", made {datetime.now():%d %b %Y %H:%M}."
+                + (" It is locked with your shop's backup password." if locked else "") + "\n\n"
+                "To put it back: download the attached file, then in Stockbook open Settings > Backups > "
+                "Restore from a backup file and choose it" + (" (it asks for the backup password)" if locked else "")
+                + ".\n\n"
                 "Only the newest backup is kept here; the one before goes to Gmail's Trash (kept 30 days).\n")
         try:
             res = gmail_backup.upload(user, pw, data, name, body)
@@ -7292,6 +7376,7 @@ def run_gmail_backup(actor: Optional[dict] = None) -> dict:
             raise RuntimeError(msg)
         with open_db() as conn:
             _put_settings(conn, {"gbackup_last_ok": datetime.now(timezone.utc).isoformat(), "gbackup_error": "",
+                                 "gbackup_locked": "1" if locked else "0",
                                  "gbackup_size": str(len(data)), "gbackup_photos": "1" if with_photos else "0"})
             log_activity(conn, actor, "Backup saved to Gmail", f"{name}, {len(data) / 2**20:.1f} MB"
                          + ("" if with_photos else " (without photos)"))
@@ -7333,7 +7418,9 @@ def _gbackup_status(conn: sqlite3.Connection) -> dict:
     user, pw = _gbackup_creds(st)
     return {"on": st["gbackup_on"] == "1", "user": user, "password_saved": bool(pw),
             "own_account": bool(st["gbackup_user"]), "last_ok": st["gbackup_last_ok"], "error": st["gbackup_error"],
-            "size": int(st["gbackup_size"] or 0), "photos": st["gbackup_photos"] != "0", "label": gmail_backup.LABEL}
+            "size": int(st["gbackup_size"] or 0), "photos": st["gbackup_photos"] != "0", "label": gmail_backup.LABEL,
+            "locked": _backup_lock(conn) is not None,
+            "last_locked": _get_settings(conn, ["gbackup_locked"])["gbackup_locked"] == "1"}
 
 
 class GmailBackupIn(BaseModel):
