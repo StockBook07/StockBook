@@ -1,6 +1,6 @@
 # Stockbook — Knowledge Base (verified entries only)
 
-Started 2026-12-17 for the future Help Centre and Stockbook AI Assistant (Prompts 6 and 12). Kept small and written as
+Started 2026-12-16 for the future Help Centre and Stockbook AI Assistant (Prompts 6 and 12). Kept small and written as
 work is done. **Only verified facts** (checked in the app, by a test, or on the live server). Never passwords, keys,
 recovery codes, customer or pharmacy records, or security weaknesses.
 
@@ -13,8 +13,8 @@ Each entry: **ID · Topic · Applies to (version) · Verified how · Content**.
 | KB-F002 | Block / unblock staff | live since 2026-12-16 | owner's phone test | Team accounts → staff → Block (owner's password). The staff is logged out; login shows "This login is blocked. Please ask the shop owner." Unblock reverses it. History shows logins and password changes. |
 | KB-F003 | Staff passwords can't be viewed | live since 2026-12-16 | live server check | Nobody can see a staff password. Forgotten password = Reset password (KB-F001). |
 | KB-F004 | Gmail app password | live since 2026-12-16 | owner's phone test | Settings → Team accounts → Gmail app password. Saved password is never shown; Test checks it with Gmail; Remove deletes it. |
-| KB-F005 | Master 2-step login | live since 2026-12-17 (PR #145) | automatic + browser tests; owner set-up pending | Master → Account → Security → Turn on. Scan the QR with any free authenticator app, type the code, write the 10 recovery codes on paper. Turning it on logs out other devices. |
-| KB-F006 | Master login time limit | live since 2026-12-17 | automatic tests | Master logs out after 24 hours, or 30 minutes without use; the screen returns to the login page with a message. |
+| KB-F005 | Master 2-step login | live since 2026-12-16 (PR #145) | owner set it up on the live server and checked: app code, recovery code once only, old login logged out, one device logged out | Master → Account → Security → Turn on. Scan the QR with any free authenticator app, type the code, write the 10 recovery codes on paper. Turning it on logs out other devices. |
+| KB-F006 | Master login time limit | live since 2026-12-16 | automatic + browser tests | Master logs out after 24 hours, or 30 minutes without use; the screen returns to the login page with a message. |
 
 ## Messages and what they mean
 | ID | Message | Meaning / what to do |

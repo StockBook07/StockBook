@@ -1,6 +1,6 @@
 # Stockbook — Master Roadmap
 
-Audit date: 2026-12-14 · Branch audited: `claude/new-session-tdq4r3` (main + the Master feedback change) · Status: **owner-approved; updated 2026-12-17**
+Audit date: 2026-12-14 · Branch audited: `claude/new-session-tdq4r3` (main + the Master feedback change) · Status: **owner-approved; updated 2026-12-16**
 
 This is the one place that says *what we do next and why*. The details live in the other documents; this file only links to them by task ID so nothing is written twice.
 
@@ -23,18 +23,18 @@ SEC-07, DAT-01, DAT-02, **DAT-05** (new: nightly backup missed every shop but th
 (part of SEC-05), Master action log (part of SEC-03), feedback private by default. Still P0: **REL-02** (owner's GitHub
 settings) and **SEC-01 + SEC-13** (Prompt 3). All P0s are present in the live version; see the hotfix proposal in the tracker.
 
-## Owner's 15-prompt master roadmap (consolidated 2026-12-17)
+## Owner's 15-prompt master roadmap (consolidated 2026-12-16)
 
 This replaces the earlier 5-prompt plan. Nothing from earlier prompts is dropped: every task ID in the tracker keeps its
 place and is now filed under the prompt below that owns it. **Status words:** *done* (released and checked live),
 *developed* (on a branch), *tested* (automatic tests pass on a branch), *deployed* (live), *verified* (checked live by
 the owner or on the live server), *planned* (not started). A planned item is **not** built yet.
 
-| # | Prompt | Status (2026-12-17) |
+| # | Prompt | Status (2026-12-16) |
 |---|---|---|
 | 1 | Application audit | done |
 | 2 | Emergency protection, backup and release safety | done: PR #143 live and verified; pre-release backups in use |
-| 3 | Authentication, security and infrastructure protection | **in progress** — Batch 1 live and verified (PR #144); Batch 2 deployed (PR #145, build `66e8551f`), owner checks and 2-step set-up pending; Batch 3 (multi-shop authorization audit, audit logs, Security Centre) and Batch 4 (per-pharmacy backup encryption, controlled release, private repository, staging) next |
+| 3 | Authentication, security and infrastructure protection | **in progress** — Batch 1 live and verified (PR #144); Batch 2 live and verified (PR #145, build `66e8551f`; owner turned on Master 2-step and checked it); Batch 3 (multi-shop authorization audit, audit logs, Security Centre) and Batch 4 (per-pharmacy backup encryption, controlled release, private repository, staging) next |
 | 4 | Database reliability, offline functionality, scalability and data portability | planned |
 | 5 | Legal protection, privacy, AI data governance and integration licensing (also the earlier medicine-safety drafts) | planned |
 | 6 | Modern UI/UX, accessibility, multilingual support and Help Centre | planned |

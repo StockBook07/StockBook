@@ -1,6 +1,6 @@
 # Stockbook — Progress Tracker
 
-Last updated: 2026-12-17 (Prompt 3: Batch 2 release candidate PR #145, not merged)
+Last updated: 2026-12-16 (Prompt 3: Batch 2 live and verified; Master 2-step on; Batch 3 started)
 
 Doc key RUNBOOK = `RUNBOOK_RELEASE_AND_RECOVERY.md` (release, rollback, backups, recovery).
 
@@ -22,7 +22,7 @@ Doc keys: R = MASTER_ROADMAP, F = FEATURE_INVENTORY, S = SECURITY_AUDIT, A = ARC
 | REL-08 | Repository is **public** (code + security docs readable by anyone) | RUNBOOK §2 | **owner decides** | Yes |
 | REL-09 | Release / Publish workflows run only for the owner's account | RUNBOOK §1.1 | **on branch** | To merge |
 | SEC-01 | Remove recoverable passwords and password viewing (incl. Gmail app-password eye, SEC-13); owner reset tools (temporary password, must-change, block/unblock, login history); integration secrets locked; computer keys masked | S | **done — live since 2026-12-16** (PR #144, build `8cbb9198`). Verified in production: counts unchanged, readable copies 0, column removed after one restart, saved keys locked, Gmail backup ran after release; owner's phone test all ✅. Rotation: owner + staff passwords ✅, Gmail app password ✅ (old one revoked), **Tally key: pending (owner at the shop computer)**, Gemini: never set | Fresh encrypted backup `pre-release-20261216-0023` verified before release |
-| SEC-02 | Stockbook Master: optional 2-step login (authenticator app, QR), one-time recovery codes, guessing limit, codes can't be reused; forgotten password still asks for the code; server command for a lost phone; with 2-step on, deleting a shop and changing the backup password also need a code (`ece4920`) | M | **on branch** `security/batch2` (`c9b4615`), automatic + browser tests pass; not released; 2-step stays **off** until the owner sets it up | **Release candidate** PR #145 (`hotfix/security-batch2`, `30ca7c6`, after final checks: turning on 2-step logs out password-only logins; active screens stay logged in) from the live version; Master logins 24 h / 30 min unused; backend 159 / frontend 27 pass, 5 GitHub checks green, upgrade test on made-up copy 15/15, browser test pass; **not merged, not live**; fresh backup in progress. After release the owner sets up 2-step on their own phone and keeps the recovery codes on paper |
+| SEC-02 | Stockbook Master: optional 2-step login (authenticator app, QR), one-time recovery codes, guessing limit, codes can't be reused; forgotten password still asks for the code; server command for a lost phone; with 2-step on, deleting a shop and changing the backup password also need a code (`ece4920`) | M | **on branch** `security/batch2` (`c9b4615`), automatic + browser tests pass; not released; 2-step stays **off** until the owner sets it up | **Live and verified 2026-12-16** (PR #145, commit `30ca7c6`, build `66e8551f`): fresh backup `pre-release-20261216-1438` checked; record counts unchanged; owner turned on Master 2-step and checked app code, one-time recovery code, old login ended, device logout |
 | SEC-03 | Master logins expire (7 days, or 24 h unused), list of logged-in devices, log out one / all others, recent and failed logins; shop logins unused 60 days log in again | S | **on branch** `security/batch2`; not released | Old Master logins (before this) must log in once after release |
 
 ## P1 — Essential
@@ -121,8 +121,8 @@ The phone apps open the server's web app, so **offline and web fixes reach phone
 
 ## Owner's plan
 
-The 5-prompt plan became the **15-prompt master roadmap** on 2026-12-17: see `STOCKBOOK_MASTER_ROADMAP.md`
+The 5-prompt plan became the **15-prompt master roadmap** on 2026-12-16: see `STOCKBOOK_MASTER_ROADMAP.md`
 ("Owner's 15-prompt master roadmap"). Prompts 1–2 done; Prompt 3 in progress (Batch 1 live and verified, Batch 2
-deployed 2026-12-17, Batches 3–4 next); Prompts 4–15 planned. Knowledge collection for the future assistant has started
+live and verified 2026-12-16, Batches 3–4 next); Prompts 4–15 planned. Knowledge collection for the future assistant has started
 (`KNOWLEDGE_BASE.md`).
 

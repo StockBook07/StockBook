@@ -1,6 +1,6 @@
 # Stockbook — Engineering Standards
 
-Owner-approved 2026-12-17. These apply to every change, in every prompt.
+Owner-approved 2026-12-16. These apply to every change, in every prompt.
 
 ## Principles
 1. **Security first.** Authorization is checked on the server, never by hidden buttons, client-sent shop IDs or the browser's name.
