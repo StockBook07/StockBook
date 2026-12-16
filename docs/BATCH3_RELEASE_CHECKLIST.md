@@ -10,9 +10,9 @@ Nothing is merged, deployed or restarted without the owner's written approval:
 | # | Check | Who | Status |
 |---|---|---|---|
 | 1 | Live build is still `66e8551f`, `main` still `1e5433a`, PR #146 still mergeable with 5 green checks | Claude | done 16 Dec, again just before merge |
-| 2 | Fresh backup: copy, lock, laptop download, SHA-256 match, open and check, then clean | Owner (Claude guides) | pending |
-| 3 | Database integrity (`pragma integrity_check` = ok for both) and record counts noted | Owner runs, Claude reads | pending |
-| 4 | Backup holds: every shop database, shop list, login key (`jwt_secret.txt`, also opens the locked keys), photos, server settings | script inventory | pending |
+| 2 | Fresh backup: copy, lock, laptop download, SHA-256 match, open and check, then clean | Owner (Claude guides) | **done 16 Dec 16:57**: `pre-release-20261216-1657.tar.enc`, SHA-256 `ae8d058eedef0dfe7629800ae4c92c7216345d4691a72ece375713666d9740a8` same on server and laptop; opens, both databases ok; clean pending |
+| 3 | Database integrity (`pragma integrity_check` = ok for both) and record counts noted | Owner runs, Claude reads | **done**: both ok. medicines 16613, suppliers 75, medicine_suppliers 8432, medicine_mrps 176, logs 123, purchase_lines 615, returns 167, tally_bills 814, users 2, activity 1293; accounts: logins 2, masters 1, master_2step 1, recovery codes 10 |
+| 4 | Backup holds: every shop database, shop list, login key (`jwt_secret.txt`, also opens the locked keys), photos, server settings | script inventory | **done**: 1 shop database, shop list, login key, photos 0 (none on server), 4 setting files |
 | 5 | Quiet time agreed (no staff using the app) | Owner | pending |
 | 6 | Owner's written approval | Owner | pending |
 
