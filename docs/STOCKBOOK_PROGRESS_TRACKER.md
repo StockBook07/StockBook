@@ -11,7 +11,7 @@ Doc keys: R = MASTER_ROADMAP, F = FEATURE_INVENTORY, S = SECURITY_AUDIT, A = ARC
 | ID | Task | Doc | Status | Owner approval needed? |
 |---|---|---|---|---|
 | REL-01 / TST-00 | Tests run automatically on every pull request and push (`.github/workflows/ci.yml`) | A, T | **on branch** `commercial-readiness` | To merge |
-| REL-02 | Protect `main` and `release/*` (PR only, checks pass, owner approves) | RUNBOOK §2 | todo — **owner clicks it in GitHub**; not enforced on a private repo on GitHub Free | Yes |
+| REL-02 | Protect `main` and `release/*` (PR only, checks pass, owner approves) | RUNBOOK §2 | **done 17 Dec for `main` (owner, checked by API)**: PR required, 4 checks must pass, applies to admins too, no force-push, no delete. `release/*` not yet. Note: GitHub Free does not enforce this if the repo becomes private | Yes |
 | REL-03 | `CLAUDE.md`: no merge, release, APK publish or server change without the owner | R | **on branch** | To merge |
 | REL-07 | Servers follow `release/stable` (not `main`); owner-run Release workflow refuses failed versions; test-start on copies before switching | RUNBOOK §1 | **on branch** | To merge, then first Release |
 | SEC-07 | Offline entries tied to shop + user; old-app entries of unknown owner kept aside, never sent | S | **done** — live since 2026-12-15 (PR #143, build `26abdb77`), verified in production and on the owner's phone | Approved 2026-12-14 |
@@ -165,7 +165,7 @@ Encryption review (16 Dec), plain answers:
 | B4-05 | Daily download script names locked files `.sblock`; old copies of the script still work (restore reads the file, not the name) | on branch; **PowerShell not run here** |
 | B4-06 | Master checklist: shops without a backup password (grey, not red) | on branch, tested |
 | B4-07 | Controlled release: Master approves one exact version; newer pushes wait; update refuses any other version before changing anything; **off by default** | **on branch**, tested (`tests/test_release_pin.py`); turning it on needs owner approval |
-| B4-08 | GitHub review (read-only): public, `main` unprotected, no rulesets; collaborators / deploy keys / Actions settings not readable here | owner steps in `PRIVATE_REPO_PLAN.md` |
+| B4-08 | GitHub review (read-only): public, `main` unprotected, no rulesets; collaborators / deploy keys / Actions settings not readable here | **17 Dec, owner checked:** 0 collaborators (only the owner); one deploy key, the server's own (fingerprint matched on the server), changed from read/write to **read-only**; Actions default token set to **read-only**, Actions may not create or approve PRs (every workflow states its own permissions, so builds keep working); `main` protected (REL-02). Repo still public |
 | B4-09 | Staging server | code ready earlier (`STAGING_ENVIRONMENT.md`); **server not created** (owner's Oracle step) |
 | B4-11 | After a restore onto a new server the stored key can't be opened, so backups would silently stop being locked | **found in review, not fixed yet** |
 | B4-10 | Full-server backup (`pre-release-backup.sh`) and platform backups: kept separate from shops' Gmail | unchanged; done in Prompt 2 |
@@ -178,4 +178,4 @@ Encryption review (16 Dec), plain answers:
 | B4-16 | Restore drill | **on branch**: `server-setup/restore-drill.sh` opens an off-site copy, checks each database against INVENTORY, starts the app as an isolated test copy, logs in, prints data age and recovery time. Run on **synthetic data only**: 2,000 medicines, about 1 second to a working, logged-in app. Real-data drill needs the owner's approval and a test server |
 | B4-17 | Bucket lock check | **on branch**: `offsite-backup.sh verify-locks` (add allowed; overwrite, list, read, delete refused). Tested against fake safe and unsafe buckets; **not yet run on the real bucket** **17 Dec, real bucket (owner ran it): add 200; overwrite 403, list 404, read 404, delete 404 = only adding works** (tested on its own lock-check file, no backup touched) |
 | B4-18 | Recovery and maintenance guides | `docs/DISASTER_RECOVERY.md` (server lost, damaged database, deleted records, leaked keys, moving host, lost laptop, key recovery), `docs/SERVER_MAINTENANCE.md` (Ubuntu updates + restart, not done yet) |
-| Batch 4 status | Branch `security/batch4` commit `4358ce2`, draft PR #147 | Backend 182 pass / 0 fail / 0 skip, frontend 27 pass, build OK. **Not merged, not live** |
+| Batch 4 status | Branch `security/batch4` commit `e8adc08` (GitHub checks green), draft PR #147 | Backend 182 pass / 0 fail / 0 skip, frontend 27 pass, build OK. **Not merged, not live** |
