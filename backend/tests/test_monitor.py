@@ -218,8 +218,10 @@ def test_gmail_account_card(tmp_path, monkeypatch):
         assert m["smtp_user"] == "shop@gmail.com" and m["smtp_host"] == "smtp.gmail.com" and m["password_saved"]
         # Test button signs in to Gmail with it
         assert c.post("/api/gmail-account/test", headers=a).json()["ok"] and checked[-1] == ("shop@gmail.com", "abcdefghijklmnop")
-        # Changing only the address keeps the password; resetting replaces it
-        c.put("/api/gmail-account", json={"user": "other@gmail.com"}, headers=a)
+        # Changing only the address needs the owner's explicit OK to keep the password (it belongs to one
+        # account); resetting replaces it
+        assert c.put("/api/gmail-account", json={"user": "other@gmail.com"}, headers=a).status_code == 400
+        c.put("/api/gmail-account", json={"user": "other@gmail.com", "keep_password": True}, headers=a)
         c.post("/api/gmail-account/test", headers=a)
         assert checked[-1] == ("other@gmail.com", "abcdefghijklmnop")
         c.put("/api/gmail-account", json={"user": "other@gmail.com", "password": "qrstuvwxyzabcdef"}, headers=a)
