@@ -9,7 +9,7 @@ links are in this file: they are only where the steps say (laptop, pen drive, pa
 |---|---|---|---|---|
 | Nightly server backup | on the server, `/opt/stockbook/backend/backups` | every night 21:00 | nothing needed (server only) | a smart set of recent nights |
 | **Off-site backup** | private Oracle bucket `stockbook-offsite` | every night ~02:30 IST | **owner's private key** (laptop + pen drive) | 30 days locked, removed after 31 |
-| Pre-release backup | owner's laptop `C:\Stockbook-Backups` | before each release | owner's backup password | until the owner deletes it |
+| Pre-release backup | owner's laptop `E:\Stockbook-Backups` | before each release | owner's backup password | until the owner deletes it |
 | Gmail backup (per shop) | the shop's own Gmail | daily, if set up | the shop's backup password, if set | per Gmail |
 
 What each copy holds: every shop database, the shop list (`accounts.db`), the login key `jwt_secret.txt`
@@ -90,7 +90,7 @@ the upload link), or move to the new company's storage with the same `age` key.
 ## 6. The laptop is lost or broken
 
 - The private key is also on the **pen drive** (and on paper, if written). Copy it to the new laptop
-  (`C:\Stockbook-Offsite-Key\stockbook-offsite-key.txt`) and get age again (see section 7).
+  (`E:\Stockbook-Offsite-Key\stockbook-offsite-key.txt`, plus the pen-drive copy) and get age again (see section 7).
 - The server SSH key: make a new one in Oracle (Compute → instance → console) and add it to the server.
 - If the lost laptop was not locked with a password: treat its keys as leaked (section 4) and make a **new
   off-site key pair**: new copies use the new key; old copies still open with the old key from the pen drive.
