@@ -110,3 +110,12 @@ Tally-Export/last-*.txt
 Tally-Export/upload-*.txt
 Server-Backup/backup-settings.txt
 Server-Backup/backup-log.txt
+
+# Backup files and backup keys (never commit: they hold shop data or open it)
+*offsite-key*
+*.age
+*.sblock
+*.tar.enc
+pre-release-*.tar*
+stockbook-full-backup-*
+stockbook-backup-*.zip

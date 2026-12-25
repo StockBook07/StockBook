@@ -2,7 +2,7 @@
 
 Made by `backend/tools_route_inventory.py` from the code. `tests/test_access_control.py` and `tests/test_access_more.py` check every route on each test run.
 
-Routes: **175** paths, **196** path + method pairs.
+Routes: **178** paths, **200** path + method pairs.
 
 | Method | Path | Who may use it |
 |---|---|---|
@@ -27,6 +27,9 @@ Routes: **175** paths, **196** path + method pairs.
 | POST | `/api/auth/signup/start` | Open on purpose |
 | POST | `/api/auth/signup/verify` | Open on purpose |
 | GET | `/api/backup/download` | Checks inside (key / link / login) |
+| GET | `/api/backup/lock` | Shop admin |
+| PUT | `/api/backup/lock` | Shop admin |
+| POST | `/api/backup/lock/remove` | Shop admin |
 | POST | `/api/backup/now` | Shop admin |
 | POST | `/api/backup/restore` | Shop admin |
 | GET | `/api/backup/status` | Shop admin |
@@ -98,6 +101,7 @@ Routes: **175** paths, **196** path + method pairs.
 | POST | `/api/master/logout-everywhere` | Stockbook Master |
 | GET | `/api/master/me` | Stockbook Master |
 | PUT | `/api/master/password` | Stockbook Master |
+| PUT | `/api/master/release-pin` | Stockbook Master |
 | GET | `/api/master/security` | Stockbook Master |
 | GET | `/api/master/setup` | Open on purpose |
 | POST | `/api/master/setup` | Open on purpose |

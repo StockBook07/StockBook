@@ -145,12 +145,17 @@ def latest_commit() -> str:
         return ""
 
 
-def _run(make_backup: Callable[[], object], exit_after: bool):
+def _run(make_backup: Callable[[], object], exit_after: bool, approved: str = ""):
     try:
-        status["step"] = "Making a safety backup"
-        make_backup()
         status["step"] = "Getting the new version"
         _from_github("fetch", "--depth", "1", "{src}", "main", timeout=300)  # -> FETCH_HEAD
+        if approved:  # controlled release: only the exact version the owner approved is put in
+            head = _git("rev-parse", "FETCH_HEAD")
+            if head.lower() != approved.lower():
+                raise RuntimeError(f"The newest version on GitHub ({head[:7]}) is not the approved release "
+                                   f"({approved[:7]}). Nothing was changed.")
+        status["step"] = "Making a safety backup"
+        make_backup()
         # Install the new version's packages while the old version keeps serving everyone,
         # then switch the files and restart in one quick step (a second or two).
         status["step"] = "Installing parts"
@@ -191,7 +196,7 @@ def _restart():
     os._exit(0)
 
 
-def start(make_backup: Callable[[], object], exit_after: bool = True) -> Optional[str]:
+def start(make_backup: Callable[[], object], exit_after: bool = True, approved: str = "") -> Optional[str]:
     """Start the update in the background. Returns an error message, or None when started."""
     ok, reason = can_update()
     if not ok:
@@ -199,5 +204,5 @@ def start(make_backup: Callable[[], object], exit_after: bool = True) -> Optiona
     if not _lock.acquire(blocking=False):
         return "An update is already running."
     status.update({"running": True, "step": "Starting", "error": "", "finished_at": ""})
-    threading.Thread(target=_run, args=(make_backup, exit_after), daemon=True).start()
+    threading.Thread(target=_run, args=(make_backup, exit_after, approved), daemon=True).start()
     return None

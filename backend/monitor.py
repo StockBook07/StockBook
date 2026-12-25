@@ -101,6 +101,56 @@ def check_gmail_backup(on: bool, last_ok: str, error: str, now: Optional[float] 
     return "Gmail backup", []
 
 
+def check_every_shop_backup(states: list, broken: list) -> Tuple[str, list]:
+    """states: (shop name, backup.state()) for every shop that is not deleted; broken: shops whose backup
+    password must be set again. A failed nightly backup is reported at once, not only after 30 hours."""
+    out = []
+    failed = [n for n, s in states if s == "failed"]
+    unseen = [n for n, s in states if s == "unverifiable"]
+    if failed:
+        out.append(issue("backup-failed", "critical", "Nightly backup failed",
+                         "The last nightly backup did not work for: " + ", ".join(failed) + ".",
+                         "Open Stockbook Master → Security to see which shop. " + BACKUP_FIRST, 12))
+    if unseen:
+        out.append(issue("backup-unverifiable", "warning", "Backup file not found",
+                         "A backup was reported, but its file can't be found for: " + ", ".join(unseen) + ".",
+                         BACKUP_FIRST, 24))
+    if broken:
+        out.append(issue("backup-password-reset", "warning", "Backup password must be set again",
+                         "New backups are going out without their password lock for: " + ", ".join(broken) + ".",
+                         "Open Settings → Backup password in that shop and set it again.", 72))
+    return "Every shop's backup", out
+
+
+OFFSITE_FREE_BYTES = 10 * 1024 ** 3
+
+
+def check_offsite(status: dict, now: Optional[float] = None) -> Tuple[str, list]:
+    """status: offsite_status.json written by server-setup/offsite-backup.sh ({} = off-site backup not set up)."""
+    if not status:
+        return "Off-site backup", []
+    now = now or time.time()
+    got = _parse_time(status.get("last_ok"))
+    if not status.get("ok"):
+        return "Off-site backup", [issue("offsite-failed", "critical", "Off-site backup failed",
+                                         "Last try: " + (status.get("message") or "unknown error") + ".",
+                                         "Open the server and run: sudo bash offsite-backup.sh run. " + BACKUP_FIRST, 12)]
+    if got is None or now - got > 36 * 3600:
+        hours = "never" if got is None else f"{int((now - got) // 3600)} hours ago"
+        return "Off-site backup", [issue("offsite-stale", "warning", "Off-site backup did not run",
+                                         f"Last good off-site backup: {hours}.", BACKUP_FIRST, 24)]
+    # The bucket keeps 31 nightly copies. The free Oracle storage is 10 GB standard (+10 GB archive):
+    # warn well before 31 copies of today's size would pass the free 10 GB.
+    size = int(status.get("bytes") or 0)
+    if size * 31 > OFFSITE_FREE_BYTES * 0.8:
+        return "Off-site backup", [issue("offsite-space", "warning", "Off-site storage is getting full",
+                                         f"Each copy is {size // (1024 * 1024)} MB; 31 copies need about "
+                                         f"{size * 31 // (1024 ** 3)} GB of the free 10 GB.",
+                                         "Ask for help to keep fewer days or move old copies to archive storage, "
+                                         "before Oracle charges anything.", 72)]
+    return "Off-site backup", []
+
+
 def check_database(conn) -> Tuple[str, list]:
     try:
         res = [r[0] for r in conn.execute("PRAGMA quick_check").fetchall()]

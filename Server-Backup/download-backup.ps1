@@ -27,9 +27,12 @@ try {
     $wc = New-Object System.Net.WebClient
     $wc.Headers.Add("X-Stockbook-Key", $s["key"])
     $wc.DownloadFile("$server/api/backup/download", $out)
+    # Locked with the shop's backup password (Settings > Backup password): keep it as .zip.sblock
+    $head = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($out), 0, 7)
+    if ($head -eq "SBLOCK1") { Move-Item $out "$out.sblock" -Force; $out = "$out.sblock" }
     $size = [math]::Round((Get-Item $out).Length / 1MB, 2)
 
-    Get-ChildItem $folder -Filter "stockbook-full-backup-*.zip" | Sort-Object Name -Descending |
+    Get-ChildItem $folder -Filter "stockbook-full-backup-*.zip*" | Sort-Object Name -Descending |
         Select-Object -Skip $keep | Remove-Item -Force
     Log "OK - saved $out ($size MB)"
     exit 0

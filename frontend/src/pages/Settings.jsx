@@ -5,6 +5,7 @@ import SupplierPicker from "../components/SupplierPicker";
 import CompaniesCard from "../components/CompaniesCard";
 import HealthAlertsCard from "../components/HealthAlertsCard";
 import GmailBackupCard from "../components/GmailBackupCard";
+import BackupPasswordCard from "../components/BackupPasswordCard";
 import GmailAccountCard from "../components/GmailAccountCard";
 import PasswordInput from "../components/PasswordInput";
 import SettingsSection, { SettingsSearch, SettingsGroup } from "../components/SettingsSection";
@@ -387,8 +388,9 @@ export default function Settings() {
   const downloadFullBackup = async () => {
     try {
       const res = await api.get("/backup/download", { responseType: "blob" });
-      const name = `stockbook-full-backup-${new Date().toISOString().slice(0, 10)}.zip`;
-      await saveDownload(res.data, name, "application/zip");
+      const locked = res.headers?.["x-stockbook-locked"] === "1";
+      const name = `stockbook-full-backup-${new Date().toISOString().slice(0, 10)}.zip${locked ? ".sblock" : ""}`;
+      await saveDownload(res.data, name, locked ? "application/octet-stream" : "application/zip");
     } catch (err) { toast.error("Backup download failed"); }
   };
   const restoreBackup = async (e) => {
@@ -397,6 +399,12 @@ export default function Settings() {
     if (!file) return;
     if (!window.confirm(`Replace ALL data here with "${file.name}"?\n\nA safety copy of the current data is made first. Everyone will need to log in again.`)) return;
     const fd = new FormData(); fd.append("file", file);
+    const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+    if (String.fromCharCode(...head) === "SBLOCK1\n") {
+      const pw = window.prompt("This backup is locked. Type its backup password:");
+      if (!pw) return;
+      fd.append("password", pw);
+    }
     try {
       await api.post("/backup/restore", fd, { headers: { "Content-Type": "multipart/form-data" } });
       alert("Restored. Please log in again.");
@@ -952,7 +960,7 @@ export default function Settings() {
               </button>
               <label className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#D9E6E3] text-sm cursor-pointer text-[#B04A3A]">
                 <Upload size={15} /> Restore from a backup file
-                <input data-testid="backup-restore" type="file" accept=".zip,.db" className="hidden" onChange={restoreBackup} />
+                <input data-testid="backup-restore" type="file" accept=".zip,.db,.sblock" className="hidden" onChange={restoreBackup} />
               </label>
             </div>
             <p className="text-xs text-[#5B6F6B] mt-2">
@@ -963,6 +971,7 @@ export default function Settings() {
 
         {/* Nightly backup into Gmail */}
         <GmailBackupCard />
+        <BackupPasswordCard />
 
         {/* Health checks + email alerts */}
         {owner && <HealthAlertsCard />}

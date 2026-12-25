@@ -1,0 +1,4 @@
+# Reviewed false positives only. Each line is one finding (commit:file:rule:line) that is NOT a secret.
+# docs/OFFSITE_BACKUP_PLAN.md:44 described the shape of the off-site private key (its fixed prefix and
+# length); no key was in it. The line was reworded in the next commit.
+b670a57b17f9639d63112c3c7220c908d01d45b6:docs/OFFSITE_BACKUP_PLAN.md:generic-api-key:44
