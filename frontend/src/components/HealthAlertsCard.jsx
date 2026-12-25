@@ -57,6 +57,17 @@ export default function HealthAlertsCard() {
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
     finally { setBusy(""); }
   };
+  const checkLogins = async () => {
+    setBusy("logins");
+    try {
+      const { data } = await api.post("/monitor/check-logins");
+      setSt(data);
+      const bad = (data.checks || []).filter((c) => !c.ok);
+      if (bad.length) toast.error(bad.map((c) => `${c.service}: ${c.error}`).join(" · "));
+      else toast.success("The Gmail backup and the alert emails can sign in");
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setBusy(""); }
+  };
   const checkNow = async () => {
     setBusy("check");
     try {
@@ -69,6 +80,9 @@ export default function HealthAlertsCard() {
   };
 
   const issues = st.last?.issues || [];
+  const hoursSince = (iso) => (iso ? (Date.now() - new Date(iso).getTime()) / 3600000 : null);
+  const checkStale = st.auto && st.last?.checked_at && hoursSince(st.last.checked_at) > (st.check_stale_hours || 2);
+  const loginStale = st.login_checked_at && hoursSince(st.login_checked_at) > (st.login_stale_hours || 48);
   const checks = st.last?.checks || [];
   const input = "w-full px-3 py-2 rounded-xl bg-white border border-[#D9E6E3] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30";
 
@@ -98,6 +112,12 @@ export default function HealthAlertsCard() {
           <span className="sr-only">{st.auto ? "On" : "Off"}</span>
         </button>
       </div>
+
+      {checkStale && (
+        <div className="mt-4 rounded-2xl border border-[#E8B9AE] bg-[#FBEDE9] p-3 text-sm text-[#B04A3A] font-medium" data-testid="health-not-running">
+          The automatic health check has not run since {when(st.last.checked_at)} — no alerts can be sent. Ask for help to restart Stockbook.
+        </div>
+      )}
 
       {/* What was found */}
       <div className="mt-4 rounded-2xl border border-[#D9E6E3] bg-[#F5FAF9] p-4">
@@ -172,6 +192,18 @@ export default function HealthAlertsCard() {
           </button>
           {st.email_ready && !st.email_error && st.email_at && <span className="text-xs text-[#115E59]">✓ last email sent {when(st.email_at)}</span>}
         </div>
+        <div className="sm:col-span-2 text-xs flex flex-wrap items-center gap-2" data-testid="alert-login-status">
+          {st.email_ready && st.login_ok === false && (
+            <span className="text-[#B04A3A] font-semibold">Alert emails can't be sent — the login check failed: {st.login_error}</span>)}
+          {st.email_ready && st.login_ok === true && !loginStale && <span className="text-[#115E59]">✓ login checked {when(st.login_checked_at)}</span>}
+          {st.email_ready && loginStale && <span className="text-[#B04A3A]">Login not checked since {when(st.login_checked_at)}</span>}
+          {st.email_ready && st.login_ok === null && <span className="text-[#5B6F6B]">Login not checked yet</span>}
+          {st.email_ready && st.shared_gmail_login && <span className="text-[#5B6F6B]">· uses the shop's Gmail app password (Team accounts)</span>}
+          {st.email_ready && (
+            <button type="button" onClick={checkLogins} disabled={!!busy} data-testid="alert-check-logins"
+              className="pill-btn px-3 py-1 border border-[#D9E6E3] bg-white text-xs disabled:opacity-40">{busy === "logins" ? "Checking…" : "Check login"}</button>)}
+        </div>
+        {st.email_held && <div className="sm:col-span-2 text-xs text-[#A07A1E]" data-testid="alert-held">{st.email_held}</div>}
         {st.email_error && <div className="sm:col-span-2 text-xs text-[#B04A3A]" data-testid="alert-error">Email failed — {st.email_error}</div>}
         {!st.email_ready && <div className="sm:col-span-2 text-xs text-[#B04A3A]">No alert email set yet — problems only show here until you add one.</div>}
       </form>

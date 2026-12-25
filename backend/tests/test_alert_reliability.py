@@ -216,3 +216,205 @@ def test_offsite_status_states(tmp_path, monkeypatch):
         assert found and found[0]["level"] == "warning" and found[0]["key"] == "offsite-" + state
         lines = [x for x in server._security_checks(0, []) if "ff-site" in x["text"]]
         assert lines and lines[0]["ok"] is False
+
+
+# ---------- review fixes (26 Dec) ----------
+def alerts(c, a, user, pw=None, host="smtp.gmail.com"):
+    body = {"alert_email": "owner@example.com", "smtp_host": host, "smtp_user": user}
+    if pw is not None:
+        body["smtp_password"] = pw
+    return c.put("/api/monitor/settings", headers=a, json=body)
+
+
+def test_new_backup_account_leaves_independent_alert_login_alone(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, _, _ = logins(c)
+        c.put("/api/gmail-account", headers=a, json={"user": "shop@gmail.com", "password": A})
+        alerts(c, a, "alerts@gmail.com", C)
+        assert raw(tmp_path)["alert_login"] == "own"
+        c.put("/api/gmail-account", headers=a, json={"user": "backup2@gmail.com", "password": B})
+        assert (cfg_now(server)["user"], cfg_now(server)["password"]) == ("alerts@gmail.com", C)
+        assert raw(tmp_path)["alert_login"] == "own"
+        # A shared alert login does follow the shop's Gmail account
+        alerts(c, a, "backup2@gmail.com")
+        c.put("/api/gmail-account", headers=a, json={"user": "backup3@gmail.com", "password": A})
+        assert (cfg_now(server)["user"], cfg_now(server)["password"]) == ("backup3@gmail.com", A)
+
+
+def test_shared_gmail_login_only_goes_to_googles_server(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, _, _ = logins(c)
+        c.put("/api/gmail-account", headers=a, json={"user": "shop@gmail.com", "password": A})
+        assert server._is_gmail_smtp("smtp.gmail.com") and server._is_gmail_smtp("SMTP.Gmail.com.")
+        for evil in ("gmail.evil.example", "smtp.gmail.com.evil.example", "evilgmail.com", "smtp-gmail.com"):
+            assert not server._is_gmail_smtp(evil)
+            alerts(c, a, "shop@gmail.com", host=evil)
+            cfg = cfg_now(server)
+            assert cfg["host"] == evil and cfg["password"] != A  # the Gmail login is not sent there
+            # even if "shared" was saved before the server was changed
+            with server.open_db() as conn:
+                server._put_settings(conn, {"alert_login": "gmail"})
+            assert cfg_now(server)["password"] != A
+            with server.open_db() as conn:  # and the backup does not borrow a login meant for another server
+                st = server._get_settings(conn, server.GBACKUP_KEYS)
+                server._put_settings(conn, {"gbackup_password": ""})
+                assert server._gbackup_creds(server._get_settings(conn, server.GBACKUP_KEYS))[1] == ""
+                server._put_settings(conn, {"gbackup_password": A})
+        # Shared: always Google's server, and only Google's ports
+        alerts(c, a, "shop@gmail.com", host="smtp.gmail.com")
+        with server.open_db() as conn:
+            server._put_settings(conn, {"smtp_port": "2525"})
+        cfg = cfg_now(server)
+        assert (cfg["host"], cfg["port"], cfg["password"]) == ("smtp.gmail.com", 587, A)
+
+
+def test_changed_address_never_reuses_another_accounts_password(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, _, _ = logins(c)
+        c.put("/api/gmail-account", headers=a, json={"user": "shop@gmail.com", "password": A})
+        r = c.put("/api/gmail-account", headers=a, json={"user": "new@gmail.com"})
+        assert r.status_code == 400 and "another Gmail address" in r.json()["detail"]
+        assert cfg_now(server)["user"] == "shop@gmail.com"
+        assert c.put("/api/gmail-account", headers=a, json={"user": "SHOP@gmail.com"}).status_code == 200  # same account
+        # Gmail backup card: another address without a password -> no password, not the old one
+        c.put("/api/gbackup/settings", headers=a, json={"on": True, "user": "other@gmail.com"})
+        with server.open_db() as conn:
+            assert server._gbackup_creds(server._get_settings(conn, server.GBACKUP_KEYS)) == ("other@gmail.com", "")
+        # Alerts on their own server: changing the server without a password drops the old password
+        alerts(c, a, "me@example.com", "own-pass", host="mail.example.com")
+        alerts(c, a, "me@example.com", host="mail.other.example")
+        assert cfg_now(server)["password"] == ""
+
+
+def test_migration_restart_repeat_and_rollback(tmp_path, monkeypatch):
+    import importlib.util
+    import secretbox
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app):
+        pass
+    with server.open_db() as conn:  # an older version's two copies (the alert one stale)
+        server._put_settings(conn, {"smtp_host": "smtp.gmail.com", "smtp_user": "shop@gmail.com", "smtp_password": A,
+                                    "gbackup_user": "shop@gmail.com", "gbackup_password": B, "alert_login": "",
+                                    "alert_email": "owner@example.com"})
+    for _ in range(3):  # restart = start-up again
+        with TestClient(server.app):
+            pass
+    st = raw(tmp_path)
+    assert st["alert_login"] == "gmail" and st["smtp_password"] == "" and cfg_now(server)["password"] == B
+    # Rollback to an older version: it reads only smtp_password -> the helper puts the locked copy back
+    spec = importlib.util.spec_from_file_location(
+        "rollback", Path(__file__).resolve().parents[2] / "server-setup" / "alert-login-for-older-version.py")
+    rb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rb)
+    assert "would put" in rb.fix(tmp_path / "stockbook.db", apply=False) and raw(tmp_path)["smtp_password"] == ""
+    assert "put back" in rb.fix(tmp_path / "stockbook.db", apply=True)
+    st = raw(tmp_path)
+    assert secretbox.is_sealed(st["smtp_password"]) and B not in json.dumps(st)
+    assert secretbox.plain_of("smtp_password", st["smtp_password"]) == B  # what the older version would use
+    assert "already there" in rb.fix(tmp_path / "stockbook.db", apply=True)
+    # Forward again: the copy is removed again, alerts keep working
+    with TestClient(server.app):
+        pass
+    assert raw(tmp_path)["smtp_password"] == "" and cfg_now(server)["password"] == B
+
+
+def test_legacy_status_file_cannot_hide_a_problem_in_the_protected_place(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app):
+        pass
+    good = json.dumps({"ok": True, "last_ok": time.strftime("%Y-%m-%dT%H:%M:%S"), "object": "old.age"})
+    (tmp_path / "offsite_status.json").write_text(good)  # the old place (before PR #148)
+    new = tmp_path / "protected" / "offsite_status.json"
+    monkeypatch.setattr(server, "OFFSITE_STATUS_FILE", new)
+    assert server._offsite_status()["object"] == "old.age"  # protected place never used yet: old one is read
+    new.parent.mkdir()
+    assert server._offsite_status() == {"_state": "missing"}
+    new.mkdir()
+    assert server._offsite_status() == {"_state": "unreadable"}
+    new.rmdir()
+    new.write_text(json.dumps({"ok": True, "last_ok": time.strftime("%Y-%m-%dT%H:%M:%S"), "object": "new.age"}))
+    assert server._offsite_status()["object"] == "new.age"
+    new.unlink()
+    new.parent.rmdir()  # even the folder gone: the old file still doesn't count
+    assert server._offsite_status() == {"_state": "missing"}
+
+
+def test_new_urgent_problem_is_emailed_past_the_daily_limit(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    import monitor
+    sent = []
+    monkeypatch.setattr(monitor, "send_email", lambda cfg, subject, body: sent.append(subject))
+    with TestClient(server.app) as c:
+        a, _, _ = logins(c)
+        c.put("/api/gmail-account", headers=a, json={"user": "shop@gmail.com", "password": A})
+        alerts(c, a, "shop@gmail.com")
+
+        def problem(key, level):
+            monkeypatch.setattr(monitor, "check_disk", lambda d: ("Disk space", [monitor.issue(key, level, key, "x")]))
+            server.run_monitor(heavy=False)
+        for n in range(server.ALERT_EMAILS_PER_DAY):
+            problem(f"w{n}", "warning")
+        assert len(sent) == 6
+        problem("w-more", "warning")
+        assert len(sent) == 6 and "not emailed" in c.get("/api/monitor", headers=a).json()["email_held"]
+        problem("db-corrupt-new", "critical")  # new and urgent: still emailed
+        assert len(sent) == 7 and "db-corrupt-new" in sent[-1]
+        with server.open_db() as conn:  # the same urgent problem again within its repeat time: not again
+            server._put_settings(conn, {"monitor_sent": json.dumps({"db-corrupt-new": time.time()})})
+        problem("db-corrupt-new", "critical")
+        assert len(sent) == 7
+        for n in range(10):  # a hard ceiling even for urgent ones
+            problem(f"crit{n}", "critical")
+        assert len(sent) == server.ALERT_EMAILS_PER_DAY_URGENT
+
+
+def test_stale_login_check_and_stopped_health_check_are_warned(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    import monitor
+    with TestClient(server.app) as c:
+        a, _, _ = logins(c)
+        c.put("/api/gmail-account", headers=a, json={"user": "shop@gmail.com", "password": A})
+        alerts(c, a, "shop@gmail.com")
+        c.post("/api/monitor/check-logins", headers=a)
+        server.run_monitor(heavy=False, send=False)
+        lines = {x["text"].split(" (")[0]: x["ok"] for x in server._security_checks(0, [])}
+        assert lines.get("Alert emails work") is True
+        assert any(t.startswith("Automatic health check is running") for t in lines)
+        old = "2026-01-01T00:00:00+00:00"
+        with server.open_db() as conn:
+            server._put_settings(conn, {"alert_check_at": old,
+                                        "monitor_last": json.dumps({"checked_at": old, "checks": [], "issues": []})})
+            st = server._get_settings(conn, server.MONITOR_KEYS)
+        checks = server._security_checks(0, [])
+        assert any(x["ok"] is False and "AUTOMATIC HEALTH CHECK IS NOT RUNNING" in x["text"] for x in checks)
+        assert any(x["ok"] is False and "not checked for" in x["text"] for x in checks)
+        assert monitor.check_alert_email(st)[1][0]["key"] == "alert-email-unchecked"
+        m = c.get("/api/monitor", headers=a).json()
+        assert m["login_checked_at"] == old and m["login_stale_hours"] == 48 and m["check_stale_hours"] == 2
+
+
+def test_check_overlapping_a_newer_change_is_not_kept(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    import monitor
+    with TestClient(server.app) as c:
+        a, _, _ = logins(c)
+        c.put("/api/gmail-account", headers=a, json={"user": "shop@gmail.com", "password": A})
+        alerts(c, a, "shop@gmail.com")
+        c.post("/api/monitor/check-logins", headers=a)
+        assert raw(tmp_path)["alert_check_ok"] == "1"
+
+        def slow_refused(cfg):  # while this old login is checked, the owner saves a new password
+            with server.open_db() as other:
+                server._email_changed(other)
+            raise RuntimeError("refused")
+        monkeypatch.setattr(monitor, "check_login", slow_refused)
+        r = c.post("/api/monitor/check-logins", headers=a).json()
+        assert all(x.get("stale") for x in r["checks"])
+        assert raw(tmp_path)["alert_check_ok"] == "1"  # the out-of-date "refused" was not kept
+        # A save is committed before its check starts
+        v = int(raw(tmp_path)["email_cfg_v"])
+        alerts(c, a, "shop@gmail.com", C)
+        assert int(raw(tmp_path)["email_cfg_v"]) == v + 1

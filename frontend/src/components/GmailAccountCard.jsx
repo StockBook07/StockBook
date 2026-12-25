@@ -30,7 +30,9 @@ export default function GmailAccountCard() {
     e?.preventDefault();
     setBusy("save"); setTested(null);
     try {
-      const { data } = await api.put("/gmail-account", { user: user.trim(), password: pw ? pw : null });
+      const other = !pw && st.password_saved && st.user && user.trim().toLowerCase() !== st.user.toLowerCase();
+      if (other && !window.confirm(`Use the saved app password for ${user.trim()}?\n\nAn app password belongs to one Gmail account. Only press OK if it was made in ${user.trim()} — otherwise Cancel and type that account's app password.`)) { setBusy(""); return; }
+      const { data } = await api.put("/gmail-account", { user: user.trim(), password: pw ? pw : null, keep_password: !!other });
       fill(data);
       toast.success("Gmail app password saved — tap Test to check it");
       window.dispatchEvent(new Event("stockbook-gmail-account"));
@@ -40,10 +42,15 @@ export default function GmailAccountCard() {
   const test = async () => {
     setBusy("test"); setTested(null);
     try {
-      await api.post("/gmail-account/test");
+      const { data } = await api.post("/gmail-account/test");
+      const bad = (data.checks || []).filter((c) => !c.ok);
+      if (bad.length) {
+        const msg = bad.map((c) => `${c.service}: ${c.error}`).join(" · ");
+        setTested(msg); toast.error(msg); return;
+      }
       setTested("ok");
       api.get("/gmail-account").then((r) => setSt(r.data)).catch(() => {});
-      toast.success("Gmail accepted it — backups and alert emails will work");
+      toast.success(st.used_by_alerts ? "Gmail accepted it — backups and alert emails will work" : "Gmail accepted it — the Gmail backup will work");
     } catch (err) {
       const msg = formatApiError(err.response?.data?.detail);
       setTested(msg); toast.error(msg);
