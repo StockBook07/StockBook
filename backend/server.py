@@ -2017,13 +2017,13 @@ def _when(iso: str) -> str:
 def _alert_email_line(st: dict) -> dict:
     """Master checklist: can the alert emails really be sent? (the one problem an email can't report)"""
     if not (st["alert_email"] and st["smtp_host"]):
-        return {"ok": None, "text": "Alert emails are not set up (Settings → Alerts in your shop)"}
+        return {"ok": None, "text": "Alert emails are not set up (Server → Health & alerts, below)"}
     times = f"last sent {_when(st['monitor_email_at'])}, last checked {_when(st['alert_check_at'])}"
     checked = monitor._parse_time(st["alert_check_at"])
     if st["alert_check_ok"] == "0":
         return {"ok": False, "text": "ALERT EMAILS CAN'T BE SENT — the mail login check failed: "
                 + (st["alert_check_error"] or "")[:120] + f" ({times}). If the login was refused, save the Gmail app "
-                "password again; if the mail server can't be reached, check the server's internet."}
+                "password again (shop Settings → Team accounts → Gmail app password); if the mail server can't be reached, check the server's internet."}
     if st["monitor_email_error"]:
         return {"ok": False, "text": "Last alert email failed: " + st["monitor_email_error"][:120] + f" ({times})"}
     if checked and time.time() - checked > ALERT_LOGIN_STALE_HOURS * 3600:
@@ -2037,7 +2037,7 @@ def _alert_email_line(st: dict) -> dict:
 def _health_check_line(st: dict) -> dict:
     """Master checklist: is the automatic health check (which sends the alerts) itself running?"""
     if st["monitor_auto"] == "0":
-        return {"ok": None, "text": "Automatic health check is turned off (Settings → Health & alerts)"}
+        return {"ok": None, "text": "Automatic health check is turned off (Server → Health & alerts)"}
     last = monitor._parse_time(json.loads(st["monitor_last"] or "{}").get("checked_at"))
     if not last:
         return {"ok": None, "text": "Automatic health check has not run yet"}

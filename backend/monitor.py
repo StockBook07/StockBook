@@ -364,11 +364,12 @@ def check_alert_email(st: dict, now: Optional[float] = None) -> Tuple[str, list]
     if t and (now or time.time()) - t > 48 * 3600:
         return "Alert emails", [issue("alert-email-unchecked", "warning", "Alert email login not checked lately",
                                       f"Last check {int(((now or time.time()) - t) // 3600)} hours ago (it should be daily).",
-                                      "Settings → Health & alerts → Check now. If it stays, ask for help.", 24)]
+                                      "Stockbook Master → Server → Health & alerts (Settings → Health & alerts if Master is not set up) → Check login. If it stays, ask for help.", 24)]
     if st.get("monitor_email_error"):
         return "Alert emails", [issue("alert-email-failed", "critical", "The last alert email could not be sent",
                                       st["monitor_email_error"][:200],
-                                      "Settings → Alerts: press Send test email. If it fails, save the Gmail app password again.", 24)]
+                                      "Stockbook Master → Server → Health & alerts (Settings → Health & alerts if Master is not set up): press Send test email. If it fails, save the Gmail app password again "
+                                      "(shop Settings → Team accounts → Gmail app password).", 24)]
     return "Alert emails", []
 
 
