@@ -7321,6 +7321,9 @@ def backup_download(request: Request, conn: sqlite3.Connection = Depends(get_db)
                              "X-Stockbook-Locked": "1" if locked else "0"})
 
 
+BACKUP_LOCK_KEYS = ("backup_lock_key", "backup_lock_salt", "backup_lock_set_at")
+
+
 @api_router.post("/backup/restore")
 def backup_restore(file: UploadFile = File(...), password: str = Form(""), admin: dict = Depends(require_admin)):
     """Replace ALL data with a backup (.zip from 'Download full backup', or a .db backup file; a locked
@@ -7359,6 +7362,9 @@ def backup_restore(file: UploadFile = File(...), password: str = Form(""), admin
         _backup_shop()  # safety copy of the current data
         with open_db() as c0:  # the person restoring keeps their login (another shop's backup has other people)
             me_before = c0.execute("SELECT * FROM users WHERE id = ?", (admin["id"],)).fetchone()
+            # The backup password set now stays set: an older backup (made before it, or with another one)
+            # must not quietly switch the next backups back to unlocked or to an old password.
+            lock_before = _get_settings(c0, list(BACKUP_LOCK_KEYS)) if _backup_lock(c0) is not None else None
         src = sqlite3.connect(str(db_file))
         dst = connect()
         with dst:
@@ -7378,6 +7384,8 @@ def backup_restore(file: UploadFile = File(...), password: str = Form(""), admin
             conn.execute(f"INSERT OR REPLACE INTO users ({','.join(r)}) VALUES ({','.join('?' * len(r))})", list(r.values()))
         for u in conn.execute("SELECT id, username FROM users").fetchall():
             shops.add_login(u["username"], shops.current(), u["id"])
+        if lock_before is not None:
+            _put_settings(conn, lock_before)
         log_activity(conn, admin, "Restored a backup", (file.filename or "")[:80])
     monitor_poke()
     return {"ok": True, "photos": len(photos)}
