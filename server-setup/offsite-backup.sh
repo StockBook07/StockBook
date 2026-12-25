@@ -20,7 +20,12 @@ umask 077
 D="${SB_DATA_DIR:-/var/lib/stockbook}"
 ETC="${SB_ETC:-/etc}"
 CONF="${SB_OFFSITE_CONF:-$ETC/stockbook/offsite.conf}"
-STATUS="$D/offsite_status.json"
+# The status lives in its own root-owned folder: the app (user stockbook) may read it through its group but can't
+# change, replace or delete it (it owns $D, so a file there could be replaced by the app).
+STATUS_DIR="${SB_STATUS_DIR:-/var/lib/stockbook-offsite}"
+STATUS="$STATUS_DIR/offsite_status.json"
+OLD_STATUS="$D/offsite_status.json"   # where versions before PR #148 wrote it
+APP_GROUP="${SB_APP_GROUP:-stockbook}"
 PREFIX="${SB_OFFSITE_PREFIX:-stockbook-offsite}"
 BIN="${SB_BIN:-/usr/local/bin}"
 # age v1.4.0 (post-quantum keys by default). Ubuntu's own age package is older and can't use those keys.
@@ -31,26 +36,39 @@ die() { echo "STOP: $*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || [ -n "${SB_TEST:-}" ] || die "run it with sudo"
 
 status() {  # status ok|failed  message  [object bytes sha256]
-  python3 - "$STATUS" "$@" <<'PY'
-import json, sys, datetime
-path, ok, msg = sys.argv[1], sys.argv[2], sys.argv[3]
+  python3 - "$STATUS" "$OLD_STATUS" "$APP_GROUP" "$@" <<'PY'
+import datetime, grp, json, os, sys, tempfile
+path, old_path, group, ok, msg = sys.argv[1:6]
 st = {"time": datetime.datetime.now().isoformat(timespec="seconds"), "ok": ok == "ok", "message": msg[:300]}
-if len(sys.argv) > 6:
-    st.update(object=sys.argv[4], bytes=int(sys.argv[5]), sha256=sys.argv[6])
-try:
-    old = json.load(open(path))
-except Exception:
-    old = {}
+if len(sys.argv) > 8:
+    st.update(object=sys.argv[6], bytes=int(sys.argv[7]), sha256=sys.argv[8])
+old = {}
+for p in (path, old_path):
+    try:
+        old = json.load(open(p))
+        break
+    except Exception:
+        pass
 if st["ok"]:
     st["last_ok"] = st["time"]
 elif old.get("last_ok"):
     st["last_ok"] = old["last_ok"]
-with open(path, "w") as f:
+try:
+    gid = grp.getgrnam(group).gr_gid
+except KeyError:
+    gid = -1  # no app group here (a test machine): keep the file private to its owner
+root = os.geteuid() == 0
+d = os.path.dirname(path)
+os.makedirs(d, exist_ok=True)
+os.chown(d, 0 if root else -1, gid)
+os.chmod(d, 0o750 if gid != -1 else 0o700)
+# Written to a new file and swapped in, so the owner, group and 0640 are set again on every run
+fd, tmp = tempfile.mkstemp(dir=d, prefix=".status-")
+with os.fdopen(fd, "w") as f:
     json.dump(st, f, indent=1)
-# The app (user stockbook) reads this to show the off-site line in Master and to send alerts. It holds no
-# secret (time, result, file name, size, checksum), so it must not stay root-only like the rest (umask 077).
-import os
-os.chmod(path, 0o644)
+os.chown(tmp, 0 if root else -1, gid)
+os.chmod(tmp, 0o640 if gid != -1 else 0o600)
+os.replace(tmp, path)
 PY
 }
 
@@ -195,7 +213,7 @@ EOF
   systemctl list-timers stockbook-offsite.timer --no-pager | head -2
   ;;
 status)
-  cat "$STATUS" 2>/dev/null || echo "No off-site backup yet"
+  cat "$STATUS" 2>/dev/null || cat "$OLD_STATUS" 2>/dev/null || echo "No off-site backup yet"
   ;;
 *)
   echo "Use: sudo bash $0 install-age | setup PUBLIC-KEY-FILE | run | verify-locks | timer | status"; exit 1;;

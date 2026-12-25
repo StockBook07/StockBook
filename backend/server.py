@@ -7752,12 +7752,19 @@ def _email_cfg(st: dict) -> dict:
             "password": st["smtp_password"] or "", "to": st["alert_email"]}
 
 
+OFFSITE_STATUS_FILE = Path(os.environ.get("STOCKBOOK_OFFSITE_STATUS") or "/var/lib/stockbook-offsite/offsite_status.json")
+
+
 def _offsite_status() -> dict:
-    """The last result of the nightly off-site backup (server-setup/offsite-backup.sh), {} if not set up."""
-    try:
-        return json.loads((DATA_DIR / "offsite_status.json").read_text())
-    except (OSError, ValueError):
-        return {}
+    """The last result of the nightly off-site backup (server-setup/offsite-backup.sh), {} if not set up.
+    Read from the script's root-owned folder (the app may read, not change it); versions before PR #148 wrote it
+    in the data folder, which is still read when the new file is not there yet."""
+    for f in (OFFSITE_STATUS_FILE, DATA_DIR / "offsite_status.json"):
+        try:
+            return json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+    return {}
 
 
 def _every_shop_backup() -> tuple:
