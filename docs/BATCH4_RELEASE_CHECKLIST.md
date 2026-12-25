@@ -4,7 +4,7 @@ Prepared 2026-12-25. **Not merged, not live.** Live: `main` `62916dd` (Batch 3),
 
 ## Release candidate
 
-- PR **#147**, branch `security/batch4`, commit **`8cb4c3bed6ead41fd8c11c4506bbfeb6877b88e1`** (CI: see Results).
+- PR **#147**, branch `security/batch4`, commit **`4c9fa035b1651baf754f22c3cbb89102de422e3b`** (CI: see Results).
 - Contains `main` (`62916dd`); nothing from BUG-T1, Tally v5, feedback, subscriptions or `commercial-readiness`.
 
 ## Scope
@@ -13,7 +13,7 @@ Prepared 2026-12-25. **Not merged, not live.** Live: `main` `62916dd` (Batch 3),
 |---|---|
 | Shop backup password | Owner can set a backup password (Settings). From then on the Gmail backup and the downloaded full backup are locked (AES-256-GCM, key from the password with scrypt). **Off until the owner sets it**: nothing changes for a shop with no password. Plain backups made before still restore. Restoring any backup keeps the password that is set now |
 | Open a locked backup without the server | `python backup_lock.py FILE.sblock` or `python manage.py open-backup FILE` on any computer with Python |
-| Moved to a new server | If the saved key can't be opened (other server secret), Settings and Master say "set the backup password again"; backups do not quietly go out unlocked |
+| Moved to a new server | If the saved key can't be opened (other server secret), the Gmail backup and the download **stop** (failed-backup alert) instead of sending an unlocked file; Settings and Master say "set the backup password again". There is no fall-back to plaintext once a password was set |
 | Backup alerts | A failed nightly backup of any shop is emailed at once; off-site backup failed / older than 36 h / using over 80 % of the 10 GiB free space are shown in Master's checklist and emailed |
 | Gmail card | "Test" button on the Gmail backup card |
 | Controlled release | Master can approve one exact version (full commit id, Master password + 2-step code); the server then installs only that version. **Off** after the release; turning it on is a separate owner decision |
@@ -34,10 +34,19 @@ Prepared 2026-12-25. **Not merged, not live.** Live: `main` `62916dd` (Batch 3),
 | Backend tests | **187 passed, 0 failed, 0 skipped** |
 | Frontend tests | **27 passed** |
 | Production build | OK (same files as committed, only the source map path differs) |
-| GitHub checks on `8cb4c3b` | see tracker |
+| GitHub checks on `4c9fa03` | all 5 green (Backend tests, Frontend build and tests, Python 3.9 start, Secret scan, Dependency audit report) |
 | Upgrade drill live → Batch 4 (synthetic, 300 entries) | counts equal; old login ok; old plain backup restores; locked backup: wrong password refused, right one opens on another computer and restores |
+| Found and fixed in this check (2) | a broken backup-password key made backups go out unlocked (with a warning): now they stop instead (`4c9fa03`), test extended |
 | Found and fixed in this check | restoring an older plain backup removed the backup password, so later backups went out unlocked: fixed (`8cb4c3b`), test added (`test_restore_compat.py`) |
 | Off-site backup on live (since 16 Dec) | unattended nightly copies; bucket allows only adding (overwrite/list/read/delete refused, 17 Dec); laptop key opened a copy (17 Dec). Owner to recheck `status` before release |
+
+## Dependency audit (report only, 25 Dec)
+
+| Finding | Where it is used | Risk for Stockbook | Plan |
+|---|---|---|---|
+| Pillow 12.3.0: 43 known issues, fixed in 13.0.0 | Installed only because ReportLab needs it; used to draw Stockbook's own icon into the brochure PDF. Shop photos are not opened with Pillow | Low: no outside image reaches it | Separate small dependency update after Batch 4 (test the brochure PDF and Python 3.9 Windows start), not in Batch 4 |
+| Frontend high/critical (cross-spawn, js-yaml, webpack-dev-server, fast-uri, jest) | Build and test tools only (react-scripts); not in the app the phones load | Low | Same dependency update; a move off react-scripts belongs to Prompt 6 (modern UI) |
+| axios, follow-redirects, react-router (high) | In the app; axios calls only Stockbook's own server | Low to medium | Same dependency update, with a phone check |
 
 ## Not yet possible (kept as open milestones)
 
