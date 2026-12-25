@@ -262,12 +262,11 @@ def test_shared_gmail_login_only_goes_to_googles_server(tmp_path, monkeypatch):
                 server._put_settings(conn, {"gbackup_password": ""})
                 assert server._gbackup_creds(server._get_settings(conn, server.GBACKUP_KEYS))[1] == ""
                 server._put_settings(conn, {"gbackup_password": A})
-        # Shared: always Google's server, and only Google's ports
+        # Shared: always Google's server, and only Google's ports (a saved other port gets no Gmail login)
         alerts(c, a, "shop@gmail.com", host="smtp.gmail.com")
         with server.open_db() as conn:
             server._put_settings(conn, {"smtp_port": "2525"})
-        cfg = cfg_now(server)
-        assert (cfg["host"], cfg["port"], cfg["password"]) == ("smtp.gmail.com", 587, A)
+        assert cfg_now(server)["password"] != A
 
 
 def test_changed_address_never_reuses_another_accounts_password(tmp_path, monkeypatch):
@@ -418,3 +417,60 @@ def test_check_overlapping_a_newer_change_is_not_kept(tmp_path, monkeypatch):
         v = int(raw(tmp_path)["email_cfg_v"])
         alerts(c, a, "shop@gmail.com", C)
         assert int(raw(tmp_path)["email_cfg_v"]) == v + 1
+
+
+def test_shared_gmail_login_only_on_ports_587_and_465(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, _, _ = logins(c)
+        c.put("/api/gmail-account", headers=a, json={"user": "shop@gmail.com", "password": A})
+        body = {"alert_email": "owner@example.com", "smtp_host": "smtp.gmail.com", "smtp_user": "shop@gmail.com"}
+        # Setting it up: Gmail with any other port is refused, nothing saved
+        for bad in (25, 2525, 8587, 1, 65535):
+            r = c.put("/api/monitor/settings", headers=a, json={**body, "smtp_port": bad})
+            assert r.status_code == 400 and "587" in r.json()["detail"]
+        assert raw(tmp_path)["smtp_port"] == "587" and not raw(tmp_path).get("alert_email")  # nothing saved
+        for good in (587, 465):
+            assert c.put("/api/monitor/settings", headers=a, json={**body, "smtp_port": good}).status_code == 200
+            cfg = cfg_now(server)
+            assert (cfg["host"], cfg["port"], cfg["password"]) == ("smtp.gmail.com", good, A)
+        # Using it: a bad port saved some other way never gets the Gmail login
+        for bad in ("2525", "25", "abc", "0"):
+            with server.open_db() as conn:
+                server._put_settings(conn, {"smtp_port": bad})
+            assert cfg_now(server)["password"] != A
+        # Another mail server keeps any port it needs, with its own login
+        r = c.put("/api/monitor/settings", headers=a, json={"alert_email": "owner@example.com", "smtp_host": "mail.example.com",
+                                                          "smtp_port": 2525, "smtp_user": "me@example.com",
+                                                          "smtp_password": "own-pass"})
+        assert r.status_code == 200
+        cfg = cfg_now(server)
+        assert (cfg["host"], int(cfg["port"]), cfg["user"], cfg["password"]) == ("mail.example.com", 2525, "me@example.com", "own-pass")
+
+    # Migration of an older save: Gmail server but a wrong port -> not shared, the backup login stays out of it
+    with server.open_db() as conn:
+        server._put_settings(conn, {"smtp_host": "smtp.gmail.com", "smtp_port": "2525", "smtp_user": "shop@gmail.com",
+                                    "smtp_password": B, "gbackup_user": "shop@gmail.com", "gbackup_password": A,
+                                    "alert_login": ""})
+    with TestClient(server.app):
+        pass
+    st = raw(tmp_path)
+    assert st["alert_login"] == "own" and cfg_now(server)["password"] == B  # its own old copy, not the shared one
+    with server.open_db() as conn:
+        assert server._gbackup_creds(server._get_settings(conn, server.GBACKUP_KEYS))[1] == A  # backup unchanged
+
+    # The rollback helper works on its own, copied out of the code folder, and skips a wrong port
+    script = Path(__file__).resolve().parents[2] / "server-setup" / "alert-login-for-older-version.py"
+    out = tmp_path / "elsewhere"
+    out.mkdir()
+    (out / script.name).write_bytes(script.read_bytes())
+    run = subprocess.run([sys.executable, "-I", str(out / script.name), str(tmp_path)], capture_output=True, text=True,
+                         cwd=out, timeout=60)
+    assert run.returncode == 0 and "nothing to do" in run.stdout and A not in run.stdout and B not in run.stdout
+    with server.open_db() as conn:
+        server._put_settings(conn, {"smtp_port": "465", "alert_login": "gmail", "smtp_password": ""})
+    run = subprocess.run([sys.executable, "-I", str(out / script.name), str(tmp_path), "--apply"], capture_output=True,
+                         text=True, cwd=out, timeout=60)
+    assert run.returncode == 0 and "put back" in run.stdout and A not in run.stdout

@@ -7,8 +7,17 @@ would have no password. This puts the locked (encrypted) Gmail login back as tha
 WITHOUT unlocking it: the locked text is copied as it is (same server key), nothing is printed.
 Going forward again, the newer version removes the copy by itself at start-up.
 
+A rollback replaces /opt/stockbook with the older code, which does not have this file. So FIRST copy it out
+(before the rollback), or take it back out of git afterwards (the newer commit stays in the server's git history):
+
+    sudo install -m 755 /opt/stockbook/server-setup/alert-login-for-older-version.py /usr/local/sbin/   # before
+    sudo -u stockbook git -C /opt/stockbook show <newer commit>:server-setup/alert-login-for-older-version.py \
+        > /tmp/alert-login-for-older-version.py                                                          # or after
+
     sudo -u stockbook python3 alert-login-for-older-version.py /var/lib/stockbook          # what it would do
     sudo -u stockbook python3 alert-login-for-older-version.py /var/lib/stockbook --apply  # do it
+
+It needs nothing else from Stockbook (only Python), so it runs from any folder.
 """
 import sqlite3
 import sys
@@ -24,8 +33,9 @@ def fix(db: Path, apply: bool) -> str:
     c = sqlite3.connect(db, timeout=30)
     try:
         st = dict(c.execute("SELECT key, value FROM settings WHERE key IN "
-                            "('alert_login','smtp_host','smtp_password','gbackup_password')").fetchall())
-        if st.get("alert_login") != "gmail" or (st.get("smtp_host") or "").strip().lower() != "smtp.gmail.com":
+                            "('alert_login','smtp_host','smtp_port','smtp_password','gbackup_password')").fetchall())
+        if (st.get("alert_login") != "gmail" or (st.get("smtp_host") or "").strip().lower().rstrip(".") != "smtp.gmail.com"
+                or (st.get("smtp_port") or "587").strip() not in ("587", "465")):
             return "nothing to do (alerts not on the shared Gmail login)"
         if st.get("smtp_password"):
             return "nothing to do (copy already there)"

@@ -7470,6 +7470,16 @@ def _is_gmail_smtp(host: Optional[str]) -> bool:
     return (host or "").strip().lower().rstrip(".") == GMAIL_SMTP_HOST
 
 
+def _gmail_port_ok(port) -> bool:
+    """Google's mail server takes the Gmail login only on 587 (STARTTLS) or 465 (SSL); empty = the default 587."""
+    if port in (None, ""):
+        return True
+    try:
+        return int(port) in GMAIL_SMTP_PORTS
+    except (TypeError, ValueError):
+        return False
+
+
 def _gbackup_creds(st: dict) -> tuple:
     """Gmail address + app password: the backup card's own, or the alert email's Gmail account."""
     user = (st["gbackup_user"] or "").strip()
@@ -7483,15 +7493,15 @@ def _gbackup_creds(st: dict) -> tuple:
     return user, pw
 
 
-ALERT_LOGIN_KEYS = ("smtp_host", "smtp_user", "smtp_password", "gbackup_user", "gbackup_password", "alert_login")
+ALERT_LOGIN_KEYS = ("smtp_host", "smtp_port", "smtp_user", "smtp_password", "gbackup_user", "gbackup_password", "alert_login")
 
 
 def _alert_shares_gmail(st: dict) -> bool:
     """Do the alert emails use the shop's Gmail account (the same login as the Gmail backup)?
     `alert_login` says it explicitly ("gmail" = shared, "own" = its own login); older saves are worked out:
     a Gmail server and the same (or no) address as the backup card."""
-    if not _is_gmail_smtp(st.get("smtp_host")):
-        return False  # never share the Gmail login with another server, whatever was saved
+    if not _is_gmail_smtp(st.get("smtp_host")) or not _gmail_port_ok(st.get("smtp_port")):
+        return False  # never share the Gmail login with another server or port, whatever was saved
     if st.get("alert_login") in ("gmail", "own"):
         return st["alert_login"] == "gmail"
     au, gu = (st.get("smtp_user") or "").strip().lower(), (st.get("gbackup_user") or "").strip().lower()
@@ -7965,8 +7975,9 @@ def _email_cfg(st: dict) -> dict:
     user, pw = _alert_login(st)
     if _alert_shares_gmail(st):  # the shared Gmail login only ever goes to Google's own server and ports
         port = int(st["smtp_port"] or 587)
-        return {"host": GMAIL_SMTP_HOST, "port": port if port in GMAIL_SMTP_PORTS else 587, "user": user, "password": pw,
-                "to": st["alert_email"]}
+        if port not in GMAIL_SMTP_PORTS:  # (cannot happen: _alert_shares_gmail checked it) never send it elsewhere
+            return {"host": st["smtp_host"], "port": port, "user": user, "password": "", "to": st["alert_email"]}
+        return {"host": GMAIL_SMTP_HOST, "port": port, "user": user, "password": pw, "to": st["alert_email"]}
     return {"host": st["smtp_host"], "port": st["smtp_port"] or 587, "user": user, "password": pw, "to": st["alert_email"]}
 
 
@@ -8207,6 +8218,8 @@ def monitor_settings(payload: MonitorSettingsIn, admin: dict = Depends(require_o
     emails = [a.strip() for a in payload.alert_email.replace(";", ",").split(",") if a.strip()]
     if any(not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", a) for a in emails):
         raise HTTPException(status_code=400, detail="Check the email address")
+    if _is_gmail_smtp(payload.smtp_host) and payload.smtp_port not in GMAIL_SMTP_PORTS:
+        raise HTTPException(status_code=400, detail="Gmail sends only on port 587 (or 465). Change the port to 587.")
     if not 1 <= payload.smtp_port <= 65535:
         raise HTTPException(status_code=400, detail="Port must be a number like 587 or 465")
     values = {"alert_email": ", ".join(emails), "smtp_host": payload.smtp_host.strip().lower(),
