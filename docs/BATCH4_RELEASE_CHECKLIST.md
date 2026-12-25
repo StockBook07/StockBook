@@ -4,7 +4,7 @@ Prepared 2026-12-25. **Not merged, not live.** Live: `main` `62916dd` (Batch 3),
 
 ## Release candidate
 
-- PR **#147**, branch `security/batch4`, commit **`4c9fa035b1651baf754f22c3cbb89102de422e3b`** (CI: see Results).
+- PR **#147**, branch `security/batch4`, commit **see tracker (last: .gitignore + E: paths)** (CI: see Results).
 - Contains `main` (`62916dd`); nothing from BUG-T1, Tally v5, feedback, subscriptions or `commercial-readiness`.
 
 ## Scope

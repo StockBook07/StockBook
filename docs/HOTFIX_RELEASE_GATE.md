@@ -54,7 +54,7 @@ The passphrase is typed only in the server window when `openssl` asks; it is nev
 | 1 | Laptop PowerShell | `ssh -i <key file> ubuntu@<server>`; on the first connection compare the fingerprint with the one in Oracle Cloud (instance → console connection / boot log) before typing `yes` |
 | 2 | Server | download the script from a fixed commit (link given by Claude), then `sudo bash pre-release-backup.sh copy` — every line `check=ok` |
 | 3 | Server | `sudo bash pre-release-backup.sh lock` — passphrase twice; note the SHA-256 |
-| 4 | Laptop PowerShell | `scp -i <key file> ubuntu@<server>:pre-release-*.tar.enc C:\Stockbook-Backups\` then `Get-FileHash ... -Algorithm SHA256` = the same value |
+| 4 | Laptop PowerShell | `scp -i <key file> ubuntu@<server>:pre-release-*.tar.enc E:\Stockbook-Backups\` then `Get-FileHash ... -Algorithm SHA256` = the same value |
 | 5 | Server | `sudo bash pre-release-backup.sh check` — opens the locked copy in a temporary folder, checks every database, counts photos, deletes the folder |
 | 6 | Server | only after 4 and 5 passed: `sudo bash pre-release-backup.sh clean` (removes the download copy; the locked copy in `/var/lib/stockbook` stays) |
 
