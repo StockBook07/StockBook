@@ -1973,7 +1973,7 @@ def _security_checks(mid: int, logins: list) -> list:
     out.append({"ok": True, "text": "Every shop locks its Gmail / downloaded backups with a backup password"} if not unlocked
                else {"ok": None, "text": "No backup password yet (backups not locked): " + names(unlocked)})
     if broken:
-        out.append({"ok": False, "text": "Backup password must be set again (backups are going out unlocked): " + names(broken)})
+        out.append({"ok": False, "text": "Backup password must be set again (Gmail backups and downloads are stopped until then): " + names(broken)})
     off = _offsite_status()
     if not off:
         out.append({"ok": None, "text": "Off-site backup (outside this server) is not set up yet"})
@@ -7255,14 +7255,26 @@ def _backup_lock(conn: sqlite3.Connection) -> Optional[tuple]:
 
 def _backup_lock_broken(conn: sqlite3.Connection) -> bool:
     """A backup password was set, but its key can't be opened here any more (e.g. the shop moved to a new server
-    with another secret file). Backups then go out unlocked until the owner sets the backup password again,
-    so this is shown as a warning in Settings and in Master's checklist."""
+    with another secret file). No backup leaves the server unlocked then: the Gmail backup and the download
+    stop with a clear message (and the failed-backup email) until the owner sets the backup password again.
+    Settings and Master's checklist show it too."""
     raw = conn.execute("SELECT value FROM settings WHERE key = 'backup_lock_key'").fetchone()
     return bool(raw and raw[0]) and _backup_lock(conn) is None
 
 
+LOCK_BROKEN_MSG = ("The backup password must be set again (Settings > Backup password) before backups can go "
+                   "out: they are never sent unlocked once a password was set.")
+
+
+class BackupLockBroken(RuntimeError):
+    pass
+
+
 def _lock_if_set(conn: sqlite3.Connection, data: bytes) -> tuple:
-    """The backup, locked with the shop's backup password if it has one. Returns (bytes, locked)."""
+    """The backup, locked with the shop's backup password if it has one. Returns (bytes, locked).
+    Never falls back to an unlocked file when a password was set but can't be used here."""
+    if _backup_lock_broken(conn):
+        raise BackupLockBroken(LOCK_BROKEN_MSG)
     lk = _backup_lock(conn)
     return (backup_lock.lock(data, lk[0], lk[1]), True) if lk else (data, False)
 
@@ -7313,7 +7325,10 @@ def backup_download(request: Request, conn: sqlite3.Connection = Depends(get_db)
         user = get_current_user(request, conn)
         if user.get("role") != "admin":
             raise HTTPException(status_code=403, detail="Admin only")
-    data, locked = _lock_if_set(conn, _full_backup_zip())
+    try:
+        data, locked = _lock_if_set(conn, _full_backup_zip())
+    except BackupLockBroken as e:
+        raise HTTPException(status_code=409, detail=str(e))
     _put_settings(conn, {"backup_last_download": datetime.now(timezone.utc).isoformat()})
     name = f"stockbook-full-backup-{datetime.now():%Y-%m-%d_%H%M}.zip" + (backup_lock.SUFFIX if locked else "")
     return Response(content=data, media_type="application/octet-stream" if locked else "application/zip",
@@ -7425,8 +7440,13 @@ def run_gmail_backup(actor: Optional[dict] = None) -> dict:
             data, with_photos = _full_backup_zip(photos=False), False  # too big for Gmail: data only
         if len(data) > gmail_backup.MAX_ATTACHMENT:
             raise RuntimeError(f"The backup is {len(data) // 2**20} MB — too big for Gmail. Use Download full backup.")
-        with open_db() as conn:
-            data, locked = _lock_if_set(conn, data)
+        try:
+            with open_db() as conn:
+                data, locked = _lock_if_set(conn, data)
+        except BackupLockBroken as e:
+            with open_db() as conn:
+                _put_settings(conn, {"gbackup_error": f"{datetime.now():%d %b %H:%M}: {e}"[:400]})
+            raise
         name = f"stockbook-backup-{datetime.now():%Y-%m-%d}.zip" + (backup_lock.SUFFIX if locked else "")
         body = ("Stockbook backup — all data" + (" and medicine photos" if with_photos else " (photos left out: too big for Gmail)")
                 + f", made {datetime.now():%d %b %Y %H:%M}."

@@ -137,7 +137,8 @@ def test_opens_without_the_server(tmp_path):
 
 def test_moved_to_a_new_server_asks_to_set_the_password_again(tmp_path, monkeypatch):
     """B4-11: after a restore onto a server with another secret file, the saved key can't be opened. Backups
-    must not quietly go out unlocked: Settings and Master's checklist say to set the password again."""
+    must not go out unlocked: the download and Gmail backup stop, and Settings and Master's checklist say to set
+    the password again."""
     server, sent = setup(tmp_path, monkeypatch)
     import secretbox
     with TestClient(server.app) as c:
@@ -152,6 +153,20 @@ def test_moved_to_a_new_server_asks_to_set_the_password_again(tmp_path, monkeypa
         items = server._security_checks(1, [])
         bad = [x for x in items if "must be set again" in x["text"]]
         assert bad and bad[0]["ok"] is False
+        # Never a fall-back to an unlocked file: the download and the Gmail backup stop with a clear message
+        r = c.get("/api/backup/download", headers=a)
+        assert r.status_code == 409 and "set again" in r.json()["detail"]
+        got = []
+        monkeypatch.setattr(server.gmail_backup, "upload", lambda *x: got.append(x) or {})
+        with server.open_db() as conn:
+            server._put_settings(conn, {"gbackup_user": "one@gmail.com", "gbackup_password": "abcdabcdabcdabcd"})
+        try:
+            server.run_gmail_backup()
+            raise AssertionError("an unlocked Gmail backup was sent")
+        except server.BackupLockBroken:
+            pass
+        assert got == []
+        assert "set again" in (c.get("/api/gbackup", headers=a).json()["error"] or "")
         # Setting it again fixes it
         monkeypatch.setattr(secretbox, "_master", old + "-another-server")
         assert c.put("/api/backup/lock", json={"admin_password": "pw1234", "password": "shop-backup-10"}, headers=a).status_code == 200

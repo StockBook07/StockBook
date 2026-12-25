@@ -53,7 +53,7 @@ export default function BackupPasswordCard() {
       {st.broken && (
         <div className="mt-3 rounded-2xl border border-[#E8B4AA] bg-[#FDF0EC] p-3 text-sm text-[#8A2E1F]" data-testid="backup-password-broken">
           <b>Please set the backup password again.</b> This server can't use the backup password saved earlier (for example after
-          moving to a new server), so new backups are not locked. Older backups still open with the old password.
+          moving to a new server), so the Gmail backup and Download are stopped until you do: they are never sent unlocked. Older backups still open with the old password.
         </div>
       )}
       <div className="mt-3 rounded-2xl border border-[#F0D9A8] bg-[#FFF8E8] p-3 text-sm text-[#6B4E16]" data-testid="backup-password-warning">
