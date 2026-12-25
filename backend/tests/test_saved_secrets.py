@@ -31,9 +31,12 @@ def test_gmail_password_is_locked_and_never_shown(tmp_path, monkeypatch):
         assert r.status_code == 200 and APP_PW not in r.text and r.json()["password_saved"]
         # The old "eye" endpoint is gone
         assert c.get("/api/gmail-account/password", headers=a).status_code in (404, 405)
-        # Locked in the database (also the alert-email copy), never as typed
+        # Locked in the database, never as typed; the alert emails use the same login by reference: no second
+        # copy that a later password change could leave behind
         st = raw_settings(tmp_path)
-        assert st["gbackup_password"].startswith("sb2:") and st["smtp_password"].startswith("sb2:")
+        assert st["gbackup_password"].startswith("sb2:") and st["smtp_password"] == "" and st["alert_login"] == "gmail"
+        with server.open_db() as conn:
+            assert server._email_cfg(server._get_settings(conn, server.MONITOR_KEYS))["password"] == APP_PW
         assert APP_PW not in (tmp_path / "stockbook.db").read_bytes().decode("latin-1")
         # Stockbook itself can still use it
         with server.open_db() as conn:

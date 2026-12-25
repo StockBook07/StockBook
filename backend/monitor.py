@@ -125,10 +125,27 @@ def check_every_shop_backup(states: list, broken: list) -> Tuple[str, list]:
 OFFSITE_FREE_BYTES = 10 * 1024 ** 3
 
 
+OFFSITE_PROBLEMS = {
+    "unreadable": ("Off-site backup status can't be read",
+                   "The status file is there, but Stockbook may not read it, so failures would go unseen.",
+                   "Ask for help: the off-site status folder must stay readable by the app (owner root, group stockbook)."),
+    "damaged": ("Off-site backup status is damaged",
+                "The status file can't be understood, so it is not known whether the last off-site backup worked.",
+                "Open the server and run: sudo bash offsite-backup.sh run. " + BACKUP_FIRST),
+    "missing": ("Off-site backup status is missing",
+                "The off-site backup was set up here before, but its status file is gone: it is not known whether it still runs.",
+                "Open the server and run: sudo bash offsite-backup.sh status (and run). " + BACKUP_FIRST),
+}
+
+
 def check_offsite(status: dict, now: Optional[float] = None) -> Tuple[str, list]:
-    """status: offsite_status.json written by server-setup/offsite-backup.sh ({} = off-site backup not set up)."""
+    """status: offsite_status.json written by server-setup/offsite-backup.sh ({} = off-site backup never set up
+    here; {"_state": ...} = set up, but its status can't be used: unreadable, damaged or missing)."""
     if not status:
         return "Off-site backup", []
+    if status.get("_state"):
+        title, detail, action = OFFSITE_PROBLEMS.get(status["_state"], OFFSITE_PROBLEMS["damaged"])
+        return "Off-site backup", [issue("offsite-" + status["_state"], "warning", title, detail, action, 24)]
     now = now or time.time()
     got = _parse_time(status.get("last_ok"))
     if not status.get("ok"):
@@ -333,6 +350,53 @@ def _parse_time(text) -> Optional[float]:
 
 
 # ---------- Email ----------
+def check_alert_email(st: dict, now: Optional[float] = None) -> Tuple[str, list]:
+    """Can alert emails be sent? Shown on screen (Settings, Master), never emailed: email is what is broken."""
+    if not (st.get("alert_email") and st.get("smtp_host")):
+        return "Alert emails", []
+    if st.get("alert_check_ok") == "0":
+        return "Alert emails", [issue("alert-email-login", "critical", "Alert emails can't be sent",
+                                      "The mail login was refused: " + (st.get("alert_check_error") or "unknown error")[:200],
+                                      "Settings → Gmail account: save the current Gmail app password, then press Test.", 24)]
+    if st.get("monitor_email_error"):
+        return "Alert emails", [issue("alert-email-failed", "critical", "The last alert email could not be sent",
+                                      st["monitor_email_error"][:200],
+                                      "Settings → Alerts: press Send test email. If it fails, save the Gmail app password again.", 24)]
+    return "Alert emails", []
+
+
+def check_login(cfg: dict):
+    """Only signs in to the mail server (sends nothing). Raises when the login is refused or can't be made."""
+    server = _connect(cfg)
+    try:
+        if not (cfg.get("user") and cfg.get("password")):
+            raise RuntimeError("No mail login (address and app password) is saved")
+        try:
+            server.login(cfg["user"].strip(), cfg["password"])
+        except (smtplib.SMTPAuthenticationError, smtplib.SMTPServerDisconnected) as e:
+            raise RuntimeError("The mail server refused the saved address and app password "
+                               "(an old or removed Gmail app password?)") from e
+    finally:
+        try:
+            server.quit()
+        except Exception:
+            pass
+
+
+def _connect(cfg: dict):
+    host, port = (cfg.get("host") or "").strip(), int(cfg.get("port") or 587)
+    if not host:
+        raise ValueError("Email settings are not complete")
+    ctx = ssl.create_default_context()
+    if port == 465:
+        return smtplib.SMTP_SSL(host, port, timeout=20, context=ctx)
+    server = smtplib.SMTP(host, port, timeout=20)
+    server.ehlo()
+    server.starttls(context=ctx)
+    server.ehlo()
+    return server
+
+
 def send_email(cfg: dict, subject: str, body: str):
     """cfg: host, port, user, password, to. Port 465 = SSL, otherwise STARTTLS (587). Raises on failure."""
     host, port = (cfg.get("host") or "").strip(), int(cfg.get("port") or 587)

@@ -466,6 +466,7 @@ def init_db():
                 conn.execute(f"ALTER TABLE users ADD COLUMN {col} {kind}")
         _forget_readable_passwords(conn, user_cols)
         _lock_saved_secrets(conn)
+        _share_gmail_login(conn)
         # The Desk login (shop phone for visiting suppliers) is a third role: older databases only allow two
         users_sql = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").fetchone()[0]
         if "'desk'" not in users_sql and "CHECK (role IN ('admin', 'employee'))" in users_sql:
@@ -1977,6 +1978,9 @@ def _security_checks(mid: int, logins: list) -> list:
     off = _offsite_status()
     if not off:
         out.append({"ok": None, "text": "Off-site backup (outside this server) is not set up yet"})
+    elif off.get("_state"):
+        f = monitor.check_offsite(off)[1][0]
+        out.append({"ok": False, "text": f["title"] + ": " + f["detail"]})
     else:
         name, found = monitor.check_offsite(off)
         out.append({"ok": False, "text": found[0]["title"] + ": " + found[0]["detail"]} if found
@@ -1996,7 +2000,31 @@ def _security_checks(mid: int, logins: list) -> list:
             out.append({"ok": False, "text": "Gmail backup of your shop failed: " + g["gbackup_error"][:120]})
         else:
             out.append({"ok": False, "text": "Gmail backup of your shop has not worked in the last 36 hours"})
+    with shops.use(shops.MAIN), open_db() as conn:
+        out.append(_alert_email_line(_get_settings(conn, MONITOR_KEYS)))
     return out
+
+
+def _when(iso: str) -> str:
+    try:
+        return datetime.fromisoformat(iso).astimezone().strftime("%d %b %I:%M %p")
+    except (TypeError, ValueError):
+        return "never"
+
+
+def _alert_email_line(st: dict) -> dict:
+    """Master checklist: can the alert emails really be sent? (the one problem an email can't report)"""
+    if not (st["alert_email"] and st["smtp_host"]):
+        return {"ok": None, "text": "Alert emails are not set up (Settings → Alerts in your shop)"}
+    times = f"last sent {_when(st['monitor_email_at'])}, last checked {_when(st['alert_check_at'])}"
+    if st["alert_check_ok"] == "0":
+        return {"ok": False, "text": "ALERT EMAILS CAN'T BE SENT — the mail login was refused: "
+                + (st["alert_check_error"] or "")[:120] + f" ({times}). Save the Gmail app password again."}
+    if st["monitor_email_error"]:
+        return {"ok": False, "text": "Last alert email failed: " + st["monitor_email_error"][:120] + f" ({times})"}
+    if st["alert_check_ok"] != "1":
+        return {"ok": None, "text": f"Alert emails are set up, not checked yet ({times})"}
+    return {"ok": True, "text": f"Alert emails work ({times})"}
 
 
 @api_router.get("/master/security")
@@ -7425,6 +7453,104 @@ def _gbackup_creds(st: dict) -> tuple:
     return user, pw
 
 
+ALERT_LOGIN_KEYS = ("smtp_host", "smtp_user", "smtp_password", "gbackup_user", "gbackup_password", "alert_login")
+
+
+def _alert_shares_gmail(st: dict) -> bool:
+    """Do the alert emails use the shop's Gmail account (the same login as the Gmail backup)?
+    `alert_login` says it explicitly ("gmail" = shared, "own" = its own login); older saves are worked out:
+    a Gmail server and the same (or no) address as the backup card."""
+    if st.get("alert_login") in ("gmail", "own"):
+        return st["alert_login"] == "gmail"
+    if "gmail" not in (st.get("smtp_host") or ""):
+        return False
+    au, gu = (st.get("smtp_user") or "").strip().lower(), (st.get("gbackup_user") or "").strip().lower()
+    return not au or not gu or au == gu
+
+
+def _alert_login(st: dict) -> tuple:
+    """(address, password) the alert emails sign in with: the shared Gmail login, or the alert's own."""
+    if _alert_shares_gmail(st):
+        return _gbackup_creds(st)
+    return (st.get("smtp_user") or "").strip(), st.get("smtp_password") or ""
+
+
+def _share_gmail_login(conn: sqlite3.Connection):
+    """Keep ONE saved copy of the shop's Gmail app password. Before, the alert emails kept their own copy, which
+    was not changed when the Gmail backup password was changed, so alerts silently stopped. Runs at start-up and is
+    safe to run again: when both use the same Gmail address, the alert's copy is moved into the shared login."""
+    st = _get_settings(conn, ALERT_LOGIN_KEYS)
+    if st["alert_login"] in ("gmail", "own"):
+        return
+    if not _alert_shares_gmail(st):
+        _put_settings(conn, {"alert_login": "own"})
+        return
+    values = {"alert_login": "gmail", "smtp_password": ""}
+    if not st["gbackup_password"] and st["smtp_password"]:
+        values["gbackup_password"] = st["smtp_password"]
+    if not (st["gbackup_user"] or "").strip() and (st["smtp_user"] or "").strip():
+        values["gbackup_user"] = st["smtp_user"].strip()
+    _put_settings(conn, values)
+
+
+def _unshare_alert_login(conn: sqlite3.Connection, new_backup_user: str):
+    """The Gmail backup moves to another address: the alert emails keep the login they had (their own now)."""
+    st = _get_settings(conn, ALERT_LOGIN_KEYS)
+    if not _alert_shares_gmail(st):
+        return
+    user, pw = _alert_login(st)
+    if user and new_backup_user and user.lower() != new_backup_user.lower():
+        _put_settings(conn, {"alert_login": "own", "smtp_user": user, "smtp_password": pw})
+
+
+def _verify_email_logins(conn: sqlite3.Connection, which=("backup", "alerts")) -> list:
+    """Sign in (send nothing) with every service that uses a saved email login, and keep each result:
+    run after a password change so a stale copy can never go unnoticed. Never shows a password."""
+    st = _get_settings(conn, MONITOR_KEYS + ("gbackup_on",))
+    now = datetime.now(timezone.utc).isoformat()
+    out = []
+
+    def clean(e, pw):
+        msg = str(e) if isinstance(e, RuntimeError) else f"Could not reach the mail server: {e}"
+        return (msg.replace(pw, "•" * 8) if pw else msg)[:300]
+
+    if "backup" in which:
+        user, pw = _gbackup_creds(st)
+        if user and pw:
+            try:
+                gmail_backup.check_login(user, pw)
+                _put_settings(conn, {"gmail_test_ok": "1", "gmail_test_at": now, "gmail_test_error": ""})
+                out.append({"service": "Gmail backup", "ok": True, "error": ""})
+            except Exception as e:
+                _put_settings(conn, {"gmail_test_ok": "0", "gmail_test_at": now, "gmail_test_error": clean(e, pw)})
+                out.append({"service": "Gmail backup", "ok": False, "error": clean(e, pw)})
+    if "alerts" in which and st["alert_email"] and st["smtp_host"]:
+        cfg = _email_cfg(st)
+        try:
+            monitor.check_login(cfg)
+            _put_settings(conn, {"alert_check_ok": "1", "alert_check_at": now, "alert_check_error": ""})
+            out.append({"service": "Alert emails", "ok": True, "error": ""})
+        except Exception as e:
+            _put_settings(conn, {"alert_check_ok": "0", "alert_check_at": now, "alert_check_error": clean(e, cfg["password"])})
+            out.append({"service": "Alert emails", "ok": False, "error": clean(e, cfg["password"])})
+    return out
+
+
+def _verify_email_logins_soon():
+    """After a password change: check every dependent service in the background (the save stays quick)."""
+    if os.environ.get("STOCKBOOK_NO_BACKGROUND") == "1":
+        return
+    sid = shops.current()
+
+    def run():
+        try:
+            with shops.use(sid), open_db() as c:
+                _verify_email_logins(c)
+        except Exception:
+            logger.exception("Checking the email logins failed")
+    threading.Thread(target=run, daemon=True).start()
+
+
 def run_gmail_backup(actor: Optional[dict] = None) -> dict:
     """Whole Stockbook (database + photos) as one .zip into Gmail > Stockbook Backup; older one to Trash.
     Runs every 12 hours (12:00 AM and 12:00 PM)."""
@@ -7531,8 +7657,11 @@ def gbackup_settings(payload: GmailBackupIn, admin: dict = Depends(require_admin
     if payload.password is not None:
         pw = payload.password.replace(" ", "")
         values["gbackup_password"] = pw or ""
+    _unshare_alert_login(conn, user)
     _put_settings(conn, values)
     log_activity(conn, admin, "Changed Gmail backup", ("on" if payload.on else "off") + (f", {user}" if user else ""))
+    if payload.password is not None:
+        _verify_email_logins_soon()
     return _gbackup_status(conn)
 
 
@@ -7546,10 +7675,11 @@ def _gmail_account(conn: sqlite3.Connection) -> dict:
     """Never the password itself: whether one is saved, and the last connection test."""
     st = _get_settings(conn, GBACKUP_KEYS)
     user, pw = _gbackup_creds(st)
-    t = _get_settings(conn, ["gmail_test_ok", "gmail_test_at", "gmail_test_error"])
+    t = _get_settings(conn, ["gmail_test_ok", "gmail_test_at", "gmail_test_error", "alert_login"])
     return {"user": user, "password_saved": bool(pw), "last_test_at": t["gmail_test_at"] or None,
             "last_test_ok": t["gmail_test_ok"] == "1", "last_test_error": t["gmail_test_error"] or "",
-            "last_backup_ok": st["gbackup_last_ok"] or None}
+            "last_backup_ok": st["gbackup_last_ok"] or None,
+            "used_by_alerts": _alert_shares_gmail({**st, "alert_login": t["alert_login"]})}
 
 
 @api_router.get("/gmail-account")
@@ -7563,7 +7693,7 @@ def remove_gmail_password(admin: dict = Depends(require_admin), conn: sqlite3.Co
     Also remove it in the Google account (Manage your Google Account → Security → App passwords)."""
     st = _get_settings(conn, GBACKUP_KEYS)
     values = {"gbackup_password": "", "gmail_test_ok": "", "gmail_test_at": ""}
-    if "gmail" in (st["smtp_host"] or ""):
+    if "gmail" in (st["smtp_host"] or "") and (st["smtp_user"] or "").strip().lower() in ("", _gbackup_creds(st)[0].lower()):
         values["smtp_password"] = ""
     _put_settings(conn, values)
     log_activity(conn, admin, "Removed the Gmail app password")
@@ -7585,10 +7715,13 @@ def set_gmail_account(payload: GmailAccountIn, admin: dict = Depends(require_adm
         _, old = _gbackup_creds(st)
         sealed = old or ""
     values = {"gbackup_user": user, "gbackup_password": sealed}
-    if not st["smtp_host"] or "gmail" in st["smtp_host"]:  # the alert emails use the same Gmail account
-        values.update({"smtp_host": "smtp.gmail.com", "smtp_port": "587", "smtp_user": user, "smtp_password": sealed})
+    if not st["smtp_host"] or "gmail" in st["smtp_host"]:
+        # the alert emails use the same Gmail account: a reference to this one login, not a second copy
+        values.update({"smtp_host": "smtp.gmail.com", "smtp_port": "587", "smtp_user": user, "smtp_password": "",
+                       "alert_login": "gmail"})
     _put_settings(conn, values)
     log_activity(conn, admin, "Set the Gmail app password" if payload.password else "Changed the Gmail account", user)
+    _verify_email_logins_soon()
     return _gmail_account(conn)
 
 
@@ -7607,7 +7740,8 @@ def test_gmail_account(_: dict = Depends(require_admin), conn: sqlite3.Connectio
         conn.commit()
         raise HTTPException(status_code=400, detail=msg)
     _put_settings(conn, {"gmail_test_ok": "1", "gmail_test_at": now, "gmail_test_error": ""})
-    return {"ok": True, "user": user}
+    return {"ok": True, "user": user, "checks": [{"service": "Gmail backup", "ok": True, "error": ""}]
+            + _verify_email_logins(conn, which=("alerts",))}
 
 
 @api_router.post("/gbackup/now")
@@ -7722,7 +7856,11 @@ def seed_admin():
 # ---------- Health & threat monitor (email alerts) ----------
 MONITOR_KEYS = ("gbackup_on", "gbackup_last_ok", "gbackup_error", "alert_email", "smtp_host", "smtp_port", "smtp_user", "smtp_password", "site_host",
                 "monitor_last", "monitor_sent", "monitor_admins", "monitor_counts", "monitor_heavy_at",
-                "monitor_email_error", "monitor_email_at", "backup_last_download", "monitor_auto", "monitor_slot")
+                "monitor_email_error", "monitor_email_at", "backup_last_download", "monitor_auto", "monitor_slot",
+                "gbackup_user", "gbackup_password", "alert_login", "alert_check_ok", "alert_check_at", "alert_check_error",
+                "monitor_email_log", "monitor_email_held")
+ALERT_EMAILS_PER_DAY = 6  # at most this many alert emails in 24 hours; more problems wait (they stay on screen)
+ALERT_LOGIN_CHECK_HOURS = 24
 MONITOR_EVERY_HOURS = 6  # full health check at 12 AM, 6 AM, 12 PM and 6 PM
 
 
@@ -7748,23 +7886,42 @@ def monitor_poke():
 
 
 def _email_cfg(st: dict) -> dict:
-    return {"host": st["smtp_host"], "port": st["smtp_port"] or 587, "user": st["smtp_user"],
-            "password": st["smtp_password"] or "", "to": st["alert_email"]}
+    user, pw = _alert_login(st)
+    return {"host": st["smtp_host"], "port": st["smtp_port"] or 587, "user": user, "password": pw, "to": st["alert_email"]}
 
 
 OFFSITE_STATUS_FILE = Path(os.environ.get("STOCKBOOK_OFFSITE_STATUS") or "/var/lib/stockbook-offsite/offsite_status.json")
 
 
 def _offsite_status() -> dict:
-    """The last result of the nightly off-site backup (server-setup/offsite-backup.sh), {} if not set up.
-    Read from the script's root-owned folder (the app may read, not change it); versions before PR #148 wrote it
-    in the data folder, which is still read when the new file is not there yet."""
+    """The last result of the nightly off-site backup (server-setup/offsite-backup.sh).
+    {} = never set up here. A status that can't be used comes back as {"_state": "unreadable" | "damaged" |
+    "missing"}, so it is warned about instead of looking like "not set up". Read from the script's root-owned folder
+    (the app may read, not change it); versions before PR #148 wrote it in the data folder, still read as a fallback."""
+    seen = DATA_DIR / ".offsite_seen"  # it worked here once: from then on a missing status is a problem
     for f in (OFFSITE_STATUS_FILE, DATA_DIR / "offsite_status.json"):
         try:
-            return json.loads(f.read_text())
-        except (OSError, ValueError):
+            raw = f.read_text()
+        except FileNotFoundError:
             continue
-    return {}
+        except OSError:
+            return {"_state": "unreadable"}
+        try:
+            st = json.loads(raw)
+        except ValueError:
+            return {"_state": "damaged"}
+        if not isinstance(st, dict) or "ok" not in st:
+            return {"_state": "damaged"}
+        try:
+            seen.touch()
+        except OSError:
+            pass
+        return st
+    try:
+        known = seen.exists() or OFFSITE_STATUS_FILE.parent.exists()
+    except OSError:
+        return {"_state": "unreadable"}
+    return {"_state": "missing"} if known else {}
 
 
 def _every_shop_backup() -> tuple:
@@ -7792,6 +7949,11 @@ def run_monitor(heavy: Optional[bool] = None, send: bool = True) -> dict:
     with _monitor_lock, open_db() as conn:
         st = _get_settings(conn, MONITOR_KEYS)
         now = time.time()
+        # Once a day: sign in to the alert mail server (sends nothing), so a refused login is seen on screen
+        if send and st["alert_email"] and st["smtp_host"] and \
+                now - (monitor._parse_time(st["alert_check_at"]) or 0) > ALERT_LOGIN_CHECK_HOURS * 3600:
+            _verify_email_logins(conn, which=("alerts",))
+            st = _get_settings(conn, MONITOR_KEYS)
         if heavy is None:
             heavy = now - float(st["monitor_heavy_at"] or 0) > 6 * 3600
         first = conn.execute("SELECT MIN(created_at) FROM users").fetchone()[0]
@@ -7804,6 +7966,7 @@ def run_monitor(heavy: Optional[bool] = None, send: bool = True) -> dict:
             monitor.check_gmail_backup(st["gbackup_on"] == "1", st["gbackup_last_ok"], st["gbackup_error"], now),
             monitor.check_every_shop_backup(*_every_shop_backup()),
             monitor.check_offsite(_offsite_status(), now),
+            monitor.check_alert_email(st, now),
             monitor.check_logins(list(_failed_logins), now),
             monitor.check_errors(list(_server_errors), now),
         ]
@@ -7836,23 +7999,34 @@ def run_monitor(heavy: Optional[bool] = None, send: bool = True) -> dict:
         sent = {k: v for k, v in json.loads(st["monitor_sent"] or "{}").items() if now - v < 400 * 86400}
         due = [i for i in issues if now - sent.get(i["key"], 0) > i["repeat_hours"] * 3600]
         email_error = st["monitor_email_error"]
+        # No alert email about the alert email itself: that problem is shown on screen (Settings and Master)
+        due = [i for i in due if not i["key"].startswith("alert-email")]
+        log = [t for t in json.loads(st["monitor_email_log"] or "[]") if now - t < 86400]
+        held = st["monitor_email_held"]
+        if due and send and st["alert_email"] and st["smtp_host"] and len(log) >= ALERT_EMAILS_PER_DAY:
+            held = f"{len(due)} alert(s) not emailed at {time.strftime('%d %b %H:%M')}: {ALERT_EMAILS_PER_DAY} were already sent in 24 hours"
+            due = []
         if due and send and st["alert_email"] and st["smtp_host"]:
             subject, body = monitor.alert_email(due, st["site_host"])
+            cfg = _email_cfg(st)
             try:
-                monitor.send_email(_email_cfg(st), subject, body)
+                monitor.send_email(cfg, subject, body)
                 for i in due:
                     sent[i["key"]] = now
-                email_error = ""
+                email_error, held = "", ""
+                log.append(now)
                 _put_settings(conn, {"monitor_email_at": datetime.now(timezone.utc).isoformat()})
                 log_activity(conn, None, "Sent alert email", subject[:200])
             except Exception as e:
-                email_error = f"{time.strftime('%d %b %H:%M')}: {e}"[:300]
-                logger.warning("Alert email failed: %s", e)
+                msg = str(e).replace(cfg["password"], "•" * 8) if cfg["password"] else str(e)
+                email_error = f"{time.strftime('%d %b %H:%M')}: {msg}"[:300]
+                logger.warning("Alert email failed: %s", msg)
         result = {"checked_at": datetime.now(timezone.utc).isoformat(), "full": bool(heavy),
                   "full_at": datetime.now(timezone.utc).isoformat() if heavy else last.get("full_at", last.get("checked_at")),
                   "checks": [{"name": n, "ok": not f} for n, f in checks], "issues": issues}
         _put_settings(conn, {"monitor_last": json.dumps(result), "monitor_sent": json.dumps(sent),
-                             "monitor_email_error": email_error})
+                             "monitor_email_error": email_error, "monitor_email_log": json.dumps(log),
+                             "monitor_email_held": held})
         return result
 
 
@@ -7902,9 +8076,12 @@ def _monitor_status(conn: sqlite3.Connection) -> dict:
     st = _get_settings(conn, MONITOR_KEYS)
     return {
         "alert_email": st["alert_email"], "smtp_host": st["smtp_host"], "smtp_port": int(st["smtp_port"] or 587),
-        "smtp_user": st["smtp_user"], "password_saved": bool(st["smtp_password"]), "site_host": st["site_host"],
+        "smtp_user": _alert_login(st)[0], "password_saved": bool(_alert_login(st)[1]), "site_host": st["site_host"],
         "email_ready": bool(st["alert_email"] and st["smtp_host"]),
         "email_error": st["monitor_email_error"], "email_at": st["monitor_email_at"],
+        "shared_gmail_login": _alert_shares_gmail(st), "login_checked_at": st["alert_check_at"] or None,
+        "login_ok": None if st["alert_check_ok"] == "" else st["alert_check_ok"] == "1",
+        "login_error": st["alert_check_error"], "email_held": st["monitor_email_held"],
         "last": json.loads(st["monitor_last"] or "{}"), "backup_last_download": st["backup_last_download"],
         "auto": st["monitor_auto"] != "0", "every_hours": MONITOR_EVERY_HOURS,
         "next_full": _monitor_next() if st["monitor_auto"] != "0" else None,
@@ -7940,12 +8117,36 @@ def monitor_settings(payload: MonitorSettingsIn, admin: dict = Depends(require_o
     values = {"alert_email": ", ".join(emails), "smtp_host": payload.smtp_host.strip().lower(),
               "smtp_port": str(payload.smtp_port), "smtp_user": payload.smtp_user.strip(),
               "site_host": payload.site_host.strip().lower()}
+    st = _get_settings(conn, ALERT_LOGIN_KEYS)
+    gmail_user = (st["gbackup_user"] or "").strip().lower()
+    # Same Gmail account as the Gmail backup (or the backup has none of its own) = one shared login.
+    # Another address = its own login: a password of one account is never copied to another.
+    shared = "gmail" in values["smtp_host"] and (not values["smtp_user"] or not gmail_user
+                                                  or values["smtp_user"].lower() == gmail_user)
+    values["alert_login"] = "gmail" if shared else "own"
     if payload.smtp_password is not None:
         pw = payload.smtp_password.replace(" ", "") if "gmail" in values["smtp_host"] else payload.smtp_password
-        values["smtp_password"] = pw or ""
+        if shared:  # the one shared Gmail login: the Gmail backup gets the new password too
+            values["gbackup_password"] = pw or ""
+            if not gmail_user and values["smtp_user"]:
+                values["gbackup_user"] = values["smtp_user"]
+        else:
+            values["smtp_password"] = pw or ""
+    elif not shared and (_alert_shares_gmail(st) or values["smtp_user"].lower() != (st["smtp_user"] or "").strip().lower()):
+        values["smtp_password"] = ""  # another account than before: its password is needed, never another's
+    if shared:
+        values["smtp_password"] = ""
     _put_settings(conn, values)
     log_activity(conn, admin, "Changed alert email settings", values["alert_email"] or "no email")
+    if payload.smtp_password is not None:
+        _verify_email_logins_soon()
     return _monitor_status(conn)
+
+
+@api_router.post("/monitor/check-logins")
+def monitor_check_logins(_: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db)):
+    """Check now that the Gmail backup and the alert emails can still sign in (sends nothing)."""
+    return {"checks": _verify_email_logins(conn), **_monitor_status(conn)}
 
 
 @api_router.post("/monitor/test-email")
