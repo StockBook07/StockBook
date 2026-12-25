@@ -30,23 +30,59 @@ place and is now filed under the prompt below that owns it. **Status words:** *d
 *developed* (on a branch), *tested* (automatic tests pass on a branch), *deployed* (live), *verified* (checked live by
 the owner or on the live server), *planned* (not started). A planned item is **not** built yet.
 
-| # | Prompt | Status (2026-12-16) |
+| # | Prompt | Status (2026-12-25) |
 |---|---|---|
-| 1 | Application audit | done |
-| 2 | Emergency protection, backup and release safety | done: PR #143 live and verified; pre-release backups in use |
-| 3 | Authentication, security and infrastructure protection | **in progress** — Batch 1 live and verified (PR #144); Batch 2 live and verified (PR #145, build `66e8551f`; owner turned on Master 2-step and checked it); Batch 3 (multi-shop authorization audit, audit logs, Security Centre) and Batch 4 (per-pharmacy backup encryption, controlled release, private repository, staging) next |
-| 4 | Database reliability, offline functionality, scalability and data portability | planned |
-| 5 | Legal protection, privacy, AI data governance and integration licensing (also the earlier medicine-safety drafts) | planned |
-| 6 | Modern UI/UX, accessibility, multilingual support and Help Centre | planned |
-| 7 | Intelligent digital shortbook | planned |
-| 8 | Supplier, ordering, returns and procurement management | planned |
-| 9 | Universal accounting integrations and smart inventory intelligence | planned (Tally enrichment developed on `commercial-readiness`, not released; BUG-T1 fix developed separately, not released) |
-| 10 | Subscriptions, payments and support benefits | planned |
-| 11 | SB Master: Customer Support Centre, Security Centre, Integration Management Centre, Technology Health Centre | planned (a first, small Master security screen ships with Prompt 3 Batch 2) |
-| 12 | AI Assistant, RAG, Knowledge Centre, diagnostics and AI cost management | planned (only knowledge collection has started — see `KNOWLEDGE_BASE.md`) |
-| 13 | Official website, customer onboarding, growth and vendor partnerships | planned |
-| 14 | Complete testing, compatibility, scalability and pharmacy pilot | planned |
-| 15 | Commercial launch, continuous modernization and long-term maintenance | planned |
+| 1 | Application audit | done; inventories kept current (`STOCKBOOK_FEATURE_INVENTORY.md`, `API_ACCESS_INVENTORY.md`, `STOCKBOOK_SECURITY_AUDIT.md`) |
+| 2 | Backups, data protection and release safety | done and verified: PR #143; encrypted pre-release backups; nightly off-site backup (age, write-only private bucket, 30-day lock), laptop key opens it. **Open:** pen-drive key copy, full real-data restore drill |
+| 3 | Authentication, security and infrastructure | **in review.** Batches 1–4 deployed (PRs #144–#147); Batches 1–3 owner-verified; Batch 4 server-verified 25 Dec, owner phone checks partly done. **Open:** PR #148 (off-site status visible to the app), shop backup password and controlled release still off (owner turns on), pen-drive key copy, staging, real-data DR drill, Tally key rotation, private repository, Ubuntu updates |
+| 4 | Database reliability, offline, scalability, portability | planned (next, after Prompt 3 review) |
+| 5 | Legal, privacy, data governance, AI disclosure, licensing | planned |
+| 6 | Modern UI/UX, accessibility, Hindi/English/Punjabi, Hinglish guidance, Help & Support entry | planned |
+| 7 | Intelligent digital shortbook | planned (today's shortbook is live and is the base) |
+| 8 | Suppliers, orders, returns, procurement | planned (supplier board, returns live) |
+| 9 | Universal accounting integration and inventory intelligence | planned. Tally v4 live; Tally v5 enrichment developed (not released, not tested on real Tally); BUG-T1 fix developed separately (not released) |
+| 10 | Subscriptions, payments, commercial model | planned. Prices and limits are proposals only |
+| 11 | SB Master business control centre | partly: Security Centre and shop devices live (Batch 3); support, integration, AI knowledge, technology health and analytics centres planned |
+| 12 | AI ecosystem (assistant, RAG, gateway, knowledge centre, evaluation, cost control) | planned; verified knowledge collection started (`KNOWLEDGE_BASE.md`, `knowledge/kb.jsonl`) |
+| 13 | Official website, acquisition, support | planned |
+| 14 | QA, compatibility, pharmacy pilot | planned (automatic test suite and CI exist) |
+| 15 | Commercial launch and continuous evolution | planned (maintenance schedule written in `ENGINEERING_STANDARDS.md`) |
+
+The full wording of every prompt is in `MASTER_DIRECTIVE.md` (owner's directive of 2026-12-25, the source of truth).
+
+### Added by the 25 Dec directive (all planned; none built by writing them down)
+
+| Requirement | Prompt |
+|---|---|
+| Product philosophy: minimum necessary data, complement (not replace) accounting software | all |
+| Continuously updated inventories (features, APIs, schemas, dependencies, auth, integrations, infrastructure, technical debt) | 1 |
+| Immutable backup protection, independent recovery copies, provider migration; no plaintext fall-back | 2 (no plaintext fall-back: deployed with Batch 4) |
+| Interrupted-migration recovery, money and timezone correctness, Unicode, provenance, open-format exports, documented schemas, conflict handling, measured scaling for 100 / 1,000 / 10,000 shops | 4 |
+| Legal set (terms, privacy, AUP, refunds, AI and third-party disclosures, grievance, incident response, IP/trademark, open-source licences, vendor permissions, liability), reviewed by an Indian lawyer; not clinical software | 5 |
+| Design system, light/dark, low-bandwidth, affordable phones, **Punjabi**, Hinglish guidance, Help & Support entry, feedback moderated in Master | 6 |
+| Shortbook: duplicate prevention, priority ordering, partial deliveries, repeat patterns, customer requests | 7 |
+| Effective unit cost, scheme normalisation, delivery performance, savings analysis; historical rate ≠ current offer; approval before orders | 8 |
+| Candidate list of 20+ accounting products, verified integration registry, common engine + adapters, versioned connector interface, capability declarations, lawful methods only, Connector SDK; sync safeguards; read-only first | 9 |
+| Free / Plus / Pro proposals (₹0 / ₹149 / ₹299 a month; 3/6/15 users, 5/10/25 devices), one branch per subscription, graceful downgrade, no loss of records after expiry | 10 |
+| Master: shop management, customer support, integration management, AI knowledge, technology health and business analytics centres; measured data only; least privilege | 11 |
+| Assistant in app and website, EN/HI/Hinglish/PA, identifies as AI; structured knowledge records; RAG; provider-independent gateway; evaluation set; prompt-injection limits; cost limits; notebook/invoice scan allowances to validate | 12 |
+| Website with help centre, tickets, status page, release notes, compatibility list; shared support system; consent-based testimonials only | 13 |
+| Real Android, Windows and accounting software tests; pilot metrics | 14 |
+| Launch readiness, incident response, permanent modernization | 15 |
+| Engineering standards: SBOM, EOL detection, licence checks, certificate expiry, maintenance calendar, release workflow with staging, succession documents, cost tracking | standards (all prompts) |
+
+### Overlaps merged and decisions superseded (25 Dec)
+
+| Item | Resolution |
+|---|---|
+| Directive lists Batch 4 as "final release preparation" | Superseded by fact: Batch 4 deployed 25 Dec (PR #147, build `539ec8ad`) |
+| Release workflow step 5 "staging validation" | No staging exists yet (Oracle free capacity unavailable; laptop WSL guide written). Until then releases use isolated tests in the development container with synthetic data, and this is stated in each release checklist |
+| Prompt 11 "first small Master security screen with Batch 2" | Done in Batch 3 as the Security Centre; Prompt 11 extends it |
+| Help Centre listed under 6 and website under 13 | Help & Support entry and in-app help: 6; public help centre and tickets: 13; ticket handling in Master: 11 — one shared support system |
+| Multilingual: Hindi + English earlier; directive adds Punjabi | Punjabi added to Prompt 6 and 12 |
+| C3 (trial that pauses a shop) | Directive confirms a permanent Free plan (Prompt 10) |
+| CLAUDE.md "merge into main yourself" | Remains superseded by controlled releases (C1); every merge needs the owner's written approval |
+| Strategy documents on a public repository | Business plans in `docs/` are visible while the repository is public; no security secrets are in them. Private repository transition stays an owner decision |
 
 ### Permanent requirements (all planned unless a status says otherwise)
 

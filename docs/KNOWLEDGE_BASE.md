@@ -16,7 +16,12 @@ Each entry: **ID · Topic · Applies to (version) · Verified how · Content**.
 | KB-F005 | Master 2-step login | live since 2026-12-16 (PR #145) | owner set it up on the live server and checked: app code, recovery code once only, old login logged out, one device logged out | Master → Account → Security → Turn on. Scan the QR with any free authenticator app, type the code, write the 10 recovery codes on paper. Turning it on logs out other devices. |
 | KB-F006 | Master login time limit | live since 2026-12-16 | automatic + browser tests | Master logs out after 24 hours, or 30 minutes without use; the screen returns to the login page with a message. |
 
-| KB-F007 | Security records in Activity | on branch (Batch 3), not live | automatic tests | Entries about logins, passwords, keys and blocks can't be deleted from Activity; they are kept a year. Other entries can be deleted. |
+| KB-F007 | Security records in Activity | live since 2026-12-17 (PR #146) | owner's phone test | Entries about logins, passwords, keys and blocks can't be deleted from Activity; they are kept a year. Other entries can be deleted. |
+
+| KB-F008 | Shop backup password | live since 2026-12-25 (PR #147), off until set | automatic tests; live server check | Settings → Backup password. Locks Gmail and downloaded backups. Write it on paper: a locked backup can't be opened without it. If the server can't use it (new server), backups stop instead of going out unlocked. |
+| KB-F009 | Gmail backup Test button | live since 2026-12-25 | automatic tests | Settings → Gmail backup → Test checks the Gmail login without sending a backup. |
+
+Structured copy for the Help Centre and AI: `knowledge/kb.jsonl` (format in `knowledge/README.md`).
 
 ## Messages and what they mean
 | ID | Message | Meaning / what to do |
@@ -27,11 +32,15 @@ Each entry: **ID · Topic · Applies to (version) · Verified how · Content**.
 | KB-M004 | "That code is not right (or was already used). Try the newest code." | Wrong or reused 2-step code. Check the phone's time is automatic; use the newest code or an unused recovery code. |
 | KB-M005 | "Wrong or missing Tally upload key" | The Tally computer's key does not match Settings → Computer keys. Run Setup-Auto-Upload.bat again with the current key. |
 
+| KB-M006 | "The backup password must be set again…" | The saved backup password can't be used on this server; backups are stopped until it is set again, never sent unlocked. |
+
 ## Troubleshooting
 | ID | Problem | Confirmed solution |
 |---|---|---|
 | KB-T001 | Offline entries not sending after a login change | Entries stay on the phone under the login that made them; log in again as that person and they send. They are never moved to another login. |
 | KB-T002 | Lost phone and Master recovery codes | Only the server administrator can turn 2-step off, from the server (see runbook). Then log in with the password and turn 2-step on again. |
+
+| KB-T003 | Tally "not connected right now" | Shop computer off, Tally closed or upload script stopped. Turn it on, open Tally, press Sync now; turn on Automatic sync. |
 
 ## Compatibility
 | ID | Item | Status |
