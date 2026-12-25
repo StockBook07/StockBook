@@ -45,7 +45,12 @@ if st["ok"]:
     st["last_ok"] = st["time"]
 elif old.get("last_ok"):
     st["last_ok"] = old["last_ok"]
-json.dump(st, open(path, "w"), indent=1)
+with open(path, "w") as f:
+    json.dump(st, f, indent=1)
+# The app (user stockbook) reads this to show the off-site line in Master and to send alerts. It holds no
+# secret (time, result, file name, size, checksum), so it must not stay root-only like the rest (umask 077).
+import os
+os.chmod(path, 0o644)
 PY
 }
 
