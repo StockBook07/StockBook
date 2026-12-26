@@ -210,7 +210,7 @@ owner's private closure report, because this repository is public.
 | P3-07 | Ubuntu updates and restart | Medium | Known system flaws stay open | Updates installed; app and timers run after restart | Claude, in a quiet hour with approval |
 | P3-08 | Staging server (B4-09) | Medium | Changes go straight to live | A test copy runs on a separate server | Owner (Oracle capacity) |
 | P3-09 | Retire old backups made before the backup password | Medium | Those files open without a password | Restore drill passed, owner approved the file list | Claude, after owner approval |
-| P3-10 | Remove obsolete laptop tasks (checked: they protect nothing) | Low | None; they already fail | Settings exported and tasks disabled 26 Dec; removal waits for the owner's Windows permission | Owner, with Claude |
+| P3-10 | Remove obsolete laptop tasks (checked: they protect nothing) | Low | None; they already fail | **Done 26 Dec**: settings exported, tasks disabled, then removed | Owner, with Claude |
 | P3-11 | Update Pillow and frontend build tools | Low | Low | Tests and build pass; separate small release | Claude |
 
 The slow first search moves to Prompt 4, first batch.
