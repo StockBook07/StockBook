@@ -212,5 +212,6 @@ owner's private closure report, because this repository is public.
 | P3-09 | Retire old backups made before the backup password | Medium | Those files open without a password | Restore drill passed, owner approved the file list | Claude, after owner approval |
 | P3-10 | Remove obsolete laptop tasks (checked: they protect nothing) | Low | None; they already fail | **Done 26 Dec**: settings exported, tasks disabled, then removed | Owner, with Claude |
 | P3-11 | Update Pillow and frontend build tools | Low | Low | Tests and build pass; separate small release | Claude |
+| P3-12 | Hosting provider may reclaim an idle free server (7-day CPU 95th percentile and network under 20%) | High | The live app could be stopped | 7-day CPU and network figures checked; a response plan and an outside uptime alert are in place | Owner (figures), Claude (plan) |
 
 The slow first search moves to Prompt 4, first batch.
