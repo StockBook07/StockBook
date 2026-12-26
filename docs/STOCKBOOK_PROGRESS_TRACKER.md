@@ -202,15 +202,15 @@ owner's private closure report, because this repository is public.
 | # | Open task | Priority | Risk | Done when | Responsible |
 |---|---|---|---|---|---|
 | P3-01 | Tighten server file permissions | High | Data readable more widely than needed | **Done 26 Dec**, access checks and an off-site run passed; 9 PM nightly run still to see | Claude (owner approved) |
-| P3-02 | Rotate server access key | High | An old key stays valid | New key works, old one refused, old copies removed. **In progress, owner approved 26 Dec** | Claude and owner |
+| P3-02 | Rotate server access key | High | An old key stays valid | **Done 26 Dec**: new and emergency keys log in, old key refused everywhere, old copies removed | Claude and owner |
 | P3-03 | Restore drill with real data | High | Recovery time unknown | App runs from an off-site copy, login works, counts match | Claude and owner |
 | P3-04 | Make repository or internal docs private (DOC-01) | High | Security documents are public | Docs need a login; updates still work | Owner decision |
-| P3-05 | Password on the external recovery-key copy | High | Whoever holds the disk holds the key | Protected copy opens a real backup; open copy removed | Owner, with Claude |
+| P3-05 | Password on the external recovery-key copy | High | Whoever holds the disk holds the key | **Done 26 Dec**: protected copy opened a real backup; open copy removed from the disk | Owner, with Claude |
 | P3-06 | Rotate the Tally key | Medium | An old key could be reused | Sync works with the new key; old one refused | Owner, at the shop's Tally computer |
 | P3-07 | Ubuntu updates and restart | Medium | Known system flaws stay open | Updates installed; app and timers run after restart | Claude, in a quiet hour with approval |
 | P3-08 | Staging server (B4-09) | Medium | Changes go straight to live | A test copy runs on a separate server | Owner (Oracle capacity) |
 | P3-09 | Retire old backups made before the backup password | Medium | Those files open without a password | Restore drill passed, owner approved the file list | Claude, after owner approval |
-| P3-10 | Remove obsolete laptop tasks (checked: they protect nothing) | Low | None; they already fail | Settings exported, tasks disabled, then removed. **In progress, owner approved 26 Dec** | Claude and owner |
+| P3-10 | Remove obsolete laptop tasks (checked: they protect nothing) | Low | None; they already fail | Settings exported and tasks disabled 26 Dec; removal waits for the owner's Windows permission | Owner, with Claude |
 | P3-11 | Update Pillow and frontend build tools | Low | Low | Tests and build pass; separate small release | Claude |
 
 The slow first search moves to Prompt 4, first batch.
