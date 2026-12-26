@@ -216,3 +216,26 @@ owner's private closure report, because this repository is public.
 | P3-13 | Check after the hosting trial ends (1 Jan 2027 by our notes) | Medium | None expected: server type, disk and bucket are within the always-free limits | On 2 Jan: app opens, nightly, Gmail and off-site backups ran, no charge shown | Owner, with Claude |
 
 The slow first search moves to Prompt 4, first batch.
+
+## Prompt 4 plan (approved by the owner 26 Dec 2026, with conditions)
+
+Order of work: Prompt 3 closure first, then one batch at a time, each on its own branch. Merge needs the owner's GitHub
+approval, then approval of the exact commit in SB Master. Nothing deploys by itself. No code has been changed yet.
+The full plan and the owner's conditions are in the owner's private plan document.
+
+| Batch | Scope | Status |
+|---|---|---|
+| 4.1 | Baselines (median and p95, cold and warm, low-cost phones), first search under 1 second, safe caches per shop | Next, after Prompt 3 closes. Read-only study done |
+| 4.3a | Schema versions, migration history, interruption-safe migrations | Before 4.2, because 4.2 needs new columns |
+| 4.2 | Offline entries: original, received and business dates; clock checks; nothing lost silently | Waiting |
+| 4.3b | Integrity, orphan report, indexes, locking, rollback and forward recovery | Waiting |
+| 4.4 | Idempotency, conflict detection, role-based resolution, offline returns, credit and orders | Waiting |
+| 4.5 | Exact money, rounding rules, Asia/Kolkata business day, Hindi and Punjabi search | Waiting |
+| 4.6 | Documented open-format export (customer phones off by default), load tests for 100, 1,000 and 10,000 shops | Waiting |
+| All | Disaster recovery: measured RTO and RPO, full restore, move to another host. Synthetic data first | Runs alongside every batch |
+
+Not approved: Oracle Pay As You Go, any paid resource, Tally v5, BUG-T1, bulk changes to existing medicines.
+
+Read-only baseline, 26 Dec, 16,613 made-up medicines on a cloud test machine (not the live server): first search after a
+restart 309 ms median, 431 ms p95; after one medicine changed 230 / 372 ms; warm 3 / 4 ms; five people searching at once
+after a restart 9,145 / 9,359 ms, because each request builds the same list again.
