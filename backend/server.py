@@ -732,8 +732,9 @@ def rows(rs) -> List[dict]:
 def log_activity(conn: sqlite3.Connection, user: Optional[dict], action: str, details: str = "", undo_of: Optional[int] = None):
     """Record who did what (Settings > Activity). Kept for 90 days. The rows this change touched
     (recorded by the undo triggers) are attached to it, so it can be undone from Activity."""
+    name = "Stockbook" if (user or {}).get("role") == "master" else (user or {}).get("name", "")  # shops never see Master
     cur = conn.execute("INSERT INTO activity (at, user_name, action, details, undo_of) VALUES (?, ?, ?, ?, ?)",
-                       (datetime.now(timezone.utc).isoformat(), (user or {}).get("name", ""), action, (details or "")[:1000], undo_of))
+                       (datetime.now(timezone.utc).isoformat(), name, action, (details or "")[:1000], undo_of))
     aid = cur.lastrowid
     conn.execute("UPDATE undo_rows SET activity_id = ? WHERE activity_id IS NULL", (aid,))
     global _activity_pruned_at
@@ -743,6 +744,18 @@ def log_activity(conn: sqlite3.Connection, user: Optional[dict], action: str, de
     if isinstance(conn, StockConn):
         conn.last_activity = aid
     return aid
+
+
+# Older rows (security records can't be rewritten) may still name Stockbook Master: shops see these words instead
+_ACTIVITY_WORDS = {
+    "action": "replace({0}, 'Set up Stockbook Master', 'Changed server settings')",
+    "details": "replace({0}, '(Stockbook Master)', '(by Stockbook)')",
+    "user_name": "replace({0}, 'Stockbook Master', 'Stockbook')",
+}
+
+
+def _activity_col(name: str, table: str = "") -> str:
+    return _ACTIVITY_WORDS[name].format(table + name)
 
 
 # ---------- Undo any activity ----------
@@ -1128,7 +1141,7 @@ def require_owner(request: Request, conn: sqlite3.Connection = Depends(get_db)) 
     if shops.has_master():
         if request.headers.get("X-Master-Token"):  # a Master login that ran out or was ended: log in again
             raise HTTPException(status_code=401, detail="Please log in to Stockbook Master")
-        raise HTTPException(status_code=403, detail="This is managed in Stockbook Master")
+        raise HTTPException(status_code=403, detail="Only Stockbook can change this")
     user = get_current_user(request, conn)
     if user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Admin only")
@@ -1310,7 +1323,8 @@ class PasteImport(BaseModel):
     delimiter: str = ","
 
 
-app = FastAPI(title="Stockbook")
+# No public list of the API (/docs, /openapi.json): shops never need it
+app = FastAPI(title="Stockbook", docs_url=None, redoc_url=None, openapi_url=None)
 api_router = APIRouter(prefix="/api")
 
 
@@ -1413,8 +1427,6 @@ def _shop_info(user: dict) -> dict:
     s = shops.get(sid) or {}
     main_admin = sid == shops.MAIN and user.get("role") == "admin"
     info = {"id": sid, "name": s.get("name") or "", "owner": main_admin and not shops.has_master()}
-    if main_admin:
-        info["master"] = shops.has_master()  # set up already: the owner's shop shows no server settings
     if sid != shops.MAIN:
         info["status"] = s.get("status")
         info["days_left"] = shops.days_left(s) if s else None
@@ -1770,9 +1782,10 @@ def owner_change_shop(sid: int, p: ShopChange, admin: dict = Depends(require_own
         what = "note saved"
     else:
         raise HTTPException(status_code=400, detail="Unknown change")
-    log_activity(conn, admin, "Shop changed", f"{s['name']}: {what}")
-    if admin.get("role") == "master":
+    if admin.get("role") == "master":  # only in Master's own record, never in a shop's Activity
         master_log(admin, "Changed a shop", f"{s['name']}: {what}")
+    else:
+        log_activity(conn, admin, "Shop changed", f"{s['name']}: {what}")
     return {**shops.get(sid, fresh=True), "days_left": shops.days_left(shops.get(sid)), "problem": shops.problem(sid)}
 
 
@@ -1864,7 +1877,7 @@ def master_setup(p: MasterSetupIn, request: Request, conn: sqlite3.Connection = 
         mid = shops.add_master(username, p.name.strip()[:60] or "Stockbook Master", hash_password(p.password))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    log_activity(conn, user, "Set up Stockbook Master", f"Login: {username}")
+    master_log({"username": username}, "Set up Stockbook Master")
     return _master_reply(shops.get_master(mid), request, "set up")
 
 
@@ -2498,7 +2511,7 @@ def master_user_password(shop_id: int, user_id: str, p: UserPasswordIn, m: dict 
                 if not set_user_password(conn, user_id, p.password, must_change=p.must_change):
                     raise HTTPException(status_code=404, detail="User not found")
                 u = conn.execute("SELECT name, role FROM users WHERE id = ?", (user_id,)).fetchone()
-                log_activity(conn, m, "Changed password", f"{u['name']} (Stockbook Master)")
+                log_activity(conn, m, "Changed password", f"{u['name']} (by Stockbook)")
                 master_log(m, "Set a shop login's password", f"{_master_shop(shop_id)['name']}: {u['name']}")
                 if u["role"] == "admin" and shop_id == shops.MAIN:
                     monitor_poke()
@@ -2692,7 +2705,7 @@ def user_history(user_id: str, admin: dict = Depends(require_admin), conn: sqlit
     if not u:
         raise HTTPException(status_code=404, detail="User not found")
     pw = rows(conn.execute(
-        "SELECT at, user_name AS by_name, action, details FROM activity WHERE action IN "
+        f"SELECT at, {_activity_col('user_name')} AS by_name, action, {_activity_col('details')} AS details FROM activity WHERE action IN "
         "('Reset password', 'Changed password', 'Changed own password', 'Blocked login', 'Unblocked login', "
         "'Logged out everywhere') AND (details = ? OR details LIKE ?) ORDER BY id DESC LIMIT 50",
         (u["name"], u["name"] + " %")))
@@ -6209,11 +6222,12 @@ def activity(response: Response, q: Optional[str] = None, limit: int = 100, offs
     where, params = "", []
     if q and q.strip():
         pat = like_pattern(q)
-        where, params = " WHERE action LIKE ? ESCAPE '\\' OR details LIKE ? ESCAPE '\\' OR user_name LIKE ? ESCAPE '\\'", [pat, pat, pat]
+        where, params = " WHERE " + " OR ".join(f"{_activity_col(c)} LIKE ? ESCAPE '\\'" for c in ("action", "details", "user_name")), [pat, pat, pat]
     response.headers["X-Total-Count"] = str(conn.execute("SELECT COUNT(*) FROM activity" + where, params).fetchone()[0])
     cutoff = (datetime.now(timezone.utc) - timedelta(days=UNDO_KEEP_DAYS)).isoformat()
     return rows(conn.execute(
-        "SELECT a.*, (a.undone_at IS NULL AND a.at >= ? AND EXISTS (SELECT 1 FROM undo_rows u WHERE u.activity_id = a.id)) AS can_undo "
+        "SELECT a.id, a.at, a.undone_at, a.undo_of, " + ", ".join(f"{_activity_col(c, 'a.')} AS {c}" for c in _ACTIVITY_WORDS) +
+        ", (a.undone_at IS NULL AND a.at >= ? AND EXISTS (SELECT 1 FROM undo_rows u WHERE u.activity_id = a.id)) AS can_undo "
         "FROM activity a" + where.replace(" WHERE ", " WHERE (", 1) + (")" if where else "") + " ORDER BY a.id DESC LIMIT ? OFFSET ?",
         [cutoff] + params + [max(1, min(limit, 500)), max(0, offset)]))
 
@@ -8781,6 +8795,11 @@ if (FRONTEND_DIR / "index.html").exists():
     def spa(full_path: str):
         if full_path.startswith("api/"):
             raise HTTPException(status_code=404, detail="Not found")
+        if full_path == "master" or full_path.startswith("master/"):  # Stockbook Master: its own page, not in the shop app
+            master_page = FRONTEND_DIR / "master" / "index.html"
+            wanted = (FRONTEND_DIR / full_path).resolve()
+            if not wanted.is_file() and master_page.is_file():
+                return FileResponse(str(master_page), headers={"Cache-Control": "no-cache"})
         candidate = (FRONTEND_DIR / full_path).resolve()
         if full_path and candidate.is_file() and FRONTEND_DIR.resolve() in candidate.parents:
             return FileResponse(str(candidate), headers={"Cache-Control": "no-cache"})

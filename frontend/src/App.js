@@ -9,7 +9,6 @@ import ConfirmHost from "@/components/ConfirmDialog";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import Login from "@/pages/Login";
-import { isMasterPage } from "@/lib/master";
 // Each page is its own file, loaded when first needed, so the app opens faster.
 // A page whose file is already here is shown at once (no waiting screen in between).
 function page(importer) {
@@ -54,14 +53,12 @@ const Customers = page(() => import("@/pages/Customers"));
 const H1Register = page(() => import("@/pages/H1Register"));
 const Expiry = page(() => import("@/pages/Expiry"));
 const ShopReports = page(() => import("@/pages/ShopReports"));
-const OwnerShops = page(() => import("@/pages/OwnerShops"));
 const DeskPage = page(() => import("@/pages/DeskPage"));
 const FeaturesPage = page(() => import("@/pages/FeaturesPage"));
 const PrivacyPage = page(() => import("@/pages/PrivacyPage"));
 const CreditBook = page(() => import("@/pages/CreditBook"));
 const SupplierLinkPage = page(() => import("@/pages/SupplierLinkPage"));
 const HelpPage = page(() => import("@/pages/HelpPage"));
-const MasterPage = page(() => import("@/pages/Master"));
 
 // Start fetching the page being opened right away, while the login is still being checked.
 const opening = {
@@ -94,15 +91,6 @@ function RoleRedirect() {
 
 function App() {
   const [, mode] = useTheme();
-  if (isMasterPage()) { // Stockbook Master: its own app, without any shop login (see pages/Master.jsx)
-    return (
-      <>
-        <Toaster position="top-right" richColors theme={mode} />
-        <ConfirmHost />
-        <Suspense fallback={null}><MasterPage /></Suspense>
-      </>
-    );
-  }
   return (
     <AuthProvider>
       <BrowserRouter>
@@ -132,7 +120,6 @@ function App() {
           <Route path="/h1" element={<ProtectedRoute><H1Register /></ProtectedRoute>} />
           <Route path="/admin/expiry" element={<ProtectedRoute requireAdmin><Expiry /></ProtectedRoute>} />
           <Route path="/admin/reports" element={<ProtectedRoute requireAdmin><ShopReports /></ProtectedRoute>} />
-          <Route path="/admin/shops" element={<ProtectedRoute requireAdmin><OwnerShops /></ProtectedRoute>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         </Suspense>

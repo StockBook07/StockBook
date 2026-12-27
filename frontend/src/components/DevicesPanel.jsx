@@ -6,7 +6,7 @@ import PasswordInput from "./PasswordInput";
 import { ResetPassword, ChangeMyPassword, MIN_PASSWORD } from "./StaffPasswordTools";
 
 // Who is logged in on which phone or computer. base "" = this shop (its admin),
-// "/master/shops/<id>" = Stockbook Master looking at that shop.
+// or the address of another shop (the server owner looking at it).
 
 function ago(iso) {
   const t = Date.parse(iso || "");
@@ -32,8 +32,8 @@ function DeviceIcon({ label }) {
 
 const smallBtn = "inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[#D9E6E3] bg-white text-xs text-[#1A2E2C] hover:bg-[#F2F7F6] disabled:opacity-50";
 
-// Stockbook Master sets a new password for someone in a shop (they choose their own at the next login if ticked)
-function MasterNewPassword({ u, base, onDone, onCancel }) {
+// The server owner sets a new password for someone in a shop (they choose their own at the next login if ticked)
+function ServerNewPassword({ u, base, onDone, onCancel }) {
   const [password, setPassword] = useState("");
   const [mustChange, setMustChange] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -61,7 +61,7 @@ function MasterNewPassword({ u, base, onDone, onCancel }) {
 }
 
 function NewPassword({ u, base, me, onDone, onCancel }) {
-  if (base) return <MasterNewPassword u={u} base={base} onDone={onDone} onCancel={onCancel} />;
+  if (base) return <ServerNewPassword u={u} base={base} onDone={onDone} onCancel={onCancel} />;
   if (me && u.id === me) return <ChangeMyPassword onDone={onDone} onClose={onCancel} />;
   return <ResetPassword u={u} onDone={onDone} onClose={onCancel} />;
 }

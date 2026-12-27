@@ -2,8 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Pause, Play, CalendarPlus, BadgeCheck, Search, Store, Phone, Mail, Users, Pill, ListChecks, Download, Trash2, RotateCcw, X, Smartphone } from "lucide-react";
 import DevicesPanel from "../components/DevicesPanel";
-import AppShell from "../components/AppShell";
-import { PageHeader, Card, input, lightBtn } from "../components/PageBits";
+import { Card, input, lightBtn } from "../components/PageBits";
 import { api, formatApiError } from "../lib/api";
 import { saveDownload } from "../lib/device";
 import { useMasterTwoStep } from "../lib/master";
@@ -79,7 +78,7 @@ function DeleteShopDialog({ s, forever, onClose, onDone }) {
   );
 }
 
-function ShopRow({ s, onChange, master }) {
+function ShopRow({ s, onChange }) {
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(null); // "delete" / "forever"
   const [showDevices, setShowDevices] = useState(false);
@@ -153,27 +152,25 @@ function ShopRow({ s, onChange, master }) {
       <div className="mt-1 text-xs text-[#5B6F6B]">
         Joined {day(s.created_at)}{s.last_seen && <> · last used {day(s.last_seen)}</>}{s.last_item && <> · last item noted {day(s.last_item)}</>}
       </div>
-      {(!s.main || master) && (
-        <div className="mt-3 flex flex-wrap gap-2">
-          {master && <button type="button" disabled={busy} onClick={backup} className={lightBtn} data-testid={`shop-backup-${s.id}`}><Download size={13} /> Backup</button>}
-          {master && !deleted && <button type="button" onClick={() => setShowDevices(true)} className={lightBtn} data-testid={`shop-devices-${s.id}`}><Smartphone size={13} /> Logins & devices</button>}
-          {deleted && <>
-          <button type="button" disabled={busy} onClick={restore} className={lightBtn} data-testid={`shop-restore-${s.id}`}><RotateCcw size={13} /> Restore</button>
-          <button type="button" disabled={busy} onClick={() => setDeleting("forever")} className={`${lightBtn} !text-[#B04A3A]`} data-testid={`shop-purge-${s.id}`}><Trash2 size={13} /> Remove for good</button>
-          </>}
-          {!s.main && !deleted && <>
-          {s.status === "paused" ? (
-            <button type="button" disabled={busy} onClick={() => change({ action: "resume" }, `${s.name} started again`)} className={lightBtn} data-testid={`shop-resume-${s.id}`}><Play size={13} /> Start again</button>
-          ) : (
-            <button type="button" disabled={busy} onClick={() => window.confirm(`Pause ${s.name}? Their logins stop working until you start the shop again. Their data is kept.`) && change({ action: "pause" }, `${s.name} paused`)}
-              className={lightBtn} data-testid={`shop-pause-${s.id}`}><Pause size={13} /> Pause</button>
-          )}
-          <button type="button" disabled={busy} onClick={addDays} className={lightBtn} data-testid={`shop-extend-${s.id}`}><CalendarPlus size={13} /> Add days</button>
-          <button type="button" disabled={busy} onClick={givePlan} className={lightBtn} data-testid={`shop-plan-${s.id}`}><BadgeCheck size={13} /> Give a plan</button>
-          {master && <button type="button" disabled={busy} onClick={() => setDeleting("delete")} className={`${lightBtn} !text-[#B04A3A]`} data-testid={`shop-delete-${s.id}`}><Trash2 size={13} /> Delete</button>}
-          </>}
-        </div>
-      )}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" disabled={busy} onClick={backup} className={lightBtn} data-testid={`shop-backup-${s.id}`}><Download size={13} /> Backup</button>
+        {!deleted && <button type="button" onClick={() => setShowDevices(true)} className={lightBtn} data-testid={`shop-devices-${s.id}`}><Smartphone size={13} /> Logins & devices</button>}
+        {deleted && <>
+        <button type="button" disabled={busy} onClick={restore} className={lightBtn} data-testid={`shop-restore-${s.id}`}><RotateCcw size={13} /> Restore</button>
+        <button type="button" disabled={busy} onClick={() => setDeleting("forever")} className={`${lightBtn} !text-[#B04A3A]`} data-testid={`shop-purge-${s.id}`}><Trash2 size={13} /> Remove for good</button>
+        </>}
+        {!s.main && !deleted && <>
+        {s.status === "paused" ? (
+          <button type="button" disabled={busy} onClick={() => change({ action: "resume" }, `${s.name} started again`)} className={lightBtn} data-testid={`shop-resume-${s.id}`}><Play size={13} /> Start again</button>
+        ) : (
+          <button type="button" disabled={busy} onClick={() => window.confirm(`Pause ${s.name}? Their logins stop working until you start the shop again. Their data is kept.`) && change({ action: "pause" }, `${s.name} paused`)}
+            className={lightBtn} data-testid={`shop-pause-${s.id}`}><Pause size={13} /> Pause</button>
+        )}
+        <button type="button" disabled={busy} onClick={addDays} className={lightBtn} data-testid={`shop-extend-${s.id}`}><CalendarPlus size={13} /> Add days</button>
+        <button type="button" disabled={busy} onClick={givePlan} className={lightBtn} data-testid={`shop-plan-${s.id}`}><BadgeCheck size={13} /> Give a plan</button>
+        <button type="button" disabled={busy} onClick={() => setDeleting("delete")} className={`${lightBtn} !text-[#B04A3A]`} data-testid={`shop-delete-${s.id}`}><Trash2 size={13} /> Delete</button>
+        </>}
+      </div>
       {showDevices && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setShowDevices(false)}>
           <div onClick={(e) => e.stopPropagation()} data-testid="shop-devices-dialog"
@@ -191,8 +188,8 @@ function ShopRow({ s, onChange, master }) {
   );
 }
 
-/** The list of all shops on this server (Stockbook Master, or the owner's shop before Master). */
-export function ShopsPanel({ master = false }) {
+/** The list of all shops on this server (only in Stockbook Master). */
+export function ShopsPanel() {
   const [data, setData] = useState(null);
   const [q, setQ] = useState("");
   const load = useCallback(() => api.get("/owner/shops").then((r) => setData(r.data)).catch((e) => toast.error(formatApiError(e.response?.data?.detail))), []);
@@ -221,7 +218,7 @@ export function ShopsPanel({ master = false }) {
       <label className="mb-4 flex items-start gap-3 cursor-pointer rounded-2xl border border-[#D9E6E3] bg-white p-4">
         <input type="checkbox" checked={!!data.signup_open} onChange={toggleSignup} data-testid="signup-open" className="mt-1 h-4 w-4 accent-[#0F766E]" />
         <span className="text-sm text-[#1A2E2C]">New shops can create an account
-          <span className="block text-xs text-[#5B6F6B]">"New shop? Create account" on the login page, with a {data.trial_days}-day free trial. The email code is sent from your alert email ({master ? "Server → Health alerts" : "Settings → Health check"}).</span>
+          <span className="block text-xs text-[#5B6F6B]">"New shop? Create account" on the login page, with a {data.trial_days}-day free trial. The email code is sent from your alert email (Server → Health alerts).</span>
         </span>
       </label>
       {live.length > 3 && (
@@ -231,31 +228,18 @@ export function ShopsPanel({ master = false }) {
         </div>
       )}
       <div className="grid gap-3" data-testid="shops-list">
-        {list.map((s) => <ShopRow key={s.id} s={s} onChange={load} master={master} />)}
+        {list.map((s) => <ShopRow key={s.id} s={s} onChange={load} />)}
       </div>
       {!others.length && (
         <p className="mt-4 text-sm text-[#5B6F6B] flex items-center gap-2"><Store size={16} /> No other shop yet. Send them your Stockbook address — they tap "Create account" on the login page.</p>
       )}
-      {master && gone.length > 0 && (
+      {gone.length > 0 && (
         <div className="mt-6" data-testid="shops-deleted">
           <h3 className="font-semibold text-[#1A2E2C] flex items-center gap-2"><Trash2 size={16} className="text-[#B04A3A]" /> Recently deleted</h3>
           <p className="text-sm text-[#5B6F6B] mb-3">Kept for 30 days after deleting. Restore brings the shop back with all its data.</p>
-          <div className="grid gap-3">{gone.map((s) => <ShopRow key={s.id} s={s} onChange={load} master={master} />)}</div>
+          <div className="grid gap-3">{gone.map((s) => <ShopRow key={s.id} s={s} onChange={load} />)}</div>
         </div>
       )}
     </>
-  );
-}
-
-export default function OwnerShops() {
-  return (
-    <AppShell>
-      <div className="px-3 sm:px-4 md:px-10 py-6 md:py-8 max-w-4xl">
-        <PageHeader kicker="Your server" title="All shops">
-          Every shop using Stockbook on your server. Each shop sees only its own data.
-        </PageHeader>
-        <ShopsPanel />
-      </div>
-    </AppShell>
   );
 }

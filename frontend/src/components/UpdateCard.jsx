@@ -5,7 +5,7 @@ import SettingsSection from "./SettingsSection";
 import { api, formatApiError } from "../lib/api";
 import { openExternal } from "../lib/device";
 import { reloadToNewest } from "../lib/reload";
-import { useMasterTwoStep, MASTER_TOKEN } from "../lib/master";
+import { useMasterTwoStep } from "../lib/master";
 
 /** Controlled release (Stockbook Master): the server only puts in the one version approved here. */
 function ReleasePin({ pin, onSaved }) {
@@ -47,8 +47,7 @@ function ReleasePin({ pin, onSaved }) {
   );
 }
 
-/** Update Stockbook (the server): the server owner only — Stockbook Master, or the owner's shop
- *  before Master is set up. */
+/** Update Stockbook (the server): only in Stockbook Master. */
 export default function UpdateCard() {
   const [version, setVersion] = useState(null);
   const [checking, setChecking] = useState(false);
@@ -151,7 +150,7 @@ export default function UpdateCard() {
             </button>
           </div>
           <p className="text-xs text-[#5B6F6B] mt-2">Works from a phone too. A safety backup is made first; your data is kept. Nobody has to stop working — every device switches to the new version by itself.</p>
-          {version.release_pin !== undefined && localStorage.getItem(MASTER_TOKEN) !== null && (
+          {version.release_pin !== undefined && (
             <ReleasePin pin={version.release_pin} onSaved={(p) => setVersion((v) => ({ ...v, release_pin: p }))} />
           )}
           {version.auto_update !== undefined && (
