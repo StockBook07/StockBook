@@ -196,7 +196,9 @@ downloaded backup opened with the owner's password, a locked Gmail backup read b
 deleted, controlled release on and pinned to the live commit (blocking of unapproved versions was tested on a throwaway
 copy with the real updater, not by triggering an update on the live server).
 
-Seen on 27 Dec: automatic nightly (9 PM), locked Gmail (12 AM and 12 PM) and off-site (2:31 AM) backups all succeeded, records and live version unchanged. Still to do: open an automatic Gmail backup with the owner's password. Details of open security items are kept in the
+Seen on 27 Dec: automatic nightly (9 PM), locked Gmail (12 AM and 12 PM) and off-site (2:31 AM) backups all succeeded, records and live version unchanged. An automatic Gmail backup (27 Dec) was opened with the owner's password: PASSED, counts equal to the server.
+
+**Prompt 3 closed 27 Dec 2026.** Development done and live, checks above passed; the open tasks below are tracked on their own and do not block Prompt 4. Details of open security items are kept in the
 owner's private closure report, because this repository is public.
 
 | # | Open task | Priority | Risk | Done when | Responsible |
@@ -227,7 +229,7 @@ The full plan and the owner's conditions are in the owner's private plan documen
 
 | Batch | Scope | Status |
 |---|---|---|
-| 4.1 | Baselines (median and p95, cold and warm, low-cost phones), first search under 1 second, safe caches per shop | Next, after Prompt 3 closes. Read-only study done |
+| 4.1 | Baselines (median and p95, cold and warm, low-cost phones), first search under 1 second, safe caches per shop | Started 27 Dec on its own branch |
 | 4.3a | Schema versions, migration history, interruption-safe migrations | Before 4.2, because 4.2 needs new columns |
 | 4.2 | Offline entries: original, received and business dates; clock checks; nothing lost silently | Waiting |
 | 4.3b | Integrity, orphan report, indexes, locking, rollback and forward recovery | Waiting |
