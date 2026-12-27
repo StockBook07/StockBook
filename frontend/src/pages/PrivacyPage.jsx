@@ -51,6 +51,7 @@ export default function PrivacyPage() {
             <li>Customer orders and refill reminders you add: the customer's name, phone and medicines.</li>
             <li>Photos you take of items or bills, and the H1 register if you use it.</li>
             <li>Logins of your team, and a record of who changed what (so mistakes can be undone).</li>
+            <li>Feedback you send us: your shop's name, phone number and message. Only the Stockbook team sees it.</li>
           </ul>
           <H>Why we keep it</H>
           <p>Only to run Stockbook for your shop: show your lists, send them to suppliers, make reports and keep backups. Nothing else.</p>

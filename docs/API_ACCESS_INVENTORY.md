@@ -2,7 +2,7 @@
 
 Made by `backend/tools_route_inventory.py` from the code. `tests/test_access_control.py` and `tests/test_access_more.py` check every route on each test run.
 
-Routes: **180** paths, **202** path + method pairs.
+Routes: **186** paths, **208** path + method pairs.
 
 | Method | Path | Who may use it |
 |---|---|---|
@@ -10,9 +10,8 @@ Routes: **180** paths, **202** path + method pairs.
 | POST | `/api/activity/delete` | Shop admin |
 | POST | `/api/activity/{activity_id}/undo` | Shop admin |
 | GET | `/api/app-features` | Open on purpose |
-| PUT | `/api/app-features/contact` | Shop admin |
+| POST | `/api/app-features/feedback` | Shop admin |
 | GET | `/api/app-features/pdf` | Open on purpose |
-| PUT | `/api/app-features/reviews` | Shop admin |
 | GET | `/api/app/Stockbook.apk` | Open on purpose |
 | GET | `/api/app/StockbookMaster.apk` | Open on purpose |
 | GET | `/api/app/master-version.json` | Open on purpose |
@@ -91,8 +90,14 @@ Routes: **180** paths, **202** path + method pairs.
 | POST | `/api/master/2step/recovery-codes` | Stockbook Master |
 | POST | `/api/master/2step/start` | Stockbook Master |
 | GET | `/api/master/activity` | Stockbook Master |
+| PUT | `/api/master/brochure/contact` | Stockbook Master |
+| PUT | `/api/master/brochure/reviews` | Stockbook Master |
 | POST | `/api/master/devices/logout-others` | Stockbook Master |
 | POST | `/api/master/devices/{sid}/logout` | Stockbook Master |
+| GET | `/api/master/feedback` | Stockbook Master |
+| POST | `/api/master/feedback/read` | Stockbook Master |
+| GET | `/api/master/feedback/unread` | Stockbook Master |
+| DELETE | `/api/master/feedback/{fid}` | Stockbook Master |
 | POST | `/api/master/forgot/start` | Open on purpose |
 | POST | `/api/master/forgot/verify` | Open on purpose |
 | POST | `/api/master/login` | Open on purpose |
@@ -153,6 +158,7 @@ Routes: **180** paths, **202** path + method pairs.
 | POST | `/api/returns/bulk-delete` | Shop admin |
 | POST | `/api/returns/export/docx` | Shop admin |
 | POST | `/api/returns/export/pdf` | Shop admin |
+| POST | `/api/returns/merge` | Shop admin |
 | POST | `/api/returns/move` | Shop admin |
 | GET | `/api/returns/pool` | Any login of the shop |
 | POST | `/api/returns/pool` | Any login of the shop |

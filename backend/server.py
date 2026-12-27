@@ -6734,42 +6734,69 @@ def _features_site(request: Request) -> str:
     return f"{host}/features" if host else ""
 
 
-@api_router.get("/app-features")
-def get_app_features(request: Request, conn: sqlite3.Connection = Depends(get_db)):
-    """Open to all: what Stockbook can do, to show other pharmacists. contact = the owner's name/phone for the brochure."""
-    data = app_features.load()
-    data["contact"] = _get_settings(conn, ["brochure_contact"])["brochure_contact"]
-    data["site"] = _features_site(request)
-    data["reviews"] = _brochure_reviews(conn)
-    return data
+def _owner_brochure(key: str) -> str:
+    """The server owner's name/phone and reviews: one for every shop, changed only in the owner's own app.
+    Until they are saved there for the first time, what the owner's shop had is used."""
+    value = shops.owner_setting(key)
+    if value is None:
+        with shops.use(shops.MAIN), open_db() as conn:
+            value = _get_settings(conn, [key])[key]
+    return value or ""
 
 
-def _brochure_reviews(conn: sqlite3.Connection) -> list:
+def _brochure_contact() -> str:
+    return _owner_brochure("brochure_contact")
+
+
+def _brochure_reviews() -> list:
     try:
-        v = json.loads(_get_settings(conn, ["brochure_reviews"])["brochure_reviews"] or "[]")
+        v = json.loads(_owner_brochure("brochure_reviews") or "[]")
         return v if isinstance(v, list) else []
     except ValueError:
         return []
 
 
+@api_router.get("/app-features")
+def get_app_features(request: Request):
+    """Open to all: what Stockbook can do, to show other pharmacists. contact = the owner's name/phone for the brochure."""
+    data = app_features.load()
+    data["contact"] = _brochure_contact()
+    data["site"] = _features_site(request)
+    data["reviews"] = _brochure_reviews()
+    return data
+
+
 @api_router.get("/app-features/pdf", include_in_schema=False)
-def app_features_pdf(request: Request, conn: sqlite3.Connection = Depends(get_db)):
-    contact = _get_settings(conn, ["brochure_contact"])["brochure_contact"]
-    pdf = app_features.brochure_pdf(contact, _features_site(request), _brochure_reviews(conn))
+def app_features_pdf(request: Request):
+    pdf = app_features.brochure_pdf(_brochure_contact(), _features_site(request), _brochure_reviews())
     return Response(pdf, media_type="application/pdf",
                     headers={"Content-Disposition": "attachment; filename=Stockbook-Features.pdf", "Cache-Control": "no-cache"})
 
 
+class FeedbackIn(BaseModel):
+    shop: str = ""
+    phone: str = ""
+    text: str = ""
+
+
+@api_router.post("/app-features/feedback")
+def send_feedback(p: FeedbackIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """A shop tells the server owner what it thinks. Only the owner can read it."""
+    shop, phone, text = " ".join(p.shop.split())[:80], " ".join(p.phone.split())[:20], p.text.strip()[:1000]
+    if not shop:
+        raise HTTPException(status_code=400, detail="Type your shop's name")
+    if not re.fullmatch(r"\+?[\d\s-]+", phone) or not 10 <= len(re.sub(r"\D", "", phone)) <= 13:
+        raise HTTPException(status_code=400, detail="Type your phone number (10 digits)")
+    if not text:
+        raise HTTPException(status_code=400, detail="Type your feedback")
+    if not shops.add_feedback(shops.current(), str(admin.get("name") or admin.get("username") or "")[:60], shop, phone, text):
+        raise HTTPException(status_code=429, detail="You have sent a lot of feedback today. Please send more tomorrow.")
+    log_activity(conn, admin, "Sent feedback about Stockbook")
+    return {"ok": True}
+
+
 class BrochureContactIn(BaseModel):
     contact: str = ""
-
-
-@api_router.put("/app-features/contact")
-def put_brochure_contact(payload: BrochureContactIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    contact = " ".join(payload.contact.split())[:110]
-    _put_settings(conn, {"brochure_contact": contact})
-    log_activity(conn, admin, "Changed the brochure contact", contact or "(none)")
-    return {"contact": contact}
 
 
 class ReviewIn(BaseModel):
@@ -6783,8 +6810,44 @@ class ReviewsIn(BaseModel):
     reviews: List[ReviewIn] = []
 
 
-@api_router.put("/app-features/reviews")
-def put_brochure_reviews(payload: ReviewsIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+class FeedbackReadIn(BaseModel):
+    up_to: int
+
+
+@api_router.get("/master/feedback")
+def master_feedback(_: dict = Depends(require_master)):
+    return {"items": shops.feedback_list(), "contact": _brochure_contact(), "reviews": _brochure_reviews()}
+
+
+@api_router.get("/master/feedback/unread")
+def master_feedback_unread(_: dict = Depends(require_master)):
+    return {"unread": shops.feedback_unread()}
+
+
+@api_router.post("/master/feedback/read")
+def master_feedback_read(p: FeedbackReadIn, _: dict = Depends(require_master)):
+    shops.feedback_read(p.up_to)
+    return {"unread": shops.feedback_unread()}
+
+
+@api_router.delete("/master/feedback/{fid}")
+def master_feedback_delete(fid: int, m: dict = Depends(require_master)):
+    if not shops.delete_feedback(fid):
+        raise HTTPException(status_code=404, detail="This feedback is already deleted")
+    master_log(m, "Deleted a shop's feedback")
+    return {"ok": True}
+
+
+@api_router.put("/master/brochure/contact")
+def master_brochure_contact(payload: BrochureContactIn, m: dict = Depends(require_master)):
+    contact = " ".join(payload.contact.split())[:110]
+    shops.set_owner_setting("brochure_contact", contact)
+    master_log(m, "Changed the name and phone shown to shops", contact or "(none)")
+    return {"contact": contact}
+
+
+@api_router.put("/master/brochure/reviews")
+def master_brochure_reviews(payload: ReviewsIn, m: dict = Depends(require_master)):
     """Real words from shops that use Stockbook, shown on the /features page and the brochure."""
     out = []
     for r in payload.reviews[:12]:
@@ -6793,8 +6856,8 @@ def put_brochure_reviews(payload: ReviewsIn, admin: dict = Depends(require_admin
             continue
         out.append({"name": " ".join(r.name.split())[:60], "shop": " ".join(r.shop.split())[:80],
                     "city": " ".join(r.city.split())[:40], "text": text})
-    _put_settings(conn, {"brochure_reviews": json.dumps(out, ensure_ascii=False)})
-    log_activity(conn, admin, "Changed shop reviews on the brochure", f"{len(out)} review(s)")
+    shops.set_owner_setting("brochure_reviews", json.dumps(out, ensure_ascii=False))
+    master_log(m, "Changed shop reviews on the brochure", f"{len(out)} review(s)")
     return {"reviews": out}
 
 
