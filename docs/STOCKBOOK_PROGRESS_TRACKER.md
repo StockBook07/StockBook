@@ -231,7 +231,7 @@ The full plan and the owner's conditions are in the owner's private plan documen
 
 | Batch | Scope | Status |
 |---|---|---|
-| 4.1 | Baselines (median and p95, cold and warm, low-cost phones), first search under 1 second, safe caches per shop | Draft PR #151, commit `e1e7156` (replaces `ea45a89`, which lacked the built app and is not to be released). Not merged, not live. Owner's seven pre-merge checks of 27 Dec done. First search on a slowed phone 1.8 s to 0.5 s. Open: test on a real low-cost phone, live measurement after release |
+| 4.1 | Baselines (median and p95, cold and warm, low-cost phones), first search under 1 second, safe caches per shop | PR #151, commit `e1e7156`, merge approved by the owner 27 Dec on condition that controlled release is confirmed on first. SB Master approval stays separate (replaces `ea45a89`, which lacked the built app and is not to be released). Not merged, not live. Owner's seven pre-merge checks of 27 Dec done. First search on a slowed phone 1.8 s to 0.5 s. Open: test on a real low-cost phone, live measurement after release |
 | 4.3a | Schema versions, migration history, interruption-safe migrations | Before 4.2, because 4.2 needs new columns |
 | 4.2 | Offline entries: original, received and business dates; clock checks; nothing lost silently | Waiting |
 | 4.3b | Integrity, orphan report, indexes, locking, rollback and forward recovery | Waiting |
@@ -239,6 +239,14 @@ The full plan and the owner's conditions are in the owner's private plan documen
 | 4.5 | Exact money, rounding rules, Asia/Kolkata business day, Hindi and Punjabi search | Waiting |
 | 4.6 | Documented open-format export (customer phones off by default), load tests for 100, 1,000 and 10,000 shops | Waiting |
 | All | Disaster recovery: measured RTO and RPO, full restore, move to another host. Synthetic data first | Runs alongside every batch |
+
+### Performance and scalability review (opened with Batch 4.1)
+
+| # | Item | What is known | Done when |
+|---|---|---|---|
+| P4-P1 | Later searches got slower at the 95th percentile | Slowed phone test: 873 ms before, 1,075 ms at `86f2e7a`, 40 searches each; an earlier run of the new code gave 419 ms, so the spread is large and the cause is not known | Measured again with more searches and on the live app; cause found or shown to be test noise |
+| P4-P2 | Shops above the memory limit (50,000 medicines) | Not made ready in the background; each search reads the database, about 0.5 s on the test machine for 100,000 medicines and up to 11 s for the slowest of several at once | Limit and background warming reviewed with realistic load |
+| P4-P3 | How many pharmacies one server supports | **Not known.** No number may be claimed. The memory tests used made-up shops searching at the same moment, not a realistic load | Realistic load test (Batch 4.6) |
 
 Not approved: Oracle Pay As You Go, any paid resource, Tally v5, BUG-T1, bulk changes to existing medicines.
 
