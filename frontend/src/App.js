@@ -98,6 +98,7 @@ function App() {
     return (
       <>
         <Toaster position="top-right" richColors theme={mode} />
+        <VersionWatcher atOnce />
         <ConfirmHost />
         <Suspense fallback={null}><MasterPage /></Suspense>
       </>

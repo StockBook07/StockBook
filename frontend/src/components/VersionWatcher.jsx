@@ -6,7 +6,9 @@ import { reloadToNewest } from "../lib/reload";
 /** Keeps every open screen on the newest version without stopping work:
  *  - shows a small "Reconnecting…" note while the server restarts (requests are retried)
  *  - when a new version is running, refreshes by itself at a quiet moment
- *    (screen in the background, or nobody typing for a few seconds and no half-filled box). */
+ *    (screen in the background, or nobody typing for a few seconds and no half-filled box).
+ *  atOnce (Stockbook Master): opened from an older saved page and not touched yet: refresh right away,
+ *  so a version or a password isn't being typed when the page changes. */
 const myBuild = () => {
   const s = document.querySelector('script[src*="/static/js/main."]');
   const m = s && s.getAttribute("src").match(/main\.([0-9a-f]+)\.js/);
@@ -23,7 +25,9 @@ function busyTyping() {
     .some((el) => !SKIP_TYPES.has(el.type) && el.value && el.value.trim());
 }
 
-export default function VersionWatcher() {
+const RELOADED_FOR = "sb-reloaded-for"; // the build already refreshed for at once (never in a loop)
+
+export default function VersionWatcher({ atOnce = false }) {
   const [reconnecting, setReconnecting] = useState(false);
   const [isolated, setIsolated] = useState(false);
   const pending = useRef(false);
@@ -39,7 +43,8 @@ export default function VersionWatcher() {
     const mine = myBuild();
     if (!mine) return undefined; // development server
     let told = false;
-    const touch = () => { lastInput.current = Date.now(); };
+    let touched = false;
+    const touch = () => { touched = true; lastInput.current = Date.now(); };
     ["keydown", "pointerdown", "touchstart", "input"].forEach((ev) => window.addEventListener(ev, touch, { passive: true }));
 
     const tryReload = () => {
@@ -61,7 +66,14 @@ export default function VersionWatcher() {
         if (!res.ok) return;
         const { build, isolated: iso } = await res.json();
         setIsolated(!!iso);
-        if (build && build !== mine) pending.current = true;
+        if (build && build !== mine) {
+          pending.current = true;
+          if (atOnce && !touched && sessionStorage.getItem(RELOADED_FOR) !== build) {
+            sessionStorage.setItem(RELOADED_FOR, build);
+            reloadToNewest();
+            return;
+          }
+        }
       } catch { /* offline or restarting: try later */ }
       tryReload();
     };
@@ -77,7 +89,7 @@ export default function VersionWatcher() {
       window.removeEventListener("stockbook-reconnecting", check);
       ["keydown", "pointerdown", "touchstart", "input"].forEach((ev) => window.removeEventListener(ev, touch));
     };
-  }, []);
+  }, [atOnce]);
 
   const testCopy = isolated ? (
     <div className="fixed top-0 inset-x-0 z-[70] bg-[#B45309] text-white text-xs font-semibold text-center py-1" data-testid="test-copy-banner">
