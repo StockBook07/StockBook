@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { ClipboardPaste, X, Check, AlertTriangle, Trash2, ListPlus, Camera } from "lucide-react";
 import { toast } from "sonner";
 import { api, formatApiError } from "../lib/api";
-import { enqueue, isNetworkError } from "../lib/offlineQueue";
+import { noteMany, KEPT_TEXT } from "../lib/offlineQueue";
 import { CATEGORIES } from "../lib/categories";
 import { parsePastedList } from "../lib/pasteList";
 import { searchKey } from "../lib/search";
@@ -130,34 +130,33 @@ export default function PasteListDialog({ onClose, onAdded, needSection, initial
   const add = async () => {
     if (!chosen.length) return;
     if (missingSection) { toast.error("Choose a section for every item (or one for all)"); return; }
-    const stamp = Date.now();
     setAdding({ done: 0, total: chosen.length });
-    let ok = 0; let kept = 0; const failed = [];
-    for (const [i, r] of chosen.entries()) {
-      const body = {
+    let out;
+    try {
+      out = await noteMany(chosen.map((r) => ({
         medicine_id: r.match?.id || undefined,
         medicine_name: (r.match?.name || r.name).trim(),
         quantity: r.qty.trim(),
         category: r.section || section || null,
         company: r.company || undefined,
-        client_id: `paste-${stamp}-${i}`,
-      };
-      try {
-        if (kept) throw Object.assign(new Error("offline"), { offline: true }); // already offline: keep the rest too
-        await api.post("/logs", body);
-        ok += 1;
-      } catch (err) {
-        if (err.offline || isNetworkError(err)) { enqueue(body); kept += 1; } // no internet: sent by itself later
-        else failed.push(`${r.name}: ${formatApiError(err.response?.data?.detail)}`);
-      }
-      setAdding({ done: i + 1, total: chosen.length });
-    }
-    setAdding(null);
+      })), (done) => setAdding({ done, total: chosen.length }));
+    } catch (err) {
+      toast.error(formatApiError(err.response?.data?.detail));
+      return;
+    } finally { setAdding(null); }
     window.dispatchEvent(new Event("stockbook-changed"));
     onAdded && onAdded();
-    if (failed.length) toast.error(`Added ${ok}. Not added: ${failed.join("; ")}`);
-    else if (kept) { toast(`No internet — ${kept} item${kept === 1 ? "" : "s"} saved on this phone. They will be sent automatically.`, { duration: 6000 }); onClose(); }
-    else { toast.success(`Added ${ok} item${ok === 1 ? "" : "s"} to today's list`); onClose(); }
+    const { sent, kept, why, refused } = out;
+    if (kept) toast(`${kept} item${kept === 1 ? "" : "s"}: ${KEPT_TEXT[why]}`, { duration: 6000 });
+    if (refused.length) {
+      // Only the ones that didn't go in stay ticked, so pressing Add again never adds the others twice
+      const left = new Set(refused.map((r) => r.name));
+      setRows((rs) => rs.map((r) => (left.has((r.match?.name || r.name).trim()) ? r : { ...r, include: false })));
+      toast.error(`Added ${sent}. Not added: ${refused.map((r) => `${r.name}: ${r.reason}`).join("; ")}`, { duration: 12000 });
+      return;
+    }
+    if (sent) toast.success(`Added ${sent} item${sent === 1 ? "" : "s"} to today's list`);
+    onClose();
   };
 
   return (

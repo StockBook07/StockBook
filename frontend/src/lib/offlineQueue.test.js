@@ -179,6 +179,7 @@ describe("10/11. repeated sync and duplicates", () => {
     api.post.mockImplementationOnce(() => new Promise((r) => { release = () => r({ data: { id: "1" } }); }));
     const first = q.flush();
     const second = await q.flush(); // while the first is still sending
+    await new Promise((r) => setTimeout(r));
     release();
     expect(second).toBe(0);
     expect(await first).toBe(1);

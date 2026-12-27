@@ -11,10 +11,10 @@ import { PasteListButton } from "../components/PasteListDialog";
 import ScanVoice from "../components/ScanVoice";
 import StaffGuide, { useFirstDayGuide } from "../components/StaffGuide";
 import { takeSpokenQty } from "../lib/voiceParse";
-import { newClientId, enqueue, pendingNotes, isNetworkError, blobToDataUrl, sendOrKeep, withPendingChanges } from "../lib/offlineQueue";
+import { noteEntry, tellAboutNote, pendingNotes, sendOrKeep, withPendingChanges } from "../lib/offlineQueue";
 import { api, formatApiError } from "../lib/api";
 import { CATEGORIES, categoryById } from "../lib/categories";
-import { shrinkPhoto, uploadLogPhoto } from "../lib/photo";
+import { shrinkPhoto } from "../lib/photo";
 import { toast } from "sonner";
 import { quickUndoToast } from "../lib/undo";
 import { checkAlreadyNoted } from "../lib/duplicate";
@@ -72,7 +72,7 @@ function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onS
           <li key={`w${i}`} data-testid="waiting-log" className="flex items-center justify-between gap-2 border border-dashed border-[#B7CBC7] rounded-xl px-3 py-2.5 bg-[#F5FAF9]">
             <div className="min-w-0">
               <div className="font-medium text-[#1A2E2C] text-sm leading-snug break-words">{w.body.medicine_name}</div>
-              <div className="text-xs text-[#5B6F6B] mt-0.5">Qty left: {w.body.quantity || "—"}</div>
+              <div className="text-xs text-[#5B6F6B] mt-0.5">Qty left: {w.body.quantity || "—"}{w.photo_lost ? " · photo not saved" : ""}</div>
             </div>
             <span className="inline-flex items-center gap-1 text-[0.625rem] text-[#8A6D3B] shrink-0" title="Saved on this phone. It will be sent when the internet is back.">
               <CloudOff size={13} /> Waiting
@@ -257,32 +257,17 @@ export default function EmployeeHome() {
       urgent: urgentOn && urgent,
       company: company.trim() || null,
       barcode: entry.barcode || null,
-      client_id: newClientId(),
     };
     try {
-      const { data } = await api.post("/logs", body);
-      if (photo) {
-        try {
-          await uploadLogPhoto(data.id, await shrinkPhoto(photo));
-        } catch (err) {
-          toast.error("Saved, but the photo couldn't be uploaded: " + formatApiError(err.response?.data?.detail));
-        }
-      }
-      toast.success("Noted down — thank you.");
+      // Written on this phone first, then sent: no internet, a restart or a closed app loses nothing
+      const result = await noteEntry(body, photo ? await shrinkPhoto(photo) : null);
+      if (result.status === "sent") toast.success("Noted down — thank you.");
+      tellAboutNote(result);
       closeEntry();
-      loadLogs();
+      if (result.status === "sent") loadLogs();
+      else setWaiting(pendingNotes());
     } catch (err) {
-      if (isNetworkError(err)) {
-        // No internet: keep it on the phone and send it later
-        let photoData = null;
-        if (photo) { try { photoData = await blobToDataUrl(await shrinkPhoto(photo)); } catch { /* without photo */ } }
-        enqueue(body, photoData);
-        setWaiting(pendingNotes());
-        toast("No internet — saved on this phone. It will be sent automatically.", { duration: 6000 });
-        closeEntry();
-      } else {
-        toast.error(formatApiError(err.response?.data?.detail) || "Failed to save");
-      }
+      toast.error(formatApiError(err.response?.data?.detail) || "Failed to save", { duration: err.notSaved ? 12000 : undefined });
     } finally { setSubmitting(false); }
   };
 

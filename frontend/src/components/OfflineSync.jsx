@@ -1,8 +1,9 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { toast } from "sonner";
-import { CloudOff, AlertTriangle, X, RotateCcw, Trash2, Users, Download } from "lucide-react";
+import { CloudOff, AlertTriangle, X, RotateCcw, Trash2, Users, Download, Clock, Check, Camera, ChevronUp, RefreshCw } from "lucide-react";
 import {
   flush, setQueueOwner, mineWaiting, othersWaiting, unknownOwner, failed, retryFailed, removeFailed,
+  myWaiting, recentlySent, PHONE_FULL,
   reviewUnknown, adoptUnknown, discardUnknown, exportUnknown,
 } from "../lib/offlineQueue";
 import { isShowingSaved } from "../lib/savedCopy";
@@ -10,12 +11,16 @@ import { useKeyboardOpen } from "../lib/keyboard";
 import { useAuth } from "../context/AuthContext";
 
 const describe = (e) => {
-  if (e.body) return `${e.body.medicine_name || "Note"}${e.body.qty ? ` × ${e.body.qty}` : ""}`;
+  if (e.body) {
+    const name = e.body.medicine_name || "Note";
+    if (e.log_id) return `Photo of ${name}`;
+    return `${name}${e.body.quantity ? ` · left ${e.body.quantity}` : ""}${e.photo || e.photo_kept ? " · with photo" : ""}`;
+  }
   const a = e.action || {};
   if (a.method === "delete") return "Delete an entry";
   if (/\/urgent$/.test(a.url)) return a.data?.urgent ? "Mark as urgent" : "Unmark urgent";
   if (/\/order$/.test(a.url) || /order-bulk$/.test(a.url)) return "Mark as ordered";
-  return "A change to an entry";
+  return a.data?.medicine_name ? `Change ${a.data.medicine_name}` : "A change to an entry";
 };
 const when = (iso) => { try { return new Date(iso).toLocaleString(); } catch { return ""; } };
 
@@ -29,6 +34,9 @@ export default function OfflineSync() {
   const [open, setOpen] = useState(false);
   const [, setTick] = useState(0);
   const typing = useKeyboardOpen();
+
+  const [sending, setSending] = useState(false);
+  const sendNow = async () => { setSending(true); try { await flush(); } finally { setSending(false); count(); } };
 
   const count = useCallback(() => {
     setCounts({ mine: mineWaiting(), others: othersWaiting(), unknown: unknownOwner(), failed: failed().length });
@@ -61,7 +69,7 @@ export default function OfflineSync() {
         window.dispatchEvent(new Event("stockbook-queue-sent"));
       }
       const refused = failed().length - before;
-      if (refused > 0) toast.error(`${refused} saved ${refused === 1 ? "entry was" : "entries were"} refused by the server. Open "Couldn't send" to see why.`, { duration: 10000 });
+      if (refused > 0) toast.error(`${refused} saved ${refused === 1 ? "entry was" : "entries were"} not accepted. Open "couldn't be sent" to see why.`, { duration: 10000 });
     };
     tryFlush();
     const t = setInterval(tryFlush, 15000);
@@ -81,18 +89,39 @@ export default function OfflineSync() {
   const problems = counts.failed + (isAdmin ? counts.unknown : 0);
   const showNote = !typing && (offline || counts.mine > 0);
   const old = isAdmin ? reviewUnknown() : [];
-  const mineFailed = failed();
+  const allFailed = failed();
+  const mineFailed = allFailed.filter((f) => !f.conflict);
+  const conflicts = allFailed.filter((f) => f.conflict);
+  const waiting = open ? myWaiting() : [];
+  const sentLately = open ? recentlySent() : [];
+  const again = (f) => { if (!retryFailed(f.key)) toast.error(PHONE_FULL, { duration: 12000 }); count(); flush().then(count); };
+  const drop = (f) => { if (window.confirm(`Remove "${describe(f)}" from this phone? It was never saved on the server.`)) { removeFailed(f.key); count(); } };
+  const refusedItem = (f) => (
+    <li key={f.key} className="rounded-xl border border-[#E8C9A0] bg-[#FBF3E8] p-2.5" data-testid={f.conflict ? "conflict-entry" : "failed-entry"}>
+      <div className="font-medium">{describe(f)}</div>
+      <div className="text-xs text-[#7A4B12]">{f.reason}</div>
+      <div className="text-[11px] text-[#5B6F6B]">Noted {when(f.saved_at)}</div>
+      <div className="mt-1.5 flex gap-2">
+        <button type="button" data-testid="failed-retry" className="pill-btn inline-flex items-center gap-1 px-3 py-1 bg-[#0F766E] text-white text-xs"
+          onClick={() => again(f)}><RotateCcw size={12} /> Try again</button>
+        <button type="button" data-testid="failed-remove" className="pill-btn inline-flex items-center gap-1 px-3 py-1 border border-[#D9E6E3] text-xs"
+          onClick={() => drop(f)}><Trash2 size={12} /> Remove</button>
+      </div>
+    </li>
+  );
 
   return (
     <>
       {(showNote || problems > 0 || counts.others > 0 || counts.unknown > 0) && !typing && (
         <div className="fixed bottom-20 md:bottom-4 left-1/2 -translate-x-1/2 z-[60] flex flex-col items-center gap-1.5 print:hidden">
           {showNote && (
-            <div className="pill-btn inline-flex items-center gap-2 px-4 py-2 bg-[#1A2E2C] text-white text-xs shadow-lg whitespace-nowrap" data-testid="offline-note">
+            <button type="button" onClick={() => setOpen(true)} title="See what is waiting on this phone"
+              className="pill-btn inline-flex items-center gap-2 px-4 py-2 bg-[#1A2E2C] text-white text-xs shadow-lg whitespace-nowrap" data-testid="offline-note">
               <CloudOff size={14} />
               {offline ? "Offline · showing the last saved copy" : "Sending notes…"}
               {counts.mine > 0 && <span className="px-2 py-0.5 rounded-full bg-white/15">{counts.mine} waiting</span>}
-            </div>
+              <ChevronUp size={13} className="opacity-70" />
+            </button>
           )}
           {(problems > 0 || counts.others > 0 || (!isAdmin && counts.unknown > 0)) && (
             <button type="button" onClick={() => setOpen(true)} data-testid="offline-problems"
@@ -107,25 +136,60 @@ export default function OfflineSync() {
         <div className="fixed inset-0 z-[70] bg-black/40 flex items-end sm:items-center justify-center p-3" onClick={() => setOpen(false)}>
           <div className="w-full max-w-md max-h-[80vh] overflow-auto rounded-2xl bg-white p-4 shadow-xl text-sm text-[#1A2E2C]" onClick={(e) => e.stopPropagation()} data-testid="offline-panel">
             <div className="flex items-center justify-between">
-              <h2 className="font-semibold text-base">Saved on this phone, not sent</h2>
+              <h2 className="font-semibold text-base">Entries on this phone</h2>
               <button type="button" onClick={() => setOpen(false)} aria-label="Close" className="p-1"><X size={18} /></button>
             </div>
 
+            <section className="mt-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-medium">Waiting to be sent ({waiting.length})</h3>
+                {waiting.length > 0 && (
+                  <button type="button" onClick={sendNow} disabled={sending} data-testid="send-now"
+                    className="pill-btn inline-flex items-center gap-1 px-3 py-1 border border-[#D9E6E3] text-xs disabled:opacity-50">
+                    <RefreshCw size={12} className={sending ? "animate-spin" : ""} /> {sending ? "Sending…" : "Send now"}
+                  </button>
+                )}
+              </div>
+              {waiting.length === 0
+                ? <p className="text-xs text-[#5B6F6B]">Nothing is waiting. Everything you noted has reached the shop's list.</p>
+                : <p className="text-xs text-[#5B6F6B]">Safe on this phone. They go by themselves when the internet is back. Don't clear the app's data until then.</p>}
+              <ul className="mt-2 space-y-1.5">
+                {waiting.map((w) => (
+                  <li key={w.key} className="rounded-xl border border-dashed border-[#B7CBC7] bg-[#F5FAF9] px-2.5 py-2" data-testid="waiting-entry">
+                    <div className="font-medium break-words">{describe(w)}</div>
+                    <div className="text-[11px] text-[#5B6F6B]"><Clock size={11} className="inline mr-1 -mt-0.5" />Noted {when(w.saved_at)}</div>
+                    {w.photo_lost && <div className="text-xs text-[#B04A3A]"><Camera size={12} className="inline mr-1 -mt-0.5" />The photo was not saved: the phone was full. Take it again.</div>}
+                  </li>
+                ))}
+              </ul>
+            </section>
+
+            {conflicts.length > 0 && (
+              <section className="mt-4">
+                <h3 className="font-medium">Conflict ({conflicts.length})</h3>
+                <p className="text-xs text-[#5B6F6B]">Someone else changed or deleted the entry before yours arrived. Nothing was overwritten.</p>
+                <ul className="mt-2 space-y-2">{conflicts.map(refusedItem)}</ul>
+              </section>
+            )}
+
             {mineFailed.length > 0 && (
-              <section className="mt-3">
+              <section className="mt-4">
                 <h3 className="font-medium">Couldn't send ({mineFailed.length})</h3>
-                <p className="text-xs text-[#5B6F6B]">The server refused these. Fix the reason (for example add the section back), then try again — or remove the entry.</p>
-                <ul className="mt-2 space-y-2">
-                  {mineFailed.map((f) => (
-                    <li key={f.key} className="rounded-xl border border-[#E8C9A0] bg-[#FBF3E8] p-2.5" data-testid="failed-entry">
-                      <div className="font-medium">{describe(f)}</div>
-                      <div className="text-xs text-[#7A4B12]">{f.reason}</div>
-                      <div className="text-[11px] text-[#5B6F6B]">Saved {when(f.saved_at)}</div>
-                      <div className="mt-1.5 flex gap-2">
-                        <button type="button" data-testid="failed-retry" className="pill-btn inline-flex items-center gap-1 px-3 py-1 bg-[#0F766E] text-white text-xs"
-                          onClick={() => { retryFailed(f.key); count(); flush().then(count); }}><RotateCcw size={12} /> Try again</button>
-                        <button type="button" data-testid="failed-remove" className="pill-btn inline-flex items-center gap-1 px-3 py-1 border border-[#D9E6E3] text-xs"
-                          onClick={() => { if (window.confirm(`Remove "${describe(f)}" from this phone? It was never saved on the server.`)) { removeFailed(f.key); count(); } }}><Trash2 size={12} /> Remove</button>
+                <p className="text-xs text-[#5B6F6B]">The server refused these. Fix the reason (for example add the section back), then try again, or remove the entry.</p>
+                <ul className="mt-2 space-y-2">{mineFailed.map(refusedItem)}</ul>
+              </section>
+            )}
+
+            {sentLately.length > 0 && (
+              <section className="mt-4">
+                <h3 className="font-medium">Sent lately</h3>
+                <ul className="mt-1 divide-y divide-[#EAF3F1]">
+                  {sentLately.map((e) => (
+                    <li key={`${e.key}-${e.sent_at}`} className="py-1.5 flex gap-2" data-testid="sent-entry">
+                      <Check size={14} className="shrink-0 mt-0.5 text-[#0F766E]" />
+                      <div className="min-w-0">
+                        <div className="break-words">{describe({ ...e, log_id: null })}</div>
+                        <div className="text-[11px] text-[#5B6F6B]">Noted {when(e.saved_at)} · sent {when(e.sent_at)}{e.note ? ` · ${e.note}` : ""}</div>
                       </div>
                     </li>
                   ))}
@@ -153,7 +217,7 @@ export default function OfflineSync() {
                       <div className="text-[11px] text-[#5B6F6B]">Saved {when(e.saved_at)}</div>
                       <div className="mt-1.5 flex gap-2">
                         <button type="button" className="pill-btn px-3 py-1 bg-[#0F766E] text-white text-xs" data-testid="unknown-adopt"
-                          onClick={() => { if (window.confirm(`Nobody knows which login or shop saved "${describe(e)}".\n\nAdd it to ${user.shop?.name || "your shop"} under YOUR name? Only do this if you are sure it belongs to your shop.`)) { adoptUnknown(e.key); count(); flush().then(count); } }}>Add to my shop</button>
+                          onClick={() => { if (window.confirm(`Nobody knows which login or shop saved "${describe(e)}".\n\nAdd it to ${user.shop?.name || "your shop"} under YOUR name? Only do this if you are sure it belongs to your shop.`)) { if (!adoptUnknown(e.key)) toast.error(PHONE_FULL, { duration: 12000 }); count(); flush().then(count); } }}>Add to my shop</button>
                         <button type="button" className="pill-btn px-3 py-1 border border-[#D9E6E3] text-xs" data-testid="unknown-discard"
                           onClick={() => { if (window.confirm(`Delete "${describe(e)}" from this phone for good? It was never saved on the server. (Tip: "Save all to a file" first.)`)) { discardUnknown(e.key); count(); } }}>Delete</button>
                       </div>

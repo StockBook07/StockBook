@@ -26,7 +26,8 @@
         { "title": "Every section", "text": "Ethical, Generic, Ayurvedic, Homeopathic, Veterinary, Surgical, Milk & Cereals." },
         { "title": "Urgent items ring", "text": "Mark an item urgent and the owner’s phone rings straight away." },
         { "title": "No double entries", "text": "Warns you if the same medicine is already on today’s list." },
-        { "title": "Works without internet", "text": "Items are kept on the phone and sent when the net is back." }
+        { "title": "Works without internet", "text": "Items are kept on the phone and sent when the net is back." },
+        { "title": "Nothing gets lost offline", "text": "See what is waiting, sent or not accepted on your phone. Late entries keep the time and day they were written.", "new": true }
       ]
     },
     {

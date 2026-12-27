@@ -1,5 +1,6 @@
 import axios from "axios";
 import { savedCopyAdapter } from "./savedCopy";
+import { serverSaid } from "./phoneClock";
 import { MASTER_TOKEN, isMasterPage } from "./master";
 
 // Empty by default: the backend serves this app, so API calls go to the same address.
@@ -63,6 +64,10 @@ try {
     }).catch(() => {});
   }
 } catch { /* not available */ }
+
+// The server's time, next to this phone's clock (see phoneClock.js)
+const noteTime = (res) => { if (res && !res.fromSavedCopy && !isMasterPage()) serverSaid(res.headers?.date); };
+api.interceptors.response.use((res) => { noteTime(res); return res; }, (error) => { noteTime(error.response); throw error; });
 
 // A login from before devices were listed gets its own key from /auth/me: keep it
 api.interceptors.response.use((res) => {

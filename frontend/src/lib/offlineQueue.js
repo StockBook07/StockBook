@@ -11,15 +11,22 @@
 // - entries saved by the older app (no owner recorded) are moved aside, never sent by themselves and never
 //   given to whoever is logged in: a shop admin can look at them, save them to a file, and only by an
 //   explicit choice add one to their own shop.
+// - an entry is written on the phone BEFORE it is sent, so closing the app half-way loses nothing (see noteEntry);
+// - "saved" is only said after reading the entry back from the phone's storage; if there is no room, the person is
+//   told and the form stays open. A photo that can't be kept, or that the server refuses, is always mentioned.
+// - every entry carries the time it was written (see phoneClock.js), so a late one still counts for its own day.
 //
 // Storage: this version keeps its entries under NEW names. The older app only reads "stockbook-offline-queue",
 // so if an older copy of the app ever runs again on this phone (cached page, rollback) it cannot send
 // this version's entries, nor the older entries that were moved aside.
 import { toast } from "sonner";
 import { api } from "./api";
+import { photos } from "./photoStore";
+import { writtenNow } from "./phoneClock";
 
 const KEY = "stockbook-offline-queue-v2";         // this version's entries, each with its owner
 const FAILED_KEY = "stockbook-offline-failed-v2"; // refused by the server, kept with the reason
+const SENT_KEY = "stockbook-offline-sent-v2";     // the last few that waited here and then went, to show the person
 const OLD_KEY = "stockbook-offline-queue";        // the older app's entries (no owner recorded)
 const LEGACY_KEY = "stockbook-offline-legacy";    // the older app's entries, moved aside for review
 
@@ -50,12 +57,25 @@ function read(key) {
   } catch { return []; }
 }
 
+/** Writes a list and reads it back. False when the phone didn't keep it (storage full): what was there before stays. */
 function write(key, list) {
-  try { localStorage.setItem(key, JSON.stringify(list)); }
-  catch {
-    // Phone storage full (big photos): keep the entries, drop their photos
-    localStorage.setItem(key, JSON.stringify(list.map(({ photo, ...rest }) => rest)));
-  }
+  const text = JSON.stringify(list);
+  try {
+    localStorage.setItem(key, text);
+    return localStorage.getItem(key) === text;
+  } catch { return false; }
+}
+
+export const PHONE_FULL = "This phone's storage is full, so this was NOT saved. Free some space (delete old videos or apps), then try again.";
+/** Shaped like a server answer, so every screen shows its text. */
+const notSaved = () => Object.assign(new Error(PHONE_FULL), { notSaved: true, response: { status: 507, data: { detail: PHONE_FULL } } });
+
+let askedToKeep = false;
+/** Ask the browser not to clear this app's storage when the phone runs low on space. */
+function askToKeep() {
+  if (askedToKeep) return;
+  askedToKeep = true;
+  try { navigator.storage?.persist?.().catch(() => {}); } catch { /* not available */ }
 }
 
 function changed() {
@@ -87,10 +107,8 @@ function moveOld() {
   const have = new Set(kept.map((e) => e.key));
   const found = new Date().toISOString();
   const merged = [...kept, ...old.filter((e) => !have.has(e.key)).map((e) => ({ ...e, found_at: found }))];
-  try {
-    localStorage.setItem(LEGACY_KEY, JSON.stringify(merged));
-    localStorage.removeItem(OLD_KEY);
-  } catch { /* storage full: leave them where they are; they are still treated as older entries below */ }
+  // Storage full: leave them where they are; they are still treated as older entries below
+  if (write(LEGACY_KEY, merged)) localStorage.removeItem(OLD_KEY);
 }
 
 /** All older entries on this phone (moved aside, or still where the older app put them). */
@@ -106,52 +124,224 @@ function load() {
   return read(KEY).filter((e) => e && typeof e === "object" && e.key && e.owner && e.owner.key);
 }
 
-function save(list) { write(KEY, list); changed(); }
-function saveFailed(list) { write(FAILED_KEY, list); changed(); }
+function save(list) { const ok = write(KEY, list); changed(); return ok; }
 function saveLegacy(list) {
-  write(LEGACY_KEY, list);
-  try { localStorage.removeItem(OLD_KEY); } catch { /* ignore */ }
+  const ok = write(LEGACY_KEY, list);
+  if (ok) { try { localStorage.removeItem(OLD_KEY); } catch { /* ignore */ } }
   changed();
+  return ok;
+}
+const patch = (key, change) => save(load().map((e) => (e.key === key ? { ...e, ...change } : e)));
+
+/** Move an entry from one list to another. It is never in neither: if there is no room for the new place, it stays. */
+function move(from, to, key, change) {
+  const source = read(from);
+  const item = source.find((e) => e.key === key);
+  if (!item) return false;
+  const rest = source.filter((e) => e.key !== key);
+  const target = [...read(to).filter((e) => e.key !== key), change(item)];
+  let ok = write(to, target);
+  if (ok) write(from, rest);
+  else {
+    write(from, rest); // full: make its own room first
+    ok = write(to, target);
+    if (!ok) write(from, source);
+  }
+  changed();
+  return ok;
 }
 
 const ownerTag = () => (owner ? { key: owner.key, name: owner.name, shop: owner.shop } : null);
 const isMine = (e) => !!(owner && e.owner && e.owner.key === owner.key);
 
+// An entry being sent right now by the form that made it is "held": the automatic sending leaves it alone and it isn't
+// shown as waiting. If the app is closed meanwhile, the hold simply runs out and the entry is sent like any other.
+const HOLD_MS = 60 * 1000;
+const isHeld = (e) => { const age = Date.now() - (e.hold || 0); return !!e.hold && age >= 0 && age < HOLD_MS; };
+const isWaiting = (e) => isMine(e) && !isHeld(e);
+
 /** All entries waiting on this phone (any login). Use the functions below for what a person may see. */
 export const pending = () => load();
-/** My new notes waiting on this phone (not the ticks / changes, not other logins'). */
-export const pendingNotes = () => load().filter((p) => p.body && isMine(p));
+/** My new notes waiting on this phone (not the ticks / changes, not other logins', not photos of notes already sent). */
+export const pendingNotes = () => load().filter((p) => p.body && !p.log_id && isWaiting(p));
+/** Everything of mine that waits: notes, changes and photos, oldest first. */
+export const myWaiting = () => load().filter(isWaiting);
 /** How many of my entries (notes and changes) are not sent yet. */
-export const mineWaiting = () => load().filter(isMine).length;
+export const mineWaiting = () => myWaiting().length;
 /** Entries another login made on this phone: only the number is shown, never what they are. */
 export const othersWaiting = () => load().filter((e) => !isMine(e)).length;
 /** Entries saved by the older app version: nobody knows whose they are. */
 export const unknownOwner = () => legacyAll().length;
+/** My last few entries that waited on this phone and have reached the server, newest first. */
+export const recentlySent = () => read(SENT_KEY).filter(isMine).reverse();
 
-function add(entry) {
-  if (!owner) {
-    // Nobody logged in (should not happen): keep it aside rather than guess whose it is
-    saveLegacy([...legacyAll(), { ...entry, legacy: true, found_at: new Date().toISOString() }]);
-    return;
-  }
-  save([...load(), { ...entry, owner: ownerTag() }]);
+const SENT_KEPT = 10;
+function rememberSent(item, note) {
+  const { photo, hold, tries, ...e } = item;
+  const all = [...read(SENT_KEY), { ...e, sent_at: new Date().toISOString(), ...(note ? { note } : {}) }];
+  const mine = all.filter((x) => x.owner?.key === item.owner?.key).slice(-SENT_KEPT);
+  write(SENT_KEY, all.filter((x) => x.owner?.key !== item.owner?.key || mine.includes(x))); // only a courtesy: no room, no list
 }
 
+/** Keep an entry on the phone. False when the phone has no room for it. */
+function add(entry) {
+  askToKeep();
+  if (!owner) {
+    // Nobody logged in (should not happen): keep it aside rather than guess whose it is
+    return saveLegacy([...legacyAll(), { ...entry, legacy: true, found_at: new Date().toISOString() }]);
+  }
+  return save([...load(), { ...entry, owner: ownerTag() }]);
+}
+
+/** Keep a note to send later. False when the phone has no room for it. */
 export function enqueue(body, photoDataUrl = null) {
-  add({ key: newKey(), body, photo: photoDataUrl, saved_at: new Date().toISOString() });
+  return add({ key: newKey(), body: { ...writtenNow(), ...body }, photo: photoDataUrl, saved_at: new Date().toISOString() });
+}
+
+/** Keep the photo of an entry: in the phone's database, or else inside the entry itself. Returns what to add to the
+ *  entry; photo_lost when neither had room. */
+async function keepPhoto(key, blob, entry) {
+  if (await photos.put(key, blob, entry)) return { photo_kept: true };
+  try { return { photo: await blobToDataUrl(blob) }; } catch { return { photo_lost: true }; }
+}
+
+const FORM_WAIT_MS = 20 * 1000;  // no answer by then: the entry is safe on the phone, let the person go on
+const PHOTO_WAIT_MS = 45 * 1000;
+const whyKept = (err) => {
+  const status = err?.response?.status;
+  if (!status) return "offline";
+  return status === 401 ? "login" : "busy";
+};
+export const KEPT_TEXT = {
+  offline: "No internet — saved on this phone. It will be sent automatically.",
+  busy: "The server is busy — saved on this phone. It will be sent automatically.",
+  login: "Your login has ended — saved on this phone. It will be sent when you log in again.",
+};
+
+let unsaved = null; // the last note that was neither sent nor kept: noting it again uses the same id, so never two copies
+const sameNote = (body) => { const { client_id, noted_at, seen_server, seen_phone, ...rest } = body; return JSON.stringify(rest); };
+
+/** Note a medicine: written on the phone first, then sent.
+ *  Returns { status: "sent", data, photo } or { status: "kept", why, photo };
+ *  photo is "sent", "waiting" (kept, goes later), "refused" (listed with the reason), "lost" (no room) or null.
+ *  Throws when the server refuses the note, or when it could be neither sent nor kept (err.notSaved). */
+export async function noteEntry(body, photoBlob = null) {
+  const again = unsaved && unsaved.text === sameNote(body) ? unsaved.body : null;
+  const full = { ...writtenNow(), ...body, client_id: again?.client_id || body.client_id || newClientId() };
+  const key = newKey();
+  const saved_at = new Date().toISOString();
+  const base = { key, body: full, owner: ownerTag(), saved_at };
+  let kept = null; // where the photo is
+  if (photoBlob) kept = owner ? await keepPhoto(key, photoBlob, base) : { photo_lost: true };
+  let stored = add({ key, body: full, saved_at, hold: Date.now(), ...kept });
+  if (!stored && kept?.photo) { // no room for the photo inside the entry: at least the entry itself
+    kept = { photo_lost: true };
+    stored = add({ key, body: full, saved_at, hold: Date.now(), ...kept });
+  }
+  const drop = async () => { save(load().filter((e) => e.key !== key)); if (kept?.photo_kept) await photos.remove(key); };
+
+  let data;
+  try {
+    ({ data } = await api.post("/logs", { ...full, sent_at: new Date().toISOString() },
+      { noRetry: true, timeout: stored ? FORM_WAIT_MS : HOLD_MS }));
+  } catch (err) {
+    if (outcomeOf(err, { body: full }) !== "stop") { await drop(); throw err; } // refused: the form shows why
+    if (!stored) {
+      if (kept?.photo_kept) await photos.remove(key);
+      unsaved = { text: sameNote(body), body: full };
+      throw notSaved();
+    }
+    patch(key, { hold: undefined });
+    return { status: "kept", why: whyKept(err), photo: !photoBlob ? null : kept.photo_lost ? "lost" : "waiting" };
+  }
+  unsaved = null;
+  if (!photoBlob) { await drop(); return { status: "sent", data, photo: null }; }
+
+  // The note is in; from here on only the photo is left to send, also after a restart
+  patch(key, { log_id: data.id, hold: Date.now() });
+  try {
+    await sendPhoto(data.id, photoBlob, PHOTO_WAIT_MS);
+    await drop();
+    return { status: "sent", data, photo: "sent" };
+  } catch (err) {
+    if (kept.photo_lost || !stored) { await drop(); return { status: "sent", data, photo: "lost" }; }
+    if (outcomeOf(err, { body: full }) === "stop") { patch(key, { hold: undefined }); return { status: "sent", data, photo: "waiting" }; }
+    refuse(key, err);
+    return { status: "sent", data, photo: "refused" };
+  }
+}
+
+/** Tell the person how it went (the note's own "Added" message is up to the screen). */
+export function tellAboutNote(result) {
+  if (result.status === "kept") toast(KEPT_TEXT[result.why], { duration: 6000 });
+  if (result.photo === "lost") {
+    toast.error(result.status === "kept"
+      ? "The entry is saved, but the photo is NOT: this phone's storage is full. Free some space and add the photo again."
+      : "The entry is saved, but the photo couldn't be sent or kept on this phone. Please add the photo again.", { duration: 12000 });
+  } else if (result.photo === "waiting" && result.status === "sent") {
+    toast("Saved. The photo is kept on this phone and will be sent automatically.", { duration: 6000 });
+  } else if (result.photo === "refused") {
+    toast.error("Saved, but the server refused the photo. Open \"Couldn't send\" to see why.", { duration: 10000 });
+  }
+}
+
+/** Note a whole list. All of it is written on the phone first, so closing the app half-way loses nothing.
+ *  Returns { sent, kept, why, refused: [{ name, reason }] }. */
+export async function noteMany(bodies, onStep = () => {}) {
+  const times = writtenNow();
+  const saved_at = new Date().toISOString();
+  const items = bodies.map((b) => ({ key: newKey(), saved_at, hold: Date.now(), body: { ...times, ...b, client_id: b.client_id || newClientId() } }));
+  const tag = ownerTag();
+  if (!tag) throw notSaved();
+  askToKeep();
+  const stored = save([...load(), ...items.map((e) => ({ ...e, owner: tag }))]);
+  const out = { sent: 0, kept: 0, why: null, refused: [] };
+  for (const [i, item] of items.entries()) {
+    let err = null;
+    if (!out.why) {
+      try {
+        await api.post("/logs", { ...item.body, sent_at: new Date().toISOString() }, { noRetry: true, timeout: stored ? FORM_WAIT_MS : HOLD_MS });
+      } catch (e) { err = e; }
+    }
+    if (out.why || (err && outcomeOf(err, item) === "stop")) { // no internet: the rest waits too
+      out.why = out.why || whyKept(err);
+      if (stored) { patch(item.key, { hold: undefined }); out.kept += 1; }
+      else out.refused.push({ name: item.body.medicine_name, reason: PHONE_FULL });
+    } else {
+      if (err) out.refused.push({ name: item.body.medicine_name, reason: reasonOf(err) });
+      else out.sent += 1;
+      save(load().filter((e) => e.key !== item.key));
+    }
+    onStep(i + 1);
+  }
+  return out;
 }
 
 let toldAt = 0;
+const entriesOf = (a) => (a.data?.log_ids ? a.data.log_ids.map(String) : [(a.url.match(/^\/logs\/([^/?]+)/) || [])[1]].filter(Boolean));
+const RESTARTING = [502, 503, 504];
+
 /** A change (tick, delete, quantity…): send it now, or keep it on the phone when there is no
  *  internet and send it later, in the same order. Returns the server's answer, or null when kept. */
 export async function sendOrKeep(method, url, data, params) {
+  const action = { method, url, data: data ?? null, params: params ?? null };
+  const keep = () => {
+    if (!add({ key: newKey(), action, saved_at: new Date().toISOString() })) throw notSaved();
+  };
+  // An earlier change to the same entry still waits here: this one goes after it, or the older one would win
+  const ids = new Set(entriesOf(action));
+  if (load().some((e) => isMine(e) && e.action && entriesOf(e.action).some((id) => ids.has(id)))) {
+    keep();
+    flush().catch(() => {});
+    return null;
+  }
   try {
-    const res = await api.request({ method, url, data, params });
+    const res = await api.request({ method, url, data, params, noRetry: true });
     return res.data;
   } catch (err) {
-    if (!isNetworkError(err)) throw err;
-    add({ key: newKey(), action: { method, url, data: data ?? null, params: params ?? null }, saved_at: new Date().toISOString() });
-    if (Date.now() - toldAt > 8000) { toldAt = Date.now(); toast("No internet — saved on this phone. It will be sent automatically.", { duration: 5000 }); }
+    if (!isNetworkError(err) && !RESTARTING.includes(err.response?.status)) throw err;
+    keep();
+    if (Date.now() - toldAt > 8000) { toldAt = Date.now(); toast(KEPT_TEXT[whyKept(err)], { duration: 5000 }); }
     return null;
   }
 }
@@ -211,13 +401,9 @@ export const failed = () => read(FAILED_KEY).filter(isMine);
 
 /** Put a refused entry back in the queue (only its maker can). */
 export function retryFailed(key) {
-  const all = read(FAILED_KEY);
-  const item = all.find((e) => e.key === key);
+  const item = read(FAILED_KEY).find((e) => e.key === key);
   if (!item || !isMine(item)) return false;
-  const { reason, status, failed_at, tries, ...entry } = item;
-  saveFailed(all.filter((e) => e.key !== key));
-  save([...load(), entry]);
-  return true;
+  return move(FAILED_KEY, KEY, key, ({ reason, status, failed_at, tries, conflict, ...entry }) => entry);
 }
 
 /** Remove a refused entry for good (only its maker can; the screen asks first). */
@@ -225,8 +411,23 @@ export function removeFailed(key) {
   const all = read(FAILED_KEY);
   const item = all.find((e) => e.key === key);
   if (!item || !isMine(item)) return false;
-  saveFailed(all.filter((e) => e.key !== key));
+  const finish = () => { write(FAILED_KEY, read(FAILED_KEY).filter((e) => e.key !== key)); changed(); };
+  if (item.photo_kept) photos.remove(key).then(finish, finish); // the photo first: a kept photo would bring its entry back
+  else finish();
   return true;
+}
+
+/** The entry of this phone changed or deleted meanwhile by someone else, or the server and the phone disagree. */
+const isConflict = (item, status) => status === 409 || (status === 404 && !!(item.action || item.log_id));
+
+function refuse(key, err) {
+  const status = err?.response?.status || 0;
+  return move(KEY, FAILED_KEY, key, ({ hold, ...item }) => {
+    const conflict = isConflict(item, status);
+    const gone = conflict && status === 404;
+    return { ...item, status, failed_at: new Date().toISOString(), ...(conflict ? { conflict: true } : {}),
+      reason: gone ? (item.log_id ? "The entry was deleted before its photo arrived." : "The entry was deleted before this change arrived.") : reasonOf(err) };
+  });
 }
 
 // ---------- Older entries: review by a shop admin, never automatic ----------
@@ -249,8 +450,11 @@ export function adoptUnknown(key) {
   const item = list.find((e) => e.key === key);
   if (!item) return false;
   const { legacy, found_at, ...entry } = item;
+  const mine = { ...entry, key: newKey(), owner: ownerTag(), adopted_at: new Date().toISOString() };
+  // The older app didn't write the time inside the entry, only next to it
+  if (mine.body && !mine.body.noted_at && mine.saved_at) mine.body = { ...mine.body, noted_at: mine.saved_at };
+  if (!save([...load(), mine])) return false; // no room: it stays with the older ones
   saveLegacy(list.filter((e) => e.key !== key));
-  save([...load(), { ...entry, key: newKey(), owner: ownerTag(), adopted_at: new Date().toISOString() }]);
   return true;
 }
 
@@ -259,8 +463,7 @@ export function discardUnknown(key) {
   if (!owner || !owner.admin) return false;
   const list = legacyAll();
   if (!list.some((e) => e.key === key)) return false;
-  saveLegacy(list.filter((e) => e.key !== key));
-  return true;
+  return saveLegacy(list.filter((e) => e.key !== key));
 }
 
 // ---------- Sending ----------
@@ -282,18 +485,49 @@ function outcomeOf(err, item) {
   return "failed";
 }
 
+async function sendPhoto(logId, blob, timeout) {
+  const fd = new FormData();
+  fd.append("file", blob, "photo.jpg");
+  await api.post(`/logs/${logId}/photo`, fd, { headers: { "Content-Type": "multipart/form-data" }, noRetry: true, timeout });
+}
+
+/** Sends one waiting entry. Returns a remark for the person, if there is one. */
 async function send(item) {
   if (item.action) {
-    await api.request({ ...item.action, data: item.action.data ?? undefined, params: item.action.params ?? undefined, noRetry: true });
-    return;
+    await api.request({ ...item.action, data: item.action.data ?? undefined, params: item.action.params ?? undefined, noRetry: true, timeout: HOLD_MS });
+    return null;
   }
-  const { data } = await api.post("/logs", item.body, { noRetry: true });
-  if (item.photo) {
-    const fd = new FormData();
-    fd.append("file", dataUrlToBlob(item.photo), "photo.jpg");
-    try { await api.post(`/logs/${data.id}/photo`, fd, { headers: { "Content-Type": "multipart/form-data" } }); } catch { /* entry is in */ }
+  const hasPhoto = !!(item.photo || item.photo_kept);
+  let logId = item.log_id;
+  if (!logId) {
+    const { data } = await api.post("/logs", { ...item.body, sent_at: new Date().toISOString() }, { noRetry: true, timeout: HOLD_MS });
+    if (!hasPhoto) return item.photo_lost ? "without its photo (the phone was full)" : null;
+    logId = data.id;
+    patch(item.key, { log_id: logId, tries: 0 }); // from here on only the photo is left, also after a restart
+    item.log_id = logId;
   }
+  let blob;
+  try { blob = item.photo ? dataUrlToBlob(item.photo) : await photos.get(item.key); }
+  catch { // the phone's own storage is busy: tried again like a busy server, and shown if it never works
+    throw Object.assign(new Error("photo"), { response: { status: 503, data: {} }, why: "This phone couldn't read the photo. Close the app fully, open it and try again." });
+  }
+  if (!blob) return "without its photo (the phone no longer has it)";
+  await sendPhoto(logId, blob, 2 * HOLD_MS);
+  return null;
 }
+
+/** Photos are kept together with their entry. One whose entry is in no list (the app was closed at a bad moment, or
+ *  an older app version sent the entry without the photo) is put back; the server never adds the same entry twice. */
+async function restoreFromPhotos() {
+  if (!owner) return;
+  const me = owner.key;
+  const kept = (await photos.entries()).filter((p) => p.entry?.owner?.key === me && Math.abs(Date.now() - p.at) > 2 * HOLD_MS);
+  if (!kept.length || !owner || owner.key !== me) return;
+  const have = new Set([...load(), ...read(FAILED_KEY)].map((e) => e.key));
+  const back = kept.filter((p) => !have.has(p.key)).map((p) => ({ ...p.entry, key: p.key, photo_kept: true }));
+  if (back.length) save([...load(), ...back]);
+}
+let restoredFor = null; // looked for this login since the app was opened
 
 const MAX_SERVER_TRIES = 30; // about 7 minutes of retries every 15 s, or many app openings
 
@@ -307,29 +541,33 @@ export async function flush() {
   const run = async () => {
     const me = owner && owner.key;
     let sent = 0;
+    if (restoredFor !== me) { restoredFor = me; await restoreFromPhotos(); }
     for (;;) {
       if (!owner || owner.key !== me) break; // logged out or switched while sending
-      const item = load().find((e) => e.owner.key === me);
+      const item = load().find((e) => e.owner.key === me && !isHeld(e));
       if (!item) break;
       let outcome = "sent";
       let error = null;
-      try { await send(item); } catch (err) { error = err; outcome = outcomeOf(err, item); }
+      let note = null;
+      try { note = await send(item); } catch (err) { error = err; outcome = outcomeOf(err, item); }
       if (outcome === "stop") {
         const status = error?.response?.status;
         if (status && status !== 401) {
           // Server busy or failing: count it, and after many tries show it instead of blocking the rest forever
           const tries = (item.tries || 0) + 1;
-          if (tries < MAX_SERVER_TRIES) { save(load().map((e) => (e.key === item.key ? { ...e, tries } : e))); break; }
-          error = Object.assign(new Error("server"), { response: { status, data: { detail: `The server kept failing (${status}). Try again later or ask for help.` } } });
+          if (tries < MAX_SERVER_TRIES) { patch(item.key, { tries }); break; }
+          error = Object.assign(new Error("server"), { response: { status, data: { detail: error.why || `The server kept failing (${status}). Try again later or ask for help.` } } });
           outcome = "failed";
         } else break;
       }
       if (outcome === "failed") {
-        saveFailed([...read(FAILED_KEY), { ...item, reason: reasonOf(error), status: error?.response?.status || 0, failed_at: new Date().toISOString() }]);
-      } else {
-        sent += 1;
+        if (!refuse(item.key, error)) break; // no room to note the reason: it stays in the queue
+        continue;
       }
+      sent += 1;
       save(load().filter((e) => e.key !== item.key));
+      if (item.photo_kept) await photos.remove(item.key);
+      rememberSent(item, note);
     }
     return sent;
   };
