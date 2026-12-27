@@ -11,6 +11,7 @@ let rows = null;      // [{ id, name, company, default_supplier_id, nk, ck }] in
 let version = "";
 let loading = null;
 let lastCheck = 0;
+let login = 0; // goes up when the login changes: an answer asked for by the login before is thrown away
 const storeKey = () => "sb-meds"; // the version says whose list it is (admin lists also have the usual supplier)
 
 function build(items) {
@@ -36,16 +37,27 @@ export function refreshMedicines(force = false) {
   if (loading) return loading;
   if (!force && rows && Date.now() - lastCheck < 5000) return Promise.resolve();
   lastCheck = Date.now();
-  loading = api.get("/medicines/names", { params: { v: version || undefined }, noRetry: true })
+  const mine = login;
+  const asked = api.get("/medicines/names", { params: { v: version || undefined }, noRetry: true })
     .then(({ data }) => {
-      if (data.same || !Array.isArray(data.items)) return;
+      if (mine !== login || data.same || !Array.isArray(data.items)) return;
       rows = build(data.items);
       version = data.v;
       try { localStorage.setItem(storeKey(), JSON.stringify({ v: data.v, items: data.items })); } catch { /* full: kept in memory only */ }
     })
     .catch(() => { /* offline or an older server: the server search is used */ })
-    .finally(() => { loading = null; });
+    .finally(() => { if (loading === asked) loading = null; });
+  loading = asked;
   return loading;
+}
+
+/** Log in / log out / another shop: nothing of the list before may show. */
+export function forgetMedicines() {
+  login += 1;
+  rows = null;
+  version = "";
+  loading = null;
+  lastCheck = 0;
 }
 
 /** Matches for what was typed, or null when the list isn't on this device yet. */
@@ -73,5 +85,6 @@ if (typeof window !== "undefined") {
   let t = null;
   const soon = () => { clearTimeout(t); t = setTimeout(() => refreshMedicines(true), 1500); };
   window.addEventListener("stockbook-changed", soon);
+  window.addEventListener("stockbook-forget", forgetMedicines);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && rows) refreshMedicines(); });
 }

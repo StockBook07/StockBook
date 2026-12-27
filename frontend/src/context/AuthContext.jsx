@@ -50,8 +50,8 @@ export function AuthProvider({ children }) {
 
   // A login reply from the server (log in, new shop, new password): this device is now logged in
   const accept = useCallback(async (data) => {
+    if (data.token) localStorage.setItem("access_token", data.token); // first: whatever is asked from now on is asked as this login
     await clearSavedCopies(); // nothing saved from an earlier login shows for this one
-    if (data.token) localStorage.setItem("access_token", data.token);
     setUser({ id: data.id, username: data.username, name: data.name, role: data.role, shop: data.shop, must_change: !!data.must_change });
     refreshDaily(true); // this shop's name and daily quote, not the last login's
     api.get("/auth/me").catch(() => {}); // keep a copy on the phone, so the app opens without internet too
