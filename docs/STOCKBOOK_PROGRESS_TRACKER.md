@@ -218,18 +218,20 @@ owner's private closure report, because this repository is public.
 | P3-13 | Check after the hosting trial ends (1 Jan 2027 by our notes) | Medium | None expected: server type, disk and bucket are within the always-free limits | On 2 Jan: app opens, nightly, Gmail and off-site backups ran, no charge shown | Owner, with Claude |
 | P3-14 | Failed-backup email seen end to end on the live server | Low | Automated tests cover the failure alerts, and a test email and one real alert reached the owner, but no record shows a simulated backup failure sending a real email | **Done 27 Dec 00:03 IST** (login shared and encrypted, status file rights, five warning cases, both emails accepted by the mail server). The owner confirmed both emails arrived, the simulated failure included | Owner, with Claude |
 | P3-15 | Nightly backup files should be private themselves, not only their folder | Low | The folder already blocks other accounts; this is a second layer | New nightly files are readable by the app only; test added; small release with the owner's approval | Claude |
+| P3-16 | Review recent server logins and stopped services | Low | Not seen in the 27 Dec check; app, timers and backups were running | Both lists read at the next server check, nothing unknown | Claude, with the owner's key |
+| P3-17 | Open one of the oldest encrypted backup archives | Low | Never test-opened, so they can't be counted on | One opens and its counts are right, or they join the retirement list (P3-09) | Owner, with Claude |
 
 The slow first search moves to Prompt 4, first batch.
 
 ## Prompt 4 plan (approved by the owner 26 Dec 2026, with conditions)
 
 Order of work: Prompt 3 closure first, then one batch at a time, each on its own branch. Merge needs the owner's GitHub
-approval, then approval of the exact commit in SB Master. Nothing deploys by itself. No code has been changed yet.
+approval, then approval of the exact commit in SB Master. Nothing deploys by itself. 
 The full plan and the owner's conditions are in the owner's private plan document.
 
 | Batch | Scope | Status |
 |---|---|---|
-| 4.1 | Baselines (median and p95, cold and warm, low-cost phones), first search under 1 second, safe caches per shop | Ready for approval 27 Dec: branch `perf/batch4.1`, commit `ea45a89`. Not merged, not live. First search on a slowed phone 1.8 s to 0.4 s. Open: test on a real low-cost phone, live measurement after release |
+| 4.1 | Baselines (median and p95, cold and warm, low-cost phones), first search under 1 second, safe caches per shop | Draft PR #151, commit `86f2e7a` (replaces `ea45a89`, which lacked the built app and is not to be released). Not merged, not live. Owner's seven pre-merge checks of 27 Dec done. First search on a slowed phone 1.8 s to 0.5 s. Open: test on a real low-cost phone, live measurement after release |
 | 4.3a | Schema versions, migration history, interruption-safe migrations | Before 4.2, because 4.2 needs new columns |
 | 4.2 | Offline entries: original, received and business dates; clock checks; nothing lost silently | Waiting |
 | 4.3b | Integrity, orphan report, indexes, locking, rollback and forward recovery | Waiting |
