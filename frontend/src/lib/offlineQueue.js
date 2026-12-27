@@ -334,6 +334,8 @@ export async function noteMany(bodies, onStep = () => {}) {
 
 let toldAt = 0;
 const entriesOf = (a) => (a.data?.log_ids ? a.data.log_ids.map(String) : [(a.url.match(/^\/logs\/([^/?]+)/) || [])[1]].filter(Boolean));
+const names = new Map(); // entry id -> medicine, from the lists shown, so a waiting change can say what it is about
+const aboutOf = (a) => { const ids = entriesOf(a); return ids.length === 1 ? names.get(ids[0]) || null : null; };
 const RESTARTING = [502, 503, 504];
 
 /** A change (tick, delete, quantity…): send it now, or keep it on the phone when there is no
@@ -341,7 +343,7 @@ const RESTARTING = [502, 503, 504];
 export async function sendOrKeep(method, url, data, params) {
   const action = { method, url, data: data ?? null, params: params ?? null };
   const keep = async () => {
-    const entry = { key: newKey(), action, saved_at: new Date().toISOString() };
+    const entry = { key: newKey(), action, about: aboutOf(action), saved_at: new Date().toISOString() };
     const tag = ownerTag();
     if (tag) await phone.putEntries([{ ...entry, owner: tag }]);
     if (!add(entry)) { await phone.remove(entry.key); throw notSaved(); }
@@ -369,6 +371,7 @@ export async function sendOrKeep(method, url, data, params) {
 /** Today's notes as the server sent them, with the changes still waiting on this phone put on top,
  *  so a tick or delete made offline doesn't jump back when the list is refreshed. */
 export function withPendingChanges(logs) {
+  if (Array.isArray(logs)) { names.clear(); logs.forEach((l) => names.set(String(l.id), l.medicine_name)); }
   const acts = load().filter((p) => p.action && isMine(p)).map((p) => p.action);
   if (!acts.length || !Array.isArray(logs)) return logs;
   let out = logs;

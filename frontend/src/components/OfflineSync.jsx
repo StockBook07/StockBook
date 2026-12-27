@@ -17,12 +17,15 @@ const describe = (e) => {
     return `${name}${e.body.quantity ? ` · left ${e.body.quantity}` : ""}${e.photo || e.photo_kept ? " · with photo" : ""}`;
   }
   const a = e.action || {};
-  if (a.method === "delete") return "Delete an entry";
-  if (/\/urgent$/.test(a.url)) return a.data?.urgent ? "Mark as urgent" : "Unmark urgent";
-  if (/\/order$/.test(a.url) || /order-bulk$/.test(a.url)) return "Mark as ordered";
-  return a.data?.medicine_name ? `Change ${a.data.medicine_name}` : "A change to an entry";
+  const name = e.about || a.data?.medicine_name;
+  const what = (text) => (name ? `${name} · ${text.toLowerCase()}` : text);
+  if (a.method === "delete") return what("Delete");
+  if (/\/urgent$/.test(a.url)) return what(a.data?.urgent ? "Mark as urgent" : "Unmark urgent");
+  if (/order-bulk$/.test(a.url)) return `${a.data?.ordered ? "Mark as ordered" : "Unmark as ordered"} (${a.data?.log_ids?.length || 0} items)`;
+  if (/\/order$/.test(a.url)) return what(a.data?.supplier_id ? "Mark as ordered" : "Unmark as ordered");
+  return what("Change");
 };
-const when = (iso) => { try { return new Date(iso).toLocaleString(); } catch { return ""; } };
+const when = (iso) => { try { return new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }); } catch { return ""; } };
 
 /** Whole app: sends entries saved on this phone while offline as soon as the internet is back, shows a
  *  small note while there is no internet, and shows entries the server refused (never dropped silently).
@@ -151,7 +154,7 @@ export default function OfflineSync() {
                 )}
               </div>
               {waiting.length === 0
-                ? <p className="text-xs text-[#5B6F6B]">Nothing is waiting. Everything you noted has reached the shop's list.</p>
+                ? <p className="text-xs text-[#5B6F6B]">Nothing is waiting.{allFailed.length === 0 && " Everything you noted has reached the shop's list."}</p>
                 : <p className="text-xs text-[#5B6F6B]">Safe on this phone. They go by themselves when the internet is back. Don't clear the app's data until then.</p>}
               <ul className="mt-2 space-y-1.5">
                 {waiting.map((w) => (

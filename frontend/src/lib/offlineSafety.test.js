@@ -316,11 +316,12 @@ describe("the app is closed before the browser wrote its list to the disk", () =
 
 describe("conflicts and order", () => {
   test("a change to an entry someone deleted is shown as a conflict", async () => {
+    q.withPendingChanges([{ id: "L1", medicine_name: "Dolo" }]);
     api.request.mockRejectedValueOnce(offline());
     await q.sendOrKeep("put", "/logs/L1", { quantity: "5" });
     api.request.mockRejectedValueOnce(refused(404, "Entry not found"));
     await q.flush();
-    expect(q.failed()[0]).toMatchObject({ conflict: true, reason: "The entry was deleted before this change arrived." });
+    expect(q.failed()[0]).toMatchObject({ conflict: true, about: "Dolo", reason: "The entry was deleted before this change arrived." });
   });
 
   test("a newer change waits behind an older one to the same entry", async () => {
