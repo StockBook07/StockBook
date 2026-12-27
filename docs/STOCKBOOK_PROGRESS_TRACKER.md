@@ -218,7 +218,7 @@ owner's private closure report, because this repository is public.
 | P3-13 | Check after the hosting trial ends (1 Jan 2027 by our notes) | Medium | None expected: server type, disk and bucket are within the always-free limits | On 2 Jan: app opens, nightly, Gmail and off-site backups ran, no charge shown | Owner, with Claude |
 | P3-14 | Failed-backup email seen end to end on the live server | Low | Automated tests cover the failure alerts, and a test email and one real alert reached the owner, but no record shows a simulated backup failure sending a real email | **Done 27 Dec 00:03 IST** (login shared and encrypted, status file rights, five warning cases, both emails accepted by the mail server). The owner confirmed both emails arrived, the simulated failure included | Owner, with Claude |
 | P3-15 | Nightly backup files should be private themselves, not only their folder | Low | The folder already blocks other accounts; this is a second layer | New nightly files are readable by the app only; test added; small release with the owner's approval | Claude |
-| P3-16 | Review recent server logins and stopped services | Low | Not seen in the 27 Dec check; app, timers and backups were running | Both lists read at the next server check, nothing unknown | Claude, with the owner's key |
+| P3-16 | Review recent server logins and stopped services | Low | None found | **Done 27 Dec**: only known keys logged in, nothing with the old key after its removal, no failed services | Claude, with the owner's key |
 | P3-17 | Open one of the oldest encrypted backup archives | Low | Never test-opened, so they can't be counted on | One opens and its counts are right, or they join the retirement list (P3-09) | Owner, with Claude |
 
 The slow first search moves to Prompt 4, first batch.
@@ -247,6 +247,8 @@ The full plan and the owner's conditions are in the owner's private plan documen
 | P4-P1 | Later searches got slower at the 95th percentile | Slowed phone test: 873 ms before, 1,075 ms at `86f2e7a`, 40 searches each; an earlier run of the new code gave 419 ms, so the spread is large and the cause is not known | Measured again with more searches and on the live app; cause found or shown to be test noise |
 | P4-P2 | Shops above the memory limit (50,000 medicines) | Not made ready in the background; each search reads the database, about 0.5 s on the test machine for 100,000 medicines and up to 11 s for the slowest of several at once | Limit and background warming reviewed with realistic load |
 | P4-P3 | How many pharmacies one server supports | **Not known.** No number may be claimed. The memory tests used made-up shops searching at the same moment, not a realistic load | Realistic load test (Batch 4.6) |
+
+Live server before the Batch 4.1 release (27 Dec 20:06, idle): 956 MB memory in all, 430 MB available, swap 220 MB used, app 185 MB (highest 188 MB), CPU 0%, no app errors, both databases ok. The same check runs again after the release.
 
 Not approved: Oracle Pay As You Go, any paid resource, Tally v5, BUG-T1, bulk changes to existing medicines.
 
