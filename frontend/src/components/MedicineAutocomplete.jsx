@@ -5,6 +5,7 @@ import { capFirst } from "../lib/text";
 import { markPicked } from "../lib/tally";
 import { searchMedicines, refreshMedicines } from "../lib/medIndex";
 import { searchKey } from "../lib/search";
+import { loginNumber } from "../lib/savedCopy";
 
 // Answers already fetched: going back (backspace) or typing the same thing again is instant.
 // Kept only briefly, and forgotten after any save, so a medicine added a moment ago
@@ -80,9 +81,12 @@ export default function MedicineAutocomplete({
       if (!returns && !fewMatches) { remember(key, local); return; }
     }
     let cancel = false;
+    const mine = loginNumber();
     const t = setTimeout(async () => {
+      if (mine !== loginNumber()) return;
       try {
         const { data } = await api.get(`/medicines/suggest`, { params: { q: value, ...(returns ? { returns: true } : {}) }, timeout: 5000, noRetry: true });
+        if (mine !== loginNumber()) return; // logged out or another login meanwhile: not theirs to see or keep
         remember(key, data);
         if (!cancel) {
           setSuggestions(data);
@@ -115,11 +119,13 @@ export default function MedicineAutocomplete({
   const enterNow = async () => {
     const typed = value.trim();
     const key = (returns ? "r:" : "") + typed.toLowerCase();
+    const mine = loginNumber();
     let data = cached(key);
     if (!data) { const local = searchMedicines(typed); if (local && local.length) data = local; }
     if (!data) {
-      try { data = (await api.get(`/medicines/suggest`, { params: { q: typed, ...(returns ? { returns: true } : {}) }, timeout: 5000, noRetry: true })).data; remember(key, data); }
+      try { data = (await api.get(`/medicines/suggest`, { params: { q: typed, ...(returns ? { returns: true } : {}) }, timeout: 5000, noRetry: true })).data; if (mine === loginNumber()) remember(key, data); }
       catch { data = []; }
+      if (mine !== loginNumber()) return; // logged out or another login meanwhile: nothing is chosen or kept
     }
     if (data.length) pick(data[0]); else onEnter(typed);
   };

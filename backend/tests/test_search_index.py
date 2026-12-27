@@ -203,3 +203,132 @@ def test_search_speed_line(tmp_path, monkeypatch):
     server._SEARCH_MS.extend([10] * 95 + [400] * 5)
     line = server._search_speed_line()
     assert line["ok"] is True and "usually 10 ms" in line["text"] and "slowest 400 ms" in line["text"]
+
+
+def test_a_shop_too_big_to_keep_gets_the_same_answers(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app):
+        _fill(server, 1200)
+        asked = ("do", "pan 500", "cefpro", "sun", "dolo (tab)", "parra", "cefprro", "metfro 65o", "opdlo", "xelo")
+
+        def answers():
+            with server.open_db() as conn:
+                return [(_ask(server, q), sorted(server.fuzzy_medicine_ids(conn, q, limit=10_000).items())) for q in asked]
+
+        usual = answers()
+        assert any(near for _, near in usual)
+        monkeypatch.setattr(server, "INDEX_MAX_MEDICINES", 1000)
+        assert answers() == usual
+        assert not server._FUZZY  # and nothing of it stays in memory
+
+
+def test_lists_of_two_shops_are_never_made_together(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app):
+        sids = [server.shops.MAIN] + [server.shops.create(f"Shop {i}", "Owner", f"98765431{i:02d}", f"p{i}@example.com") for i in range(3)]
+        for sid in sids:
+            with server.shops.use(sid):
+                server.shops.folder(sid).mkdir(parents=True, exist_ok=True)
+                server.init_db()
+                _fill(server, 100, seed=sid)
+        monkeypatch.setattr(server, "INDEX_MAX_MEDICINES", 250)
+        now, most, kept, real = [], [], [], server._index_build
+
+        def slow(conn, sig, old):
+            now.append(1)
+            most.append(len(now))
+            kept.append(sum(len(i["names"]) for i in server._FUZZY.values()))
+            time.sleep(0.05)
+            try:
+                return real(conn, sig, old)
+            finally:
+                now.pop()
+
+        monkeypatch.setattr(server, "_index_build", slow)
+
+        def person(sid):
+            with server.shops.use(sid):
+                _ask(server, "do")
+
+        ts = [threading.Thread(target=person, args=(sid,)) for sid in sids * 3]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        assert max(most) == 1
+        assert max(kept) <= 150  # room is made before a list is made, not after
+
+
+def _search_while(server, monkeypatch, sid, meanwhile):
+    """A search is in the middle of making the list when `meanwhile` happens. Returns the errors it got."""
+    reading, go, real, errors = threading.Event(), threading.Event(), server._index_build, []
+
+    def slow(conn, sig, old):
+        made = real(conn, sig, old)
+        reading.set()
+        assert go.wait(20)
+        return made
+
+    monkeypatch.setattr(server, "_index_build", slow)
+
+    def person():
+        with server.shops.use(sid):
+            try:
+                with server.open_db() as conn:
+                    server._fuzzy_index(conn)
+            except server.HTTPException as e:
+                errors.append(e.status_code)
+
+    t = threading.Thread(target=person)
+    t.start()
+    assert reading.wait(20)
+    monkeypatch.setattr(server, "_index_build", real)
+    meanwhile()
+    go.set()
+    t.join(20)
+    assert not t.is_alive()
+    return errors
+
+
+def test_a_search_going_on_cant_bring_back_the_list_from_before_a_restore(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, _, _ = logins(c)
+        c.post("/api/medicines", json={"name": "OLDMYCIN"}, headers=a)
+        copy = server.sqlite3.connect(str(tmp_path / "copy.db"))
+        with server.open_db() as conn:
+            conn.backup(copy)
+        copy.close()
+        c.post("/api/medicines", json={"name": "NEWMYCIN"}, headers=a)
+        server._FUZZY.clear()
+
+        def restore():
+            r = c.post("/api/backup/restore", files={"file": ("copy.db", (tmp_path / "copy.db").read_bytes())}, headers=a)
+            assert r.status_code == 200, r.text
+
+        assert _search_while(server, monkeypatch, server.shops.MAIN, restore) == []
+        assert not server._FUZZY  # what that search made is not kept
+        with server.open_db() as conn:
+            assert [r["name"] for r in server.suggest_medicines(q="mycin", returns=False, user=ADMIN, conn=conn)] == ["OLDMYCIN"]
+
+
+def test_a_search_going_on_cant_bring_back_the_list_of_a_removed_shop(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app):
+        for i, how in enumerate(("delete", "purge", "delete and restore")):
+            sid = server.shops.create(f"Shop {i}", "Owner", f"98765433{i:02d}", f"q{i}@example.com")
+            folder = server.shops.folder(sid)
+            with server.shops.use(sid):
+                folder.mkdir(parents=True, exist_ok=True)
+                server.init_db()
+                _fill(server, 50)
+
+            def remove():  # the same steps as in Stockbook Master
+                server.shops.delete(sid)
+                if how == "purge":
+                    server.shops.purge(sid)
+                server._forget_index(server.shops.BASE / "shops" / str(sid))
+                if how == "delete and restore":
+                    server.shops.restore(sid)
+
+            errors = _search_while(server, monkeypatch, sid, remove)
+            assert errors == ([] if how == "delete and restore" else [401])
+            assert str(folder / "stockbook.db") not in server._FUZZY

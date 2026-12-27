@@ -8,6 +8,9 @@ const NAME = "stockbook-api-v1";
 const SLOW_MS = 3500; // a saved copy is shown if the internet hasn't answered by then
 const RECENT_MS = 20000; // a list fetched this recently: just ask again (it's quick)
 const AFTER_SAVE_MS = 5000; // right after a change, always wait for the fresh list
+let login = 0; // goes up when the login changes (log in / log out, another shop)
+/** Which login this is: an answer asked for under an earlier one must not be kept or shown. */
+export const loginNumber = () => login;
 const memory = new Map(); // key -> { data, at } fetched while this app is open
 const hasCaches = () => typeof window !== "undefined" && "caches" in window && window.isSecureContext;
 
@@ -41,6 +44,7 @@ function write(key, data) {
 }
 
 export async function clearSavedCopies() {
+  login += 1;
   memory.clear();
   // the medicine list kept for instant search goes too: the next login may be another person or another shop
   try { localStorage.removeItem("sb-meds"); } catch { /* ignore */ }
@@ -82,8 +86,9 @@ export function savedCopyAdapter(baseAdapter, api) {
       return baseAdapter(config);
     }
     const key = keyOf(config, api);
+    const mine = login;
     const live = baseAdapter(config).then((res) => {
-      if (res.status === 200) write(key, res.data);
+      if (res.status === 200 && mine === login) write(key, res.data);
       setShowingSaved(false);
       return res;
     });
