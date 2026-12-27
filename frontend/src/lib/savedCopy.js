@@ -42,6 +42,9 @@ function write(key, data) {
 
 export async function clearSavedCopies() {
   memory.clear();
+  // the medicine list kept for instant search goes too: the next login may be another person or another shop
+  try { localStorage.removeItem("sb-meds"); } catch { /* ignore */ }
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("stockbook-forget"));
   try { if (hasCaches()) await caches.delete(NAME); } catch { /* ignore */ }
 }
 

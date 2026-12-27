@@ -15,6 +15,10 @@ const remember = (q, data) => {
   suggestCache.set(q, { data, at: Date.now() });
   if (suggestCache.size > 300) suggestCache.delete(suggestCache.keys().next().value);
 };
+// Something was saved (maybe a medicine), or another person logs in: ask again
+if (typeof window !== "undefined") {
+  for (const e of ["stockbook-changed", "stockbook-forget"]) window.addEventListener(e, () => suggestCache.clear());
+}
 const cached = (q) => {
   const hit = suggestCache.get(q);
   if (!hit) return null;
