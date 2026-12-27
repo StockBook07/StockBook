@@ -36,6 +36,7 @@ export default function MedicineAutocomplete({
   value, onChange, onSelect, testid = "medicine-input",
   placeholder = "Start typing a medicine or company…", compact = false, autoFocus = false,
   returns = false, // Item Return List: also show the MRP and packing used last time for each item
+  onDetails = null, // with returns: (name, { last_mrp, pack }, chosen) — the database's MRP and packing, a moment after onSelect
   onEnter = null, // keyboard Next/Enter with nothing chosen from the list: called with the typed name
   step, // Tally-style keys (lib/tally.js): this box's place in the row
   enterKeyHint,
@@ -104,6 +105,12 @@ export default function MedicineAutocomplete({
     picked.current = s.name;
     onSelect(s);
     setOpen(false);
+    // Suggestions found on this device have no MRP or packing: get them for the chosen medicine
+    if (returns && onDetails && s.id) {
+      api.get(`/medicines/${s.id}/return-details`, { timeout: 8000 })
+        .then(({ data }) => onDetails(s.name, data, s))
+        .catch((err) => console.error("MRP and packing not loaded:", err));
+    }
   };
 
   // Next / Go / Enter on the keyboard: take the highlighted (or best) match from the list, so the

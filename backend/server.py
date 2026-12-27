@@ -3629,16 +3629,16 @@ def suggest_medicines(q: str = "", returns: bool = False, user: dict = Depends(g
         for f in found:
             f.pop("default_supplier_id", None)
     if returns and found:  # Item Return List: the medicine's MRP and packing (else the ones used last time)
-        memory = _return_memory(conn, [f["id"] for f in found])
-        saved = {r["id"]: r for r in _rows_in(conn, "SELECT id, mrp, pack FROM medicines WHERE id IN ({marks})", [f["id"] for f in found])}
+        details = _return_details(conn, [f["id"] for f in found])
         for f in found:
-            f.update(memory.get(f["id"], {}))
-            m = saved.get(f["id"]) or {}
-            if m.get("mrp"):
-                f["last_mrp"] = m["mrp"]
-            if m.get("pack"):
-                f["pack"] = m["pack"]
+            f.update(details[f["id"]])
     return found
+
+
+@api_router.get("/medicines/{medicine_id}/return-details")
+def medicine_return_details(medicine_id: str, _: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    """Item Return List: the MRP and packing to fill in for the medicine just chosen."""
+    return _return_details(conn, [medicine_id])[medicine_id]
 
 
 _PACK_RE = re.compile(r"\d+(?:\.\d+)?\s*[x×*]\s*(\d+)", re.I)
@@ -3711,6 +3711,19 @@ def _return_memory(conn: sqlite3.Connection, ids: List[str]) -> dict:
         pack = pack_of(r["quantity"])
         if pack and "pack" not in m:
             m["pack"] = pack
+    return out
+
+
+def _return_details(conn: sqlite3.Connection, ids: List[str]) -> dict:
+    """{medicine id: {"last_mrp": .., "pack": ..}}: the Medicine Database's MRP and packing,
+    else the ones on the newest return item. What isn't known is left out."""
+    out = {i: {} for i in ids}
+    out.update(_return_memory(conn, ids))
+    for r in _rows_in(conn, "SELECT id, mrp, pack FROM medicines WHERE id IN ({marks})", ids):
+        if r["mrp"]:
+            out[r["id"]]["last_mrp"] = r["mrp"]
+        if r["pack"]:
+            out[r["id"]]["pack"] = r["pack"]
     return out
 
 

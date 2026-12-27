@@ -2,7 +2,7 @@
 
 Made by `backend/tools_route_inventory.py` from the code. `tests/test_access_control.py` and `tests/test_access_more.py` check every route on each test run.
 
-Routes: **178** paths, **200** path + method pairs.
+Routes: **180** paths, **202** path + method pairs.
 
 | Method | Path | Who may use it |
 |---|---|---|
@@ -135,9 +135,11 @@ Routes: **178** paths, **200** path + method pairs.
 | PUT | `/api/medicines/{medicine_id}` | Shop admin |
 | GET | `/api/medicines/{medicine_id}/mrps` | Shop admin |
 | DELETE | `/api/medicines/{medicine_id}/mrps/{mrp_id}` | Shop admin |
+| GET | `/api/medicines/{medicine_id}/return-details` | Any login of the shop |
 | GET | `/api/monitor` | Master (or owner's shop admin before Master) |
 | PUT | `/api/monitor/auto` | Master (or owner's shop admin before Master) |
 | POST | `/api/monitor/check` | Master (or owner's shop admin before Master) |
+| POST | `/api/monitor/check-logins` | Master (or owner's shop admin before Master) |
 | PUT | `/api/monitor/settings` | Master (or owner's shop admin before Master) |
 | POST | `/api/monitor/test-email` | Master (or owner's shop admin before Master) |
 | GET | `/api/owner/shops` | Master (or owner's shop admin before Master) |

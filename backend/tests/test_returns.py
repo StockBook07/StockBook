@@ -95,6 +95,24 @@ def test_return_memory_mrp_and_pack(tmp_path, monkeypatch):
         assert "last_mrp" not in c.get("/api/medicines/suggest", params={"q": "stroma"}, headers=e).json()[0]
 
 
+def test_return_details_follow_the_medicine_database(tmp_path, monkeypatch):
+    """The MRP and packing filled in for a chosen medicine: the Medicine Database's, right after an edit."""
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, e, _ = logins(c)
+        mid = c.post("/api/medicines", json={"name": "PROPYDERM NF CREAM", "company": "H&H"}, headers=a).json()["id"]
+        details = lambda h=e: c.get(f"/api/medicines/{mid}/return-details", headers=h).json()
+        assert details() == {}
+        c.post("/api/returns", json={"medicine_name": "PROPYDERM NF CREAM", "quantity": "2×10", "mrp": "150"}, headers=e)
+        assert details() == {"last_mrp": "150.00", "pack": "10"}
+        r = c.put(f"/api/medicines/{mid}", json={"name": "PROPYDERM NF CREAM", "company": "H&H", "pack": "10GM", "mrp": "199"}, headers=a)
+        assert r.status_code == 200
+        assert details() == details(a) == {"last_mrp": "199.00", "pack": "10GM"}  # no supplier for employees
+        assert c.get("/api/medicines/nope/return-details", headers=e).json() == {}
+        c.cookies.clear()  # not logged in: refused
+        assert c.get(f"/api/medicines/{mid}/return-details").status_code == 401
+
+
 def test_delete_whole_list_and_word_export(tmp_path, monkeypatch):
     import io
     import zipfile
