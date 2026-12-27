@@ -193,6 +193,7 @@ export default function EmployeeHome() {
     const refresh = () => setWaiting(pendingNotes());
     const sent = () => { refresh(); loadLogs(); };
     window.addEventListener("stockbook-queue", refresh);
+    refresh(); // something may have been put back while this screen was being drawn
     window.addEventListener("stockbook-queue-sent", sent);
     return () => { window.removeEventListener("stockbook-queue", refresh); window.removeEventListener("stockbook-queue-sent", sent); };
   }, [loadLogs]);

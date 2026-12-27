@@ -59,9 +59,9 @@ export default function OfflineSync() {
     if (!user) return undefined;
     setQueueOwner(user); // before the first send: only this person's entries go
     const tryFlush = async () => {
-      if (!mineWaiting()) { count(); return; }
       const before = failed().length;
       const sent = await flush();
+      if (mineWaiting()) window.dispatchEvent(new Event("stockbook-queue")); // the screens show what waits, also what was put back
       count();
       if (sent) {
         toast.success(`Internet is back: ${sent} change${sent === 1 ? "" : "s"} saved on this phone ${sent === 1 ? "was" : "were"} sent`);

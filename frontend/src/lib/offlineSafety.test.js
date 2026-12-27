@@ -13,21 +13,23 @@ const photo = () => new Blob(["picture"], { type: "image/jpeg" });
 const posts = () => api.post.mock.calls.map((c) => c[0]);
 
 let q; let api; let toast;
-let kept;         // the phone's photo database: stays through a restart
+let copies; let kept; // the phone's database (second copies, photos): stays through a restart
 let photosFull = false;
-const fakePhotos = {
-  put: async (key, blob, entry) => { if (photosFull) return false; kept.set(key, { key, blob, entry, at: Date.now() }); return true; },
-  get: async (key) => kept.get(key)?.blob || null,
-  remove: async (key) => kept.delete(key),
-  entries: async () => [...kept.values()].map(({ key, entry, at }) => ({ key, entry, at })),
+const fakePhone = {
+  putEntries: async (list) => { list.forEach((e) => copies.set(e.key, JSON.parse(JSON.stringify(e)))); return true; },
+  entries: async () => [...copies.values()],
+  putPhoto: async (key, blob) => { if (photosFull) return false; kept.set(key, blob); return true; },
+  photo: async (key) => kept.get(key) || null,
+  remove: async (key) => { copies.delete(key); return kept.delete(key); },
 };
+const nothingLeft = () => { expect(q.pending()).toEqual([]); expect(copies.size).toBe(0); expect(kept.size).toBe(0); };
 
 function restartApp(user = RAVI) {
   jest.resetModules();
   q = require("./offlineQueue");
   api = require("./api").api;
   toast = require("sonner").toast;
-  require("./photoStore").setPhotoStore(fakePhotos);
+  require("./phoneStore").setPhoneStore(fakePhone);
   if (user) q.setQueueOwner(user);
 }
 
@@ -39,7 +41,7 @@ let storageSpy;
 
 beforeEach(() => {
   localStorage.clear();
-  kept = new Map();
+  copies = new Map(); kept = new Map();
   photosFull = false;
   full = () => false;
   const real = Storage.prototype.setItem;
@@ -58,7 +60,7 @@ describe("written on the phone before it is sent", () => {
     api.post.mockResolvedValue({ data: { id: "L1" } });
     const r = await q.noteEntry({ medicine_name: "Dolo" });
     expect(r).toMatchObject({ status: "sent", photo: null });
-    expect(q.pending()).toEqual([]);
+    nothingLeft();
     expect(q.recentlySent()).toEqual([]); // only those that waited are listed
   });
 
@@ -89,8 +91,7 @@ describe("written on the phone before it is sent", () => {
   test("refused by the server: nothing kept, the form gets the reason", async () => {
     api.post.mockRejectedValue(refused(400, "That section no longer exists"));
     await expect(q.noteEntry({ medicine_name: "X" }, photo())).rejects.toMatchObject({ response: { status: 400 } });
-    expect(q.pending()).toEqual([]);
-    expect(kept.size).toBe(0);
+    nothingLeft();
   });
 
   test.each([[undefined, "offline"], [503, "busy"], [500, "busy"], [401, "login"]])("no luck (%s): kept, and says why", async (status, why) => {
@@ -208,11 +209,10 @@ describe("photos", () => {
     expect(kept.size).toBe(0);
   });
 
-  test("the waiting list is lost but the photo is there: the entry comes back, only for its maker", async () => {
+  test("the waiting list didn't reach the disk: the entry and its photo come back, only for its maker", async () => {
     api.post.mockRejectedValue(offline());
     await q.noteEntry({ medicine_name: "X", client_id: "c1" }, photo());
     localStorage.removeItem(QUEUE);
-    later(10 * 60000);
     restartApp(MOHAN);
     api.post.mockResolvedValue({ data: { id: "L1" } });
     await q.flush();
@@ -238,11 +238,79 @@ describe("photos", () => {
   test("the phone's photo storage can't be read: kept, and shown after many tries", async () => {
     api.post.mockRejectedValueOnce(offline());
     await q.noteEntry({ medicine_name: "X" }, photo());
-    require("./photoStore").setPhotoStore({ ...fakePhotos, get: async () => { throw new Error("broken"); } });
+    require("./phoneStore").setPhoneStore({ ...fakePhone, photo: async () => { throw new Error("broken"); } });
     api.post.mockResolvedValue({ data: { id: "L1" } });
     for (let i = 0; i < 30; i++) await q.flush();
     expect(q.failed()[0].reason).toMatch(/couldn't read the photo/);
     expect(kept.size).toBe(1);
+  });
+});
+
+describe("the app is closed before the browser wrote its list to the disk", () => {
+  test("an entry and a change said to be saved are both back at the next opening, even without internet", async () => {
+    api.post.mockRejectedValue(offline());
+    api.request.mockRejectedValue(offline());
+    await q.noteEntry({ medicine_name: "X", client_id: "c1" });
+    await q.sendOrKeep("put", "/logs/L1/urgent", { urgent: true });
+    localStorage.removeItem(QUEUE);
+    restartApp();
+    api.post.mockRejectedValue(offline());
+    await q.flush();
+    expect(q.myWaiting().map((e) => e.body?.client_id || e.action.url)).toEqual(["c1", "/logs/L1/urgent"]);
+  });
+
+  test("the list still says 'being sent', the second copy says 'waiting': shown at once", async () => {
+    api.post.mockRejectedValue(offline());
+    await q.noteEntry({ medicine_name: "X" });
+    localStorage.setItem(QUEUE, JSON.stringify(q.pending().map((e) => ({ ...e, hold: now }))));
+    restartApp();
+    api.post.mockRejectedValue(offline());
+    expect(q.mineWaiting()).toBe(0);
+    await q.flush();
+    expect(q.mineWaiting()).toBe(1);
+  });
+
+  test("an entry closed while sending comes back once it can no longer be on its way", async () => {
+    api.post.mockImplementation(() => new Promise(() => {}));
+    q.noteEntry({ medicine_name: "X", client_id: "c1" });
+    await new Promise((r) => setTimeout(r));
+    localStorage.removeItem(QUEUE);
+    restartApp();
+    api.post.mockResolvedValue({ data: { id: "L" } });
+    expect(await q.flush()).toBe(0);
+    later(61000);
+    expect(await q.flush()).toBe(1);
+    nothingLeft();
+  });
+
+  test("a change is not brought back long after: it could undo a newer one", async () => {
+    api.request.mockRejectedValueOnce(offline());
+    await q.sendOrKeep("put", "/logs/L1/urgent", { urgent: true });
+    restartApp(); // the list was written: the second copy goes
+    api.request.mockRejectedValue(offline());
+    await q.flush();
+    expect(copies.size).toBe(0);
+    expect(q.mineWaiting()).toBe(1);
+  });
+
+  test("a list noted without internet comes back whole", async () => {
+    api.post.mockRejectedValue(offline());
+    await q.noteMany(["A", "B", "C"].map((n) => ({ medicine_name: n })));
+    localStorage.removeItem(QUEUE);
+    restartApp();
+    api.post.mockResolvedValue({ data: { id: "L" } });
+    expect(await q.flush()).toBe(3);
+    expect(api.post.mock.calls.map((c) => c[1].medicine_name)).toEqual(["A", "B", "C"]);
+    nothingLeft();
+  });
+
+  test("no database on the phone at all: everything still works from the list", async () => {
+    require("./phoneStore").setPhoneStore(null);
+    api.post.mockRejectedValueOnce(offline());
+    expect(await q.noteEntry({ medicine_name: "X" }, photo())).toMatchObject({ status: "kept", photo: "waiting" });
+    api.post.mockResolvedValue({ data: { id: "L" } });
+    expect(await q.flush()).toBe(1);
+    expect(posts()).toEqual(["/logs", "/logs", "/logs/L/photo"]);
   });
 });
 

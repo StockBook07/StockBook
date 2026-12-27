@@ -11,7 +11,8 @@
 // - entries saved by the older app (no owner recorded) are moved aside, never sent by themselves and never
 //   given to whoever is logged in: a shop admin can look at them, save them to a file, and only by an
 //   explicit choice add one to their own shop.
-// - an entry is written on the phone BEFORE it is sent, so closing the app half-way loses nothing (see noteEntry);
+// - an entry is written on the phone BEFORE it is sent, so closing the app half-way loses nothing (see noteEntry).
+//   It is written twice: in the list here, and in the phone's database (phoneStore.js), which is on the disk at once;
 // - "saved" is only said after reading the entry back from the phone's storage; if there is no room, the person is
 //   told and the form stays open. A photo that can't be kept, or that the server refuses, is always mentioned.
 // - every entry carries the time it was written (see phoneClock.js), so a late one still counts for its own day.
@@ -21,7 +22,7 @@
 // this version's entries, nor the older entries that were moved aside.
 import { toast } from "sonner";
 import { api } from "./api";
-import { photos } from "./photoStore";
+import { phone } from "./phoneStore";
 import { writtenNow } from "./phoneClock";
 
 const KEY = "stockbook-offline-queue-v2";         // this version's entries, each with its owner
@@ -193,15 +194,24 @@ function add(entry) {
   return save([...load(), { ...entry, owner: ownerTag() }]);
 }
 
-/** Keep a note to send later. False when the phone has no room for it. */
+/** Keep a note to send later, without trying now. False when the phone has no room for it. */
 export function enqueue(body, photoDataUrl = null) {
-  return add({ key: newKey(), body: { ...writtenNow(), ...body }, photo: photoDataUrl, saved_at: new Date().toISOString() });
+  const entry = { key: newKey(), body: { ...writtenNow(), ...body }, photo: photoDataUrl, saved_at: new Date().toISOString() };
+  if (owner) phone.putEntries([{ ...entry, owner: ownerTag() }]);
+  return add(entry);
+}
+
+/** The server has it (or it was removed on purpose). The second copy goes first: if the app is closed in between, the
+ *  entry is sent once more, which the server recognises, instead of coming back later. */
+async function forget(key) {
+  await phone.remove(key);
+  save(load().filter((e) => e.key !== key));
 }
 
 /** Keep the photo of an entry: in the phone's database, or else inside the entry itself. Returns what to add to the
  *  entry; photo_lost when neither had room. */
-async function keepPhoto(key, blob, entry) {
-  if (await photos.put(key, blob, entry)) return { photo_kept: true };
+async function keepPhoto(key, blob) {
+  if (await phone.putPhoto(key, blob)) return { photo_kept: true };
   try { return { photo: await blobToDataUrl(blob) }; } catch { return { photo_lost: true }; }
 }
 
@@ -230,42 +240,46 @@ export async function noteEntry(body, photoBlob = null) {
   const full = { ...writtenNow(), ...body, client_id: again?.client_id || body.client_id || newClientId() };
   const key = newKey();
   const saved_at = new Date().toISOString();
-  const base = { key, body: full, owner: ownerTag(), saved_at };
   let kept = null; // where the photo is
-  if (photoBlob) kept = owner ? await keepPhoto(key, photoBlob, base) : { photo_lost: true };
-  let stored = add({ key, body: full, saved_at, hold: Date.now(), ...kept });
+  if (photoBlob) kept = owner ? await keepPhoto(key, photoBlob) : { photo_lost: true };
+  const entry = () => ({ key, body: full, saved_at, hold: Date.now(), ...kept });
+  const tag = ownerTag();
+  const copy = (e) => (tag ? phone.putEntries([{ ...e, owner: tag }]) : null);
+  await copy(entry());
+  let stored = add(entry());
   if (!stored && kept?.photo) { // no room for the photo inside the entry: at least the entry itself
     kept = { photo_lost: true };
-    stored = add({ key, body: full, saved_at, hold: Date.now(), ...kept });
+    await copy(entry());
+    stored = add(entry());
   }
-  const drop = async () => { save(load().filter((e) => e.key !== key)); if (kept?.photo_kept) await photos.remove(key); };
+  const letGo = async () => { patch(key, { hold: undefined }); await copy({ ...entry(), hold: undefined }); }; // from now on it waits like any other
 
   let data;
   try {
     ({ data } = await api.post("/logs", { ...full, sent_at: new Date().toISOString() },
       { noRetry: true, timeout: stored ? FORM_WAIT_MS : HOLD_MS }));
   } catch (err) {
-    if (outcomeOf(err, { body: full }) !== "stop") { await drop(); throw err; } // refused: the form shows why
+    if (outcomeOf(err, { body: full }) !== "stop") { await forget(key); throw err; } // refused: the form shows why
     if (!stored) {
-      if (kept?.photo_kept) await photos.remove(key);
+      await forget(key);
       unsaved = { text: sameNote(body), body: full };
       throw notSaved();
     }
-    patch(key, { hold: undefined });
+    await letGo();
     return { status: "kept", why: whyKept(err), photo: !photoBlob ? null : kept.photo_lost ? "lost" : "waiting" };
   }
   unsaved = null;
-  if (!photoBlob) { await drop(); return { status: "sent", data, photo: null }; }
+  if (!photoBlob) { await forget(key); return { status: "sent", data, photo: null }; }
 
   // The note is in; from here on only the photo is left to send, also after a restart
   patch(key, { log_id: data.id, hold: Date.now() });
   try {
     await sendPhoto(data.id, photoBlob, PHOTO_WAIT_MS);
-    await drop();
+    await forget(key);
     return { status: "sent", data, photo: "sent" };
   } catch (err) {
-    if (kept.photo_lost || !stored) { await drop(); return { status: "sent", data, photo: "lost" }; }
-    if (outcomeOf(err, { body: full }) === "stop") { patch(key, { hold: undefined }); return { status: "sent", data, photo: "waiting" }; }
+    if (kept.photo_lost || !stored) { await forget(key); return { status: "sent", data, photo: "lost" }; }
+    if (outcomeOf(err, { body: full }) === "stop") { await letGo(); return { status: "sent", data, photo: "waiting" }; }
     refuse(key, err);
     return { status: "sent", data, photo: "refused" };
   }
@@ -290,11 +304,12 @@ export function tellAboutNote(result) {
 export async function noteMany(bodies, onStep = () => {}) {
   const times = writtenNow();
   const saved_at = new Date().toISOString();
-  const items = bodies.map((b) => ({ key: newKey(), saved_at, hold: Date.now(), body: { ...times, ...b, client_id: b.client_id || newClientId() } }));
   const tag = ownerTag();
   if (!tag) throw notSaved();
+  const items = bodies.map((b) => ({ key: newKey(), owner: tag, saved_at, hold: Date.now(), body: { ...times, ...b, client_id: b.client_id || newClientId() } }));
   askToKeep();
-  const stored = save([...load(), ...items.map((e) => ({ ...e, owner: tag }))]);
+  await phone.putEntries(items);
+  const stored = save([...load(), ...items]);
   const out = { sent: 0, kept: 0, why: null, refused: [] };
   for (const [i, item] of items.entries()) {
     let err = null;
@@ -305,12 +320,12 @@ export async function noteMany(bodies, onStep = () => {}) {
     }
     if (out.why || (err && outcomeOf(err, item) === "stop")) { // no internet: the rest waits too
       out.why = out.why || whyKept(err);
-      if (stored) { patch(item.key, { hold: undefined }); out.kept += 1; }
-      else out.refused.push({ name: item.body.medicine_name, reason: PHONE_FULL });
+      if (stored) { patch(item.key, { hold: undefined }); await phone.putEntries([{ ...item, hold: undefined }]); out.kept += 1; }
+      else { await forget(item.key); out.refused.push({ name: item.body.medicine_name, reason: PHONE_FULL }); }
     } else {
       if (err) out.refused.push({ name: item.body.medicine_name, reason: reasonOf(err) });
       else out.sent += 1;
-      save(load().filter((e) => e.key !== item.key));
+      await forget(item.key);
     }
     onStep(i + 1);
   }
@@ -325,13 +340,18 @@ const RESTARTING = [502, 503, 504];
  *  internet and send it later, in the same order. Returns the server's answer, or null when kept. */
 export async function sendOrKeep(method, url, data, params) {
   const action = { method, url, data: data ?? null, params: params ?? null };
-  const keep = () => {
-    if (!add({ key: newKey(), action, saved_at: new Date().toISOString() })) throw notSaved();
+  const keep = async () => {
+    const entry = { key: newKey(), action, saved_at: new Date().toISOString() };
+    const tag = ownerTag();
+    if (tag) await phone.putEntries([{ ...entry, owner: tag }]);
+    if (!add(entry)) { await phone.remove(entry.key); throw notSaved(); }
+    // The second copy of a change is only for the first moments: put back much later, it could undo a newer change
+    setTimeout(() => phone.remove(entry.key), HOLD_MS);
   };
   // An earlier change to the same entry still waits here: this one goes after it, or the older one would win
   const ids = new Set(entriesOf(action));
   if (load().some((e) => isMine(e) && e.action && entriesOf(e.action).some((id) => ids.has(id)))) {
-    keep();
+    await keep();
     flush().catch(() => {});
     return null;
   }
@@ -340,7 +360,7 @@ export async function sendOrKeep(method, url, data, params) {
     return res.data;
   } catch (err) {
     if (!isNetworkError(err) && !RESTARTING.includes(err.response?.status)) throw err;
-    keep();
+    await keep();
     if (Date.now() - toldAt > 8000) { toldAt = Date.now(); toast(KEPT_TEXT[whyKept(err)], { duration: 5000 }); }
     return null;
   }
@@ -412,8 +432,7 @@ export function removeFailed(key) {
   const item = all.find((e) => e.key === key);
   if (!item || !isMine(item)) return false;
   const finish = () => { write(FAILED_KEY, read(FAILED_KEY).filter((e) => e.key !== key)); changed(); };
-  if (item.photo_kept) photos.remove(key).then(finish, finish); // the photo first: a kept photo would bring its entry back
-  else finish();
+  phone.remove(key).then(finish, finish); // the second copy first, or it would bring the entry back
   return true;
 }
 
@@ -507,7 +526,7 @@ async function send(item) {
     item.log_id = logId;
   }
   let blob;
-  try { blob = item.photo ? dataUrlToBlob(item.photo) : await photos.get(item.key); }
+  try { blob = item.photo ? dataUrlToBlob(item.photo) : await phone.photo(item.key); }
   catch { // the phone's own storage is busy: tried again like a busy server, and shown if it never works
     throw Object.assign(new Error("photo"), { response: { status: 503, data: {} }, why: "This phone couldn't read the photo. Close the app fully, open it and try again." });
   }
@@ -516,16 +535,23 @@ async function send(item) {
   return null;
 }
 
-/** Photos are kept together with their entry. One whose entry is in no list (the app was closed at a bad moment, or
- *  an older app version sent the entry without the photo) is put back; the server never adds the same entry twice. */
-async function restoreFromPhotos() {
-  if (!owner) return;
-  const me = owner.key;
-  const kept = (await photos.entries()).filter((p) => p.entry?.owner?.key === me && Math.abs(Date.now() - p.at) > 2 * HOLD_MS);
-  if (!kept.length || !owner || owner.key !== me) return;
+/** Entries whose second copy is on the phone but that are in no list (the app was closed at a bad moment, or an older
+ *  app version ran meanwhile) are put back; the server never adds the same entry twice. False: look again later. */
+async function restore() {
+  const me = owner?.key;
+  const copies = (await phone.entries()).filter((e) => e?.owner?.key === me);
+  if (!copies.length) return true;
+  if (!owner || owner.key !== me) return false;
   const have = new Set([...load(), ...read(FAILED_KEY)].map((e) => e.key));
-  const back = kept.filter((p) => !have.has(p.key)).map((p) => ({ ...p.entry, key: p.key, photo_kept: true }));
-  if (back.length) save([...load(), ...back]);
+  const missing = copies.filter((e) => !have.has(e.key));
+  const back = missing.filter((e) => !isHeld(e)).map(({ hold, ...e }) => e); // held: another window may be sending it now
+  if (back.length && !save([...load(), ...back].sort((a, b) => (a.saved_at < b.saved_at ? -1 : a.saved_at > b.saved_at ? 1 : 0)))) return false;
+  // Let go in the second copy already, but the list still says "being sent" (closed before that was written)
+  const free = new Set(copies.filter((e) => !e.hold).map((e) => e.key));
+  if (load().some((e) => isHeld(e) && free.has(e.key))) save(load().map((e) => (free.has(e.key) ? { ...e, hold: undefined } : e)));
+  // Changes that made it into the list no longer need their second copy
+  await Promise.all(copies.filter((e) => e.action && have.has(e.key)).map((e) => phone.remove(e.key)));
+  return back.length === missing.length;
 }
 let restoredFor = null; // looked for this login since the app was opened
 
@@ -541,7 +567,7 @@ export async function flush() {
   const run = async () => {
     const me = owner && owner.key;
     let sent = 0;
-    if (restoredFor !== me) { restoredFor = me; await restoreFromPhotos(); }
+    if (restoredFor !== me && await restore()) restoredFor = me;
     for (;;) {
       if (!owner || owner.key !== me) break; // logged out or switched while sending
       const item = load().find((e) => e.owner.key === me && !isHeld(e));
@@ -552,6 +578,8 @@ export async function flush() {
       try { note = await send(item); } catch (err) { error = err; outcome = outcomeOf(err, item); }
       if (outcome === "stop") {
         const status = error?.response?.status;
+        // The login has ended: go to the login page, or the entry would wait here without anyone knowing why
+        if (status === 401) window.dispatchEvent(new Event("stockbook-login-ended"));
         if (status && status !== 401) {
           // Server busy or failing: count it, and after many tries show it instead of blocking the rest forever
           const tries = (item.tries || 0) + 1;
@@ -565,8 +593,7 @@ export async function flush() {
         continue;
       }
       sent += 1;
-      save(load().filter((e) => e.key !== item.key));
-      if (item.photo_kept) await photos.remove(item.key);
+      await forget(item.key);
       rememberSent(item, note);
     }
     return sent;
