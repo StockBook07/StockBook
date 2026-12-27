@@ -1,6 +1,6 @@
 {
   "_note": "The Features list shown in Settings, on the public /features page and in the brochure PDF. Add a line here whenever a feature worth telling shop owners about is added; set \"new\": true on it (and take \"new\" off older ones after a month), and change \"updated\".",
-  "updated": "2026-12-15",
+  "updated": "2026-12-27",
   "name": "Stockbook",
   "subtitle": "Pharmacy Shortbook",
   "tagline": "Your pharmacy’s shortlist, orders and returns in one simple app.",
@@ -53,7 +53,9 @@
       "items": [
         { "title": "Return list", "text": "Note returns any time, even if you don’t know the supplier yet." },
         { "title": "Sort later", "text": "Drag each item to the right supplier when you have time." },
-        { "title": "Ready to send", "text": "Export a small PDF or Word file for each supplier." }
+        { "title": "Ready to send", "text": "Export a small PDF or Word file for each supplier." },
+        { "title": "Dates on or off", "text": "Print, export or send a return list with each day’s date, or with only today’s date.", "new": true },
+        { "title": "One card per supplier", "text": "Open only the supplier you need. If a list is put back, it stays apart by date, or merge it in one tap.", "new": true }
       ]
     },
     {

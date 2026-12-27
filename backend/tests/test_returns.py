@@ -113,6 +113,65 @@ def test_return_details_follow_the_medicine_database(tmp_path, monkeypatch):
         assert c.get(f"/api/medicines/{mid}/return-details").status_code == 401
 
 
+def test_put_back_list_stays_apart_until_merged(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, e, _ = logins(c)
+        add = lambda name, party="GARG": c.post("/api/returns", json={"supplier_name": party, "medicine_name": name, "quantity": "1"}, headers=a).json()
+        status = lambda items, s: c.post("/api/returns/status", json={"ids": [i["id"] for i in items], "status": s}, headers=a)
+        merge = lambda items, h=a: c.post("/api/returns/merge", json={"ids": [i["id"] for i in items]}, headers=h)
+        lists = lambda: {r["medicine_name"]: r["list_id"] for r in c.get("/api/returns", headers=a).json()}
+        old = [add("OLD A"), add("OLD B")]
+        status(old, "returned")
+        new = add("NEW A")
+        assert new["list_id"] != old[0]["list_id"]
+        assert merge([new]).status_code == 400  # nothing to merge
+        status(old, "pending")  # put back: the same supplier now has two lists
+        assert lists()["OLD A"] == lists()["OLD B"] == old[0]["list_id"] != lists()["NEW A"]
+        new2 = add("NEW B")  # a new item goes on the newest list, not the one put back
+        assert new2["list_id"] == new["list_id"]
+
+        other = add("OTHER", "GUPTA")
+        assert merge([new, other]).status_code == 400  # different suppliers
+        assert merge(old + [new], e).status_code == 403
+        noted = {r["medicine_name"]: r["created_at"] for r in c.get("/api/returns", headers=a).json()}
+        m = merge(old + [new]).json()  # NEW B isn't named, but it is on the same list
+        assert (m["merged"], m["items"]) == (2, 4)
+        now = lists()
+        assert {now[n] for n in ("OLD A", "OLD B", "NEW A", "NEW B")} == {m["list_id"]} and now["OTHER"] == other["list_id"]
+        assert noted == {r["medicine_name"]: r["created_at"] for r in c.get("/api/returns", headers=a).json()}  # days kept
+        assert c.post(f"/api/activity/{m['activity_id']}/undo", params={"force": True}, headers=a).status_code == 200
+        assert lists()["OLD A"] == old[0]["list_id"] and lists()["NEW A"] == lists()["NEW B"] == new["list_id"]
+
+
+def test_export_with_or_without_item_dates(tmp_path, monkeypatch):
+    """show_dates false: no heading for each day in the Word and PDF files, only today's date at the top."""
+    import io
+    import zipfile
+    from datetime import datetime
+    server = make_app(tmp_path, monkeypatch)
+    items = [{"medicine_name": "LATER", "quantity": "1", "mrp": "5", "created_at": "2026-12-09T06:00:00+00:00"},
+             {"medicine_name": "FIRST", "quantity": "2", "mrp": "9", "created_at": "2026-12-04T06:00:00+00:00"}]
+    assert [(d, [r["medicine_name"] for r in g]) for d, g in server.return_days(items)] == [
+        ("4 December 2026", ["FIRST"]), ("9 December 2026", ["LATER"])]
+    assert [(d, [r["medicine_name"] for r in g]) for d, g in server.return_days(items, False)] == [("", ["FIRST", "LATER"])]
+    with TestClient(server.app) as c:
+        a, _, _ = logins(c)
+        rid = c.post("/api/returns", json={"supplier_name": "GARG", "medicine_name": "CROCIN", "quantity": "2", "mrp": "9"}, headers=a).json()["id"]
+        now = datetime.now()
+        day, top = f"{now.day} {now.strftime('%B %Y')}", now.strftime("%d %b %Y")
+
+        def word(**extra):
+            r = c.post("/api/returns/export/docx", json={"ids": [rid], **extra}, headers=a)
+            return zipfile.ZipFile(io.BytesIO(r.content)).read("word/document.xml").decode()
+        for doc in (word(), word(show_dates=True)):  # an older app that doesn't send the choice: as before
+            assert "w:gridSpan" in doc and f">{day}<" in doc
+        doc = word(show_dates=False)
+        assert "w:gridSpan" not in doc and f">{top}<" in doc and "CROCIN" in doc
+        r = c.post("/api/returns/export/pdf", json={"ids": [rid], "show_dates": False}, headers=a)
+        assert r.status_code == 200 and r.content.startswith(b"%PDF")
+
+
 def test_delete_whole_list_and_word_export(tmp_path, monkeypatch):
     import io
     import zipfile
