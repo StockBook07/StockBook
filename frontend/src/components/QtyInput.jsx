@@ -5,6 +5,7 @@ import { markPicked } from "../lib/tally";
 import { capFirst } from "../lib/text";
 import { sortNatural } from "../lib/sort";
 import { keepInView } from "../lib/listScroll";
+import { enterPick } from "../lib/enterPick";
 
 // Each QTY box has its own memory (quantities typed before in that kind of box, not tied to any item):
 // "left" = Quantity left (noting short items), "return" = Quantity on return lists, "order" = how much to order.
@@ -50,18 +51,22 @@ function matches(list, typed) {
 
 /**
  * A QTY box with its own suggestions. Arrow keys + Enter or a tap picks one; Enter without choosing
- * from the list works as before (adds / saves).
+ * from the list works as before (adds / saves). Company boxes: the first name starting with the typed
+ * letters is highlighted by itself, so Enter takes it (never for QTY: "10" must stay "10").
  */
 export default function QtyInput({ value, onChange, className = "", wrapClassName = "", testid, kind = "left", source = "quantities", capitalize = false,
   onKeyDown: onKeyDownOuter, onFocus: onFocusOuter, onBlur: onBlurOuter, ...rest }) {
   const isCompany = source === "companies";
   const [list, setList] = useState([]);
   const [open, setOpen] = useState(false);
-  const [highlight, setHighlight] = useState(-1);
+  const [moved, setHighlight] = useState(null); // line chosen with the arrows or mouse; null = not chosen yet
+  const [typing, setTyping] = useState(false); // letters typed since coming into the box (a filled-in name is left alone)
   const wrapRef = useRef(null);
   const listRef = useRef(null);
   const sorted = useMemo(() => sortNatural(list), [list]); // sorted once, not on every letter
   const shown = useMemo(() => (open ? matches(sorted, value) : []), [open, sorted, value]);
+  const auto = useMemo(() => (isCompany && typing ? enterPick(shown, value, sorted) : -1), [isCompany, typing, shown, value, sorted]);
+  const highlight = moved ?? auto;
   // Long lists (thousands of companies) are drawn 100 at a time; more appear as you scroll or press ↓
   const [drawn, setDrawn] = useState(STEP);
   useEffect(() => { setDrawn(STEP); }, [value, open]);
@@ -77,11 +82,11 @@ export default function QtyInput({ value, onChange, className = "", wrapClassNam
   }, [highlight]);
 
   const focused = useRef(false);
-  const show = () => { loadMemory(source, kind).then((l) => { if (focused.current) { setList(l); setOpen(true); setHighlight(-1); } }); };
+  const show = () => { loadMemory(source, kind).then((l) => { if (focused.current) { setList(l); setOpen(true); setHighlight(null); } }); };
   // × on a suggestion: remove it from this box's memory (for everyone)
   const forget = (q) => {
     setList((l) => l.filter((x) => x !== q));
-    setHighlight(-1);
+    setHighlight(null);
     api.post(`/${source}/hide`, isCompany ? { company: q } : { kind, quantity: q }).catch(() => {});
   };
 
@@ -91,7 +96,7 @@ export default function QtyInput({ value, onChange, className = "", wrapClassNam
     return () => document.removeEventListener("mousedown", onClickOutside);
   }, []);
 
-  const pick = (q) => { onChange(q); setOpen(false); setHighlight(-1); };
+  const pick = (q) => { onChange(q); setOpen(false); setHighlight(null); setTyping(false); };
 
   const onKeyDown = (e) => {
     handleListKeys(e);
@@ -100,8 +105,8 @@ export default function QtyInput({ value, onChange, className = "", wrapClassNam
   const handleListKeys = (e) => {
     if (!shown.length) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") keyMove.current = true;
-    if (e.key === "ArrowDown") { e.preventDefault(); setHighlight((h) => Math.min(h + 1, shown.length - 1)); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); setHighlight((h) => Math.max(h - 1, -1)); }
+    if (e.key === "ArrowDown") { e.preventDefault(); setHighlight(Math.min(highlight + 1, shown.length - 1)); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setHighlight(Math.max(highlight - 1, -1)); }
     else if (e.key === "Enter" && highlight >= 0 && shown[highlight]) { e.preventDefault(); markPicked(e); pick(shown[highlight]); }
     else if (e.key === "Escape") { e.preventDefault(); setOpen(false); } // first Esc only closes the list
     else if (e.key === "Tab") { setOpen(false); }
@@ -113,9 +118,9 @@ export default function QtyInput({ value, onChange, className = "", wrapClassNam
         {...rest}
         data-testid={testid}
         value={value}
-        onChange={(e) => { onChange(capitalize ? capFirst(e.target.value) : e.target.value); if (!open) show(); else setHighlight(-1); }}
-        onFocus={(e) => { focused.current = true; show(); onFocusOuter?.(e); }}
-        onBlur={(e) => { focused.current = false; setOpen(false); setHighlight(-1); onBlurOuter?.(e); }}
+        onChange={(e) => { onChange(capitalize ? capFirst(e.target.value) : e.target.value); setTyping(true); if (!open) show(); else setHighlight(null); }}
+        onFocus={(e) => { focused.current = true; setTyping(false); show(); onFocusOuter?.(e); }}
+        onBlur={(e) => { focused.current = false; setOpen(false); setHighlight(null); onBlurOuter?.(e); }}
         onKeyDown={onKeyDown}
         autoComplete="off"
         className={className}
