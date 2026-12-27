@@ -25,7 +25,7 @@ import { useFeatures, setFeatures } from "../lib/features";
 import { byName } from "../lib/sort";
 import TallySendCard from "../components/TallySendCard";
 import DeskCard from "../components/DeskCard";
-import DailyContentCard from "../components/DailyContentCard";
+import ShopNameCard from "../components/ShopNameCard";
 import MotionCard from "../components/MotionCard";
 import FeaturesCard from "../components/FeaturesCard";
 import DevicesPanel from "../components/DevicesPanel";
@@ -633,6 +633,7 @@ export default function Settings() {
         <FeaturesCard className="" />
 
         <SettingsGroup title="Shop & team" />
+        <ShopNameCard />
 
         <SettingsSection id="text-size-card" keywords="text size font big small bada chhota zoom letters read" title="Text size" icon={Type}
           desc="Bigger or smaller letters, for this phone or computer only">
@@ -819,8 +820,6 @@ export default function Settings() {
           </p>
         </SettingsSection>
 
-        {/* Shloka of the day, health tip, festivals, line under messages */}
-        <DailyContentCard />
         <MotionCard />
 
         {/* Daily board + alerts */}

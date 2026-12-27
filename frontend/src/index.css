@@ -1,10 +1,7 @@
-@import '@fontsource/cormorant-garamond/400.css';
 @import '@fontsource/cormorant-garamond/400-italic.css';
-@import '@fontsource/cormorant-garamond/600-italic.css';
 @import '@fontsource/plus-jakarta-sans/500.css';
 @import '@fontsource/plus-jakarta-sans/600.css';
 @import '@fontsource/plus-jakarta-sans/700.css';
-@import '@fontsource/tiro-devanagari-sanskrit/devanagari-400.css';
 @import '@fontsource/manrope/400.css';
 @import '@fontsource/manrope/500.css';
 @import '@fontsource/manrope/600.css';
@@ -105,10 +102,8 @@ h1, h2, h3, h4, .font-serif {
 @layer base {
     h1, h2, h3, h4, .font-serif { font-weight: 650; }
 }
-/* Quotes (shlokas, sayings): elegant italic serif */
+/* Customer quotes on the Features page: elegant italic serif */
 .font-quote { font-family: 'Cormorant Garamond', Georgia, serif; letter-spacing: 0; }
-/* Sanskrit (Devanagari) */
-.font-sanskrit { font-family: 'Tiro Devanagari Sanskrit', 'Noto Serif Devanagari', serif; letter-spacing: 0; font-weight: 400; }
 
 @layer base {
     :root {
@@ -233,13 +228,8 @@ html.dark .kanban-card.is-ordered { background: #121B1A; }
 
 /* ---------- Live effects: small, calm animations (off with Settings → Animations, or the phone's "reduce motion") ---------- */
 @keyframes sb-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
-@keyframes sb-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes sb-pop { 0% { transform: scale(1); } 40% { transform: scale(1.28); } 100% { transform: scale(1); } }
-@keyframes sb-breathe { 0%, 100% { transform: scale(1); opacity: .9; } 50% { transform: scale(1.08); opacity: 1; } }
 @keyframes sb-float { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(14px, -18px); } }
-@keyframes sb-float-small { 0%, 100% { transform: translateY(0) rotate(0deg); } 50% { transform: translateY(-6px) rotate(-4deg); } }
-@keyframes sb-flicker { 0%, 100% { filter: brightness(1); } 45% { filter: brightness(1.25); } 55% { filter: brightness(.95); } }
-@keyframes sb-glint { 0% { transform: translateX(-120%) skewX(-20deg); } 60%, 100% { transform: translateX(320%) skewX(-20deg); } }
 @keyframes sb-shimmer { from { background-position: -400px 0; } to { background-position: 400px 0; } }
 @keyframes sb-drift { from { background-position: 0 0; } to { background-position: 440px 220px; } }
 
@@ -249,7 +239,6 @@ html.dark .kanban-card.is-ordered { background: #121B1A; }
 @keyframes sb-sheet { from { transform: translateY(40px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
 .anim-sheet { animation: sb-sheet .26s cubic-bezier(.2, .7, .2, 1) backwards; }
 .anim-rise { animation: sb-rise .38s cubic-bezier(.2, .7, .2, 1) backwards; }
-.anim-fade { animation: sb-fade .3s ease-out backwards; }
 .kanban-column { animation: sb-rise .42s cubic-bezier(.2, .7, .2, 1) backwards; }
 .kanban-column:nth-child(2) { animation-delay: .05s; }
 .kanban-column:nth-child(3) { animation-delay: .1s; }
@@ -271,14 +260,9 @@ html.dark .kanban-card.is-ordered { background: #121B1A; }
 .kanban-card input[type="checkbox"]:checked:focus { animation: sb-pop .32s ease-out, sb-ring .6s ease-out; border-radius: 6px; }
 .kanban-card:has(input[type="checkbox"]:checked:focus) { animation: sb-done .9s ease-out; }
 
-.anim-breathe { animation: sb-breathe 4s ease-in-out infinite; transform-origin: center; }
 .anim-float { animation: sb-float 14s ease-in-out infinite; }
 .anim-float-slow { animation: sb-float 20s ease-in-out infinite reverse; }
-.anim-float-small { animation: sb-float-small 3.2s ease-in-out infinite; }
-.anim-flicker { animation: sb-flicker 2.4s ease-in-out infinite; }
 .anim-drift { animation: sb-drift 90s linear infinite; }
-.anim-glint { position: absolute; top: 0; bottom: 0; left: 0; width: 30%; pointer-events: none;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .28), transparent); animation: sb-glint 6s ease-in-out 1s infinite; }
 
 /* Loading placeholders with a moving shine */
 .skeleton { border-radius: 14px; background: linear-gradient(90deg, var(--surface-alt, #EAF3F1) 0%, rgba(255, 255, 255, .55) 50%, var(--surface-alt, #EAF3F1) 100%);
