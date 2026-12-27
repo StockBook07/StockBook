@@ -231,7 +231,7 @@ The full plan and the owner's conditions are in the owner's private plan documen
 
 | Batch | Scope | Status |
 |---|---|---|
-| 4.1 | Baselines (median and p95, cold and warm, low-cost phones), first search under 1 second, safe caches per shop | PR #151 merged 27 Dec with the owner's approval: main `491d234b`. Controlled release was confirmed on first. Live since 27 Dec 20:18 after approval in SB Master, post-release checks running; rollback `85743136` (replaces `ea45a89`, which lacked the built app and is not to be released). Owner's seven pre-merge checks of 27 Dec done. First search on a slowed phone 1.8 s to 0.5 s. Open: test on a real low-cost phone, live measurement after release |
+| 4.1 | Baselines (median and p95, cold and warm, low-cost phones), first search under 1 second, safe caches per shop | PR #151 merged 27 Dec with the owner's approval: main `491d234b`. Controlled release was confirmed on first. Live since 27 Dec 20:18 after approval in SB Master, post-release checks running (since about 20:54 live is `c5afd4ba`, build `3effa083` = 4.1 plus PR #153, so checks run on it; its rollback is `491d234b`); rollback `85743136` (replaces `ea45a89`, which lacked the built app and is not to be released). Owner's seven pre-merge checks of 27 Dec done. First search on a slowed phone 1.8 s to 0.5 s. Open: test on a real low-cost phone, live measurement after release |
 | 4.3a | Schema versions, migration history, interruption-safe migrations | Before 4.2, because 4.2 needs new columns |
 | 4.2 | Offline entries: original, received and business dates; clock checks; nothing lost silently | Waiting |
 | 4.3b | Integrity, orphan report, indexes, locking, rollback and forward recovery | Waiting |
