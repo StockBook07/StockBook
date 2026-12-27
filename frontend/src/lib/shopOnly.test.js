@@ -41,6 +41,7 @@ test("the service worker knows every page of the shop app, and only those", () =
   expect(sw).not.toMatch(/master/i);
   const [, body] = sw.match(/const PAGES = \/(.+)\/;/);
   const pages = new RegExp(body);
+  expect(require("./pages").PAGES.source).toBe(pages.source); // the app and the service worker agree
   const routes = [...fs.readFileSync(path.join(SRC, "App.js"), "utf8").matchAll(/<Route path="(\/[^"]*)"/g)].map((m) => m[1]);
   expect(routes.length).toBeGreaterThan(15);
   expect(routes.filter((r) => !pages.test(r))).toEqual([]);

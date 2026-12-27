@@ -86,5 +86,8 @@ def test_app_files_and_pages(tmp_path, monkeypatch):
         assert c.get("/master/icons/icon-192.png").headers["content-type"] == "image/png"
         assert "Stockbook Master" in c.get("/master/../master").text
         page = (STATIC / "master/index.html").read_text(encoding="utf-8")
+        # Each app is told its own build number: with the other's it would refresh again and again
+        for text, headers in ((c.get("/").text, {}), (page, {"X-Master-Token": "none"})):
+            assert f"main.{c.get('/api/health', headers=headers).json()['build']}.js" in text
         for f in re.findall(r'(?:src|href)="/(static/[^"]+)"', page):
             assert (STATIC / f).is_file(), f

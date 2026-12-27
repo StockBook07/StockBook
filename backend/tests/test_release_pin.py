@@ -43,8 +43,14 @@ def test_server_waits_for_the_approved_version(tmp_path, monkeypatch):
         r = c.post("/api/system/update", headers=a)
         assert r.status_code == 400 and "approval" in r.json()["detail"]
         assert c.get("/api/system/version?check=true", headers=a).json()["update_available"] is False
+        # ...and Master is told that it waits, instead of "this is the newest version"; shops are not
+        v = c.get("/api/system/version?check=true", headers=M).json()
+        assert v["waits_for_approval"] is True and v["update_available"] is False
+        assert "waits_for_approval" not in c.get("/api/system/version?check=true", headers=a).json()
         # The approved one goes in, and the update is told the exact version
         latest["v"] = APPROVED[:7]
+        v = c.get("/api/system/version?check=true", headers=M).json()
+        assert v["waits_for_approval"] is False and v["update_available"] is True
         assert server.auto_update_once({}) == "started" and started[-1] == APPROVED
         acts = [x["action"] for x in c.get("/api/master/activity", headers=M).json()["items"]]
         assert "Approved a release" in acts

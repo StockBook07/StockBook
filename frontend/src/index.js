@@ -1,5 +1,6 @@
 import React from "react";
 import App from "@/App";
+import { PAGES, reopenWrongPage } from "@/lib/pages";
 import { startApp } from "@/lib/start";
 
-startApp(<App />);
+if (!reopenWrongPage(PAGES)) startApp(<App />);
