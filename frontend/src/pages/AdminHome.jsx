@@ -422,7 +422,7 @@ export default function AdminHome() {
   const allColumns = useMemo(() => {
     const map = new Map();
     map.set(UNASSIGNED, { id: UNASSIGNED, name: "Unassigned", items: [] });
-    // In a section (e.g. Ethical) only the suppliers that deal in it show (set in Settings → Suppliers).
+    // In a section (e.g. Ethical) only the suppliers that deal in it show (set in the Supplier Database).
     // An item still shows under its own (first) supplier even if that supplier has no section yet,
     // so nothing gets lost.
     const dealsIn = new Map(suppliers.map((s) => [s.id, s.deals_in || []]));
@@ -678,7 +678,7 @@ export default function AdminHome() {
       replaceLog(data);
       if ((data.category || "") !== (cat || "")) {
         const kept = CATEGORIES.find((c) => c.id === data.category)?.label;
-        toast.info(`${log.medicine_name} stays in ${kept} — ${data.suppliers?.[0]?.name || "its supplier"} doesn't deal in ${label}. Change "Deals in" in Settings if needed.`);
+        toast.info(`${log.medicine_name} stays in ${kept} — ${data.suppliers?.[0]?.name || "its supplier"} doesn't deal in ${label}. Change "Deals in" in the Supplier Database if needed.`);
       } else undoToast(`${log.medicine_name} moved to ${label}`, data.undo, () => load(true));
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
@@ -755,7 +755,7 @@ export default function AdminHome() {
     try {
       const { data } = await api.get(`/logs/export/text`, { params: { date, supplier_id: col.id } });
       if (data.count === 0) { toast("Everything here is already ordered — nothing new to send"); return; }
-      if (!sup?.phone) toast("Tip: add this supplier's WhatsApp number in Settings → Suppliers to send it straight to them.", { duration: 6000 });
+      if (!sup?.phone) toast("Tip: add this supplier's WhatsApp number in the Supplier Database to send it straight to them.", { duration: 6000 });
       openExternal(whatsappUrl(sup?.phone || "", data.text));
     } catch { toast.error("Couldn't make the list"); }
   };
@@ -1036,7 +1036,7 @@ export default function AdminHome() {
         {catFilter && view === "board" && noSectionSuppliers > 0 && (
           <p className="-mt-2 mb-4 text-xs text-[#5B6F6B]" data-testid="no-section-note">
             Showing only {CATEGORIES.find((c) => c.id === catFilter)?.label || ""} suppliers. {noSectionSuppliers} supplier{noSectionSuppliers === 1 ? " has" : "s have"} no section yet —{" "}
-            <Link to="/admin/settings" className="underline text-[#0F766E]">set them in Settings → Suppliers</Link>.
+            <Link to="/admin/suppliers" className="underline text-[#0F766E]">set them in the Supplier Database</Link>.
           </p>
         )}
 
@@ -1255,7 +1255,7 @@ export default function AdminHome() {
                                 {isSup && (
                                   <button data-testid={`whatsapp-column-${col.id}`} onClick={() => sendWhatsApp(col)} disabled={todo.length === 0}
                                     className={`${hb} ${phone ? "!text-[#1F8F4E]" : ""}`}
-                                    title={phone ? `Send the items still to order to ${col.name} on WhatsApp` : "Send the items still to order on WhatsApp (add the supplier's number in Settings to send it straight to them)"}>
+                                    title={phone ? `Send the items still to order to ${col.name} on WhatsApp` : "Send the items still to order on WhatsApp (add the supplier's number in the Supplier Database to send it straight to them)"}>
                                     <MessageCircle size={17} />
                                   </button>
                                 )}

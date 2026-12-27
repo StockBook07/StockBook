@@ -2,7 +2,7 @@ import React, { useEffect } from "react";
 import { NavLink, useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import GlobalSearch from "./GlobalSearch";
-import { LogOut, LayoutDashboard, PillBottle, Settings, Menu, History, ScrollText, X, Undo2, ClipboardList, Users, FileText, CalendarClock, BarChart3, Plus, LifeBuoy, Wallet } from "lucide-react";
+import { LogOut, LayoutDashboard, PillBottle, Settings, Menu, History, ScrollText, X, Undo2, ClipboardList, Users, FileText, CalendarClock, BarChart3, Plus, LifeBuoy, Wallet, Truck } from "lucide-react";
 import { useState } from "react";
 import InstallAppButton from "./InstallAppButton";
 import AdminAlerts from "./AdminAlerts";
@@ -22,6 +22,7 @@ const adminNav = [
   { to: "/admin", label: "Today's Board", icon: LayoutDashboard, testid: "nav-admin-home" },
   { to: "/returns", label: "Item Return List", icon: Undo2, testid: "nav-returns" },
   { to: "/admin/medicines", label: "Medicine Database", icon: PillBottle, testid: "nav-medicines" },
+  { to: "/admin/suppliers", label: "Supplier Database", icon: Truck, testid: "nav-suppliers" },
   { to: "/customers", label: "Customer Orders", icon: Users, testid: "nav-customers" },
   { to: "/credit", label: "Credit Book", icon: Wallet, testid: "nav-credit" },
   { to: "/admin/expiry", label: "Expiring Medicines", icon: CalendarClock, testid: "nav-expiry" },

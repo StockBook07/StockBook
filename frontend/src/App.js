@@ -46,6 +46,7 @@ const EmployeeHome = page(() => import("@/pages/EmployeeHome"));
 const ReturnsPage = page(() => import("@/pages/ReturnsPage"));
 const AdminHome = page(() => import("@/pages/AdminHome"));
 const MedicineDatabase = page(() => import("@/pages/MedicineDatabase"));
+const SupplierDatabase = page(() => import("@/pages/SupplierDatabase"));
 const Settings = page(() => import("@/pages/Settings"));
 const HistoryPage = page(() => import("@/pages/History"));
 const ActivityPage = page(() => import("@/pages/Activity"));
@@ -62,7 +63,7 @@ const HelpPage = page(() => import("@/pages/HelpPage"));
 
 // Start fetching the page being opened right away, while the login is still being checked.
 const opening = {
-  "/employee": EmployeeHome, "/returns": ReturnsPage, "/admin": AdminHome, "/admin/medicines": MedicineDatabase,
+  "/employee": EmployeeHome, "/returns": ReturnsPage, "/admin": AdminHome, "/admin/medicines": MedicineDatabase, "/admin/suppliers": SupplierDatabase,
   "/admin/settings": Settings, "/admin/history": HistoryPage, "/admin/activity": ActivityPage, "/desk": DeskPage, "/features": FeaturesPage, "/privacy": PrivacyPage, "/credit": CreditBook, "/help": HelpPage,
 }[window.location.pathname.replace(/\/+$/, "")];
 if (opening) opening.load().catch(() => {});
@@ -74,7 +75,7 @@ function PreloadPages() {
   React.useEffect(() => {
     if (!role || role === "desk") return undefined;
     const wanted = role === "admin"
-      ? [AdminHome, ReturnsPage, Settings, MedicineDatabase, HistoryPage, ActivityPage, EmployeeHome]
+      ? [AdminHome, ReturnsPage, Settings, MedicineDatabase, SupplierDatabase, HistoryPage, ActivityPage, EmployeeHome]
       : [EmployeeHome, ReturnsPage];
     const t = setTimeout(() => wanted.forEach((p) => p.load().catch(() => {})), 2500);
     return () => clearTimeout(t);
@@ -113,6 +114,7 @@ function App() {
           <Route path="/returns" element={<ProtectedRoute><ReturnsPage /></ProtectedRoute>} />
           <Route path="/admin" element={<ProtectedRoute requireAdmin><AdminHome /></ProtectedRoute>} />
           <Route path="/admin/medicines" element={<ProtectedRoute requireAdmin><MedicineDatabase /></ProtectedRoute>} />
+          <Route path="/admin/suppliers" element={<ProtectedRoute requireAdmin><SupplierDatabase /></ProtectedRoute>} />
           <Route path="/admin/settings" element={<ProtectedRoute requireAdmin><Settings /></ProtectedRoute>} />
           <Route path="/admin/history" element={<ProtectedRoute requireAdmin><HistoryPage /></ProtectedRoute>} />
           <Route path="/admin/activity" element={<ProtectedRoute requireAdmin><ActivityPage /></ProtectedRoute>} />
