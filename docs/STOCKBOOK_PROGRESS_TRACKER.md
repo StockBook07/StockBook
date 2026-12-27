@@ -229,7 +229,7 @@ The full plan and the owner's conditions are in the owner's private plan documen
 
 | Batch | Scope | Status |
 |---|---|---|
-| 4.1 | Baselines (median and p95, cold and warm, low-cost phones), first search under 1 second, safe caches per shop | Started 27 Dec on its own branch |
+| 4.1 | Baselines (median and p95, cold and warm, low-cost phones), first search under 1 second, safe caches per shop | Ready for approval 27 Dec: branch `perf/batch4.1`, commit `ea45a89`. Not merged, not live. First search on a slowed phone 1.8 s to 0.4 s. Open: test on a real low-cost phone, live measurement after release |
 | 4.3a | Schema versions, migration history, interruption-safe migrations | Before 4.2, because 4.2 needs new columns |
 | 4.2 | Offline entries: original, received and business dates; clock checks; nothing lost silently | Waiting |
 | 4.3b | Integrity, orphan report, indexes, locking, rollback and forward recovery | Waiting |
