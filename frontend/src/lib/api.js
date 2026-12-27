@@ -1,12 +1,16 @@
 import axios from "axios";
 import { savedCopyAdapter } from "./savedCopy";
 import { serverSaid } from "./phoneClock";
-import { MASTER_TOKEN, isMasterPage } from "./master";
 
 // Empty by default: the backend serves this app, so API calls go to the same address.
 export const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "";
 export const API = `${BACKEND_URL}/api`;
 export const SYNC_PROTOCOL = "2";
+
+// Another app built from the same code can log in with its own key instead of a shop login:
+// { headers() -> request headers, failed(error) }. It is then never mixed with a shop's login or saved lists.
+let ownLogin = null;
+export const setOwnLogin = (login) => { ownLogin = login; };
 
 export const api = axios.create({
   baseURL: API,
@@ -20,10 +24,9 @@ api.defaults.adapter = savedCopyAdapter(axios.getAdapter(axios.defaults.adapter)
 // cookies (SameSite=none preview iframes). It is intentionally short-lived
 // (12h JWT) and cleared on logout to limit XSS blast radius.
 api.interceptors.request.use((config) => {
-  if (isMasterPage()) { // Stockbook Master: its own key only (see lib/master.js)
-    const master = localStorage.getItem(MASTER_TOKEN);
-    config.headers = config.headers || {};
-    config.headers["X-Master-Token"] = master || "none";
+  if (ownLogin) {
+    config.headers = Object.assign(config.headers || {}, ownLogin.headers());
+    config.alwaysFresh = true;
     return config;
   }
   const token = localStorage.getItem("access_token");
@@ -66,12 +69,12 @@ try {
 } catch { /* not available */ }
 
 // The server's time, next to this phone's clock (see phoneClock.js)
-const noteTime = (res) => { if (res && !res.fromSavedCopy && !isMasterPage()) serverSaid(res.headers?.date); };
+const noteTime = (res) => { if (res && !res.fromSavedCopy && !ownLogin) serverSaid(res.headers?.date); };
 api.interceptors.response.use((res) => { noteTime(res); return res; }, (error) => { noteTime(error.response); throw error; });
 
 // A login from before devices were listed gets its own key from /auth/me: keep it
 api.interceptors.response.use((res) => {
-  if (!res.fromSavedCopy && res.data?.token && /\/auth\/me$/.test(res.config?.url || "") && !isMasterPage()) {
+  if (!res.fromSavedCopy && res.data?.token && /\/auth\/me$/.test(res.config?.url || "") && !ownLogin) {
     localStorage.setItem("access_token", res.data.token);
   }
   return res;
@@ -88,13 +91,8 @@ const setReconnecting = (delta) => {
   reconnecting = Math.max(0, reconnecting + delta);
   if (was !== reconnecting > 0) window.dispatchEvent(new CustomEvent("stockbook-reconnecting", { detail: reconnecting > 0 }));
 };
-// Stockbook Master: the login ran out (24 hours, or 30 minutes unused) or was ended from another device.
-// Go back to the login screen at once instead of showing errors.
-export const MASTER_LOGIN_ENDED = "stockbook-master-login-ended";
 api.interceptors.response.use(undefined, (error) => {
-  if (isMasterPage() && error.response?.status === 401 && error.response?.data?.detail === "Please log in to Stockbook Master") {
-    window.dispatchEvent(new Event(MASTER_LOGIN_ENDED));
-  }
+  ownLogin?.failed(error);
   throw error;
 });
 

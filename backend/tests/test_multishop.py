@@ -41,7 +41,7 @@ def test_shops_are_kept_apart(tmp_path, monkeypatch):
     with TestClient(server.app) as c:
         own = c.post("/api/auth/login", json={"username": "papa", "password": "pw1234"}).json()
         a = H(own["token"])
-        assert own["shop"] == {"id": 1, "name": "My shop", "owner": True, "master": False}
+        assert own["shop"] == {"id": 1, "name": "My shop", "owner": True}
         # No email set up yet: sign-up says so
         r = c.post("/api/auth/signup/start", json={"shop_name": "X Med", "owner_name": "X Y", "mobile": "9000000001",
                                                     "email": "x@example.com", "password": "secret1"})
@@ -234,7 +234,7 @@ def test_stockbook_master(tmp_path, monkeypatch):
 
         # The owner's shop is now a normal shop: no server settings, no other shops
         assert c.get("/api/auth/me", headers=a).json()["shop"]["owner"] is False
-        assert c.get("/api/auth/me", headers=a).json()["shop"]["master"] is True
+        assert "master" not in c.get("/api/auth/me", headers=a).text.lower()
         for path in ("/api/owner/shops", "/api/system/storage", "/api/monitor"):
             assert c.get(path, headers=a).status_code == 403, path
             assert c.get(path, headers=s).status_code == 403, path

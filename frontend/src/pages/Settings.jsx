@@ -13,7 +13,7 @@ import LanguageSwitch from "../components/LanguageSwitch";
 import TextSizeSwitch from "../components/TextSizeSwitch";
 import NotebookCard from "../components/NotebookCard";
 import StorageCard, { PhoneAppOnServer, PhotosCard } from "../components/StorageCard";
-import { OwnerShopsLink, ShopPlanCard, MasterSetupCard } from "../components/ShopsCards";
+import { ShopPlanCard } from "../components/ShopsCards";
 import { useAuth } from "../context/AuthContext";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
@@ -28,7 +28,6 @@ import DeskCard from "../components/DeskCard";
 import ShopNameCard from "../components/ShopNameCard";
 import MotionCard from "../components/MotionCard";
 import FeaturesCard from "../components/FeaturesCard";
-import UpdateCard from "../components/UpdateCard";
 import DevicesPanel from "../components/DevicesPanel";
 import ComputerKey from "../components/ComputerKey";
 import { ResetPassword, ChangeMyPassword, BlockLogin, unblockLogin, LoginHistory, StatusChips } from "../components/StaffPasswordTools";
@@ -630,7 +629,7 @@ export default function Settings() {
         )}
         <SettingsSearch.Provider value={findSetting}>
 
-        {owner ? <><MasterSetupCard /><OwnerShopsLink /></> : <ShopPlanCard shop={user?.shop} />}
+        {!owner && <ShopPlanCard shop={user?.shop} />}
         <FeaturesCard className="" />
 
         <SettingsGroup title="Shop & team" />
@@ -916,9 +915,6 @@ export default function Settings() {
             (within a few minutes), then one tap on Install. New screens and features come from the server straight away, without any app update.
           </p>
         </SettingsSection>
-
-        {/* Update Stockbook */}
-        {owner && <UpdateCard />}
 
         <SettingsGroup title="Data & backup" />
         {owner && <StorageCard />}
