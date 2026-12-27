@@ -21,7 +21,7 @@ export default function SetupChecklist({ suppliers = [], className = "" }) {
 
   const steps = [
     { id: "shop", done: !!(daily.shop_name || "").trim(), title: "Add your shop name", text: "It goes on your messages and at the top of the app.", to: "/admin/settings?find=shop name" },
-    { id: "suppliers", done: suppliers.length > 0, title: "Add your suppliers", text: "So you can split the list and send each one their order.", to: "/admin/settings?find=supplier" },
+    { id: "suppliers", done: suppliers.length > 0, title: "Add your suppliers", text: "So you can split the list and send each one their order.", to: "/admin/suppliers" },
     { id: "team", done: team > 1, title: "Make a login for your staff", text: "They note items from their own phone.", to: "/admin/settings?find=team" },
     { id: "app", done: installed(), title: "Put Stockbook on your phone", text: "Open it like any app, full screen.", to: "/admin/settings?find=android" },
   ];
