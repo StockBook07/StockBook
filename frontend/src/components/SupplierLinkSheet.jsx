@@ -66,7 +66,7 @@ export default function SupplierLinkSheet({ supplier, phone, onClose }) {
               <button type="button" disabled={busy} onClick={() => make(false)} data-testid="supplier-link-make" className={`${btn} border border-[#D9E6E3]`}><Link2 size={16} /> Make link</button>
             )}
           </div>
-          {!phone && <p className="text-xs text-[#5B6F6B]">Tip: add this supplier's WhatsApp number in Settings → Suppliers to send it straight to them.</p>}
+          {!phone && <p className="text-xs text-[#5B6F6B]">Tip: add this supplier's WhatsApp number in the Supplier Database to send it straight to them.</p>}
           {info.token && (
             <div className="flex flex-wrap gap-x-4 gap-y-1 pt-1 text-sm">
               <button type="button" onClick={() => make(true)} data-testid="supplier-link-renew" className="inline-flex items-center gap-1 text-[#0F766E] underline"><RefreshCw size={13} /> Make a new link</button>

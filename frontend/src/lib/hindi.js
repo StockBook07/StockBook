@@ -7,6 +7,8 @@ const HI = {
   "Item Return List": "वापसी सूची",
   "Medicine Database": "दवाइयों की सूची",
   "Medicine database": "दवाइयों की सूची",
+  "Supplier Database": "सप्लायर सूची",
+  "Supplier database": "सप्लायर सूची",
   "Customer Orders": "ग्राहक ऑर्डर",
   "Customer orders": "ग्राहक ऑर्डर",
   "Credit Book": "उधार खाता",

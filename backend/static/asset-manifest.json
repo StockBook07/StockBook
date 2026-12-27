@@ -1,12 +1,13 @@
 {
   "files": {
     "main.css": "/static/css/main.7e6492a7.css",
-    "main.js": "/static/js/main.1c6f34f9.js",
+    "main.js": "/static/js/main.7a78b1b0.js",
     "static/js/555.1457dac5.chunk.js": "/static/js/555.1457dac5.chunk.js",
     "static/js/340.716785cc.chunk.js": "/static/js/340.716785cc.chunk.js",
-    "static/js/673.1fb1ca2f.chunk.js": "/static/js/673.1fb1ca2f.chunk.js",
+    "static/js/673.194d71b7.chunk.js": "/static/js/673.194d71b7.chunk.js",
     "static/js/162.3b2db8c2.chunk.js": "/static/js/162.3b2db8c2.chunk.js",
-    "static/js/937.95955e60.chunk.js": "/static/js/937.95955e60.chunk.js",
+    "static/js/270.fe8fba56.chunk.js": "/static/js/270.fe8fba56.chunk.js",
+    "static/js/937.29e59ded.chunk.js": "/static/js/937.29e59ded.chunk.js",
     "static/js/907.18329e2c.chunk.js": "/static/js/907.18329e2c.chunk.js",
     "static/js/260.0dda6159.chunk.js": "/static/js/260.0dda6159.chunk.js",
     "static/js/963.70e8ac4d.chunk.js": "/static/js/963.70e8ac4d.chunk.js",
@@ -19,12 +20,12 @@
     "static/js/920.a445e474.chunk.js": "/static/js/920.a445e474.chunk.js",
     "static/js/194.c1ae0639.chunk.js": "/static/js/194.c1ae0639.chunk.js",
     "static/js/495.990a1cae.chunk.js": "/static/js/495.990a1cae.chunk.js",
-    "static/js/82.081cfd49.chunk.js": "/static/js/82.081cfd49.chunk.js",
+    "static/js/82.a8122a91.chunk.js": "/static/js/82.a8122a91.chunk.js",
     "static/js/68.3b1aaae8.chunk.js": "/static/js/68.3b1aaae8.chunk.js",
-    "static/js/664.ff78b743.chunk.js": "/static/js/664.ff78b743.chunk.js",
+    "static/js/5.18995066.chunk.js": "/static/js/5.18995066.chunk.js",
     "static/js/521.cd513388.chunk.js": "/static/js/521.cd513388.chunk.js",
     "static/js/14.40142e88.chunk.js": "/static/js/14.40142e88.chunk.js",
-    "static/js/572.81d1af91.chunk.js": "/static/js/572.81d1af91.chunk.js",
+    "static/js/572.6d0e61d3.chunk.js": "/static/js/572.6d0e61d3.chunk.js",
     "static/js/300.4ca5caca.chunk.js": "/static/js/300.4ca5caca.chunk.js",
     "static/js/476.7a316195.chunk.js": "/static/js/476.7a316195.chunk.js",
     "static/media/cormorant-garamond-latin-400-italic.woff": "/static/media/cormorant-garamond-latin-400-italic.aae4b07bf7b4dbde9b4b.woff",
@@ -113,6 +114,6 @@
   },
   "entrypoints": [
     "static/css/main.7e6492a7.css",
-    "static/js/main.1c6f34f9.js"
+    "static/js/main.7a78b1b0.js"
   ]
 }
