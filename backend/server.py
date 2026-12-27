@@ -72,6 +72,8 @@ import notebook
 import shops
 import secretbox
 import backup_lock
+import migrations
+import entry_times
 import master_auth
 from collections import OrderedDict, deque
 
@@ -472,10 +474,13 @@ def init_db():
         users_sql = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").fetchone()[0]
         if "'desk'" not in users_sql and "CHECK (role IN ('admin', 'employee'))" in users_sql:
             cols = ", ".join(f'"{r["name"]}"' for r in conn.execute("PRAGMA table_info(users)"))
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")  # all of it or none: stopping half-way must never leave an empty login list
             conn.execute("ALTER TABLE users RENAME TO users_before_desk")
             conn.execute(users_sql.replace("CHECK (role IN ('admin', 'employee'))", "CHECK (role IN ('admin', 'employee', 'desk'))"))
             conn.execute(f"INSERT INTO users (rowid, {cols}) SELECT rowid, {cols} FROM users_before_desk")
             conn.execute("DROP TABLE users_before_desk")
+            conn.commit()
         delmed_cols = {r["name"] for r in conn.execute("PRAGMA table_info(deleted_medicines)")}
         if "merged_into" not in delmed_cols:
             conn.execute("ALTER TABLE deleted_medicines ADD COLUMN merged_into TEXT NOT NULL DEFAULT ''")
@@ -547,6 +552,11 @@ def init_db():
         _seed_homeopathy_once(conn)
         _seed_surgical_once(conn)
         _learn_old_returns_once(conn)
+    conn = connect()
+    try:
+        migrations.run(conn, BUILD_ID, finish=_install_undo_triggers)  # see migrations.py; the undo triggers list every column
+    finally:
+        conn.close()
     _flush_wal()
 
 
@@ -1272,6 +1282,11 @@ class LogCreate(BaseModel):
     barcode: Optional[str] = None  # scanned pack: remember which medicine it is
     company: Optional[str] = None  # company name typed with the item (remembered for the medicine if it has none)
     order_qty: Optional[str] = None  # quantity required (how much to order) — shows in the admin's Order box
+    # When it was written, for entries that arrive later than that (see entry_times.py)
+    noted_at: Optional[str] = None
+    sent_at: Optional[str] = None
+    seen_server: Optional[str] = None
+    seen_phone: Optional[str] = None
 
 
 class LogAssignSupplier(BaseModel):
@@ -4890,6 +4905,14 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
             return _get_log_decorated(conn, existing["id"])
         if existing:
             client_id = None
+        else:
+            # It arrived earlier (the phone never got the answer) and was deleted since: it must not come back
+            gone = conn.execute("SELECT data FROM deleted_logs WHERE json_extract(data, '$.client_id') = ? "
+                                "AND json_extract(data, '$.added_by_id') = ?", (client_id, user["id"])).fetchone()
+            if gone:
+                d = json.loads(gone["data"])
+                hide = ("_suppliers",) + (() if user.get("role") == "admin" else tuple(EMPLOYEE_HIDDEN_LOG_FIELDS))
+                return {**{k: v for k, v in d.items() if k not in hide}, "already_deleted": True}
     category = _category(payload.category)
     if category and category not in CATEGORIES:
         raise HTTPException(status_code=400, detail=f"Category must be {CATEGORY_HELP}")
@@ -4915,6 +4938,8 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
             supplier_id = known[0]["id"] if known else None
         supplier_ids = [supplier_id] if supplier_id else []
 
+    now = datetime.now(timezone.utc)
+    when = entry_times.work_out(now, payload.noted_at, payload.sent_at, payload.seen_server, payload.seen_phone)
     doc = {
         "id": new_id(),
         "medicine_id": medicine_id,
@@ -4922,8 +4947,10 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
         "company": typed_company or company,
         "quantity": payload.quantity.strip(),
         "supplier_id": supplier_id,
-        "date": today_str(),
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        # The board of the day it was written. Not ordered yet = it moves on to today's board like any other item
+        "date": when.noted_day,
+        "created_at": now.isoformat(),  # when the server got it
+        **when._asdict(),
         "added_by_id": user["id"],
         "added_by_name": user["name"],
         "status": "assigned" if supplier_id else "unassigned",
@@ -4933,7 +4960,11 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
         "order_qty": (payload.order_qty or "").strip()[:60],
     }
     cols = ", ".join(doc.keys())
-    conn.execute(f"INSERT INTO logs ({cols}) VALUES ({', '.join('?' * len(doc))})", list(doc.values()))
+    try:
+        conn.execute(f"INSERT INTO logs ({cols}) VALUES ({', '.join('?' * len(doc))})", list(doc.values()))
+    except sqlite3.IntegrityError:
+        # The same entry sent twice at the same moment: the other one was quicker, and it is asked for again
+        raise HTTPException(status_code=503, detail="This entry is being saved already. Please try again.")
     doc["photo"] = None
     _set_log_suppliers(conn, doc["id"], supplier_ids)
     doc["category"] = conn.execute("SELECT category FROM logs WHERE id = ?", (doc["id"],)).fetchone()["category"]
