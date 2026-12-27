@@ -13,7 +13,6 @@ import DateField from "../components/DateField";
 import { useLiveRefresh } from "../lib/live";
 import { useFeatures } from "../lib/features";
 import PhotoViewer from "../components/PhotoViewer";
-import ShlokaCard from "../components/ShlokaCard";
 import { useQuickAdd } from "../lib/quickAdd";
 import TodayCard from "../components/TodayCard";
 import SetupChecklist from "../components/SetupChecklist";
@@ -1005,7 +1004,6 @@ export default function AdminHome() {
             </div>
           </>
         )}
-        <div className="hidden md:block"><ShlokaCard className="md:-mt-3 md:mb-6 md:max-w-3xl" /></div>
 
         <AdminQuickAdd onSaved={() => load(true)} />
 
@@ -1340,8 +1338,6 @@ export default function AdminHome() {
       {viewing && <PhotoViewer log={viewing} onClose={() => setViewing(null)} canDelete onDeleted={() => load(true)} />}
       {editing && <EditLogDialog initial={editing} onSave={saveEdit} onCancel={() => setEditing(null)}
         onRates={(id) => { const l = logs.find((x) => x.id === id); setEditing(null); if (l) setRatesFor(l); }} />}
-      {/* Phones: work first — the daily quote sits under the board */}
-      <div className="md:hidden px-3 pb-6"><ShlokaCard /></div>
     </AppShell>
   );
 }

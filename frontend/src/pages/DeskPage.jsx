@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import ShlokaCard from "../components/ShlokaCard";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
 import { ArrowLeft, Check, Lock, LockOpen, LogOut, Search, X } from "lucide-react";
@@ -143,7 +142,6 @@ function SupplierList({ sel, onBack, setLocked }) {
             )}
           </div>
           <h1 className="mt-1 font-sans text-2xl font-semibold leading-snug [overflow-wrap:anywhere]">{sel.name}</h1>
-          <ShlokaCard variant="compact" className="mt-2" />
           <div className="relative mt-4">
             <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#8BA09B]" />
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a medicine…" data-testid="desk-find"

@@ -6,7 +6,6 @@ import { tallyKeys, focusField } from "../lib/tally";
 import { useLiveRefresh } from "../lib/live";
 import { useFeatures } from "../lib/features";
 import PhotoViewer from "../components/PhotoViewer";
-import ShlokaCard from "../components/ShlokaCard";
 import { useQuickAdd } from "../lib/quickAdd";
 import { PasteListButton } from "../components/PasteListDialog";
 import ScanVoice from "../components/ScanVoice";
@@ -334,7 +333,6 @@ export default function EmployeeHome() {
           <p className="mt-3 text-[#5B6F6B] hidden sm:block">Type it in the right section, pick it from the list, then enter what's left on the shelf.</p>
           <div className="mt-3"><PasteListButton onAdded={loadLogs} needSection /></div>
         </div>
-        <div className="hidden md:block"><ShlokaCard className="mb-5 md:max-w-3xl" /></div>
 
         {/* Find in today's list */}
         <div className="relative mb-4 md:max-w-md">
@@ -625,7 +623,6 @@ export default function EmployeeHome() {
       )}
 
       {viewing && <PhotoViewer log={viewing} onClose={() => setViewing(null)} canDelete onDeleted={() => loadLogs()} />}
-      <div className="md:hidden px-4 pb-6"><ShlokaCard /></div>
     </AppShell>
   );
 }
