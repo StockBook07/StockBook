@@ -54,7 +54,8 @@
         { "title": "Return list", "text": "Note returns any time, even if you don’t know the supplier yet." },
         { "title": "Sort later", "text": "Drag each item to the right supplier when you have time." },
         { "title": "Ready to send", "text": "Export a small PDF or Word file for each supplier." },
-        { "title": "Dates on or off", "text": "Print, export or send a return list with each day’s date, or with only today’s date.", "new": true }
+        { "title": "Dates on or off", "text": "Print, export or send a return list with each day’s date, or with only today’s date.", "new": true },
+        { "title": "One card per supplier", "text": "Open only the supplier you need. If a list is put back, it stays apart by date, or merge it in one tap.", "new": true }
       ]
     },
     {

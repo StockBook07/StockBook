@@ -5419,13 +5419,14 @@ def _list_no_key(conn: sqlite3.Connection, list_no: int) -> Optional[tuple]:
 
 
 def _supplier_list_id(conn: sqlite3.Connection, sid: Optional[str], sname: str, exclude: Sequence[str] = ()) -> str:
-    """The pending list of this supplier (its items stay together), or a new list."""
+    """The pending list of this supplier (its items stay together), or a new list. With several lists (an older
+    one was put back), the one started last."""
     if not (sid or sname):
         return new_id()
     marks = ",".join("?" * len(exclude))
     r = conn.execute("SELECT list_id FROM returns WHERE status = 'pending' AND list_id IS NOT NULL AND "
                      + ("supplier_id = ?" if sid else "supplier_id IS NULL AND supplier_name = ? COLLATE NOCASE")
-                     + (f" AND id NOT IN ({marks})" if exclude else "") + " ORDER BY created_at LIMIT 1",
+                     + (f" AND id NOT IN ({marks})" if exclude else "") + " GROUP BY list_id ORDER BY MIN(created_at) DESC LIMIT 1",
                      [sid or sname] + list(exclude)).fetchone()
     return r["list_id"] if r else new_id()
 
@@ -5730,6 +5731,26 @@ def move_returns(payload: ReturnMove, admin: dict = Depends(require_admin), conn
                        f"{before or 'No supplier'} → {sname or 'No supplier'} ({len(found)} items"
                        + (f", {learned} remembered in the Medicine Database" if learned else "") + ")")
     return {"moved": len(found), "supplier_name": sname, "previous": before, "learned": learned, "new": new, "activity_id": aid}
+
+
+@api_router.post("/returns/merge")
+def merge_returns(payload: ReturnIds, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """Make one list of one supplier's lists. Each item keeps the day it was noted; Undo separates them again."""
+    ids = list(dict.fromkeys(i for i in payload.ids if i))
+    found = rows(conn.execute(f"SELECT * FROM returns WHERE status = 'pending' AND id IN ({','.join('?' * len(ids))}) "
+                              "ORDER BY created_at, id", ids)) if ids else []
+    lists = {_list_key(r) for r in found}
+    if len(lists) < 2:
+        raise HTTPException(status_code=400, detail="There is only one list. Refresh the page.")
+    if len({_supplier_key(r["supplier_id"], r["supplier_name"]) for r in found}) > 1 or not (found[0]["supplier_id"] or found[0]["supplier_name"]):
+        raise HTTPException(status_code=400, detail="Only lists of the same supplier can be merged")
+    list_id = found[0]["list_id"] or new_id()
+    # The whole of each list, also items another phone added a moment ago
+    marks = ",".join("?" * len(lists))
+    n = conn.execute(f"UPDATE returns SET list_id = ? WHERE status = 'pending' AND (list_id IN ({marks}) OR id IN ({','.join('?' * len(found))}))",
+                     [list_id] + list(lists) + [r["id"] for r in found]).rowcount
+    aid = log_activity(conn, admin, "Merged return lists", f"{found[0]['supplier_name']}: {len(lists)} lists, {n} items")
+    return {"merged": len(lists), "items": n, "list_id": list_id, "activity_id": aid}
 
 
 # ---------- Item Return List → Unsorted items ----------

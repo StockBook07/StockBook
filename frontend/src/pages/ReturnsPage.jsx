@@ -17,13 +17,12 @@ import { useLiveRefresh } from "../lib/live";
 import { whatsappUrl, openExternal, saveDownload, printPdf } from "../lib/device";
 import { byDay, dayLabel, returnText, datesShown, saveDatesShown } from "../lib/returnText";
 import { toast } from "sonner";
-import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X, FileText, Printer } from "lucide-react";
+import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X, FileText, Printer, ChevronDown, Combine } from "lucide-react";
 import { smartMatch } from "../lib/search";
 import CompanyInput from "../components/CompanyInput";
 import { editOnDoubleClick } from "../lib/dblclick";
 import { useFindParam } from "../lib/findParam";
-
-const NO_SUPPLIER = "No supplier";
+import { groupReturns, NO_SUPPLIER } from "../lib/returnGroups";
 
 const emptyForm = { supplier_name: "", medicine_id: null, medicine_name: "", company: "", quantity: "", mrp: "", pack: "" };
 
@@ -273,19 +272,19 @@ export default function ReturnsPage() {
     if (isAdmin) api.get("/suppliers").then((r) => setSuppliers(r.data)).catch(() => {});
   }, [isAdmin]);
 
-  const groups = useMemo(() => {
-    // [title, items, list number, key]. Admin: one card per list (an employee's list has no supplier until
-    // the admin picks one). Employees: "List 1", "List 2" … (no supplier names)
-    const map = new Map();
-    items.forEach((r) => {
-      const k = isAdmin ? (tab === "pending" ? r.list_id || r.supplier_name || NO_SUPPLIER : r.supplier_name || NO_SUPPLIER) : `List ${r.list_no || "?"}`;
-      if (!map.has(k)) map.set(k, []);
-      map.get(k).push(r);
-    });
-    return Array.from(map.entries())
-      .map(([k, list]) => [isAdmin ? list[0].supplier_name || NO_SUPPLIER : k, list, list[0].list_no || null, k])
-      .sort((a, b) => (a[2] || 9999) - (b[2] || 9999) || (a[0] === NO_SUPPLIER) - (b[0] === NO_SUPPLIER) || a[0].localeCompare(b[0]));
-  }, [items, isAdmin, tab]);
+  const groups = useMemo(() => groupReturns(items, { isAdmin, tab }), [items, isAdmin, tab]);
+  // Cards and lists are closed until tapped: only the names to scroll through
+  const [open, setOpen] = useState(() => new Set());
+  const toggle = (key) => setOpen((p) => { const n = new Set(p); if (!n.delete(key)) n.add(key); return n; });
+  const [reveal, setReveal] = useState(null); // item whose card and list open once it is on the page
+  useEffect(() => {
+    if (!reveal) return;
+    const card = groups.find((g) => g.items.some((r) => r.id === reveal));
+    if (!card) return;
+    const list = card.lists.find((l) => l.items.some((r) => r.id === reveal));
+    setOpen((p) => new Set(p).add(card.key).add(list.key));
+    setReveal(null);
+  }, [reveal, groups]);
 
   // "Find an item" (like Ctrl+F): which list is it in? Looks everywhere: the lists, Returned (admin) and Unsorted items
   const [findQ, setFindQ] = useState("");
@@ -319,6 +318,7 @@ export default function ReturnsPage() {
     setFindQ("");
     if (where === "pool") changeView("unsorted");
     else { changeView("lists"); setTab(where); }
+    if (where !== "pool") setReveal(r.id);
     setJumpTo({ id: r.id, where, tries: 0 });
   };
   useEffect(() => {
@@ -423,6 +423,27 @@ export default function ReturnsPage() {
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); if (from) load(true); }
   };
 
+  // Admin: one list of all the lists of a supplier (Undo separates them again)
+  const [merging, setMerging] = useState(false);
+  const mergeLists = async (card) => {
+    if (merging) return;
+    setMerging(true);
+    try {
+      const { data } = await api.post("/returns/merge", { ids: card.items.map((r) => r.id) });
+      setOpen((p) => new Set(p).add(card.key).add(data.list_id));
+      await load(true);
+      toast.success(`${card.title}: ${data.merged} lists merged into one`, {
+        duration: 15000,
+        action: { label: "Undo", onClick: async () => {
+          try { await api.post(`/activity/${data.activity_id}/undo`, null, { params: { force: true } }); }
+          catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+          load(true);
+        } },
+      });
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); load(true); }
+    finally { setMerging(false); }
+  };
+
   // Admin: delete a whole list (Undo puts it back)
   const deleteList = async (supplier, list) => {
     const ids = list.map((r) => r.id);
@@ -438,6 +459,104 @@ export default function ReturnsPage() {
   };
 
   const canChange = () => true; // shared team list: anyone can edit / remove (Undo + Activity)
+
+  // One list: its buttons (admin), the items under the day they were noted, "Add items" and the total
+  const listBody = (supplier, { key: lkey, items: list, listNo }, id, several = false) => (
+    <>
+      {isAdmin && (
+        <div className="flex flex-wrap items-center justify-end gap-1 px-4 py-1.5 border-b border-[#D9E6E3] bg-[#F5FAF9]">
+          {several && tab === "pending" && (
+            <button onClick={() => setMoving({ from: supplier, ids: list.map((r) => r.id), name: supplier })} title="Change the supplier of this list" data-testid={`return-move-${id}`}
+              className="p-2 rounded-full text-[#5B6F6B] hover:bg-white hover:text-[#1A2E2C]"><Pencil size={15} /></button>
+          )}
+          <button onClick={() => copyList(supplier, list)} title="Copy this list" data-testid={`return-copy-${id}`}
+            className="p-2 rounded-full text-[#5B6F6B] hover:bg-white hover:text-[#1A2E2C]"><Copy size={15} /></button>
+          <button onClick={() => sendList(supplier, list)} title="Send this list on WhatsApp" data-testid={`return-whatsapp-${id}`}
+            className="p-2 rounded-full text-[#1F8F4E] hover:bg-white"><MessageCircle size={15} /></button>
+          <button onClick={() => printList(supplier, list)} title="Print this list" data-testid={`return-print-${id}`}
+            className="p-2 rounded-full text-[#5B6F6B] hover:bg-white hover:text-[#1A2E2C]"><Printer size={15} /></button>
+          <button onClick={() => exportList(supplier, list, "pdf")} title="Export this list as PDF (small file)" data-testid={`return-pdf-${id}`}
+            className="px-2 py-1 rounded-full text-[0.6875rem] font-bold text-[#B23A2E] hover:bg-white inline-flex items-center gap-0.5"><FileText size={13} />PDF</button>
+          <button onClick={() => exportList(supplier, list, "docx")} title="Export this list to Word" data-testid={`return-word-${id}`}
+            className="px-2 py-1 rounded-full text-[0.6875rem] font-bold text-[#2B579A] hover:bg-white inline-flex items-center gap-0.5"><FileText size={13} />Word</button>
+          <button onClick={() => deleteList(supplier, list)} title="Delete this whole list" data-testid={`return-delete-list-${id}`}
+            className="p-2 rounded-full text-[#5B6F6B] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><Trash2 size={15} /></button>
+          {tab === "pending" ? (
+            <button onClick={() => setStatus(list.map((r) => r.id), "returned", `${supplier}: marked as returned`, "pending")}
+              data-testid={`return-done-${id}`} title="All given back to this party"
+              className="pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs bg-[#0F766E] text-white"><Check size={13} /> Returned</button>
+          ) : (
+            <button onClick={() => setStatus(list.map((r) => r.id), "pending", `${supplier}: back on the list`, "returned")}
+              className="pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#D9E6E3] bg-white"><Undo2 size={13} /> Put back</button>
+          )}
+        </div>
+      )}
+      <table className="w-full text-sm">
+        <thead className="text-left text-[0.6875rem] uppercase tracking-wider text-[#5B6F6B]">
+          <tr className="border-b border-[#D9E6E3]">
+            <th className="px-4 py-1.5 w-[22%]">Quantity</th>
+            <th className="px-2 py-1.5">Item name</th>
+            <th className="px-2 py-1.5 text-right w-[20%]">MRP</th>
+            <th className="w-0" />
+          </tr>
+        </thead>
+        <tbody>
+          {byDay(list).flatMap(([day, rows]) => [
+            <tr key={`day-${day}`} className="border-b border-[#D9E6E3]/60" data-testid={`return-day-${day}`}>
+              <td colSpan={4} className="px-4 pt-3 pb-1.5 text-xs font-semibold tracking-wide text-[#0F766E]">{dayLabel(day)}</td>
+            </tr>,
+            ...rows.map((r) => (
+            <tr key={r.id} className="border-b border-[#D9E6E3]/60 last:border-0 align-top" data-testid={`return-row-${r.id}`}
+              onDoubleClick={tab === "pending" && canChange(r) ? editOnDoubleClick(() => { const [qty, pack] = splitQty(r.quantity); setEditing({ ...r, quantity: qty, pack }); }) : undefined}>
+              <td className="px-4 py-2 text-[#1A2E2C] whitespace-nowrap">{r.quantity || "—"}</td>
+              <td className="px-2 py-2">
+                <div className="font-medium text-[#1A2E2C] [overflow-wrap:anywhere]">{r.medicine_name}</div>
+                {r.company && <div className="text-xs text-[#5B6F6B] [overflow-wrap:anywhere]">{r.company}</div>}
+                <div className="text-[0.6875rem] text-[#8BA09B]">
+                  by {r.added_by_name}{tab === "returned" && r.returned_at ? ` · returned ${new Date(r.returned_at).toLocaleDateString()}` : ""}
+                </div>
+              </td>
+              <td className="px-2 py-2 text-right text-[#1A2E2C] whitespace-nowrap">
+                {r.mrp || "—"}
+                {mrpValue(r.mrp) > 0 && qtyCount(r.quantity) !== 1 && (
+                  <div className="text-[0.6875rem] text-[#8BA09B]">× {qtyCount(r.quantity)} = {money(lineAmount(r))}</div>
+                )}
+              </td>
+              <td className="pr-2 sm:pr-3 py-1.5 whitespace-nowrap text-right">
+                {tab === "pending" && canChange(r) && (
+                  <>
+                    <button onClick={() => { const [qty, pack] = splitQty(r.quantity); setEditing({ ...r, quantity: qty, pack }); }} title="Edit" data-testid={`return-edit-${r.id}`}
+                      className="p-1.5 rounded-full text-[#5B6F6B] hover:bg-[#EAF3F1]"><Pencil size={14} /></button>
+                    <button onClick={() => remove(r)} title="Remove" data-testid={`return-delete-${r.id}`}
+                      className="p-1.5 rounded-full text-[#5B6F6B] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><Trash2 size={14} /></button>
+                  </>
+                )}
+              </td>
+            </tr>
+          ))])}
+        </tbody>
+      </table>
+      {tab === "pending" && addingTo === lkey && (
+        <GroupAddRow supplier={supplier} listNo={listNo} onClose={() => setAddingTo(null)}
+          onAdded={(data) => {
+            setReveal(data.id);
+            setItems((p) => [...p, data]);
+            toast.success(`${data.medicine_name} added to ${isAdmin ? data.supplier_name || "the list" : `List ${data.list_no}`}`);
+          }} />
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-b-2xl border-t border-[#D9E6E3] bg-[#EAF3F1]/50">
+        {tab === "pending" && addingTo !== lkey ? (
+          <button onClick={() => setAddingTo(lkey)} data-testid={`return-group-open-${id}`}
+            className="pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#D9E6E3] bg-white text-[#1A2E2C] hover:bg-[#EAF3F1]">
+            <Plus size={13} /> Add items</button>
+        ) : <span />}
+        <div className="text-sm text-[#1A2E2C]" data-testid={`return-total-${id}`}>
+          <span className="text-[0.6875rem] uppercase tracking-wider text-[#5B6F6B] mr-2">Total amount</span>
+          <span className="font-semibold">₹{money(listTotal(list))}</span>
+        </div>
+      </div>
+    </>
+  );
 
   return (
     <AppShell>
@@ -504,6 +623,7 @@ export default function ReturnsPage() {
         ) : (<>
 
         <ReturnAddForm isAdmin={isAdmin} suppliers={suppliers} onAdded={(data, startedNewList) => {
+          setReveal(data.id);
           if (tab === "pending") { if (!isAdmin && startedNewList) load(true); else setItems((p) => [...p, data]); }
         }} />
 
@@ -542,121 +662,66 @@ export default function ReturnsPage() {
             : <EmptyState icon={PackageOpen} title="Nothing returned yet" text="Items you send back in the last 60 days show here." testid="returns-empty" />
         ) : (
           <div className="space-y-3">
-            {groups.map(([supplier, list, listNo, gkey]) => (
-              <section key={gkey} className={`${addingTo === gkey ? "" : "cv-auto "}bg-white rounded-2xl border border-[#D9E6E3]`} data-testid={`return-group-${supplier}`}>
-                <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-t-2xl bg-[#EAF3F1] border-b border-[#D9E6E3]">
-                  <div className="min-w-0">
-                    {isAdmin && (
-                      <div className="text-[0.625rem] uppercase tracking-[0.25em] text-[#5B6F6B]">
-                        {listNo ? <span className="font-semibold text-[#0F766E]" data-testid={`return-listno-${supplier}`}>List {listNo}</span> : "Supplier"}
-                      </div>
-                    )}
-                    <h2 className={`${isAdmin ? "font-serif text-lg sm:text-xl" : "text-base sm:text-lg font-semibold tabular-nums [font-family:Manrope,sans-serif]"} text-[#1A2E2C] break-words`}>
-                      {supplier}
-                      {isAdmin && tab === "pending" && supplier !== NO_SUPPLIER && (
-                        <button onClick={() => setMoving({ from: supplier, ids: list.map((r) => r.id), name: supplier })}
-                          title="Change the supplier of this list" data-testid={`return-move-${supplier}`}
-                          className="ml-1.5 p-1.5 rounded-full text-[#5B6F6B] hover:text-[#1A2E2C] hover:bg-white align-middle"><Pencil size={14} /></button>
+            {groups.map((card) => {
+              const { key: gkey, title: supplier, items: all, lists } = card;
+              const isOpen = open.has(gkey);
+              const several = lists.length > 1;
+              return (
+              <section key={gkey} className="bg-white rounded-2xl border border-[#D9E6E3]" data-testid={`return-group-${supplier}`}>
+                <header className={`flex items-center gap-1 pr-2 bg-[#EAF3F1] ${isOpen ? "rounded-t-2xl border-b border-[#D9E6E3]" : "rounded-2xl"}`}>
+                  <button type="button" onClick={() => toggle(gkey)} aria-expanded={isOpen} data-testid={`return-toggle-${supplier}`}
+                    className="flex-1 min-w-0 flex items-center gap-3 pl-4 pr-2 py-3 text-left rounded-2xl">
+                    <span className="min-w-0 flex-1">
+                      {isAdmin && (several || card.listNo) && (
+                        <span className="block text-[0.625rem] uppercase tracking-[0.25em] font-semibold text-[#0F766E]" data-testid={`return-listno-${supplier}`}>
+                          {several ? `${lists.length} lists` : `List ${card.listNo}`}
+                        </span>
                       )}
-                      {isAdmin && tab === "pending" && supplier === NO_SUPPLIER && (
-                        <button onClick={() => setMoving({ from: supplier, ids: list.map((r) => r.id), name: "", assign: true })}
-                          data-testid={`return-assign-${listNo}`}
-                          className="ml-2 pill-btn inline-flex items-center gap-1 px-3 py-1 text-xs bg-[#0F766E] text-white align-middle [font-family:Manrope,sans-serif]">
-                          Choose supplier</button>
-                      )}
-                    </h2>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-end gap-1">
-                    <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-2 rounded-full bg-white text-[0.6875rem] font-medium text-[#0F766E] border border-[#D9E6E3]">{list.length}</span>
-                    {isAdmin && (<>
-                    <button onClick={() => copyList(supplier, list)} title="Copy this list" data-testid={`return-copy-${supplier}`}
-                      className="p-2 rounded-full text-[#5B6F6B] hover:bg-white hover:text-[#1A2E2C]"><Copy size={15} /></button>
-                    <button onClick={() => sendList(supplier, list)} title="Send this list on WhatsApp" data-testid={`return-whatsapp-${supplier}`}
-                      className="p-2 rounded-full text-[#1F8F4E] hover:bg-white"><MessageCircle size={15} /></button>
-                    <button onClick={() => printList(supplier, list)} title="Print this list" data-testid={`return-print-${supplier}`}
-                      className="p-2 rounded-full text-[#5B6F6B] hover:bg-white hover:text-[#1A2E2C]"><Printer size={15} /></button>
-                    <button onClick={() => exportList(supplier, list, "pdf")} title="Export this list as PDF (small file)" data-testid={`return-pdf-${supplier}`}
-                      className="px-2 py-1 rounded-full text-[0.6875rem] font-bold text-[#B23A2E] hover:bg-white inline-flex items-center gap-0.5"><FileText size={13} />PDF</button>
-                    <button onClick={() => exportList(supplier, list, "docx")} title="Export this list to Word" data-testid={`return-word-${supplier}`}
-                      className="px-2 py-1 rounded-full text-[0.6875rem] font-bold text-[#2B579A] hover:bg-white inline-flex items-center gap-0.5"><FileText size={13} />Word</button>
-                    <button onClick={() => deleteList(supplier, list)} title="Delete this whole list" data-testid={`return-delete-list-${supplier}`}
-                      className="p-2 rounded-full text-[#5B6F6B] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><Trash2 size={15} /></button>
-                    {tab === "pending" ? (
-                      <button onClick={() => setStatus(list.map((r) => r.id), "returned", `${supplier}: marked as returned`, "pending")}
-                        data-testid={`return-done-${supplier}`} title="All given back to this party"
-                        className="pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs bg-[#0F766E] text-white"><Check size={13} /> Returned</button>
-                    ) : (
-                      <button onClick={() => setStatus(list.map((r) => r.id), "pending", `${supplier}: back on the list`, "returned")}
-                        className="pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#D9E6E3] bg-white"><Undo2 size={13} /> Put back</button>
-                    )}
-                    </>)}
-                  </div>
+                      <span className={`block ${isAdmin ? "font-serif text-lg sm:text-xl" : "text-base sm:text-lg font-semibold tabular-nums"} text-[#1A2E2C] [overflow-wrap:anywhere]`}>{supplier}</span>
+                    </span>
+                    <span className="shrink-0 text-right text-xs text-[#5B6F6B] leading-snug">
+                      <span className="block">{all.length} item{all.length === 1 ? "" : "s"}</span>
+                      <span className="block font-semibold text-[#1A2E2C]">₹{money(listTotal(all))}</span>
+                    </span>
+                    <ChevronDown size={20} className={`shrink-0 text-[#0F766E] ${isOpen ? "rotate-180" : ""}`} />
+                  </button>
+                  {isAdmin && tab === "pending" && supplier !== NO_SUPPLIER && !several && (
+                    <button onClick={() => setMoving({ from: supplier, ids: all.map((r) => r.id), name: supplier })}
+                      title="Change the supplier of this list" data-testid={`return-move-${supplier}`}
+                      className="shrink-0 p-2 rounded-full text-[#5B6F6B] hover:text-[#1A2E2C] hover:bg-white"><Pencil size={14} /></button>
+                  )}
+                  {isAdmin && tab === "pending" && supplier === NO_SUPPLIER && (
+                    <button onClick={() => setMoving({ from: supplier, ids: all.map((r) => r.id), name: "", assign: true })}
+                      data-testid={`return-assign-${card.listNo}`}
+                      className="shrink-0 pill-btn inline-flex items-center gap-1 px-3 py-1 text-xs bg-[#0F766E] text-white [font-family:Manrope,sans-serif]">
+                      Choose supplier</button>
+                  )}
                 </header>
-                <table className="w-full text-sm">
-                  <thead className="text-left text-[0.6875rem] uppercase tracking-wider text-[#5B6F6B]">
-                    <tr className="border-b border-[#D9E6E3]">
-                      <th className="px-4 py-1.5 w-[22%]">Quantity</th>
-                      <th className="px-2 py-1.5">Item name</th>
-                      <th className="px-2 py-1.5 text-right w-[20%]">MRP</th>
-                      <th className="w-0" />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {byDay(list).flatMap(([day, rows]) => [
-                      <tr key={`day-${day}`} className="border-b border-[#D9E6E3]/60" data-testid={`return-day-${day}`}>
-                        <td colSpan={4} className="px-4 pt-3 pb-1.5 text-xs font-semibold tracking-wide text-[#0F766E]">{dayLabel(day)}</td>
-                      </tr>,
-                      ...rows.map((r) => (
-                      <tr key={r.id} className="border-b border-[#D9E6E3]/60 last:border-0 align-top" data-testid={`return-row-${r.id}`}
-                        onDoubleClick={tab === "pending" && canChange(r) ? editOnDoubleClick(() => { const [qty, pack] = splitQty(r.quantity); setEditing({ ...r, quantity: qty, pack }); }) : undefined}>
-                        <td className="px-4 py-2 text-[#1A2E2C] whitespace-nowrap">{r.quantity || "—"}</td>
-                        <td className="px-2 py-2">
-                          <div className="font-medium text-[#1A2E2C] [overflow-wrap:anywhere]">{r.medicine_name}</div>
-                          {r.company && <div className="text-xs text-[#5B6F6B] [overflow-wrap:anywhere]">{r.company}</div>}
-                          <div className="text-[0.6875rem] text-[#8BA09B]">
-                            by {r.added_by_name}{tab === "returned" && r.returned_at ? ` · returned ${new Date(r.returned_at).toLocaleDateString()}` : ""}
-                          </div>
-                        </td>
-                        <td className="px-2 py-2 text-right text-[#1A2E2C] whitespace-nowrap">
-                          {r.mrp || "—"}
-                          {mrpValue(r.mrp) > 0 && qtyCount(r.quantity) !== 1 && (
-                            <div className="text-[0.6875rem] text-[#8BA09B]">× {qtyCount(r.quantity)} = {money(lineAmount(r))}</div>
-                          )}
-                        </td>
-                        <td className="pr-2 sm:pr-3 py-1.5 whitespace-nowrap text-right">
-                          {tab === "pending" && canChange(r) && (
-                            <>
-                              <button onClick={() => { const [qty, pack] = splitQty(r.quantity); setEditing({ ...r, quantity: qty, pack }); }} title="Edit" data-testid={`return-edit-${r.id}`}
-                                className="p-1.5 rounded-full text-[#5B6F6B] hover:bg-[#EAF3F1]"><Pencil size={14} /></button>
-                              <button onClick={() => remove(r)} title="Remove" data-testid={`return-delete-${r.id}`}
-                                className="p-1.5 rounded-full text-[#5B6F6B] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><Trash2 size={14} /></button>
-                            </>
-                          )}
-                        </td>
-                      </tr>
-                    ))])}
-                  </tbody>
-                </table>
-                {tab === "pending" && addingTo === gkey && (
-                  <GroupAddRow supplier={supplier} listNo={listNo} onClose={() => setAddingTo(null)}
-                    onAdded={(data) => {
-                      setItems((p) => [...p, data]);
-                      toast.success(`${data.medicine_name} added to ${isAdmin ? data.supplier_name || "the list" : `List ${data.list_no}`}`);
-                    }} />
-                )}
-                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-b-2xl border-t border-[#D9E6E3] bg-[#EAF3F1]/50">
-                  {tab === "pending" && addingTo !== gkey ? (
-                    <button onClick={() => setAddingTo(gkey)} data-testid={`return-group-open-${supplier}`}
-                      className="pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#D9E6E3] bg-white text-[#1A2E2C] hover:bg-[#EAF3F1]">
-                      <Plus size={13} /> Add items</button>
-                  ) : <span />}
-                  <div className="text-sm text-[#1A2E2C]" data-testid={`return-total-${supplier}`}>
-                    <span className="text-[0.6875rem] uppercase tracking-wider text-[#5B6F6B] mr-2">Total amount</span>
-                    <span className="font-semibold">₹{money(listTotal(list))}</span>
+                {isOpen && several && tab === "pending" && isAdmin && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2 border-b border-[#D9E6E3]">
+                    <button type="button" onClick={() => mergeLists(card)} disabled={merging} data-testid={`return-merge-${supplier}`}
+                      className="pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs bg-[#0F766E] text-white disabled:opacity-60"><Combine size={13} /> Merge lists</button>
+                    <span className="text-xs text-[#5B6F6B]">Makes one list. Each item keeps its date here.</span>
                   </div>
-                </div>
+                )}
+                {isOpen && !several && listBody(supplier, lists[0], supplier)}
+                {isOpen && several && lists.map((l, i) => (
+                  <div key={l.key} className="border-b border-[#D9E6E3] last:border-0" data-testid={`return-sublist-${supplier}-${i + 1}`}>
+                    <button type="button" onClick={() => toggle(l.key)} aria-expanded={open.has(l.key)} data-testid={`return-subtoggle-${supplier}-${i + 1}`}
+                      className="w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-[#F5FAF9]">
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-semibold text-[#1A2E2C]">{l.listNo ? `List ${l.listNo} · ` : ""}{dayLabel(l.day)}</span>
+                        {l.returnedAt && <span className="block text-xs text-[#5B6F6B]">Returned {new Date(l.returnedAt).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}</span>}
+                      </span>
+                      <span className="shrink-0 text-xs text-[#5B6F6B]">{l.items.length} item{l.items.length === 1 ? "" : "s"} · ₹{money(listTotal(l.items))}</span>
+                      <ChevronDown size={18} className={`shrink-0 text-[#0F766E] ${open.has(l.key) ? "rotate-180" : ""}`} />
+                    </button>
+                    {open.has(l.key) && listBody(supplier, l, `${supplier}-${i + 1}`, true)}
+                  </div>
+                ))}
               </section>
-            ))}
+              );
+            })}
           </div>
         )}
         </>)}

@@ -262,6 +262,8 @@ const HI = {
   "Unsorted items": "बिना छँटे आइटम",
   "No unsorted items.": "कोई बिना छँटा आइटम नहीं।",
   "Supplier list": "सप्लायर सूची",
+  "Merge lists": "सूचियाँ मिलाएँ",
+  "Makes one list. Each item keeps its date here.": "एक ही सूची बनेगी। यहाँ हर आइटम की तारीख वही रहेगी।",
   "Item dates": "आइटम की तारीखें",
   "Print, PDF, Word, Copy and WhatsApp show only today's date": "प्रिंट, PDF, Word, कॉपी और WhatsApp में सिर्फ़ आज की तारीख आएगी",
   "Print, PDF, Word, Copy and WhatsApp show the day each item was noted": "प्रिंट, PDF, Word, कॉपी और WhatsApp में हर आइटम की तारीख आएगी",
