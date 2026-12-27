@@ -196,12 +196,12 @@ downloaded backup opened with the owner's password, a locked Gmail backup read b
 deleted, controlled release on and pinned to the live commit (blocking of unapproved versions was tested on a throwaway
 copy with the real updater, not by triggering an update on the live server).
 
-Still to see: the first automatic locked Gmail backup (27 Dec, 12:00 AM). Details of open security items are kept in the
+Seen on 27 Dec: automatic nightly (9 PM), locked Gmail (12 AM and 12 PM) and off-site (2:31 AM) backups all succeeded, records and live version unchanged. Still to do: open an automatic Gmail backup with the owner's password. Details of open security items are kept in the
 owner's private closure report, because this repository is public.
 
 | # | Open task | Priority | Risk | Done when | Responsible |
 |---|---|---|---|---|---|
-| P3-01 | Tighten server file permissions | High | Data readable more widely than needed | **Done 26 Dec**, access checks and an off-site run passed; 9 PM nightly run still to see | Claude (owner approved) |
+| P3-01 | Tighten server file permissions | High | Data readable more widely than needed | **Done 26 Dec**, access checks and an off-site run passed; 9 PM nightly run seen 27 Dec, see P3-15 | Claude (owner approved) |
 | P3-02 | Rotate server access key | High | An old key stays valid | **Done 26 Dec**: new and emergency keys log in, old key refused everywhere, old copies removed | Claude and owner |
 | P3-03 | Restore drill with real data | High | Recovery time unknown | App runs from an off-site copy, login works, counts match | Claude and owner |
 | P3-04 | Make repository or internal docs private (DOC-01) | High | Security documents are public | Docs need a login; updates still work | Owner decision |
@@ -215,6 +215,7 @@ owner's private closure report, because this repository is public.
 | P3-12 | Hosting provider may reclaim an idle free server (7-day CPU 95th percentile and network under 20%) | **Critical** | The live app could be stopped, and a stopped or new free server needs free capacity, which was missing on 17, 25 and 26 Dec. 7-day CPU average about 0.4%, peak about 2% | **Accepted by the owner 26 Dec: stay on the free account.** Done 26 Dec: Claude checks from outside every hour that the app responds, and reads provider emails, and warns the owner. Still to do: a rebuild plan that does not rely on free capacity. If a notice email comes: decide the same day (a paid-account upgrade can take 1-2 days). If stopped: press Start, never Terminate | Claude (hourly watch and plan), Owner (acts on a warning) |
 | P3-13 | Check after the hosting trial ends (1 Jan 2027 by our notes) | Medium | None expected: server type, disk and bucket are within the always-free limits | On 2 Jan: app opens, nightly, Gmail and off-site backups ran, no charge shown | Owner, with Claude |
 | P3-14 | Failed-backup email seen end to end on the live server | Low | Automated tests cover the failure alerts, and a test email and one real alert reached the owner, but no record shows a simulated backup failure sending a real email | **Done 27 Dec 00:03 IST** (login shared and encrypted, status file rights, five warning cases, both emails accepted by the mail server). The owner confirmed both emails arrived, the simulated failure included | Owner, with Claude |
+| P3-15 | Nightly backup files should be private themselves, not only their folder | Low | The folder already blocks other accounts; this is a second layer | New nightly files are readable by the app only; test added; small release with the owner's approval | Claude |
 
 The slow first search moves to Prompt 4, first batch.
 
