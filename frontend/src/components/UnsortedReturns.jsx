@@ -11,6 +11,7 @@ import SupplierNameInput from "./SupplierNameInput";
 import { confirmQtyMrp } from "./ConfirmDialog";
 import { api, formatApiError } from "../lib/api";
 import { smartMatch } from "../lib/search";
+import { fillPicked, fillDetails } from "../lib/returnFill";
 import { joinQty, splitQty } from "../lib/returnsQty";
 import { useLiveRefresh } from "../lib/live";
 import CompanyInput from "./CompanyInput";
@@ -83,7 +84,7 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
   const suggestedCount = useMemo(() => unsorted.filter((i) => i.suggested_name).length, [unsorted]);
 
   // ---------- Noting items ----------
-  const pickMedicine = (m) => setForm((f) => ({ ...f, medicine_id: m.id, medicine_name: m.name, company: f.company || m.company || "", mrp: f.mrp || m.last_mrp || "", pack: f.pack || m.pack || "" }));
+  const pickMedicine = (m) => setForm((f) => fillPicked(f, m));
   const add = async (e) => {
     e?.preventDefault();
     if (!form.medicine_name.trim()) { toast.error("Type the item name"); return; }
@@ -354,7 +355,8 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
             testid="pool-qty" wrapClassName="col-span-2 sm:col-span-2" className={inputCls} />
           <div className="col-span-4 sm:col-span-4">
             <MedicineAutocomplete key={formKey} step="2" enterKeyHint="next" returns value={form.medicine_name} compact placeholder="Item name…" testid="pool-item"
-              onChange={(v) => setForm((f) => ({ ...f, medicine_name: v, medicine_id: null }))} onSelect={pickMedicine} />
+              onChange={(v) => setForm((f) => ({ ...f, medicine_name: v, medicine_id: null }))} onSelect={pickMedicine}
+              onDetails={(name, d, m) => setForm((f) => fillDetails(f, name, d, m))} />
           </div>
           <CompanyInput data-step="3" enterKeyHint="next" value={form.company} onChange={(v) => setForm((f) => ({ ...f, company: v }))}
             testid="pool-company" wrapClassName="col-span-6 sm:col-span-2" className={inputCls} />
