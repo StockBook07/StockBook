@@ -4,8 +4,9 @@ export async function reloadToNewest() {
   try {
     const res = await fetch("/", { cache: "no-store" });
     if (res.ok && "caches" in window) {
-      const c = await caches.open("stockbook-v2");
-      await c.put("/", res);
+      // whatever the service worker calls its saved copy now (see CACHE in public/service-worker.js)
+      const names = (await caches.keys()).filter((k) => /^stockbook-v\d+$/.test(k));
+      await Promise.all(names.map(async (k) => (await caches.open(k)).put("/", res.clone())));
     }
   } catch { /* offline: plain reload */ }
   window.location.reload();
