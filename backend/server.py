@@ -27,6 +27,8 @@ import zipfile
 import hmac
 import hashlib
 import heapq
+import ctypes
+import math
 import base64
 import gzip
 import asyncio
@@ -72,7 +74,7 @@ import shops
 import secretbox
 import backup_lock
 import master_auth
-from collections import deque
+from collections import OrderedDict, deque
 
 JWT_ALGORITHM = "HS256"
 UNASSIGNED = "unassigned"
@@ -2002,6 +2004,7 @@ def _security_checks(mid: int, logins: list) -> list:
             out.append({"ok": False, "text": "Gmail backup of your shop has not worked in the last 36 hours"})
     with shops.use(shops.MAIN), open_db() as conn:
         mst = _get_settings(conn, MONITOR_KEYS)
+    out.append(_search_speed_line())
     out.append(_health_check_line(mst))
     out.append(_alert_email_line(mst))
     return out
@@ -2279,6 +2282,7 @@ def master_delete_shop(sid: int, p: MasterDeleteShopIn, request: Request, m: dic
         raise HTTPException(status_code=400, detail="Type the shop's name exactly as shown")
     _master_big_step(request, m, p.password, p.code)
     shops.delete(sid)
+    _forget_index(shops.BASE / "shops" / str(sid))
     logger.info("Master deleted shop %s (%s)", sid, s["name"])
     master_log(m, "Deleted a shop (kept 30 days)", s["name"])
     return {"ok": True, "keep_days": shops.KEEP_DELETED_DAYS}
@@ -2305,6 +2309,7 @@ def master_purge_shop(sid: int, p: MasterDeleteShopIn, request: Request, m: dict
         raise HTTPException(status_code=400, detail="Delete the shop first")
     _master_big_step(request, m, p.password, p.code)
     shops.purge(sid)
+    _forget_index(shops.BASE / "shops" / str(sid))
     devices.forget_shop(sid)
     logger.info("Master removed shop %s (%s) for good", sid, s["name"])
     master_log(m, "Removed a shop for good", s["name"])
@@ -3475,7 +3480,19 @@ def hide_quantity(payload: QtyHideIn, user: dict = Depends(get_current_user), co
 # Fast typing swaps or misses letters ("rajineer" for "rajinder", "paracetmol"). When the
 # normal search finds little, names spelt *nearly* like what was typed are suggested too,
 # like a phone's contact search. Every typed word must be close to a word of the name.
-_FUZZY: dict = {}  # database file -> {"sig", "names": [(name key, company key, id, sort order)], "first": {letter: [word]}, "mid": {two letters: [word]}, "ids": {word: [medicine id]}}
+# database file -> {"sig", "names": [(name key, company key, id, sort order, name, company)],
+#                   "words": None or {"first": {letter: [word]}, "mid": {two letters: [word]}, "ids": {word: [medicine id]}}}
+_FUZZY: OrderedDict = OrderedDict()
+_index_guard = threading.Lock()  # for the dicts themselves; held only for a moment
+_index_making = threading.Lock()  # one list is made at a time on the whole server: the others wait for it (less memory, same speed)
+_index_forgotten: dict = {}  # database file -> times its data was replaced or removed: a list begun before that is not kept
+_index_wake = threading.Event()
+_index_todo: set = set()  # shops where something was saved
+# Search lists kept in memory for all shops together (the least used make room). Measured: about 1.3 KB for
+# each medicine, so at most about 105 MB (the live server has 1 GB in all). A single shop with more medicines
+# than this is searched straight from its database: slower, but with little memory.
+INDEX_MAX_MEDICINES = int(os.environ.get("STOCKBOOK_INDEX_MAX_MEDICINES") or 50_000)
+_SEARCH_MS: deque = deque(maxlen=500)  # how long the last searches took on this server, in milliseconds
 
 
 def _osa(a: str, b: str) -> int:
@@ -3522,29 +3539,201 @@ def _med_signature(conn: sqlite3.Connection) -> tuple:
     return (v[0] if v else None,) + tuple(conn.execute("SELECT count(*), max(rowid) FROM medicines").fetchone())
 
 
-def _fuzzy_index(conn: sqlite3.Connection) -> dict:
-    sig = _med_signature(conn)
+_plain_key = search_key.__wrapped__  # for the lists: they keep the keys themselves, so not remembered a second time
+
+
+def _index_build(conn: sqlite3.Connection, sig: tuple, old: Optional[dict]) -> dict:
+    """The shop's names ready for searching. Medicines that didn't change since `old` are taken over as they are."""
+    before = {e[2]: e for e in old["names"]} if old else {}
+    rows_now = conn.execute("SELECT id, name, company FROM medicines").fetchall()
+    keys = {e[5]: (e[1], e[5]) for e in old["names"]} if old else {}  # company -> (key, company): one copy, shared by its medicines
+    names, added, gone = [], [], []
+    for mid, name, company in rows_now:
+        company = company or ""
+        e = before.pop(mid, None)
+        if e is None or e[4] != name or e[5] != company:
+            if e is not None:
+                gone.append(e)
+            ck = keys.get(company) or keys.setdefault(company, (_plain_key(company), company))
+            e = (_plain_key(name), ck[0], mid, natural_key(name), name, ck[1])
+            added.append(e)
+        names.append(e)
+    gone.extend(before.values())
+    words = old.get("words") if old else None
+    if words is not None:  # the spelling-mistake words are only made when first needed; then kept up to date
+        words = _index_words(names) if len(added) + len(gone) > 500 else _index_words_changed(words, added, gone)
+    return {"sig": sig, "names": names, "words": words}
+
+
+def _words_of(e: tuple) -> set:
+    words = {_plain_key(p) for p in re.split(r"[\W_]+", e[4] or "")}  # as search_words
+    words.add(e[0])  # the whole name too: "dolo65o" ~ "DOLO 650"
+    words.discard("")
+    return words
+
+
+def _index_words(names, wanted=None) -> dict:
+    ids: dict = {}
+    for e in names:
+        for w in _words_of(e):
+            if wanted is None or wanted(w):
+                ids.setdefault(w, []).append(e[2])
+    first: dict = {}
+    mid: dict = {}
+    for w in ids:
+        first.setdefault(w[0], []).append(w)
+        if len(w) >= 3:
+            mid.setdefault(w[1:3], []).append(w)
+    return {"first": first, "mid": mid, "ids": ids}
+
+
+def _index_words_changed(words: dict, added: list, gone: list) -> dict:
+    """The same words with a few medicines added / removed. Lists in use by a search going on are never changed."""
+    ids, first, mid = dict(words["ids"]), dict(words["first"]), dict(words["mid"])
+    for e in gone:
+        for w in _words_of(e):
+            left = [m for m in ids.get(w, ()) if m != e[2]]
+            if left:
+                ids[w] = left
+            elif ids.pop(w, None) is not None:
+                first[w[0]] = [x for x in first.get(w[0], ()) if x != w]
+                if len(w) >= 3:
+                    mid[w[1:3]] = [x for x in mid.get(w[1:3], ()) if x != w]
+    for e in added:
+        for w in _words_of(e):
+            if w not in ids:
+                first[w[0]] = first.get(w[0], []) + [w]
+                if len(w) >= 3:
+                    mid[w[1:3]] = mid.get(w[1:3], []) + [w]
+            ids[w] = ids.get(w, []) + [e[2]]
+    return {"first": first, "mid": mid, "ids": ids}
+
+
+def _fuzzy_index(conn: sqlite3.Connection, words: bool = False) -> dict:
+    """This shop's search list, always as fresh as its data. It is made by one request at a time: others
+    asking meanwhile wait for that one instead of each making the same list (which made all of them slow)."""
     key = str(shop_db())
+    if conn.in_transaction:  # changes not saved yet (and maybe never): nobody else may see them
+        idx = _index_build(conn, _med_signature(conn), _FUZZY.get(key))
+        if words and idx["words"] is None:
+            idx["words"] = _index_words(idx["names"])
+        return idx
     idx = _FUZZY.get(key)
-    if idx is None or idx["sig"] != sig:
-        ids: dict = {}
-        names = []  # (name key, company key, id, sort order) for quick "contains" search
-        for r in conn.execute("SELECT id, name, company FROM medicines"):
-            names.append((search_key(r["name"]), search_key(r["company"] or ""), r["id"], natural_key(r["name"])))
-            words = set(search_words(r["name"]))
-            words.add(search_key(r["name"]))  # the whole name too: "dolo65o" ~ "DOLO 650"
-            for w in words:
-                if w:
-                    ids.setdefault(w, []).append(r["id"])
-        first: dict = {}
-        mid: dict = {}
-        for w in ids:
-            first.setdefault(w[0], []).append(w)
-            if len(w) >= 3:
-                mid.setdefault(w[1:3], []).append(w)
-        idx = {"sig": sig, "first": first, "mid": mid, "ids": ids, "names": names}
-        _FUZZY[key] = idx
+    if idx is None or idx["sig"] != _med_signature(conn) or (words and idx["words"] is None):
+        with _index_making:
+            with _index_guard:
+                forgotten = _index_forgotten.get(key, 0)
+                idx = _FUZZY.get(key)
+            sig = _med_signature(conn)  # read before the names: a change in between is picked up by the next search
+            if idx is None or idx["sig"] != sig:
+                _index_room(key, sig[1])  # before making it, so the old and the new lists never add up
+                idx = _index_build(conn, sig, idx)
+            if words and idx["words"] is None:
+                idx = {**idx, "words": _index_words(idx["names"])}
+            shop_db()  # the shop was removed meanwhile: stops here
+            with _index_guard:
+                if _index_forgotten.get(key, 0) == forgotten:  # else: its data was replaced meanwhile
+                    _FUZZY[key] = idx
+    with _index_guard:  # most recently used last
+        if key in _FUZZY:
+            _FUZZY.move_to_end(key)
     return idx
+
+
+def _index_room(key: str, medicines: int):
+    """The lists not used for longest make room for this shop's list."""
+    removed = False
+    with _index_guard:
+        total = medicines + sum(len(i["names"]) for k, i in _FUZZY.items() if k != key)
+        for k in list(_FUZZY):
+            if total <= INDEX_MAX_MEDICINES:
+                break
+            if k != key:
+                total -= len(_FUZZY.pop(k)["names"])
+                removed = True
+    if removed:
+        _give_memory_back()
+
+
+def _give_memory_back():
+    """Linux keeps memory that Python has freed for later; on a small server the rest needs it now."""
+    try:
+        ctypes.CDLL(None).malloc_trim(0)
+    except Exception:
+        pass  # Windows and others do without it
+
+
+def _index_too_big(conn: sqlite3.Connection) -> bool:
+    return conn.execute("SELECT count(*) FROM medicines").fetchone()[0] > INDEX_MAX_MEDICINES
+
+
+def _names_with(conn: sqlite3.Connection, part: str):
+    """(name key, company key, id, sort order) of the medicines with `part` in their name or company."""
+    if not _index_too_big(conn):
+        return (e[:4] for e in _fuzzy_index(conn)["names"] if part in e[0] or part in e[1])
+    _forget_index(shop_dir())  # it may have been small enough before
+    keys = ((_plain_key(r["name"]), _plain_key(r["company"]), r) for r in conn.execute("SELECT id, name, company FROM medicines"))
+    return ((nk, ck, r["id"], natural_key(r["name"])) for nk, ck, r in keys if part in nk or part in ck)
+
+
+def _words_near(conn: sqlite3.Connection, typed: List[str]) -> dict:
+    """The words for finding spelling mistakes. A shop too big to keep: only the ones that can be near what was typed."""
+    if not _index_too_big(conn):
+        return _fuzzy_index(conn, words=True)["words"]
+    first, mid = {c for t in typed for c in t[:2]}, {t[1:3] for t in typed if len(t) >= 3}
+    return _index_words(((_plain_key(r["name"]), "", r["id"], None, r["name"]) for r in conn.execute("SELECT id, name FROM medicines")),
+                        lambda w: w[0] in first or w[1:3] in mid)
+
+
+def _forget_index(folder: Path):
+    """The shop's data was replaced or removed: nothing of the old list may be found again, not even
+    when a search that began before is still making it."""
+    key = str(folder / "stockbook.db")
+    with _index_guard:
+        _index_forgotten[key] = _index_forgotten.get(key, 0) + 1
+        _FUZZY.pop(key, None)
+
+
+def _warm_index(sid: int):
+    try:
+        with shops.use(sid), open_db() as conn:
+            _fuzzy_index(conn, words=True)
+    except HTTPException:
+        pass  # a paused or removed shop
+    except Exception:
+        logger.exception("Couldn't get the search list of shop %s ready", sid)
+
+
+def _index_loop(stop: threading.Event):
+    """Search lists made ready in the background: at start for the shops used last, later soon after a change,
+    so the first person searching doesn't wait for it."""
+    left = INDEX_MAX_MEDICINES
+    for sid in sorted(shops.all_ids(), key=lambda i: (shops.get(i) or {}).get("last_seen") or "", reverse=True):
+        if stop.is_set() or left <= 0:
+            break
+        try:
+            with shops.use(sid), open_db() as conn:
+                n = conn.execute("SELECT count(*) FROM medicines").fetchone()[0]
+        except Exception:
+            continue
+        if n <= left:
+            _warm_index(sid)
+            left -= n
+    while not stop.is_set():
+        if not _index_wake.wait(5):
+            continue
+        _index_wake.clear()
+        if stop.wait(0.5):  # a few changes one after another: once for all of them
+            return
+        while _index_todo:
+            sid = _index_todo.pop()
+            with shops.use(sid):
+                try:
+                    known = str(shop_db()) in _FUZZY
+                except HTTPException:
+                    known = False
+            if known:  # shops nobody searches in are left alone
+                _warm_index(sid)
 
 
 def fuzzy_medicine_ids(conn: sqlite3.Connection, q: str, limit: int = 15) -> dict:
@@ -3552,7 +3741,7 @@ def fuzzy_medicine_ids(conn: sqlite3.Connection, q: str, limit: int = 15) -> dic
     typed = [w for w in search_words(q) if w]
     if not typed or len(search_key(q)) < 4:
         return {}
-    idx = _fuzzy_index(conn)
+    idx = _words_near(conn, typed + [search_key(q)])
     found = _fuzzy_words(idx, typed)
     if not found and len(typed) > 1:  # "dolo 65o": try it as one word ("dolo65o" ~ "DOLO 650")
         found = _fuzzy_words(idx, [search_key(q)])
@@ -3593,7 +3782,7 @@ def medicine_names(v: str = "", user: dict = Depends(get_current_user), conn: sq
     """Every medicine name (and company), for searching on the phone itself while typing — instant,
     no waiting for the internet. v: the version the phone has; nothing is sent when it is still current."""
     admin = user.get("role") == "admin"
-    ver = "-".join(str(x) for x in _med_signature(conn)) + f"-{BUILD_ID}-{'a' if admin else 'e'}"
+    ver = "-".join(str(x) for x in _med_signature(conn)) + f"-{BUILD_ID}-{shops.current()}{'a' if admin else 'e'}"
     if v == ver:
         return {"v": ver, "same": True}
     sql = "SELECT id, name, company" + (", default_supplier_id" if admin else "") + " FROM medicines"
@@ -3602,6 +3791,24 @@ def medicine_names(v: str = "", user: dict = Depends(get_current_user), conn: sq
 
 @api_router.get("/medicines/suggest")
 def suggest_medicines(q: str = "", returns: bool = False, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+    t0 = time.perf_counter()
+    try:
+        return _suggest_medicines(q, returns, user, conn)
+    finally:
+        _SEARCH_MS.append((time.perf_counter() - t0) * 1000)
+
+
+def _search_speed_line() -> dict:
+    """Master checklist: how long medicine searches take on the server (not counting the internet)."""
+    ms = sorted(list(_SEARCH_MS))
+    if len(ms) < 20:
+        return {"ok": None, "text": f"Search speed: not enough searches yet since the last restart ({len(ms)} of 20)"}
+    mid, p95 = ms[len(ms) // 2], ms[max(0, math.ceil(len(ms) * 0.95) - 1)]
+    return {"ok": True if p95 < 1000 else None, "text": f"Medicine search on the server: usually {mid:.0f} ms, 95 of 100 within {p95:.0f} ms, "
+            f"slowest {ms[-1]:.0f} ms (last {len(ms)} searches)"}
+
+
+def _suggest_medicines(q: str, returns: bool, user: dict, conn: sqlite3.Connection):
     if not q.strip():
         return []
     words = search_words(q)
@@ -3612,7 +3819,7 @@ def suggest_medicines(q: str = "", returns: bool = False, user: dict = Depends(g
     # Names starting with what was typed first, then names containing it; each group number-wise A to Z.
     longest = max(words, key=len)
     hits = ((not nk.startswith(whole), whole not in nk, order, mid)
-            for nk, ck, mid, order in [t for t in _fuzzy_index(conn)["names"] if longest in t[0] or longest in t[1]]
+            for nk, ck, mid, order in _names_with(conn, longest)
             if all(w in nk for w in words) or all(w in ck for w in words))
     best = [h[3] for h in heapq.nsmallest(SUGGEST_LIMIT, hits)]
     got = {r["id"]: r for r in _rows_in(conn, "SELECT id, name, company, default_supplier_id FROM medicines WHERE id IN ({marks})", best)} if best else {}
@@ -6920,6 +7127,7 @@ def _upkeep_loop(stop: threading.Event):
             gone = shops.purge_old_deleted()
             for g in gone:
                 devices.forget_shop(g)
+                _forget_index(shops.BASE / "shops" / str(g))
             devices.cleanup()
             if gone:
                 logger.info("Removed shops deleted over %s days ago: %s", shops.KEEP_DELETED_DAYS, gone)
@@ -7443,6 +7651,12 @@ def backup_restore(file: UploadFile = File(...), password: str = Form(""), admin
             lock_before = _get_settings(c0, list(BACKUP_LOCK_KEYS)) if _backup_lock(c0) is not None else None
         src = sqlite3.connect(str(db_file))
         dst = connect()
+        med_n = dst.execute("SELECT n FROM med_version WHERE k = 1").fetchone()[0]
+        # Never a number used before: phones and the search must not take the old medicine list for this one.
+        # Set in the copy already, so it holds from the first moment (+1000: also past a medicine saved just now).
+        with src:
+            if src.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'med_version'").fetchone():
+                src.execute("UPDATE med_version SET n = max(n, ?) + 1000", (med_n,))
         with dst:
             src.backup(dst)
         src.close()
@@ -7453,7 +7667,9 @@ def backup_restore(file: UploadFile = File(...), password: str = Form(""), admin
         if not target.exists():
             target.write_bytes(data)
     init_db()  # bring an older backup up to date
+    _forget_index(shop_dir())
     with open_db() as conn:
+        conn.execute("UPDATE med_version SET n = max(n, ?) + 1 WHERE k = 1", (med_n + 1000,))  # a very old backup had no number
         if shops.current() != shops.MAIN and me_before is not None \
                 and not conn.execute("SELECT 1 FROM users WHERE id = ?", (admin["id"],)).fetchone():
             r = dict(me_before)
@@ -8330,6 +8546,7 @@ def on_startup():
     if os.environ.get("STOCKBOOK_NO_BACKGROUND") != "1":
         _stop_background.clear()
         threading.Thread(target=_tally_auto_loop, args=(_stop_background,), daemon=True, name="tally-auto-sync").start()
+        threading.Thread(target=_index_loop, args=(_stop_background,), daemon=True, name="search-index").start()
         threading.Thread(target=_auto_dedupe_once, daemon=True, name="auto-dedupe").start()
         threading.Thread(target=_monitor_loop, args=(_stop_background,), daemon=True, name="health-monitor").start()
         threading.Thread(target=_gbackup_loop, args=(_stop_background,), daemon=True, name="gmail-backup").start()
@@ -8341,6 +8558,7 @@ def on_startup():
 def on_shutdown():
     _stop_background.set()
     _monitor_wake.set()
+    _index_wake.set()
 
 
 # ---------- Live updates ----------
@@ -8357,6 +8575,8 @@ _CHANGE_LOOP: dict = {}  # the server's event loop
 def _changed():
     sid = shops.current()
     _CHANGE["n"][sid] = _CHANGE["n"].get(sid, 0) + 1
+    _index_todo.add(sid)
+    _index_wake.set()
     loop = _CHANGE_LOOP.get("loop")
     if loop is not None:
         try:

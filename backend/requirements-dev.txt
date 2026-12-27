@@ -1,4 +1,5 @@
 # Only for running the tests (CI and developers), not needed on a shop server
 -r requirements.txt
 pytest>=7,<10
+xlwt>=1.3,<2  # makes an old .xls file for the import test
 httpx>=0.24,<1
