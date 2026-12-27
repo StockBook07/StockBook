@@ -5759,9 +5759,9 @@ def _xml_text(t: str) -> str:
     return (t or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def returns_docx(title: str, subtitle: str, items: list, footer: str = "") -> bytes:
+def returns_docx(title: str, subtitle: str, items: list, footer: str = "", show_dates: bool = True) -> bytes:
     """A small Word file: heading, then a table Quantity | Item Name | MRP with bold headings (no total),
-    the items under the day they were noted."""
+    the items under the day they were noted (show_dates=False: one plain list)."""
     def run(text, bold=False, size=None):
         props = ("<w:b/>" if bold else "") + (f'<w:sz w:val="{size}"/>' if size else "")
         return f'<w:r>{"<w:rPr>" + props + "</w:rPr>" if props else ""}<w:t xml:space="preserve">{_xml_text(text)}</w:t></w:r>'
@@ -5790,9 +5790,9 @@ def returns_docx(title: str, subtitle: str, items: list, footer: str = "") -> by
              '<w:tblCellMar><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr>'
              "<w:tblGrid>" + "".join(f'<w:gridCol w:w="{w}"/>' for w in widths) + "</w:tblGrid>"
              + table_row(("Quantity", "Item Name", "MRP"), bold=True, shade=True)
-             + "".join(day_row(day) + "".join(table_row((r.get("quantity") or "-", r.get("medicine_name") or "", r.get("mrp") or "-"))
+             + "".join((day_row(day) if day else "") + "".join(table_row((r.get("quantity") or "-", r.get("medicine_name") or "", r.get("mrp") or "-"))
                                               for r in group)
-                       for day, group in return_days(items))
+                       for day, group in return_days(items, show_dates))
              + "</w:tbl>")
     body = para(title, bold=True, size=32) + (para(subtitle, size=22) if subtitle else "") + para("") + table
     if footer:
@@ -5819,8 +5819,11 @@ def returns_docx(title: str, subtitle: str, items: list, footer: str = "") -> by
     return buf.getvalue()
 
 
-def return_days(items: list) -> list:
-    """Return items by the day they were noted (shop's local time): [("4 December 2026", [items]), …], oldest first."""
+def return_days(items: list, show_dates: bool = True) -> list:
+    """Return items by the day they were noted (shop's local time): [("4 December 2026", [items]), …], oldest first.
+    show_dates=False: all of them in one group without a day, in the same order."""
+    if not show_dates:
+        return [("", sorted(items, key=lambda r: r.get("created_at") or ""))]
     out = {}
     for r in sorted(items, key=lambda r: r.get("created_at") or ""):
         try:
@@ -5832,8 +5835,9 @@ def return_days(items: list) -> list:
     return [(label, group) for (_, label), group in out.items()]
 
 
-def returns_pdf(title: str, subtitle: str, items: list, footer: str = "") -> bytes:
+def returns_pdf(title: str, subtitle: str, items: list, footer: str = "", show_dates: bool = True) -> bytes:
     """A tiny PDF (a few KB): heading, then a table Quantity | Item Name | MRP with bold headings, no total.
+    show_dates=False leaves out the day headings.
     Uses the PDF's built-in Helvetica (nothing embedded) and compressed pages to keep the file small."""
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, pageCompression=1, title=title, author="Stockbook",
@@ -5843,9 +5847,10 @@ def returns_pdf(title: str, subtitle: str, items: list, footer: str = "") -> byt
     esc = lambda t: (t or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     day_style = ParagraphStyle("day", fontName="Helvetica-Bold", fontSize=10.5, leading=13)
     data, day_rows = [["Quantity", "Item Name", "MRP"]], []
-    for day, group in return_days(items):  # a heading row for each day the items were noted
-        day_rows.append(len(data))
-        data.append([Paragraph(esc(day), day_style), "", ""])
+    for day, group in return_days(items, show_dates):  # a heading row for each day the items were noted
+        if day:
+            day_rows.append(len(data))
+            data.append([Paragraph(esc(day), day_style), "", ""])
         data += [[Paragraph(esc(r.get("quantity") or "-"), cell), Paragraph(esc(r.get("medicine_name") or ""), cell),
                   Paragraph(esc(r.get("mrp") or "-"), right)] for r in group]
     width = A4[0] - 3 * cm
@@ -5867,7 +5872,11 @@ def returns_pdf(title: str, subtitle: str, items: list, footer: str = "") -> byt
     return buf.getvalue()
 
 
-def _returns_for_export(conn: sqlite3.Connection, payload: "ReturnIds"):
+class ReturnExport(ReturnIds):
+    show_dates: bool = True  # False: only today's date at the top, no heading for each day the items were noted
+
+
+def _returns_for_export(conn: sqlite3.Connection, payload: ReturnExport):
     ids = list(dict.fromkeys(i for i in payload.ids if i))
     if not ids:
         raise HTTPException(status_code=400, detail="Nothing to export")
@@ -5881,19 +5890,19 @@ def _returns_for_export(conn: sqlite3.Connection, payload: "ReturnIds"):
 
 
 @api_router.post("/returns/export/docx")
-def export_returns_docx(payload: ReturnIds, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def export_returns_docx(payload: ReturnExport, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     """One list (the items shown in a supplier's card) as a Word file."""
     items, title, subtitle, name = _returns_for_export(conn, payload)
-    return Response(content=returns_docx(title, subtitle, items, _pdf_shloka(conn)),
+    return Response(content=returns_docx(title, subtitle, items, _pdf_shloka(conn), payload.show_dates),
                     media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     headers={"Content-Disposition": f'attachment; filename="{name}.docx"'})
 
 
 @api_router.post("/returns/export/pdf")
-def export_returns_pdf(payload: ReturnIds, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def export_returns_pdf(payload: ReturnExport, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     """One list as a small PDF."""
     items, title, subtitle, name = _returns_for_export(conn, payload)
-    return Response(content=returns_pdf(title, subtitle, items, _pdf_shloka(conn)), media_type="application/pdf",
+    return Response(content=returns_pdf(title, subtitle, items, _pdf_shloka(conn), payload.show_dates), media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{name}.pdf"'})
 
 

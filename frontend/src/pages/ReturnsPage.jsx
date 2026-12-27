@@ -15,7 +15,7 @@ import { joinQty, splitQty } from "../lib/returnsQty";
 import { fillPicked, fillDetails } from "../lib/returnFill";
 import { useLiveRefresh } from "../lib/live";
 import { whatsappUrl, openExternal, saveDownload, printPdf } from "../lib/device";
-import { withShloka } from "../lib/daily";
+import { byDay, dayLabel, returnText, datesShown, saveDatesShown } from "../lib/returnText";
 import { toast } from "sonner";
 import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X, FileText, Printer } from "lucide-react";
 import { smartMatch } from "../lib/search";
@@ -44,33 +44,6 @@ function mrpValue(mrp) {
 const lineAmount = (r) => qtyCount(r.quantity) * mrpValue(r.mrp);
 const listTotal = (items) => items.reduce((sum, r) => sum + lineAmount(r), 0);
 const money = (n) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-/** Items of one list by the day they were noted: [["2026-12-04", [items]], …], oldest day first. */
-function byDay(list) {
-  const map = new Map();
-  [...list].sort((a, b) => (a.created_at || "").localeCompare(b.created_at || "")).forEach((r) => {
-    const d = r.created_at ? new Date(r.created_at) : null;
-    const k = d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` : "";
-    if (!map.has(k)) map.set(k, []);
-    map.get(k).push(r);
-  });
-  return Array.from(map.entries());
-}
-/** "2026-12-04" -> "4 December 2026" */
-function dayLabel(k) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(k);
-  return m ? new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }) : "Date not known";
-}
-
-function returnText(supplier, items) {
-  // WhatsApp layout: heading, party in bold, then for each day: blank line, *date*, "qty  item  mrp" per line
-  const lines = ["Return List", `*${supplier}*`];
-  byDay(items).forEach(([day, rows]) => {
-    lines.push("", `*${dayLabel(day)}*`);
-    rows.forEach((r) => lines.push([r.quantity, r.medicine_name, r.mrp].filter((x) => String(x || "").trim()).join("  ")));
-  });
-  return withShloka(lines.join("\n"));
-}
 
 /** Small add-row at the bottom of a supplier's card: keeps adding to that party. */
 function GroupAddRow({ supplier, listNo, onAdded, onClose }) {
@@ -280,6 +253,8 @@ export default function ReturnsPage() {
   const [view, setView] = useState(() => localStorage.getItem("stockbook-returns-view") || "lists");
   const [poolCount, setPoolCount] = useState(0); // items in "Unsorted items"
   const changeView = (v) => { setView(v); localStorage.setItem("stockbook-returns-view", v); };
+  const [showDates, setShowDates] = useState(datesShown); // print / PDF / Word / copy: with each day's date or not
+  const changeShowDates = (v) => { setShowDates(v); saveDatesShown(v); };
   const countPool = useCallback(() => { api.get("/returns/pool").then((r) => setPoolCount(r.data.length)).catch(() => {}); }, []);
   useEffect(() => { countPool(); }, [countPool]);
   // Items added on other phones show within seconds
@@ -399,7 +374,7 @@ export default function ReturnsPage() {
   };
 
   const copyList = async (supplier, list) => {
-    const text = returnText(supplier, list);
+    const text = returnText(supplier, list, showDates);
     try {
       if (window.StockbookAndroid) { window.StockbookAndroid.copyText(text); toast.success("Copied"); return; }
       await navigator.clipboard.writeText(text);
@@ -408,7 +383,7 @@ export default function ReturnsPage() {
   };
   const sendList = (supplier, list) => {
     const phone = suppliers.find((s) => s.name === supplier)?.phone || "";
-    openExternal(whatsappUrl(phone, returnText(supplier, list)));
+    openExternal(whatsappUrl(phone, returnText(supplier, list, showDates)));
   };
 
   // Admin: the whole list as a Word file (table: Quantity | Item Name | MRP)
@@ -418,14 +393,14 @@ export default function ReturnsPage() {
     const name = `return-list-${supplier.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") || "list"}.${fmt}`;
     const mime = fmt === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     try {
-      const res = await api.post(`/returns/export/${fmt}`, { ids: list.map((r) => r.id) }, { responseType: "blob" });
+      const res = await api.post(`/returns/export/${fmt}`, { ids: list.map((r) => r.id), show_dates: showDates }, { responseType: "blob" });
       await saveDownload(res.data, name, mime);
     } catch { toast.error(`${fmt === "pdf" ? "PDF" : "Word"} export failed`); }
   };
   const printList = async (supplier, list) => {
     const name = `return-list-${supplier.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") || "list"}.pdf`;
     try {
-      const res = await api.post("/returns/export/pdf", { ids: list.map((r) => r.id) }, { responseType: "blob" });
+      const res = await api.post("/returns/export/pdf", { ids: list.map((r) => r.id), show_dates: showDates }, { responseType: "blob" });
       await printPdf(res.data, name);
     } catch { toast.error("Couldn't make the list for printing"); }
   };
@@ -541,6 +516,21 @@ export default function ReturnsPage() {
             </button>
           ))}
         </div>
+
+        {isAdmin && groups.length > 0 && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 mb-3" data-testid="returns-dates">
+            <span className="text-sm text-[#1A2E2C]" id="returns-dates-label">Item dates</span>
+            <div className="inline-flex rounded-full border border-[#D9E6E3] bg-white p-0.5" role="group" aria-labelledby="returns-dates-label">
+              {[[false, "Hide"], [true, "Show"]].map(([v, label]) => (
+                <button key={label} type="button" aria-pressed={showDates === v} onClick={() => changeShowDates(v)} data-testid={`returns-dates-${label.toLowerCase()}`}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-medium ${showDates === v ? "bg-[#0F766E] text-white" : "text-[#1A2E2C] hover:bg-[#EAF3F1]"}`}>{label}</button>
+              ))}
+            </div>
+            <span className="text-xs text-[#5B6F6B]">
+              {showDates ? "Print, PDF, Word, Copy and WhatsApp show the day each item was noted" : "Print, PDF, Word, Copy and WhatsApp show only today's date"}
+            </span>
+          </div>
+        )}
 
         {loading ? (
           <div className="text-[#5B6F6B] font-serif text-2xl py-16 text-center">Loading…</div>

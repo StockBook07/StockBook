@@ -113,6 +113,34 @@ def test_return_details_follow_the_medicine_database(tmp_path, monkeypatch):
         assert c.get(f"/api/medicines/{mid}/return-details").status_code == 401
 
 
+def test_export_with_or_without_item_dates(tmp_path, monkeypatch):
+    """show_dates false: no heading for each day in the Word and PDF files, only today's date at the top."""
+    import io
+    import zipfile
+    from datetime import datetime
+    server = make_app(tmp_path, monkeypatch)
+    items = [{"medicine_name": "LATER", "quantity": "1", "mrp": "5", "created_at": "2026-12-09T06:00:00+00:00"},
+             {"medicine_name": "FIRST", "quantity": "2", "mrp": "9", "created_at": "2026-12-04T06:00:00+00:00"}]
+    assert [(d, [r["medicine_name"] for r in g]) for d, g in server.return_days(items)] == [
+        ("4 December 2026", ["FIRST"]), ("9 December 2026", ["LATER"])]
+    assert [(d, [r["medicine_name"] for r in g]) for d, g in server.return_days(items, False)] == [("", ["FIRST", "LATER"])]
+    with TestClient(server.app) as c:
+        a, _, _ = logins(c)
+        rid = c.post("/api/returns", json={"supplier_name": "GARG", "medicine_name": "CROCIN", "quantity": "2", "mrp": "9"}, headers=a).json()["id"]
+        now = datetime.now()
+        day, top = f"{now.day} {now.strftime('%B %Y')}", now.strftime("%d %b %Y")
+
+        def word(**extra):
+            r = c.post("/api/returns/export/docx", json={"ids": [rid], **extra}, headers=a)
+            return zipfile.ZipFile(io.BytesIO(r.content)).read("word/document.xml").decode()
+        for doc in (word(), word(show_dates=True)):  # an older app that doesn't send the choice: as before
+            assert "w:gridSpan" in doc and f">{day}<" in doc
+        doc = word(show_dates=False)
+        assert "w:gridSpan" not in doc and f">{top}<" in doc and "CROCIN" in doc
+        r = c.post("/api/returns/export/pdf", json={"ids": [rid], "show_dates": False}, headers=a)
+        assert r.status_code == 200 and r.content.startswith(b"%PDF")
+
+
 def test_delete_whole_list_and_word_export(tmp_path, monkeypatch):
     import io
     import zipfile
