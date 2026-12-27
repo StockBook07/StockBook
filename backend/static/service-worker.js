@@ -30,16 +30,14 @@ self.addEventListener("fetch", (event) => {
     if (!PAGES.test(url.pathname)) return;
     // Open instantly from the saved page and refresh the saved copy in the background.
     // A new version is noticed by the app itself (it asks /api/health) and it reloads.
-    event.respondWith(
-      caches.match("/").then((hit) => {
-        const fresh = fetch(req).then((res) => {
-          if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put("/", copy)); }
-          return res;
-        });
-        if (hit) { event.waitUntil(fresh.catch(() => {})); return hit; }
-        return fresh.catch(() => caches.match("/"));
-      })
-    );
+    // The refresh is a request of its own (not fetch(req)): when the app has just been started, newer browsers
+    // cancel the page's own request as soon as the saved page is shown, and the phone stays on the old version.
+    const fresh = fetch(url.href, { cache: "no-store" }).then(async (res) => {
+      if (res.ok) await (await caches.open(CACHE)).put("/", res.clone());
+      return res;
+    });
+    event.waitUntil(fresh.catch(() => {}));
+    event.respondWith(caches.match("/").then((hit) => hit || fresh));
     return;
   }
 
