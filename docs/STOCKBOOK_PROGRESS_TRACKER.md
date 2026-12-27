@@ -232,8 +232,8 @@ The full plan and the owner's conditions are in the owner's private plan documen
 | Batch | Scope | Status |
 |---|---|---|
 | 4.1 | Baselines (median and p95, cold and warm, low-cost phones), first search under 1 second, safe caches per shop | PR #151 merged 27 Dec with the owner's approval: main `491d234b`. Controlled release was confirmed on first. Live since 27 Dec 20:18 after approval in SB Master, server check passed at 22:56 on `dfbd0d7e` (4.1 plus PRs #153 and #154); rollback: see P4-R1 (replaces `ea45a89`, which lacked the built app and is not to be released). Owner's seven pre-merge checks of 27 Dec done. First search on a slowed phone 1.8 s to 0.5 s. **Closed 27 Dec 23:00**: phone checks passed, the owner says the first search now comes quickly (no seconds measured) and that they deleted the 2 shortage entries themselves; the 21:00 nightly backup ran on the new code. Follow-ups: Tally sync (the owner will run it when needed; shop connector is version 3), 28 Dec Gmail and off-site backups, test on a real low-cost phone |
-| 4.3a | Schema versions, migration history, interruption-safe migrations | Started 27 Dec with 4.2: before it, because 4.2 needs new columns |
-| 4.2 | Offline entries: original, received and business dates; clock checks; nothing lost silently | Waiting |
+| 4.3a | Schema versions, migration history, interruption-safe migrations | Built and tested 27 Dec inside the 4.2 branch (draft PR #158). accounts.db joins in 4.3b |
+| 4.2 | Offline entries: original, received and business dates; clock checks; nothing lost silently | Ready 27 Dec, draft PR #158, commit `0bf6a466` on live main `f04ede34`. 248 server and 96 app tests pass, browser checks pass. Waiting for the owner's merge approval. Before SB Master approval: open a fresh locked backup and match counts (the database gets 4 new columns) |
 | 4.3b | Integrity, orphan report, indexes, locking, rollback and forward recovery | Waiting |
 | 4.4 | Idempotency, conflict detection, role-based resolution, offline returns, credit and orders | Waiting |
 | 4.5 | Exact money, rounding rules, Asia/Kolkata business day, Hindi and Punjabi search | Waiting |
