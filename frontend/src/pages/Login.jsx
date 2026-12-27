@@ -4,8 +4,6 @@ import { useNavigate, Navigate, Link } from "react-router-dom";
 import { api, formatApiError } from "../lib/api";
 import { Eye, EyeOff, ShieldCheck, Pill, HeartPulse } from "lucide-react";
 import Logo, { LogoMark } from "../components/Logo";
-import ShlokaCard from "../components/ShlokaCard";
-import FestivalBanner from "../components/FestivalBanner";
 
 
 const INPUT = "w-full px-4 py-3 rounded-xl bg-[#F5FAF9] border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40 focus:border-[#0F766E]";
@@ -137,7 +135,6 @@ export default function Login() {
               ))}
             </div>
           </div>
-          <ShlokaCard variant="hero" className="max-w-lg" />
         </div>
       </div>
 
@@ -145,7 +142,6 @@ export default function Login() {
       <div className="relative min-w-0 flex flex-col items-center justify-center px-4 py-8 sm:px-6 sm:py-10 med-pattern-light">
         <div className="w-full max-w-md">
           <div className="lg:hidden mb-8 flex justify-center"><Logo size={48} /></div>
-          <FestivalBanner className="mb-5" />
           <div className="anim-rise bg-white rounded-3xl border border-[#D9E6E3] shadow-[0_10px_40px_-12px_rgba(15,118,110,0.18)] p-5 sm:p-8">
           <div className="mb-6">
             <div className="hidden lg:flex mb-5"><LogoMark size={44} /></div>
@@ -240,7 +236,6 @@ export default function Login() {
             <Link to="/features" className="text-[#0F766E] font-medium" data-testid="login-features">See what Stockbook can do →</Link>
             <span className="mx-2 text-[#B7CBC7]">·</span><Link to="/privacy" className="text-[#5B6F6B]" data-testid="login-privacy">Your data is yours</Link>
           </p>
-          <ShlokaCard className="mt-8 lg:hidden" />
         </div>
       </div>
     </div>

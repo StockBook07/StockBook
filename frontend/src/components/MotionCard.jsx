@@ -3,13 +3,13 @@ import { Sparkles } from "lucide-react";
 import SettingsSection from "./SettingsSection";
 import { motionSetting, setMotion } from "../lib/motion";
 
-/** Live effects on this phone / computer: soft page entrances, moving festival banner. */
+/** Live effects on this phone / computer: soft page entrances. */
 export default function MotionCard() {
   const [on, setOn] = useState(motionSetting);
   const toggle = () => { const v = !on; setOn(v); setMotion(v); };
   return (
     <SettingsSection id="motion-settings" keywords="animation animations effects motion live moving slow phone battery" title="Animations" icon={Sparkles}
-      desc={on ? "On — soft movement on pages, cards and the festival banner." : "Off on this device — everything stays still."}
+      desc={on ? "On — soft movement on pages and cards." : "Off on this device — everything stays still."}
       right={
         <button type="button" role="switch" aria-checked={on} aria-label="Animations" onClick={toggle} data-testid="motion-switch"
           className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors ${on ? "bg-[#0F766E]" : "bg-[#B7CBC7]"}`}>

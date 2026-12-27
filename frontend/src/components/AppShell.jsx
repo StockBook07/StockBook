@@ -13,8 +13,7 @@ import TextSizeSwitch from "./TextSizeSwitch";
 import { useShortcuts } from "../lib/shortcuts";
 import { goBackOneStep } from "../lib/back";
 import Logo, { LogoMark } from "./Logo";
-import FestivalBanner from "./FestivalBanner";
-import { scheduleMorning } from "../lib/morning";
+import { clearMorningNotes } from "../lib/morningNotes";
 import { useDaily } from "../lib/daily";
 import { requestQuickAdd } from "../lib/quickAdd";
 import { useKeyboardOpen } from "../lib/keyboard";
@@ -50,7 +49,7 @@ export default function AppShell({ children }) {
   const location = useLocation();
   useEffect(() => { setOpen(false); }, [location.pathname]);
   const daily = useDaily();
-  useEffect(() => { scheduleMorning(); }, [daily]); // morning shloka on the phone (again when the festival list changes)
+  useEffect(() => { clearMorningNotes(); }, []);
   useShortcuts(location.pathname); // computers: / Ctrl+S Esc, and the cursor starts in the main box
   const home = user?.role === "admin" ? "/admin" : "/employee";
   useEffect(() => { // the phone's Back button (Android app asks this first)
@@ -174,7 +173,6 @@ export default function AppShell({ children }) {
           </div>
         </header>
         <main className="flex-1 min-w-0 pb-24 md:pb-0">
-          <FestivalBanner className="mx-3 sm:mx-4 md:mx-10 mt-4 max-w-5xl" />
           <div className="page-enter">{children}</div>
         </main>
         <BottomTabs isAdmin={isAdmin} home={home} onMore={() => setOpen(true)} menuOpen={open}

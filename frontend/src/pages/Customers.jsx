@@ -6,10 +6,10 @@ import { toast } from "sonner";
 import { MessageCircle, Check, PackageCheck, X, Trash2, Pause, Play, Plus, ShoppingBag, CalendarHeart } from "lucide-react";
 import { useLiveRefresh } from "../lib/live";
 import { whatsappUrl, openExternal } from "../lib/device";
-import { withShloka, dailyNow } from "../lib/daily";
+import { dailyNow } from "../lib/daily";
 
-// Customer message: + shop name and today's shloka line (if switched on in Settings)
-const signed = (text) => withShloka(dailyNow().shop_name ? `${text}\n— ${dailyNow().shop_name}` : text);
+// Customer message: + shop name
+const signed = (text) => (dailyNow().shop_name ? `${text}\n— ${dailyNow().shop_name}` : text);
 import { CATEGORIES } from "../lib/categories";
 import { quickUndoToast } from "../lib/undo";
 import Sheet, { EmptyState } from "../components/Sheet";

@@ -1,12 +1,10 @@
-// Shop-wide daily settings from the server: shop name, shloka line under messages, festival list.
-// Cached on the phone so the cards work straight away (and offline).
+// The shop's name from the server (GET /daily), cached on the phone so it shows straight away (and offline).
 import { useEffect, useState } from "react";
 import { api } from "./api";
-import { DEFAULT_FESTIVALS, quoteLine } from "./shlokas";
 
 const KEY = "stockbook-daily";
 const read = () => { try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch { return null; } };
-let current = read() || { shop_name: "", shloka_in_messages: true, festivals: null, quote_style: "gita" };
+let current = read() || { shop_name: "" };
 let loadedAt = 0;
 const listeners = new Set();
 
@@ -26,8 +24,6 @@ export function refreshDaily(force = false) {
 }
 export const setDaily = (data) => publish(data);
 export const dailyNow = () => current;
-export const festivalsOf = (d) => (d && Array.isArray(d.festivals) ? d.festivals
-  : quoteStyleOf(d) === "gita" ? DEFAULT_FESTIVALS : DEFAULT_FESTIVALS.filter((f) => !/gita/i.test(f.name)));
 
 export function useDaily() {
   const [d, setD] = useState(current);
@@ -37,14 +33,4 @@ export function useDaily() {
     return () => listeners.delete(setD);
   }, []);
   return d;
-}
-
-/** The shop's daily quote: "gita", "thoughts" or "off". */
-export const quoteStyleOf = (d) => (d && ["gita", "thoughts", "off"].includes(d.quote_style) ? d.quote_style : "gita");
-
-/** Text + today's quote line (when the shop has it switched on). */
-export function withShloka(text) {
-  if (current.shloka_in_messages === false) return text;
-  const line = quoteLine(quoteStyleOf(current));
-  return line ? `${text.trimEnd()}\n\n${line}` : text;
 }
