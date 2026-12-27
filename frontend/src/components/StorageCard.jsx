@@ -3,7 +3,6 @@ import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
 import { Database, Sparkles, RefreshCw, ChevronDown, Image as ImageIcon } from "lucide-react";
 import SettingsSection from "./SettingsSection";
-import { isMasterPage } from "../lib/master";
 import PhotosManager from "./PhotosManager";
 
 export const size = (n) => {
@@ -15,7 +14,7 @@ export const size = (n) => {
 
 // Settings card: how full the server's disk is, what uses it, and a clean-up button
 // (the clean-up also runs by itself once a week)
-export default function StorageCard() {
+export default function StorageCard({ canDeletePhotos = true }) {
   const [st, setSt] = useState(null);
   const [busy, setBusy] = useState(false);
   const [showPhotos, setShowPhotos] = useState(false);
@@ -54,7 +53,7 @@ export default function StorageCard() {
             <div className="flex items-center justify-between gap-3">
               <span className="text-[#1A2E2C]">{p.label}</span>
               <span className="flex items-center gap-2">
-                {p.key === "photos" && !isMasterPage() && (
+                {p.key === "photos" && canDeletePhotos && (
                   <button type="button" onClick={() => setShowPhotos((v) => !v)} data-testid="storage-photos-manage" aria-expanded={showPhotos}
                     className="pill-btn inline-flex items-center gap-1 px-3 py-1 text-xs border border-[#D9E6E3] bg-white">
                     {showPhotos ? "Close" : "See & delete"} <ChevronDown size={13} className={showPhotos ? "rotate-180" : ""} />
@@ -80,7 +79,7 @@ export default function StorageCard() {
         Removes only what isn't needed: old update files, download leftovers and unused space in the data file. Your data, photos and
         backups stay. It also runs by itself once a week{st.last_clean ? ` (last: ${st.last_clean})` : ""}.
         Backups kept: every one of the last 14, then one a week for 2 months, then one a month for a year.
-        {!isMasterPage() && "To delete photos yourself, press “See & delete” next to Photos."}
+        {canDeletePhotos && "To delete photos yourself, press “See & delete” next to Photos."}
       </p>
     </SettingsSection>
   );

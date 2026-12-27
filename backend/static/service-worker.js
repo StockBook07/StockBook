@@ -2,7 +2,11 @@
    - App pages: open from the saved copy at once, and save the newest page in the background.
    - Built JS/CSS/fonts (file names change on every update): served from the saved copy.
    - /api (your data): not handled here. The app keeps its own offline copy (src/lib/savedCopy.js). */
-const CACHE = "stockbook-v3"; // bump to drop old saved icons (old capsule logo)
+const CACHE = "stockbook-v4"; // bump to drop everything saved by older versions
+
+// The app's own pages (the first part of each address in src/App.js). Only these open from the saved page;
+// any other address always comes from the server.
+const PAGES = /^\/(|login|features|privacy|s|credit|help|desk|employee|returns|admin|customers|h1)(\/|$)/;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(["/", "/manifest.json", "/icons/sb-icon-192.png"])).then(() => self.skipWaiting()));
@@ -23,6 +27,7 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
 
   if (req.mode === "navigate") {
+    if (!PAGES.test(url.pathname)) return;
     // Open instantly from the saved page and refresh the saved copy in the background.
     // A new version is noticed by the app itself (it asks /api/health) and it reloads.
     // The refresh is a request of its own (not fetch(req)): when the app has just been started, newer browsers

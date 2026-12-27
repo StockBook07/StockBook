@@ -7,7 +7,8 @@ import { reloadToNewest } from "../lib/reload";
  *  - shows a small "Reconnecting…" note while the server restarts (requests are retried)
  *  - when a new version is running, refreshes by itself at a quiet moment
  *    (screen in the background, or nobody typing for a few seconds and no half-filled box).
- *  atOnce (Stockbook Master): opened from an older saved page and not touched yet: refresh right away,
+ *  headers: sent with the version check, for another app of this server with its own build.
+ *  atOnce: opened from an older saved page and not touched yet: refresh right away,
  *  so a version or a password isn't being typed when the page changes. */
 const myBuild = () => {
   const s = document.querySelector('script[src*="/static/js/main."]');
@@ -27,9 +28,10 @@ function busyTyping() {
 
 const RELOADED_FOR = "sb-reloaded-for"; // the build already refreshed for at once (never in a loop)
 
-export default function VersionWatcher({ atOnce = false }) {
+export default function VersionWatcher({ atOnce = false, headers }) {
   const [reconnecting, setReconnecting] = useState(false);
   const [isolated, setIsolated] = useState(false);
+  const ask = useRef(headers);
   const pending = useRef(false);
   const lastInput = useRef(Date.now());
 
@@ -62,7 +64,7 @@ export default function VersionWatcher({ atOnce = false }) {
     };
     const check = async () => {
       try {
-        const res = await fetch("/api/health", { cache: "no-store" });
+        const res = await fetch("/api/health", { cache: "no-store", headers: ask.current });
         if (!res.ok) return;
         const { build, isolated: iso } = await res.json();
         setIsolated(!!iso);

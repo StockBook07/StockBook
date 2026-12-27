@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Crown, Store, Sparkles, Server, UserCog, LogOut, KeyRound, Smartphone, Mail, Download, Monitor } from "lucide-react";
-import { api, formatApiError, MASTER_LOGIN_ENDED } from "../lib/api";
-import { MASTER_TOKEN } from "../lib/master";
+import { api, API, formatApiError } from "../lib/api";
+import { MASTER_TOKEN, MASTER_LOGIN_ENDED } from "../lib/master";
 import PasswordInput from "../components/PasswordInput";
 import InstallAppButton from "../components/InstallAppButton";
 import MasterInstallButton, { canOfferDesktop } from "../components/MasterInstallButton";
@@ -23,12 +23,58 @@ const errText = (e) => formatApiError(e.response?.data?.detail);
 function Brand({ small }) {
   return (
     <div className="flex items-center gap-2.5">
-      <img src="/icons/master-icon-192.png" alt="" className={small ? "w-9 h-9 rounded-xl" : "w-14 h-14 rounded-2xl"} />
+      <img src="/master/icons/icon-192.png" alt="" className={small ? "w-9 h-9 rounded-xl" : "w-14 h-14 rounded-2xl"} />
       <div>
         <div className={`font-serif font-bold leading-tight ${small ? "text-xl text-white" : "text-3xl text-[#1E1A4D]"}`}>Stockbook Master</div>
         {!small && <div className="text-sm text-[#5C5A7A]">Your server and all shops, in one place</div>}
       </div>
     </div>
+  );
+}
+
+/** Once, on a new server: the owner's own shop login proves who they are, then the Master login is made. */
+function MasterSetup({ onIn }) {
+  const [f, setF] = useState({ shopUser: "", shopPassword: "", username: "", name: "", password: "", again: "" });
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (v) => setF((x) => ({ ...x, [k]: typeof v === "string" ? v : v.target.value }));
+  // Plain requests: they carry the shop login, which `api` never sends from here
+  const post = async (path, body, token) => {
+    const res = await fetch(`${API}${path}`, {
+      method: "POST", body: JSON.stringify(body || {}),
+      headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(formatApiError(data.detail));
+    return data;
+  };
+  const submit = async (e) => {
+    e.preventDefault();
+    if (f.password !== f.again) { toast.error("The two new passwords are not the same"); return; }
+    setBusy(true);
+    let shop = null;
+    try {
+      shop = await post("/auth/login", { username: f.shopUser.trim(), password: f.shopPassword });
+      const data = await post("/master/setup", { username: f.username.trim(), name: f.name.trim(), password: f.password }, shop.token);
+      toast.success("Stockbook Master is ready");
+      onIn(data);
+    } catch (err) { toast.error(err.message); setBusy(false); }
+    if (shop) post("/auth/logout", {}, shop.token).catch(() => {}); // the shop login was only needed for this
+  };
+  return (
+    <form onSubmit={submit} className="space-y-3" data-testid="master-setup-form">
+      <h1 className="font-semibold text-lg text-[#1E1A4D]">Set up Stockbook Master</h1>
+      <p className="text-sm text-[#5C5A7A]">First, the admin login of your own shop (the first shop on this server):</p>
+      <input className={box} placeholder="Your shop login" value={f.shopUser} onChange={set("shopUser")} autoCapitalize="none" autoCorrect="off"
+        spellCheck={false} autoComplete="off" data-testid="master-setup-shop-user" required />
+      <PasswordInput className={box} placeholder="Your shop password" value={f.shopPassword} onChange={set("shopPassword")} testid="master-setup-shop-password" required />
+      <p className="text-sm text-[#5C5A7A] pt-1">Then choose your new Master login. Use a different password and keep it to yourself.</p>
+      <input className={box} placeholder="Master login name (no spaces)" value={f.username} onChange={set("username")} autoCapitalize="none" autoCorrect="off"
+        spellCheck={false} autoComplete="off" data-testid="master-setup-username" required />
+      <input className={box} placeholder="Your name (optional)" value={f.name} onChange={set("name")} data-testid="master-setup-name" />
+      <PasswordInput className={box} placeholder="New Master password (8 or more)" value={f.password} onChange={set("password")} testid="master-setup-password" required />
+      <PasswordInput className={box} placeholder="Same password again" value={f.again} onChange={set("again")} testid="master-setup-again" required />
+      <button type="submit" disabled={busy} className={mainBtn} data-testid="master-setup-submit">{busy ? "Setting up…" : "Set up"}</button>
+    </form>
   );
 }
 
@@ -81,11 +127,7 @@ function MasterLogin({ onIn }) {
         <Brand />
         <div className="mt-6 bg-white rounded-3xl border border-[#E4E1F5] p-5 sm:p-6 shadow-sm">
           {exists === false ? (
-            <div data-testid="master-not-set-up" className="text-[15px] text-[#1E1A4D]">
-              <div className="font-semibold text-lg">Not set up yet</div>
-              <p className="mt-2 text-[#5C5A7A]">Open Stockbook, log in with your own shop's owner login, and go to <b>Settings → Set up Stockbook Master</b>.</p>
-              <a href="/login" className="mt-4 inline-block text-[#3B2F8F] font-semibold underline">Open Stockbook</a>
-            </div>
+            <MasterSetup onIn={onIn} />
           ) : mode === "login" ? (
             <form onSubmit={login} className="space-y-3">
               <h1 className="font-semibold text-lg text-[#1E1A4D]" data-testid="master-login-title">Log in</h1>
@@ -252,7 +294,7 @@ function MasterHome({ me, onOut, onToken }) {
           <>
             <h2 className="font-serif font-bold text-2xl text-[#1E1A4D] mb-1">All shops</h2>
             <p className="text-sm text-[#5C5A7A] mb-4">Every shop on your server. Each shop sees only its own data.</p>
-            <ShopsPanel master />
+            <ShopsPanel />
           </>
         )}
         {tab === "updates" && (
@@ -271,7 +313,7 @@ function MasterHome({ me, onOut, onToken }) {
           <>
             <h2 className="font-serif font-bold text-2xl text-[#1E1A4D] mb-1">Server</h2>
             <p className="text-sm text-[#5C5A7A]">Space, health alerts, the email that sends codes, and photo reading.</p>
-            <StorageCard />
+            <StorageCard canDeletePhotos={false} />
             <HealthAlertsCard />
             <NotebookCard />
           </>
