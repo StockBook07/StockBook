@@ -6929,7 +6929,11 @@ def system_version(request: Request, check: bool = False, conn: sqlite3.Connecti
     if check and info["commit"]:
         latest = updater.latest_commit()
         info["latest"] = latest
-        info["update_available"] = bool(latest) and latest != info["commit"] and not _waits_for_approval(latest)
+        newer = bool(latest) and latest != info["commit"]
+        waits = newer and _waits_for_approval(latest)
+        info["update_available"] = newer and not waits
+        if owner:
+            info["waits_for_approval"] = waits
     info["update"] = dict(updater.status)
     if owner:
         info["access"] = updater.access_info()
