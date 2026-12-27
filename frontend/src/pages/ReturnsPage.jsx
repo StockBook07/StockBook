@@ -12,6 +12,7 @@ import SupplierNameInput from "../components/SupplierNameInput";
 import UnsortedReturns from "../components/UnsortedReturns";
 import { confirmQtyMrp } from "../components/ConfirmDialog";
 import { joinQty, splitQty } from "../lib/returnsQty";
+import { fillPicked, fillDetails } from "../lib/returnFill";
 import { useLiveRefresh } from "../lib/live";
 import { whatsappUrl, openExternal, saveDownload, printPdf } from "../lib/device";
 import { withShloka } from "../lib/daily";
@@ -104,7 +105,8 @@ function GroupAddRow({ supplier, listNo, onAdded, onClose }) {
       <div className="col-span-4 md:col-span-3 order-2">
         <MedicineAutocomplete key={k} step="2" enterKeyHint="next" returns value={f.medicine_name} compact placeholder="Item name…" testid={`return-group-item-${supplier}`}
           onChange={(v) => setF((x) => ({ ...x, medicine_name: v, medicine_id: null }))}
-          onSelect={(m) => setF((x) => ({ ...x, medicine_id: m.id, medicine_name: m.name, company: x.company || m.company || "", mrp: x.mrp || m.last_mrp || "", pack: x.pack || m.pack || "" }))} />
+          onSelect={(m) => setF((x) => fillPicked(x, m))}
+          onDetails={(name, d, m) => setF((x) => fillDetails(x, name, d, m))} />
       </div>
       <CompanyInput data-step="3" enterKeyHint="next" value={f.company} onChange={(v) => setF((x) => ({ ...x, company: v }))}
         wrapClassName="col-span-6 md:col-span-2 order-3" className={cls} testid={`return-group-company-${supplier}`} />
@@ -132,7 +134,7 @@ function ReturnAddForm({ isAdmin, suppliers, onAdded }) {
   const pickMedicine = (m) => {
     setForm((f) => {
       // Remembered from earlier returns: MRP and packing (only where nothing is typed yet)
-      const next = { ...f, medicine_id: m.id, medicine_name: m.name, company: f.company || m.company || "", mrp: f.mrp || m.last_mrp || "", pack: f.pack || m.pack || "" };
+      const next = fillPicked(f, m);
       // Admin: fill in the medicine's usual supplier if none typed yet
       if (!f.supplier_name.trim() && m.default_supplier_id) {
         const s = suppliers.find((x) => x.id === m.default_supplier_id);
@@ -185,6 +187,7 @@ function ReturnAddForm({ isAdmin, suppliers, onAdded }) {
             <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">Item name</label>
             <MedicineAutocomplete key={formKey} step="3" enterKeyHint="next" returns value={form.medicine_name}
               onChange={(v) => setForm((f) => ({ ...f, medicine_name: v, medicine_id: null }))}
+              onDetails={(name, d, m) => setForm((f) => fillDetails(f, name, d, m))}
               onSelect={pickMedicine} testid="return-item" placeholder="Type the medicine…" compact />
           </div>
           <div className="col-span-3 sm:col-span-2">
@@ -237,7 +240,8 @@ function ReturnEditDialog({ initial, isAdmin, suppliers, onSave, onCancel }) {
           </div>
           <div className="col-span-2">
             <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">Item name</label>
-            <MedicineAutocomplete value={editing.medicine_name} onChange={(v) => setEditing((x) => ({ ...x, medicine_name: v }))}
+            <MedicineAutocomplete returns value={editing.medicine_name} onChange={(v) => setEditing((x) => ({ ...x, medicine_name: v }))}
+              onDetails={(name, d) => setEditing((x) => fillDetails(x, name, d))} // only empty boxes: the item keeps its own MRP
               onSelect={(m) => setEditing((x) => ({ ...x, medicine_name: m.name, company: x.company || m.company || "" }))} testid="return-edit-item" compact />
           </div>
         </div>
