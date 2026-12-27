@@ -1,5 +1,3 @@
-import { withShloka } from "./daily";
-
 const KEY = "stockbook-returns-dates";
 
 /** Should a printed / shared return list show the day each item was noted? Remembered on this device; off at first. */
@@ -34,5 +32,5 @@ export function returnText(supplier, items, showDates = false, today = new Date(
     lines.push(today.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }), "");
     days.forEach(([, rows]) => lines.push(...rows.map(line)));
   }
-  return withShloka(lines.join("\n"));
+  return lines.join("\n");
 }

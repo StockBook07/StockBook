@@ -5893,7 +5893,7 @@ def _returns_for_export(conn: sqlite3.Connection, payload: ReturnExport):
 def export_returns_docx(payload: ReturnExport, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     """One list (the items shown in a supplier's card) as a Word file."""
     items, title, subtitle, name = _returns_for_export(conn, payload)
-    return Response(content=returns_docx(title, subtitle, items, _pdf_shloka(conn), payload.show_dates),
+    return Response(content=returns_docx(title, subtitle, items, show_dates=payload.show_dates),
                     media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     headers={"Content-Disposition": f'attachment; filename="{name}.docx"'})
 
@@ -5902,7 +5902,7 @@ def export_returns_docx(payload: ReturnExport, admin: dict = Depends(require_adm
 def export_returns_pdf(payload: ReturnExport, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     """One list as a small PDF."""
     items, title, subtitle, name = _returns_for_export(conn, payload)
-    return Response(content=returns_pdf(title, subtitle, items, _pdf_shloka(conn), payload.show_dates), media_type="application/pdf",
+    return Response(content=returns_pdf(title, subtitle, items, show_dates=payload.show_dates), media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{name}.pdf"'})
 
 
