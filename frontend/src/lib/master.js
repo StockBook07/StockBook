@@ -29,3 +29,12 @@ export function useMasterTwoStep(api) {
   }, [api]);
   return on;
 }
+
+/** Runs fn whenever the owner comes back to this window. Not on a timer: that would keep an unused login alive
+ *  past its 30 minutes. Returns the function that stops it. */
+export function onReturn(fn) {
+  const run = () => { if (!document.hidden) fn(); };
+  window.addEventListener("focus", run);
+  document.addEventListener("visibilitychange", run);
+  return () => { window.removeEventListener("focus", run); document.removeEventListener("visibilitychange", run); };
+}
