@@ -68,7 +68,7 @@ export default function HelpPage() {
           ) : (
             <p className="mt-1 text-[#D7F0EC] text-sm" data-testid="help-no-contact">
               {isAdmin
-                ? <>Add your support name and phone in <Link to="/admin/settings" className="underline text-white">Settings → Features</Link> and a WhatsApp button shows here for your team.</>
+                ? <>Write to us in <Link to="/admin/settings?find=feedback" className="underline text-white">Settings → Features</Link>, under “Give your feedback”.</>
                 : "Ask your shop admin for help."}
             </p>
           )}

@@ -30,8 +30,7 @@ export function useAppFeatures() {
     loadAppFeatures().catch(() => setFailed(true));
     return () => listeners.delete(setData);
   }, []);
-  const patch = (bits) => { cache = { ...cache, ...bits }; listeners.forEach((fn) => fn(cache)); };
-  return { data, failed, setContact: (contact) => patch({ contact }), setReviews: (reviews) => patch({ reviews }) };
+  return { data, failed };
 }
 
 export const featuresLink = () => `${window.location.origin}/features`;

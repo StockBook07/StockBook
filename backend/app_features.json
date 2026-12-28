@@ -107,6 +107,7 @@
         { "title": "Automatic backups", "text": "A full copy goes to your own Gmail every 12 hours." },
         { "title": "Looks after itself", "text": "Checks itself every few hours, emails you if something is wrong, and updates by itself." },
         { "title": "Help and WhatsApp support", "text": "Simple answers inside the app, and one tap to message or call for help.", "new": true },
+        { "title": "Send your feedback", "text": "Tell us what you like or what to make better, straight from the app.", "new": true },
         { "title": "Your data is yours", "text": "A clear page on how your shop's data is kept safe and private.", "new": true }
       ]
     },
