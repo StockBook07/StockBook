@@ -5,6 +5,7 @@ import GlobalSearch from "./GlobalSearch";
 import { LogOut, LayoutDashboard, PillBottle, Settings, Menu, History, ScrollText, X, Undo2, ClipboardList, Users, FileText, CalendarClock, BarChart3, Plus, LifeBuoy, Wallet, Truck } from "lucide-react";
 import { useState } from "react";
 import InstallAppButton from "./InstallAppButton";
+import OfflineSign from "./OfflineSign";
 import AdminAlerts from "./AdminAlerts";
 import UpdateAppButton from "./UpdateAppButton";
 import ThemeSwitch from "./ThemeSwitch";
@@ -17,6 +18,7 @@ import { clearMorningNotes } from "../lib/morningNotes";
 import { useDaily } from "../lib/daily";
 import { requestQuickAdd } from "../lib/quickAdd";
 import { useKeyboardOpen } from "../lib/keyboard";
+import { useOfflineNow } from "../lib/offlineNote";
 
 const adminNav = [
   { to: "/admin", label: "Today's Board", icon: LayoutDashboard, testid: "nav-admin-home" },
@@ -50,6 +52,7 @@ export default function AppShell({ children }) {
   const location = useLocation();
   useEffect(() => { setOpen(false); }, [location.pathname]);
   const daily = useDaily();
+  const away = useOfflineNow();
   useEffect(() => { clearMorningNotes(); }, []);
   useShortcuts(location.pathname); // computers: / Ctrl+S Esc, and the cursor starts in the main box
   const home = user?.role === "admin" ? "/admin" : "/employee";
@@ -139,7 +142,7 @@ export default function AppShell({ children }) {
       <div className="flex-1 flex flex-col min-w-0">
         <header className="border-b border-[#D9E6E3] bg-[#F5FAF9]/95 backdrop-blur-md sticky top-0 z-30 print:hidden">
           <div className="flex items-center justify-between gap-2 px-3 sm:px-4 md:px-10 py-3 md:py-4">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 min-w-0">
               {(
                 <button
                   data-testid="menu-toggle"
@@ -160,8 +163,10 @@ export default function AppShell({ children }) {
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
+            <OfflineSign />
             {user?.role !== "desk" && <GlobalSearch />}
-            <InstallAppButton />
+            {/* phones: no room for the sign, the shop's name and this one together, and installing needs the internet */}
+            <span className={away.offline || away.waiting ? "hidden sm:contents" : "contents"}><InstallAppButton /></span>
             <button
               data-testid="logout-btn"
               onClick={handleLogout}

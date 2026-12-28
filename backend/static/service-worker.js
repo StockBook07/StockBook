@@ -9,6 +9,14 @@ const CACHE = "stockbook-v4"; // bump to drop everything saved by older versions
 const PAGES = /^\/(|login|features|privacy|s|credit|help|desk|employee|returns|admin|customers|h1)(\/|$)/;
 
 self.addEventListener("install", (event) => {
+  // Opening a page asks only this file, never the internet as well. When the app has just been started, newer browsers
+  // (and the Android app's) also ask the internet themselves meanwhile; offline that failed, and the Android app
+  // showed "Can't reach Stockbook" although the saved page was there.
+  if (event.addRoutes) {
+    try {
+      event.waitUntil(event.addRoutes({ condition: { requestMode: "navigate" }, source: "fetch-event" }).catch(() => {}));
+    } catch { /* this browser knows the rules but not this one: it works as before */ }
+  }
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(["/", "/manifest.json", "/icons/sb-icon-192.png"])).then(() => self.skipWaiting()));
 });
 
