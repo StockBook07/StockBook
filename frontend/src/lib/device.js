@@ -112,9 +112,11 @@ export function whatsappUrl(phone, text) {
   return phone ? `https://wa.me/${phone}?text=${t}` : `https://wa.me/?text=${t}`;
 }
 
-const WA_KEY = "stockbook-whatsapp-app";
-// Windows opens an app link only up to about 2,000 characters; a longer one does nothing at all
-const APP_LINK_MAX = 2000;
+// Set only on a computer where someone chose "Open in browser" because the WhatsApp app isn't there
+const WA_KEY = "stockbook-whatsapp-browser";
+// Chrome drops app links over 2,048 characters without a word
+const APP_LINK_MAX = 2040;
+const APP_WAIT_MS = 4000;
 
 /** A laptop / computer browser. On phones the normal link already opens the WhatsApp app. */
 export function isComputer() {
@@ -123,11 +125,10 @@ export function isComputer() {
   return !(/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); // an iPad says it is a Mac
 }
 
-/** "Open WhatsApp in the app": this computer only. Off at first, because a page can't tell if the app is installed. */
-export const whatsappAppSetting = () => { try { return localStorage.getItem(WA_KEY) === "on"; } catch { return false; } };
-export function setWhatsappApp(on) {
-  try { localStorage.setItem(WA_KEY, on ? "on" : "off"); } catch { /* private mode */ }
-}
+const prefersBrowser = () => { try { return localStorage.getItem(WA_KEY) === "1"; } catch { return false; } };
+const setPrefersBrowser = (on) => {
+  try { if (on) localStorage.setItem(WA_KEY, "1"); else localStorage.removeItem(WA_KEY); } catch { /* private mode */ }
+};
 
 /** The same chat and text as a wa.me link, for the WhatsApp app on a computer. */
 export function whatsappAppUrl(url, withText = true) {
@@ -146,16 +147,44 @@ const launchApp = (url) => {
   document.body.appendChild(a); a.click(); a.remove();
 };
 
+/** True if this page lost the focus (the app, or the browser's "Open WhatsApp?" question, came up). */
+const appCameUp = () => new Promise((resolve) => {
+  const done = (up) => { clearTimeout(timer); window.removeEventListener("blur", onBlur); resolve(up); };
+  const onBlur = () => done(true);
+  const timer = setTimeout(() => done(!document.hasFocus()), APP_WAIT_MS);
+  window.addEventListener("blur", onBlur);
+});
+
+/** On a computer: the WhatsApp app, at that contact's chat with the text filled in. */
+async function openWhatsappApp(url) {
+  const { toast } = await import("sonner");
+  let link = whatsappAppUrl(url);
+  if (link.length > APP_LINK_MAX) {
+    // Too long for an app link: copy the text and open the chat, so nothing is lost or cut
+    try { await navigator.clipboard.writeText(new URL(url).searchParams.get("text")); } catch { inBrowser(url); return; }
+    link = whatsappAppUrl(url, false);
+    toast.info("This list is long, so it is copied. In WhatsApp, open the chat and press Ctrl+V to paste it.", { duration: 12000 });
+  }
+  const cameUp = appCameUp();
+  launchApp(link);
+  if (await cameUp) return;
+  // A page can't tell if the app is installed, so offer the browser when nothing seems to happen
+  toast("WhatsApp app didn't open?", {
+    duration: 12000,
+    action: { label: "Open in browser", onClick: () => { setPrefersBrowser(true); inBrowser(url); } },
+  });
+}
+
 export async function openExternal(url) {
   if (android()) { window.location.href = url; return; } // the app opens WhatsApp itself
-  if (!url.startsWith("https://wa.me/") || !isComputer() || !whatsappAppSetting()) { inBrowser(url); return; }
-  const link = whatsappAppUrl(url);
-  if (link.length <= APP_LINK_MAX) { launchApp(link); return; }
-  // Too long for an app link: copy the text and open the chat, so nothing is lost or cut
-  try { await navigator.clipboard.writeText(new URL(url).searchParams.get("text")); } catch { inBrowser(url); return; }
-  launchApp(whatsappAppUrl(url, false));
+  if (!url.startsWith("https://wa.me/") || !isComputer()) { inBrowser(url); return; }
+  if (!prefersBrowser()) { await openWhatsappApp(url); return; }
+  inBrowser(url);
   const { toast } = await import("sonner");
-  toast.info("This list is long, so it is copied. In WhatsApp, open the chat and press Ctrl+V to paste it.", { duration: 12000 });
+  toast("WhatsApp opened in the browser", {
+    duration: 6000,
+    action: { label: "Use the app", onClick: () => { setPrefersBrowser(false); openWhatsappApp(url); } },
+  });
 }
 
 // ---- Saving a file (PDF / Word / backup) ----
