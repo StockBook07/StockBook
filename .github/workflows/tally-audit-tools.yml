@@ -1,0 +1,36 @@
+name: Tally audit tools
+
+# Tests the read-only Tally audit tools on real Windows PowerShell 5.1, with made-up data.
+# Runs only for the audit branch. It publishes and deploys nothing.
+on:
+  push:
+    branches: ["audit/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install what the tests need
+        run: python -m pip install -q -r backend/requirements.txt pytest httpx
+      - name: PowerShell version
+        shell: powershell
+        run: $PSVersionTable.PSVersion.ToString(); if ($PSVersionTable.PSVersion.Major -ne 5) { exit 1 }
+      - name: Tests on Windows PowerShell 5.1
+        shell: cmd
+        run: |
+          set PWSH=powershell.exe
+          python -m pytest -q -s tools/tally-audit/tests
+      - name: The two .bat files start
+        shell: cmd
+        run: |
+          cd tools\tally-audit
+          echo. | call 2-Tally-Audit.bat | findstr /C:"Open Tally Prime" || exit /b 1
+          echo. | call 3-Compare.bat | findstr /C:"STOPPED: the StockBook file" || exit /b 1
