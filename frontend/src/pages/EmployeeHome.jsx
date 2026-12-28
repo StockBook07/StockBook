@@ -261,7 +261,7 @@ export default function EmployeeHome() {
     };
     try {
       // Written on this phone first, then sent: no internet, a restart or a closed app loses nothing
-      const result = await noteEntry(body, photo ? await shrinkPhoto(photo) : null);
+      const result = await noteEntry(body, photo ? shrinkPhoto(photo) : null);
       if (result.status === "sent") toast.success("Noted down — thank you.");
       tellAboutNote(result);
       closeEntry();

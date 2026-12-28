@@ -4,8 +4,10 @@ jest.mock("sonner", () => ({ toast: Object.assign(jest.fn(), { success: jest.fn(
 
 const RAVI = { id: "u-ravi", name: "Ravi", role: "employee", shop: { id: 1, name: "Garg Medicos" } };
 const MOHAN = { id: "u-mohan", name: "Mohan", role: "employee", shop: { id: 1, name: "Garg Medicos" } };
-const QUEUE = "stockbook-offline-queue-v2";
-const FAILED = "stockbook-offline-failed-v2";
+const ENTRY = "stockbook-offline-entry:"; // each entry has its own name in the phone's storage
+const isEntry = (k) => k.startsWith(ENTRY);
+/** The app was closed before the browser wrote its storage to the disk. */
+const loseList = () => Object.keys({ ...localStorage }).filter(isEntry).forEach((k) => localStorage.removeItem(k));
 
 const offline = () => Object.assign(new Error("Network Error"), { response: undefined });
 const refused = (status, detail) => Object.assign(new Error("refused"), { response: { status, data: { detail } } });
@@ -17,7 +19,8 @@ let copies; let kept; // the phone's database (second copies, photos): stays thr
 let photosFull = false;
 const fakePhone = {
   putEntries: async (list) => { list.forEach((e) => copies.set(e.key, JSON.parse(JSON.stringify(e)))); return true; },
-  entries: async () => [...copies.values()],
+  entries: async () => [...copies.values()].map((entry) => ({ key: entry.key, entry })),
+  dropMarks: async () => true,
   putPhoto: async (key, blob) => { if (photosFull) return false; kept.set(key, blob); return true; },
   photo: async (key) => kept.get(key) || null,
   remove: async (key) => { copies.delete(key); return kept.delete(key); },
@@ -116,7 +119,7 @@ describe("written on the phone before it is sent", () => {
 
 describe("phone storage full", () => {
   test("no internet and no room: says NOT saved, and trying again uses the same id", async () => {
-    full = (k) => k === QUEUE;
+    full = isEntry;
     api.post.mockRejectedValue(offline());
     await expect(q.noteEntry({ medicine_name: "X", quantity: "1" })).rejects.toMatchObject({ notSaved: true });
     full = () => false;
@@ -130,14 +133,14 @@ describe("phone storage full", () => {
   });
 
   test("no room but there is internet: it is simply sent", async () => {
-    full = (k) => k === QUEUE;
+    full = isEntry;
     api.post.mockResolvedValue({ data: { id: "L" } });
     expect(await q.noteEntry({ medicine_name: "X" })).toMatchObject({ status: "sent" });
   });
 
   test("room for the entry but not for the photo: the entry is kept and the photo's loss is told", async () => {
     photosFull = true;
-    full = (k, v) => k === QUEUE && v.includes("data:image");
+    full = (k, v) => isEntry(k) && v.includes("data:image");
     api.post.mockRejectedValue(offline());
     const r = await q.noteEntry({ medicine_name: "X" }, photo());
     expect(r).toMatchObject({ status: "kept", photo: "lost" });
@@ -153,21 +156,21 @@ describe("phone storage full", () => {
     photosFull = true; // photo inside the entry
     api.post.mockRejectedValue(offline());
     await q.noteEntry({ medicine_name: "First" }, photo());
-    full = (k) => k === QUEUE;
+    full = isEntry;
     await expect(q.noteEntry({ medicine_name: "Second" })).rejects.toMatchObject({ notSaved: true });
     expect(q.pending().length).toBe(1);
     expect(q.pending()[0].photo).toMatch(/^data:/);
   });
 
   test("a change that can't be kept is reported, not swallowed", async () => {
-    full = (k) => k === QUEUE;
+    full = isEntry;
     api.request.mockRejectedValue(offline());
     await expect(q.sendOrKeep("delete", "/logs/L1")).rejects.toMatchObject({ response: { data: { detail: q.PHONE_FULL } } });
   });
 
   test("a refused entry stays in the queue when the reason can't be written", async () => {
     q.enqueue({ medicine_name: "X" });
-    full = (k) => k === FAILED;
+    full = (k, v) => isEntry(k) && v.includes('"refused":true');
     api.post.mockRejectedValue(refused(400, "no"));
     await q.flush();
     expect(q.pending().length).toBe(1);
@@ -212,7 +215,7 @@ describe("photos", () => {
   test("the waiting list didn't reach the disk: the entry and its photo come back, only for its maker", async () => {
     api.post.mockRejectedValue(offline());
     await q.noteEntry({ medicine_name: "X", client_id: "c1" }, photo());
-    localStorage.removeItem(QUEUE);
+    loseList();
     restartApp(MOHAN);
     api.post.mockResolvedValue({ data: { id: "L1" } });
     await q.flush();
@@ -252,7 +255,7 @@ describe("the app is closed before the browser wrote its list to the disk", () =
     api.request.mockRejectedValue(offline());
     await q.noteEntry({ medicine_name: "X", client_id: "c1" });
     await q.sendOrKeep("put", "/logs/L1/urgent", { urgent: true });
-    localStorage.removeItem(QUEUE);
+    loseList();
     restartApp();
     api.post.mockRejectedValue(offline());
     await q.flush();
@@ -262,7 +265,7 @@ describe("the app is closed before the browser wrote its list to the disk", () =
   test("the list still says 'being sent', the second copy says 'waiting': shown at once", async () => {
     api.post.mockRejectedValue(offline());
     await q.noteEntry({ medicine_name: "X" });
-    localStorage.setItem(QUEUE, JSON.stringify(q.pending().map((e) => ({ ...e, hold: now }))));
+    q.pending().forEach((e) => localStorage.setItem(ENTRY + e.key, JSON.stringify({ ...e, hold: now })));
     restartApp();
     api.post.mockRejectedValue(offline());
     expect(q.mineWaiting()).toBe(0);
@@ -274,7 +277,7 @@ describe("the app is closed before the browser wrote its list to the disk", () =
     api.post.mockImplementation(() => new Promise(() => {}));
     q.noteEntry({ medicine_name: "X", client_id: "c1" });
     await new Promise((r) => setTimeout(r));
-    localStorage.removeItem(QUEUE);
+    loseList();
     restartApp();
     api.post.mockResolvedValue({ data: { id: "L" } });
     expect(await q.flush()).toBe(0);
@@ -283,20 +286,22 @@ describe("the app is closed before the browser wrote its list to the disk", () =
     nothingLeft();
   });
 
-  test("a change is not brought back long after: it could undo a newer one", async () => {
+  test("a change keeps its second copy exactly as long as it waits", async () => {
     api.request.mockRejectedValueOnce(offline());
     await q.sendOrKeep("put", "/logs/L1/urgent", { urgent: true });
-    restartApp(); // the list was written: the second copy goes
-    api.request.mockRejectedValue(offline());
+    restartApp();
+    api.request.mockRejectedValueOnce(offline());
     await q.flush();
-    expect(copies.size).toBe(0);
-    expect(q.mineWaiting()).toBe(1);
+    expect([copies.size, q.mineWaiting()]).toEqual([1, 1]);
+    api.request.mockResolvedValue({ data: {} });
+    await q.flush();
+    nothingLeft();
   });
 
   test("a list noted without internet comes back whole", async () => {
     api.post.mockRejectedValue(offline());
     await q.noteMany(["A", "B", "C"].map((n) => ({ medicine_name: n })));
-    localStorage.removeItem(QUEUE);
+    loseList();
     restartApp();
     api.post.mockResolvedValue({ data: { id: "L" } });
     expect(await q.flush()).toBe(3);

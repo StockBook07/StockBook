@@ -9,7 +9,9 @@ export default function LateNote({ log }) {
   if (!log?.noted_at || !log.created_at) return null;
   const late = new Date(log.created_at) - new Date(log.noted_at) > LATE_MS;
   const clock = log.time_check === "corrected" ? "The phone's clock was wrong; the time was corrected"
-    : log.time_check === "unknown" ? "The phone's clock was wrong; this is when it arrived" : "";
+    : log.time_check !== "uncertain" ? ""
+      : log.noted_at === log.created_at ? "The phone's time could not be used; this is when it arrived"
+        : late ? "time not certain, the phone's clock could not be checked" : "";
   if (!late && !clock) return null;
   return (
     <div className="mt-0.5 text-[0.6875rem] text-[#8A6D3B] whitespace-normal" data-testid={`late-${log.id}`}>

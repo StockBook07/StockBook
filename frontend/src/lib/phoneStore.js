@@ -2,7 +2,10 @@
 // - a second copy of every entry until the server has it. The browser writes localStorage to the disk only some seconds
 //   later, so an app closed right after "saved" could lose the entry; this copy is on the disk at once ("strict").
 //   Entries missing from the list are put back from here when the app opens;
-// - the photos, for which localStorage has too little room.
+// - the photos, for which localStorage has too little room;
+// - a mark for every entry that was sent or removed ({ key, gone }). It is written in the same step that deletes the
+//   copy, and a copy never replaces it: a slow write that finishes later, or a list on the disk that still has the
+//   entry, can't bring it back.
 // Nothing is reported as kept before it has been written and read back.
 const DB = "stockbook-offline";
 const ENTRIES = "entries";
@@ -56,14 +59,26 @@ const bytesOf = (blob) => (blob.arrayBuffer ? blob.arrayBuffer() : new Promise((
   r.readAsArrayBuffer(blob);
 }));
 
-const phoneDatabase = {
-  /** Keep (or replace) the second copy of these entries. */
-  putEntries: (list) => work(ENTRIES, "readwrite", (tx) => { list.forEach((entry) => tx.objectStore(ENTRIES).put({ key: entry.key, entry })); }).then(() => true),
-  entries: () => work(ENTRIES, "readonly", (tx) => tx.objectStore(ENTRIES).getAll()).then((all) => all.map((r) => r.entry)),
+/** Do this unless the entry is marked as gone, in the same transaction. */
+const unlessGone = (tx, key, fn) => {
+  const r = tx.objectStore(ENTRIES).get(key);
+  r.onsuccess = () => { if (!r.result?.gone) fn(); };
+};
+
+export const phoneDatabase = {
+  /** Keep (or replace) the second copy of these entries: all of them or none. */
+  putEntries: (list) => work(ENTRIES, "readwrite", (tx) => {
+    list.forEach((entry) => unlessGone(tx, entry.key, () => tx.objectStore(ENTRIES).put({ key: entry.key, entry })));
+  }).then(() => true),
+  /** Everything there: { key, entry } or, for one that was sent or removed, { key, gone: when }. */
+  entries: () => (typeof indexedDB === "undefined" ? Promise.resolve([]) // nothing can ever have been kept here
+    : work(ENTRIES, "readonly", (tx) => tx.objectStore(ENTRIES).getAll())),
   async putPhoto(key, blob) {
     const bytes = await bytesOf(blob);
     if (!bytes.byteLength) return false;
-    await work(PHOTOS, "readwrite", (tx) => tx.objectStore(PHOTOS).put({ key, bytes, type: blob.type || "image/jpeg" }));
+    await work([ENTRIES, PHOTOS], "readwrite", (tx) => {
+      unlessGone(tx, key, () => tx.objectStore(PHOTOS).put({ key, bytes, type: blob.type || "image/jpeg" }));
+    });
     const back = await work(PHOTOS, "readonly", (tx) => tx.objectStore(PHOTOS).get(key));
     return !!back && back.bytes.byteLength === bytes.byteLength;
   },
@@ -71,18 +86,26 @@ const phoneDatabase = {
     const r = await work(PHOTOS, "readonly", (tx) => tx.objectStore(PHOTOS).get(key));
     return r ? new Blob([r.bytes], { type: r.type }) : null;
   },
-  /** Forget an entry and its photo together. */
-  remove: (key) => work([ENTRIES, PHOTOS], "readwrite", (tx) => { tx.objectStore(ENTRIES).delete(key); tx.objectStore(PHOTOS).delete(key); }).then(() => true),
+  /** Forget an entry and its photo together, and remember that it is gone. */
+  remove: (key) => work([ENTRIES, PHOTOS], "readwrite", (tx) => {
+    tx.objectStore(ENTRIES).put({ key, gone: Date.now() });
+    tx.objectStore(PHOTOS).delete(key);
+  }).then(() => true),
+  /** Marks nobody needs any more. */
+  dropMarks: (keys) => work(ENTRIES, "readwrite", (tx) => { keys.forEach((key) => tx.objectStore(ENTRIES).delete(key)); }).then(() => true),
 };
 
 let store = phoneDatabase;
+// Every answer below comes only after the phone said the work is finished on the disk; false (null) = it failed or took
+// too long, so nothing may be promised. It may still finish later.
 export const phone = {
   putEntries: (list) => inTime(store.putEntries(list), 3000).catch(orElse(false)),
-  entries: () => inTime(store.entries(), 5000).catch(orElse([])),
+  entries: () => inTime(store.entries(), 5000).catch(orElse(null)),
   putPhoto: (key, blob) => inTime(store.putPhoto(key, blob), 10000).catch(orElse(false)),
   /** The photo; null when it isn't there. Throws when the phone's database can't be read just now. */
   photo: (key) => inTime(store.photo(key), 10000),
   remove: (key) => inTime(store.remove(key), 3000).catch(orElse(false)),
+  dropMarks: (keys) => inTime(store.dropMarks(keys), 3000).catch(orElse(false)),
 };
 /** Tests: use another store. */
 export function setPhoneStore(other) { store = other || phoneDatabase; }

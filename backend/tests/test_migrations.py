@@ -160,3 +160,142 @@ def test_login_table_change_is_all_or_nothing(tmp_path, monkeypatch):
     with server.open_db() as c:
         assert [r["username"] for r in c.execute("SELECT username FROM users")] == ["boss"]
         assert not c.execute("SELECT 1 FROM sqlite_master WHERE name = 'users_before_desk'").fetchone()
+
+
+# ---------- A damaged database is never updated ----------
+def _damage(c):
+    """An index that no longer fits its table: the app still opens and works, only the full check sees it."""
+    c.execute("CREATE INDEX IF NOT EXISTS idx_damaged ON logs(medicine_name)")
+    c.execute("PRAGMA writable_schema = ON")
+    c.execute("UPDATE sqlite_master SET sql = 'CREATE INDEX idx_damaged ON logs(created_at)' WHERE name = 'idx_damaged'")
+    c.execute("PRAGMA writable_schema = OFF")
+    c.commit()
+
+
+def _before_times(server):
+    """Put a database back to how the app before this version leaves it."""
+    with server.open_db() as c:
+        for t in ("insert", "update", "delete"):
+            c.execute(f"DROP TRIGGER undo_logs_{t}")
+        for col, _ in migrations.LOG_TIME_COLUMNS:
+            c.execute(f"ALTER TABLE logs DROP COLUMN {col}")
+        c.execute("DROP TABLE schema_migrations")
+        c.execute("PRAGMA user_version = 0")
+
+
+def test_damaged_database_is_not_touched(tmp_path):
+    c = _old_db(tmp_path / "a.db")
+    _damage(c)
+    c.close()
+    c = sqlite3.connect(tmp_path / "a.db")
+    before = list(c.iterdump()), _state(c)
+    for _ in range(3):  # every start says no again
+        with pytest.raises(migrations.DamagedDatabase, match="idx_damaged"):
+            migrations.run(c)
+    assert (list(c.iterdump()), _state(c)) == before
+    c.execute("REINDEX")  # repaired: goes on
+    assert migrations.run(c) == [s.version for s in migrations.STEPS]
+
+
+def test_a_step_that_damages_the_database_is_cancelled(tmp_path):
+    c = _old_db(tmp_path / "a.db")
+
+    def bad(conn):
+        conn.execute("ALTER TABLE logs ADD COLUMN extra TEXT")
+        conn.execute("CREATE TABLE child (id TEXT CHECK (id <> 'x'))")
+        conn.execute("PRAGMA ignore_check_constraints = ON")
+        conn.execute("INSERT INTO child VALUES ('x')")
+        conn.execute("PRAGMA ignore_check_constraints = OFF")
+
+    with pytest.raises(migrations.DamagedDatabase):
+        migrations.run(c, steps=[Step(1, "baseline", lambda conn: None), Step(2, "bad", bad)])
+    have, _v, cols = _state(c)
+    assert set(have) == {1} and "extra" not in cols
+    assert not c.execute("SELECT 1 FROM sqlite_master WHERE name = 'child'").fetchone()
+
+
+def test_two_programs_update_at_the_same_moment(tmp_path):
+    """The app starting while the nightly backup command also brings the database up to date."""
+    db = tmp_path / "a.db"
+    _old_db(db, 3000).close()
+    code = (f"import sqlite3, sys; sys.path.insert(0, {str(BACKEND)!r}); import migrations; "
+            f"c = sqlite3.connect({str(db)!r}, timeout=20); migrations.run(c)")
+    ps = [subprocess.Popen([sys.executable, "-c", code]) for _ in range(4)]
+    assert [p.wait() for p in ps] == [0] * 4
+    c = sqlite3.connect(db)
+    assert c.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == len(migrations.STEPS)
+    assert c.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    assert c.execute("SELECT COUNT(*) FROM logs").fetchone()[0] == 3000
+
+
+def test_shop_with_a_damaged_database_keeps_working_until_a_good_backup_is_restored(tmp_path, monkeypatch):
+    """The whole recovery: update refused, shop still open on the old structure, alert shown, other shops updated,
+    a damaged backup refused, a good one restored, and then the update goes through."""
+    from fastapi.testclient import TestClient
+    from test_multishop import H, new_shop, setup
+    server, sent = setup(tmp_path, monkeypatch)
+    entry = {"medicine_name": "Dolo 650", "quantity": "2", "category": "ethical"}
+    with TestClient(server.app) as c:
+        a = H(c.post("/api/auth/login", json={"username": "papa", "password": "pw1234"}).json()["token"])
+        with server.open_db() as conn:
+            server._put_settings(conn, {"smtp_host": "smtp.example.com", "smtp_user": "x", "smtp_password": "y", "alert_email": "o@example.com"})
+        second = new_shop(c, sent)["shop"]["id"]
+        assert c.post("/api/logs", json=dict(entry, client_id="one"), headers=a).status_code == 200
+        _before_times(server)
+        with server.shops.use(second):
+            _before_times(server)
+        good = tmp_path / "good.db"
+        src, dst = server.connect(), sqlite3.connect(good)
+        src.backup(dst)
+        src.close()
+        dst.close()
+        conn = server.connect()
+        _damage(conn)
+        conn.close()
+    with TestClient(server.app) as c:  # the server starts with the new version
+        a = H(c.post("/api/auth/login", json={"username": "papa", "password": "pw1234"}).json()["token"])
+        with server.open_db() as conn:
+            assert migrations.applied(conn) == {}
+        with server.shops.use(second), server.open_db() as conn:
+            assert set(migrations.applied(conn)) == {s.version for s in migrations.STEPS}
+        late = dict(entry, medicine_name="Crocin", client_id="two", noted_at="2026-12-01T10:00:00+00:00")
+        assert c.post("/api/logs", json=late, headers=a).status_code == 200  # the shop can still work
+        found = [i for i in server.run_monitor(heavy=True, send=False)["issues"] if i["key"] == "db-not-updated"]
+        assert len(found) == 1 and found[0]["level"] == "critical"
+
+        def restore(path):
+            return c.post("/api/backup/restore", files={"file": ("b.db", path.read_bytes())}, headers=a)
+
+        bad = tmp_path / "bad.db"
+        src, dst = server.connect(), sqlite3.connect(bad)
+        src.backup(dst)
+        src.close()
+        dst.close()
+        r = restore(bad)
+        assert r.status_code == 400 and "damaged" in r.json()["detail"]
+        assert restore(good).status_code == 200
+        with server.open_db() as conn:
+            assert set(migrations.applied(conn)) == {s.version for s in migrations.STEPS}
+            assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+            assert [r[0] for r in conn.execute("SELECT client_id FROM logs")] == ["one"]
+        assert not [i for i in server.run_monitor(heavy=True, send=False)["issues"] if i["key"] == "db-not-updated"]
+
+
+def test_a_step_that_fails_does_not_close_the_shop(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from test_multishop import H, setup
+    server, _sent = setup(tmp_path, monkeypatch)
+    with TestClient(server.app):
+        _before_times(server)
+
+    def bad(conn):
+        migrations._entry_times(conn)
+        raise sqlite3.OperationalError("database or disk is full")
+
+    with monkeypatch.context() as m:
+        m.setattr(server.migrations, "STEPS", [migrations.STEPS[0], Step(2, "entry_times", bad)])
+        with TestClient(server.app) as c:
+            a = H(c.post("/api/auth/login", json={"username": "papa", "password": "pw1234"}).json()["token"])
+            assert c.post("/api/logs", json={"medicine_name": "Dolo", "quantity": "1", "category": "ethical"}, headers=a).status_code == 200
+    with TestClient(server.app), server.open_db() as conn:  # the next start finishes it
+        assert set(migrations.applied(conn)) == {s.version for s in migrations.STEPS}

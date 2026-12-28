@@ -124,7 +124,7 @@ function AdminQuickAdd({ onSaved }) {
         quantity: quantity.trim(), category: quickCategory || null, urgent: urgentOn && urgent, company: company.trim() || null,
       };
       // Written on this phone first, then sent: no internet, a restart or a closed app loses nothing
-      const result = await noteEntry(body, photo ? await shrinkPhoto(photo) : null);
+      const result = await noteEntry(body, photo ? shrinkPhoto(photo) : null);
       if (result.status === "sent") toast.success(urgentOn && urgent ? "Added as urgent" : "Added");
       tellAboutNote(result);
       setName(""); setSelected(null); setQuantity("");

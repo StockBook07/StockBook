@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { ClipboardPaste, X, Check, AlertTriangle, Trash2, ListPlus, Camera } from "lucide-react";
 import { toast } from "sonner";
 import { api, formatApiError } from "../lib/api";
-import { noteMany, KEPT_TEXT } from "../lib/offlineQueue";
+import { noteMany, keptText } from "../lib/offlineQueue";
 import { CATEGORIES } from "../lib/categories";
 import { parsePastedList } from "../lib/pasteList";
 import { searchKey } from "../lib/search";
@@ -146,8 +146,8 @@ export default function PasteListDialog({ onClose, onAdded, needSection, initial
     } finally { setAdding(null); }
     window.dispatchEvent(new Event("stockbook-changed"));
     onAdded && onAdded();
-    const { sent, kept, why, refused } = out;
-    if (kept) toast(`${kept} item${kept === 1 ? "" : "s"}: ${KEPT_TEXT[why]}`, { duration: 6000 });
+    const { sent, kept, refused } = out;
+    if (kept) toast(`${kept} item${kept === 1 ? "" : "s"}: ${keptText(out)}`, { duration: out.safe ? 6000 : 12000 });
     if (refused.length) {
       // Only the ones that didn't go in stay ticked, so pressing Add again never adds the others twice
       const left = new Set(refused.map((r) => r.name));

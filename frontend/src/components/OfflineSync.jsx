@@ -155,12 +155,15 @@ export default function OfflineSync() {
               </div>
               {waiting.length === 0
                 ? <p className="text-xs text-[#5B6F6B]">Nothing is waiting.{allFailed.length === 0 && " Everything you noted has reached the shop's list."}</p>
-                : <p className="text-xs text-[#5B6F6B]">Safe on this phone. They go by themselves when the internet is back. Don't clear the app's data until then.</p>}
+                : <p className="text-xs text-[#5B6F6B]" data-testid="waiting-safety">{waiting.every((w) => w.safe)
+                  ? "Safe on this phone. They go by themselves when the internet is back. Don't clear the app's data until then."
+                  : "They go by themselves when the internet is back. Some are not safely stored yet: keep Stockbook open until they are sent."}</p>}
               <ul className="mt-2 space-y-1.5">
                 {waiting.map((w) => (
                   <li key={w.key} className="rounded-xl border border-dashed border-[#B7CBC7] bg-[#F5FAF9] px-2.5 py-2" data-testid="waiting-entry">
                     <div className="font-medium break-words">{describe(w)}</div>
                     <div className="text-[11px] text-[#5B6F6B]"><Clock size={11} className="inline mr-1 -mt-0.5" />Noted {when(w.saved_at)}</div>
+                    {!w.safe && <div className="text-xs text-[#B04A3A]" data-testid="not-safe"><AlertTriangle size={12} className="inline mr-1 -mt-0.5" />Not safely stored yet. Closing the app now could lose it.</div>}
                     {w.photo_lost && <div className="text-xs text-[#B04A3A]"><Camera size={12} className="inline mr-1 -mt-0.5" />The photo was not saved: the phone was full. Take it again.</div>}
                   </li>
                 ))}

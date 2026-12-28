@@ -9,6 +9,9 @@ Rules for a step:
 - a step only adds (tables, columns, indexes). Columns are never renamed, dropped or given another meaning in the
   release that starts using their replacement, so the previous version of the app still works on the new database;
 - a step never deletes a shop's records: a table with fewer rows afterwards cancels the step;
+- the whole database is checked before the first step and again inside each step. Damage stops the update: the
+  database stays exactly as it was, the shop keeps working on the old structure, the owner gets an alert, and every
+  start tries again. What to do then: docs/DATABASE_UPDATE_RECOVERY.md;
 - inside a step use conn.execute only (executescript would save half the step).
 
 Version 1 is the database as server.init_db() brings it up to date (all steps from before this file existed).
@@ -34,14 +37,27 @@ class MigrationError(RuntimeError):
     pass
 
 
-def _columns(conn: sqlite3.Connection, table: str) -> set:
+class DamagedDatabase(MigrationError):
+    """The full check found damage; nothing was changed."""
+
+
+def damage(conn: sqlite3.Connection) -> str:
+    """What SQLite's full check finds wrong, as text ("" = the database is whole). Reads only."""
+    try:
+        found = [str(r[0]) for r in conn.execute("PRAGMA integrity_check(5)")]
+    except sqlite3.DatabaseError as e:
+        return str(e) or "The database can't be read"
+    return "" if found == ["ok"] else "; ".join(found) or "The check gave no answer"
+
+
+def columns(conn: sqlite3.Connection, table: str) -> set:
     return {r[1] for r in conn.execute(f'PRAGMA table_info("{table}")')}
 
 
 def add_column(conn: sqlite3.Connection, table: str, column: str, kind: str):
     if not re.fullmatch(r"[a-z_]+", table) or not re.fullmatch(r"[a-z_]+", column):
         raise MigrationError("Bad table or column name")
-    if column not in _columns(conn, table):
+    if column not in columns(conn, table):
         conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
 
@@ -54,7 +70,8 @@ LOG_TIME_COLUMNS = (
     ("noted_at", "TEXT"),        # when the person wrote it (UTC, corrected if the phone's clock was wrong)
     ("noted_at_phone", "TEXT"),  # the same moment exactly as the phone's clock said it
     ("noted_day", "TEXT"),       # the shop's day it was written; unlike logs.date it never moves to a later day
-    ("time_check", "TEXT"),      # ok / corrected (phone clock was wrong) / unknown (arrival time used)
+    ("time_check", "TEXT"),      # verified / corrected / uncertain / arrival (see entry_times.py)
+    ("sent_at_phone", "TEXT"),   # the phone's clock when it was sent, exactly as the phone said it
 )
 
 
@@ -84,6 +101,12 @@ def applied(conn: sqlite3.Connection) -> dict:
     return {r[0]: r[1] for r in conn.execute("SELECT version, name FROM schema_migrations ORDER BY version")}
 
 
+def waiting(conn: sqlite3.Connection, steps: Optional[List[Step]] = None) -> List[Step]:
+    """The steps this database hasn't had yet."""
+    have = applied(conn)
+    return [s for s in (STEPS if steps is None else steps) if s.version not in have]
+
+
 def _counts(conn: sqlite3.Connection) -> dict:
     names = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
     return {n: conn.execute(f'SELECT COUNT(*) FROM "{n}"').fetchone()[0] for n in names if n not in _NOT_COUNTED}
@@ -98,15 +121,14 @@ def run(conn: sqlite3.Connection, build: str = "", finish: Optional[Callable] = 
     if have and max(have) > newest:
         # The app was put back to an earlier version: steps only add, so it still works
         logger.warning("This database is from a newer Stockbook (version %s, this app knows %s)", max(have), newest)
-    todo = [s for s in steps if s.version not in have]
+    todo = waiting(conn, steps)
     if not todo:
         return []
     if conn.in_transaction:
         raise MigrationError("Save the open changes first")
-    problems = [r[0] for r in conn.execute("PRAGMA quick_check(5)")]
-    if problems != ["ok"]:
-        # Adding a column doesn't touch the records, and refusing would close the shop: say it loudly and go on
-        logger.error("Database check before the update found a problem: %s", "; ".join(problems))
+    problem = damage(conn)
+    if problem:
+        raise DamagedDatabase(f"The database is damaged, so it was not updated: {problem}")
     done = []
     for s in todo:
         t0 = time.perf_counter()
@@ -122,13 +144,16 @@ def run(conn: sqlite3.Connection, build: str = "", finish: Optional[Callable] = 
                 finish(conn)
             if not conn.in_transaction:
                 raise MigrationError(f"Step {s.version} saved half of its work")
-            missing = [f"{t}.{c}" for t, c in s.needs if c not in _columns(conn, t)]
+            missing = [f"{t}.{c}" for t, c in s.needs if c not in columns(conn, t)]
             if missing:
                 raise MigrationError(f"Step {s.version} did not add {', '.join(missing)}")
             after = _counts(conn)
             fewer = [f"{t}: {n} to {after.get(t, 0)}" for t, n in before.items() if after.get(t, 0) < n]
             if fewer:
                 raise MigrationError(f"Step {s.version} would lose records ({'; '.join(fewer)})")
+            problem = damage(conn)  # also sees what this step has not saved yet
+            if problem:
+                raise DamagedDatabase(f"Step {s.version} would leave a damaged database: {problem}")
             conn.execute("INSERT INTO schema_migrations (version, name, applied_at, took_ms, app_build) VALUES (?, ?, ?, ?, ?)",
                          (s.version, s.name, datetime.now(timezone.utc).isoformat(), int((time.perf_counter() - t0) * 1000), build))
             conn.execute(f"PRAGMA user_version = {int(s.version)}")

@@ -453,7 +453,31 @@ def get_db():
         yield conn
 
 
+NOT_UPDATED: dict = {}  # shop -> why its database could not be brought to this version (it works on as it was)
+
+
+def _refuse_update(reason):
+    NOT_UPDATED[shops.current()] = str(reason)[:300]
+    logger.error("The database of shop %s was NOT updated and stays as it was: %s", shops.current(), reason)
+
+
+def _damage_before_update() -> str:
+    """A database waiting for an update is checked before anything at all is changed in it."""
+    conn = connect()
+    try:
+        if not migrations.columns(conn, "logs") or not migrations.waiting(conn):
+            return ""  # a new shop, or nothing to update
+        return migrations.damage(conn)
+    except sqlite3.DatabaseError as e:
+        return str(e) or "The database can't be read"
+    finally:
+        conn.close()
+
+
 def init_db():
+    problem = _damage_before_update()
+    if problem:
+        return _refuse_update(f"The database is damaged: {problem}")
     with open_db() as conn:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(SCHEMA)
@@ -555,6 +579,9 @@ def init_db():
     conn = connect()
     try:
         migrations.run(conn, BUILD_ID, finish=_install_undo_triggers)  # see migrations.py; the undo triggers list every column
+        NOT_UPDATED.pop(shops.current(), None)
+    except Exception as e:  # the step was undone as a whole: better a shop on the old structure than a closed one
+        _refuse_update(e)
     finally:
         conn.close()
     _flush_wal()
@@ -1012,8 +1039,8 @@ def create_access_token(user_id: str, role: str, token_version: int = 0, sid: Op
 
 
 def today_str() -> str:
-    # Local time of the shop computer, so a "day" matches the shop's day.
-    return datetime.now().strftime("%Y-%m-%d")
+    # India's day, whatever time zone the server is set to
+    return entry_times.shop_now().strftime("%Y-%m-%d")
 
 
 def new_id() -> str:
@@ -1043,6 +1070,10 @@ def get_current_user(request: Request, conn: sqlite3.Connection = Depends(get_db
     if user.pop("blocked_at"):
         raise HTTPException(status_code=401, detail=BLOCKED_MESSAGE)
     user["must_change"] = bool(user["must_change"])
+    entry_of = request.headers.get("X-Stockbook-For")  # whose entry this is, as the phone wrote it down (offlineQueue.js)
+    if entry_of and entry_of != f"{shops.current()}:{user['id']}":
+        # 401: the login on the phone changed on the way; it keeps the entry for its maker
+        raise HTTPException(status_code=401, detail="This was written under another login. It waits for that person.")
     if user["must_change"] and request.url.path not in MUST_CHANGE_OPEN:
         # 401 (not 403): entries saved on the phone wait for this person instead of being refused
         raise HTTPException(status_code=401, detail=MUST_CHANGE_MESSAGE)
@@ -1728,7 +1759,7 @@ def _shop_numbers(sid: int) -> dict:
     try:
         out["users"] = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         out["medicines"] = conn.execute("SELECT COUNT(*) FROM medicines").fetchone()[0]
-        week = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
+        week = (entry_times.shop_now() - timedelta(days=7)).strftime("%Y-%m-%d")
         out["items_7d"] = conn.execute("SELECT COUNT(*) FROM logs WHERE date >= ?", (week,)).fetchone()[0]
         out["last_item"] = conn.execute("SELECT MAX(date) FROM logs").fetchone()[0]
     except sqlite3.Error:
@@ -1766,7 +1797,7 @@ def owner_change_shop(sid: int, p: ShopChange, admin: dict = Depends(require_own
         raise HTTPException(status_code=400, detail="This is your own shop")
     if s.get("deleted_at"):
         raise HTTPException(status_code=400, detail="This shop is deleted. Restore it first.")
-    today = datetime.now().date()
+    today = entry_times.shop_now().date()
 
     def _later(start: Optional[str], days: int) -> str:
         try:
@@ -4470,7 +4501,7 @@ def _choose_defaults(conn: sqlite3.Connection, touched: set, update_defaults: bo
     suppliers you no longer use don't win just because of old bill counts), most bills first.
     A default the admin picked by hand is kept unless update_defaults; automatic defaults
     follow the data (e.g. when you switch to a new supplier)."""
-    recent = (datetime.now().date() - timedelta(days=365)).strftime("%Y-%m-%d")
+    recent = (entry_times.shop_now().date() - timedelta(days=365)).strftime("%Y-%m-%d")
     for mid in touched:
         current = conn.execute("SELECT default_supplier_id, default_manual FROM medicines WHERE id = ?", (mid,)).fetchone()
         if not current or (current["default_supplier_id"] and current["default_manual"] and not update_defaults):
@@ -4592,7 +4623,7 @@ def run_tally_sync() -> dict:
         with open_db() as conn:
             s = _get_settings(conn, list(TALLY_DEFAULTS))
         url = (s["tally_url"] or TALLY_DEFAULTS["tally_url"]).strip()
-        today = datetime.now().date()
+        today = entry_times.shop_now().date()
         first_sync = not s["tally_last_sync_date"]
         if first_sync:
             base_start = today - timedelta(days=max(1, int(s["tally_history_days"] or 365)))
@@ -4974,9 +5005,10 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
         "client_id": client_id,
         "order_qty": (payload.order_qty or "").strip()[:60],
     }
-    cols = ", ".join(doc.keys())
+    there = migrations.columns(conn, "logs")  # a database that could not be updated doesn't have the newest ones
+    new = {k: v for k, v in doc.items() if k in there}
     try:
-        conn.execute(f"INSERT INTO logs ({cols}) VALUES ({', '.join('?' * len(doc))})", list(doc.values()))
+        conn.execute(f"INSERT INTO logs ({', '.join(new)}) VALUES ({', '.join('?' * len(new))})", list(new.values()))
     except sqlite3.IntegrityError:
         # The same entry sent twice at the same moment: the other one was quicker, and it is asked for again
         raise HTTPException(status_code=503, detail="This entry is being saved already. Please try again.")
@@ -6098,7 +6130,7 @@ def return_days(items: list, show_dates: bool = True) -> list:
     out = {}
     for r in sorted(items, key=lambda r: r.get("created_at") or ""):
         try:
-            d = datetime.fromisoformat(r["created_at"]).astimezone()
+            d = datetime.fromisoformat(r["created_at"]).astimezone(entry_times.SHOP_ZONE)
             key = (d.date().isoformat(), f"{d.day} {d.strftime('%B %Y')}")
         except (KeyError, TypeError, ValueError):
             key = ("", "Date not known")
@@ -6155,7 +6187,7 @@ def _returns_for_export(conn: sqlite3.Connection, payload: ReturnExport):
         raise HTTPException(status_code=404, detail="Not found")
     supplier = items[0]["supplier_name"] or "No supplier"
     safe = re.sub(r"[^A-Za-z0-9]+", "-", supplier).strip("-") or "list"
-    return items, f"Return List — {supplier}", datetime.now().strftime("%d %b %Y"), f"return-list-{safe}"
+    return items, f"Return List — {supplier}", entry_times.shop_now().strftime("%d %b %Y"), f"return-list-{safe}"
 
 
 @api_router.post("/returns/export/docx")
@@ -7718,9 +7750,12 @@ def backup_restore(file: UploadFile = File(...), password: str = Form(""), admin
             c = sqlite3.connect(str(db_file))
             c.execute("SELECT count(*) FROM users").fetchone()
             c.execute("SELECT count(*) FROM logs").fetchone()
+            problem = migrations.damage(c)
             c.close()
         except sqlite3.Error:
             raise HTTPException(status_code=400, detail="This file is not a Stockbook backup.")
+        if problem:
+            raise HTTPException(status_code=400, detail="This backup is damaged, so nothing was changed. Please choose an older backup.")
         _backup_shop()  # safety copy of the current data
         with open_db() as c0:  # the person restoring keeps their login (another shop's backup has other people)
             me_before = c0.execute("SELECT * FROM users WHERE id = ?", (admin["id"],)).fetchone()
@@ -8377,9 +8412,11 @@ def run_monitor(heavy: Optional[bool] = None, send: bool = True) -> dict:
             monitor.check_errors(list(_server_errors), now),
         ]
         last = json.loads(st["monitor_last"] or "{}")
-        slow = ("Database health", "HTTPS certificate", "Website", "Phone app updates")
+        slow = ("Database health", "Database update", "HTTPS certificate", "Website", "Phone app updates")
         if heavy:
             checks.append(monitor.check_database(conn))
+            checks.append(monitor.check_database_updates(
+                [((shops.get(sid) or {}).get("name") or f"shop {sid}", why) for sid, why in sorted(NOT_UPDATED.items())]))
             checks.append(monitor.check_certificate(st["site_host"], now))
             checks.append(monitor.check_website(st["site_host"]))
             checks.append(monitor.check_android_app(local=upkeep.apk_info(APK_DIR), problem=upkeep.last_apk_problem()))

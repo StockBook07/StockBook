@@ -1,6 +1,7 @@
 import axios from "axios";
 import { savedCopyAdapter } from "./savedCopy";
 import { serverSaid } from "./phoneClock";
+import { renewToken } from "./loginToken";
 
 // Empty by default: the backend serves this app, so API calls go to the same address.
 export const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "";
@@ -29,9 +30,12 @@ api.interceptors.request.use((config) => {
     config.alwaysFresh = true;
     return config;
   }
-  const token = localStorage.getItem("access_token");
+  // asLogin { key, token }: an entry kept on the phone goes only as the person who made it (see offlineQueue.js),
+  // also when the login changes between asking and sending; the server checks the name too
+  const token = config.asLogin ? config.asLogin.token : localStorage.getItem("access_token");
   config.headers = config.headers || {};
   if (token) config.headers.Authorization = `Bearer ${token}`;
+  if (config.asLogin) config.headers["X-Stockbook-For"] = config.asLogin.key;
   const device = deviceId();
   if (device) config.headers["X-Device-Id"] = device;
   // This app's way of sending the shortage list (offline entries kept with their maker, see offlineQueue.js).
@@ -75,7 +79,7 @@ api.interceptors.response.use((res) => { noteTime(res); return res; }, (error) =
 // A login from before devices were listed gets its own key from /auth/me: keep it
 api.interceptors.response.use((res) => {
   if (!res.fromSavedCopy && res.data?.token && /\/auth\/me$/.test(res.config?.url || "") && !ownLogin) {
-    localStorage.setItem("access_token", res.data.token);
+    renewToken(res.data.token, String(res.config.headers?.Authorization || "").replace(/^Bearer /, "") || null);
   }
   return res;
 });
