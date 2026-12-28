@@ -217,6 +217,10 @@ const HI = {
   "Paste list": "सूची पेस्ट करें",
   "Notebook photo": "कॉपी की फ़ोटो",
   "Notebook photo to list": "कॉपी की फ़ोटो से सूची",
+  "WhatsApp app didn't open?": "WhatsApp ऐप नहीं खुला?",
+  "Open in browser": "ब्राउज़र में खोलें",
+  "WhatsApp opened in the browser": "WhatsApp ब्राउज़र में खुला",
+  "Use the app": "ऐप में खोलें",
   "Text size": "अक्षरों का आकार",
   "Bigger or smaller letters, for this phone or computer only": "बड़े या छोटे अक्षर, सिर्फ़ इस फ़ोन या कंप्यूटर पर",
   "Remove code": "कोड हटाएँ",
@@ -226,7 +230,7 @@ const HI = {
   "Reading the photo…": "फ़ोटो पढ़ी जा रही है…",
   "Paste from clipboard": "क्लिपबोर्ड से पेस्ट करें",
   "Next: check items": "आगे: आइटम जाँचें",
-  "Paste the list here…": "सूची यहाँ पेस्ट करें…",
+  "Paste the list here, or speak it…": "सूची यहाँ पेस्ट करें, या बोलें…",
   "Add items": "आइटम जोड़ें",
   "Add medicine": "दवाई जोड़ें",
   "Add this item": "यह आइटम जोड़ें",
@@ -242,6 +246,8 @@ const HI = {
   "Point the camera at the barcode on the pack": "कैमरा पैक के बारकोड पर रखें",
   "Not read clearly — please check": "साफ़ नहीं पढ़ा — कृपया जाँचें",
   "Did you mean": "क्या आपका मतलब",
+  "Sounds like": "सुनने में मिलते-जुलते नाम",
+  "Tap the right one, or press Enter again to keep what you typed": "सही नाम पर टैप करें, या लिखा हुआ रखने के लिए फिर से Enter दबाएँ",
 
   // Rates & supplier link
   "₹ Rates": "₹ रेट",

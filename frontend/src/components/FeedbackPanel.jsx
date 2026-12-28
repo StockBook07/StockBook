@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Loader2, MessageCircle, Phone, Plus, Trash2 } from "lucide-react";
+import { Loader2, MessageCircle, Phone, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { api, formatApiError } from "../lib/api";
 import { contactPhone, contactWhatsapp } from "../lib/appFeatures";
+import { onReturn } from "../lib/master";
 import { whatsappUrl, openExternal } from "../lib/device";
 import { askConfirm } from "./ConfirmDialog";
 
@@ -12,19 +13,28 @@ const when = (iso) => new Date(iso).toLocaleString([], { day: "numeric", month: 
 export default function FeedbackPanel({ onSeen }) {
   const [d, setD] = useState(null);
   const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const loading = useRef(false);
+  const fresh = useRef(new Set()); // the "NEW" marks stay on this screen until it is opened again
   const load = useCallback(async () => {
+    if (loading.current) return;
+    loading.current = true;
+    setBusy(true);
     setFailed(false);
     try {
       const { data } = await api.get("/master/feedback");
+      const unread = data.items.filter((f) => !f.read_at);
+      unread.forEach((f) => fresh.current.add(f.id));
       setD(data);
-      // Seen now; the "New" marks stay on this screen until it is opened again
-      if (data.items.some((f) => !f.read_at)) {
+      if (unread.length) {
         const { data: r } = await api.post("/master/feedback/read", { up_to: data.items[0].id });
         onSeen(r.unread);
       }
     } catch { setFailed(true); }
+    loading.current = false;
+    setBusy(false);
   }, [onSeen]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); return onReturn(load); }, [load]);
 
   const remove = async (f) => {
     if (!(await askConfirm(`Delete the feedback from ${f.shop}? It can't be brought back.`))) return;
@@ -42,6 +52,12 @@ export default function FeedbackPanel({ onSeen }) {
   }
   return (
     <>
+      <div className="mb-3 flex items-center gap-3">
+        <button type="button" onClick={load} disabled={busy} data-testid="feedback-refresh"
+          className="pill-btn inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-[#D6D3EE] text-sm text-[#3B2F8F] disabled:opacity-60">
+          <RefreshCw size={14} className={busy ? "animate-spin" : ""} /> Refresh</button>
+        {failed && <span className="text-sm text-[#B42318]">Couldn't refresh. Check the internet.</span>}
+      </div>
       {d.items.length === 0 ? (
         <p className="bg-white rounded-2xl border border-[#E4E1F5] p-5 text-sm text-[#5C5A7A]" data-testid="feedback-empty">No feedback yet. Shops send it from Settings → Features.</p>
       ) : (
@@ -53,7 +69,7 @@ export default function FeedbackPanel({ onSeen }) {
                 <div className="flex items-start gap-2">
                   <div className="flex-1 min-w-0">
                     <p className="font-semibold text-[#1E1A4D] break-words">{f.shop}
-                      {!f.read_at && <span className="ml-2 align-middle text-[0.625rem] font-bold text-[#B45309] bg-[#FEF3C7] rounded-full px-1.5 py-0.5">NEW</span>}</p>
+                      {fresh.current.has(f.id) && <span className="ml-2 align-middle text-[0.625rem] font-bold text-[#B45309] bg-[#FEF3C7] rounded-full px-1.5 py-0.5">NEW</span>}</p>
                     <p className="text-xs text-[#5C5A7A] break-words">{when(f.at)} · {f.phone}
                       {" · "}Account: {f.account || "deleted shop"}{f.sent_by && ` (${f.sent_by})`}</p>
                   </div>

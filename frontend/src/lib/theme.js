@@ -187,7 +187,9 @@ export function applyTheme(choice = getThemeChoice()) {
   root.classList.toggle("dark", mode === "dark");
   root.style.colorScheme = mode;
   root.style.background = "";
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", mode === "dark" ? "#121513" : "#0F766E");
+  // The title bar: a page with its own bar colour (data-bar) keeps it in light and dark
+  const bar = document.querySelector('meta[name="theme-color"]');
+  bar?.setAttribute("content", bar.dataset.bar || (mode === "dark" ? "#121513" : "#0F766E"));
   try { window.StockbookAndroid?.setDarkBars?.(mode === "dark"); } catch { /* old app */ }
   return mode;
 }

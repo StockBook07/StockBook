@@ -21,6 +21,15 @@ function open(saved, answer) {
   on.fetch({ request: req, respondWith: (p) => { shown = p; }, waitUntil: (p) => waits.push(p) });
   return { shown, done: Promise.all(waits) };
 }
+function install(event) {
+  const on = {};
+  const waits = [];
+  const self = { addEventListener: (name, fn) => { on[name] = fn; }, skipWaiting: async () => {} };
+  const caches = { open: async () => ({ addAll: async () => {} }) };
+  new Function("self", "caches", code)(self, caches); // eslint-disable-line no-new-func
+  on.install({ waitUntil: (p) => waits.push(p), ...event });
+  return Promise.all(waits);
+}
 const page = (name) => ({ ok: true, page: name, clone: () => ({ page: name }) });
 
 test("the saved page opens at once and the newest is saved for next time", async () => {
@@ -45,4 +54,16 @@ test("nothing saved yet: the page comes from the server", async () => {
   expect((await shown).page).toBe("new");
   await done;
   expect(saved["/"]).toBe("new");
+});
+
+test("opening a page never asks the internet beside the saved page (the Android app showed that as \"Can't reach Stockbook\")", async () => {
+  const rules = [];
+  await install({ addRoutes: async (r) => { rules.push(r); } });
+  expect(rules).toEqual([{ condition: { requestMode: "navigate" }, source: "fetch-event" }]);
+});
+
+test("a browser without that rule, or refusing it, still installs", async () => {
+  await install({});
+  await install({ addRoutes: async () => { throw new TypeError("unknown source"); } });
+  await install({ addRoutes: () => { throw new TypeError("unknown source"); } });
 });

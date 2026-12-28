@@ -5,6 +5,7 @@ import { api, formatApiError } from "../lib/api";
 import { copyText } from "../lib/money";
 import SettingsSection from "./SettingsSection";
 import PasswordInput from "./PasswordInput";
+import { whatsappUrl, openExternal } from "../lib/device";
 
 const PER_PHOTO = 0.3; // about ₹0.30 a photo on Google's price (Dec 2026)
 const input = "px-3 py-2 rounded-xl border border-[#D9E6E3] bg-white text-sm";
@@ -99,7 +100,7 @@ function OwnerCard({ v, setV }) {
   const share = (s, code) => {
     const msg = `Your Stockbook plan code: ${code}\nOpen Stockbook → Settings → Notebook photo to list, and type this code.`;
     const phone = (s.phone || "").replace(/\D/g, "");
-    window.open(`https://wa.me/${phone.length === 10 ? `91${phone}` : phone}?text=${encodeURIComponent(msg)}`, "_blank");
+    openExternal(whatsappUrl(phone.length === 10 ? `91${phone}` : phone, msg));
   };
   const addShop = async () => {
     const data = await call(() => api.post("/hq/shops", shop), "Shop added");

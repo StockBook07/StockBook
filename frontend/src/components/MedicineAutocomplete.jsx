@@ -4,7 +4,7 @@ import { api } from "../lib/api";
 import { capFirst } from "../lib/text";
 import { markPicked } from "../lib/tally";
 import { searchMedicines, refreshMedicines } from "../lib/medIndex";
-import { searchKey } from "../lib/search";
+import { enoughForNear, withNear } from "../lib/suggest";
 import { loginNumber } from "../lib/savedCopy";
 
 // Answers already fetched: going back (backspace) or typing the same thing again is instant.
@@ -59,9 +59,13 @@ export default function MedicineAutocomplete({
     keyMove.current = false;
   }, [highlight]);
   useEffect(() => { if (listRef.current) listRef.current.scrollTop = 0; }, [suggestions]); // new results: start at the top
+  const [asking, setAsking] = useState(null); // Enter was pressed on this text, but only names that sound like it were found
+  const pointed = useRef(null); // id of the suggestion chosen with the arrow keys or the mouse
   const picked = useRef(null); // name just chosen from the list: don't open the list again for it
 
   useEffect(() => {
+    setAsking(null);
+    pointed.current = null;
     if (!value || value.trim().length < 1) {
       setSuggestions([]);
       setOpen(false);
@@ -70,15 +74,16 @@ export default function MedicineAutocomplete({
     if (picked.current !== null && value === picked.current) { setOpen(false); return; }
     picked.current = null;
     const key = (returns ? "r:" : "") + value.trim().toLowerCase();
-    const show = (data) => { setSuggestions(data); setOpen(true); setHighlight(0); setShown(40); };
+    // Names that only sound or are spelt nearly like it are never highlighted by themselves (-1): Enter must not take one
+    const show = (data) => { setSuggestions(data); setOpen(true); setHighlight(data[0]?.near ? -1 : 0); setShown(40); };
     const hit = cached(key);
     if (hit) { show(hit); return; }
     // Instant: searched on this device. The server is asked too only for what it adds:
     // close spellings when little matched, and the MRP / packing on the Item Return List.
     const local = searchMedicines(value);
     if (local) {
-      show(local);
-      const fewMatches = local.length < 8 && searchKey(value).length >= 4;
+      const fewMatches = local.length < 8 && enoughForNear(value);
+      show(fewMatches ? withNear(value, local) : local);
       if (!returns && !fewMatches) { remember(key, local); return; }
     }
     let cancel = false;
@@ -86,13 +91,16 @@ export default function MedicineAutocomplete({
     const t = setTimeout(async () => {
       if (mine !== loginNumber()) return;
       try {
-        const { data } = await api.get(`/medicines/suggest`, { params: { q: value, ...(returns ? { returns: true } : {}) }, timeout: 5000, noRetry: true });
+        const answer = await api.get(`/medicines/suggest`, { params: { q: value, ...(returns ? { returns: true } : {}) }, timeout: 5000, noRetry: true });
         if (mine !== loginNumber()) return; // logged out or another login meanwhile: not theirs to see or keep
+        const data = withNear(value, answer.data);
         remember(key, data);
         if (!cancel) {
           setSuggestions(data);
           setOpen(true);
-          if (!local) { setHighlight(0); setShown(40); }
+          const at = data.findIndex((m) => m.id === pointed.current); // the one the arrow keys are on stays chosen
+          setHighlight(at >= 0 ? at : data[0]?.near ? -1 : 0);
+          if (!local) setShown(40);
         }
       } catch (err) {
         console.error("Medicine suggest failed:", err);
@@ -109,7 +117,7 @@ export default function MedicineAutocomplete({
     return () => document.removeEventListener("mousedown", onClickOutside);
   }, []);
 
-  const pick = (s) => {
+  const pick = ({ near, ...s }) => {
     picked.current = s.name;
     onSelect(s);
     setOpen(false);
@@ -131,14 +139,22 @@ export default function MedicineAutocomplete({
     let data = cached(key);
     if (!data) { const local = searchMedicines(typed); if (local && local.length) data = local; }
     if (!data) {
-      try { data = (await api.get(`/medicines/suggest`, { params: { q: typed, ...(returns ? { returns: true } : {}) }, timeout: 5000, noRetry: true })).data; if (mine === loginNumber()) remember(key, data); }
-      catch { data = []; }
+      try { data = withNear(typed, (await api.get(`/medicines/suggest`, { params: { q: typed, ...(returns ? { returns: true } : {}) }, timeout: 5000, noRetry: true })).data); if (mine === loginNumber()) remember(key, data); }
+      catch { data = withNear(typed, []); }
       if (mine !== loginNumber()) return; // logged out or another login meanwhile: nothing is chosen or kept
     }
-    if (data.length) pick(data[0]); else onEnter(typed);
+    if (data.length && !data[0].near) pick(data[0]);
+    else if (data.length && asking !== value) { setSuggestions(data); setHighlight(-1); setOpen(true); setAsking(value); }
+    else onEnter(typed);
   };
 
   const handleKey = (e) => {
+    // Only names that sound like it: the first Enter asks to choose, a second Enter keeps what was typed
+    if (e.key === "Enter" && open && suggestions.length > 0 && highlight < 0 && asking !== value) {
+      e.preventDefault();
+      setAsking(value);
+      return;
+    }
     if (onEnter && e.key === "Enter" && !(open && suggestions[highlight])) {
       if (!value.trim() || (picked.current !== null && value === picked.current)) return;
       e.preventDefault();
@@ -147,8 +163,9 @@ export default function MedicineAutocomplete({
     }
     if (!open || suggestions.length === 0) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") keyMove.current = true;
-    if (e.key === "ArrowDown") { e.preventDefault(); setHighlight((h) => Math.min(h + 1, suggestions.length - 1)); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); setHighlight((h) => Math.max(h - 1, 0)); }
+    const point = (i) => { e.preventDefault(); setHighlight(i); pointed.current = suggestions[i].id; };
+    if (e.key === "ArrowDown") point(Math.min(highlight + 1, suggestions.length - 1));
+    else if (e.key === "ArrowUp") point(Math.max(highlight - 1, 0));
     else if (e.key === "Enter" && suggestions[highlight]) {
       e.preventDefault();
       markPicked(e);
@@ -185,14 +202,20 @@ export default function MedicineAutocomplete({
           className="absolute z-20 left-0 right-0 mt-2 max-h-80 overflow-y-auto rounded-2xl bg-white border border-[#D9E6E3] shadow-[0_10px_30px_rgba(74,93,78,0.12)]"
         >
           {suggestions.slice(0, Math.max(shown, highlight + 10)).map((s, i) => (
+            <React.Fragment key={s.id}>
+            {s.near && !suggestions[i - 1]?.near && (
+              <li data-testid="sounds-like" className="px-5 pt-2.5 pb-1.5 text-xs text-[#7A5A10] bg-[#FFF8E6] border-b border-[#EAF3F1]" onMouseDown={(e) => e.preventDefault()}>
+                <span className="font-semibold">Sounds like</span>
+                {asking === value && highlight < 0 && <span> · <span>Tap the right one, or press Enter again to keep what you typed</span></span>}
+              </li>
+            )}
             <li
-              key={s.id}
               data-testid={`suggestion-${s.id}`}
               className={`px-5 py-3 cursor-pointer flex items-baseline justify-between gap-4 border-b border-[#EAF3F1] last:border-b-0 ${
                 i === highlight ? "bg-[#EAF3F1]" : "hover:bg-[#F5FAF9]"
               }`}
               onMouseDown={(e) => { e.preventDefault(); pick(s); }}
-              onMouseEnter={() => setHighlight(i)}
+              onMouseEnter={() => { if (!s.near) { setHighlight(i); pointed.current = s.id; } }} // a mouse resting there must not make Enter take a sound-alike
             >
               <div className="min-w-0">
                 <div className="font-medium text-[#1A2E2C]">{s.name}</div>
@@ -205,6 +228,7 @@ export default function MedicineAutocomplete({
                 </div>
               )}
             </li>
+            </React.Fragment>
           ))}
         </ul>
       )}

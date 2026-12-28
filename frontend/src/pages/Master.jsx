@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Crown, Store, Sparkles, Server, UserCog, LogOut, KeyRound, Smartphone, Mail, Download, Monitor, MessageSquare } from "lucide-react";
 import { api, API, formatApiError } from "../lib/api";
-import { MASTER_TOKEN, MASTER_LOGIN_ENDED } from "../lib/master";
+import { MASTER_TOKEN, MASTER_LOGIN_ENDED, onReturn } from "../lib/master";
 import PasswordInput from "../components/PasswordInput";
 import InstallAppButton from "../components/InstallAppButton";
 import MasterInstallButton, { canOfferDesktop } from "../components/MasterInstallButton";
@@ -280,7 +280,12 @@ function Unread({ n, corner }) {
 function MasterHome({ me, onOut, onToken }) {
   const [tab, setTab] = useState(() => sessionStorage.getItem("master-tab") || "shops");
   const [unread, setUnread] = useState(0);
-  useEffect(() => { api.get("/master/feedback/unread").then((r) => setUnread(r.data.unread)).catch(() => {}); }, []);
+  useEffect(() => {
+    if (tab === "feedback") return undefined; // the tab itself loads the list and sets the count
+    const count = () => api.get("/master/feedback/unread").then((r) => setUnread(r.data.unread)).catch(() => {});
+    count();
+    return onReturn(count);
+  }, [tab]);
   const pick = (t) => { setTab(t); sessionStorage.setItem("master-tab", t); window.scrollTo(0, 0); };
   return (
     <div className="min-h-screen bg-[#F6F5FC] pb-24 md:pb-10">
