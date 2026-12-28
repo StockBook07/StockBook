@@ -15,3 +15,33 @@ test("requests carry the sync version and the device id", async () => {
   expect(get("X-Stockbook-Sync")).toBe("2");
   expect(get("X-Device-Id")).toBeTruthy();
 });
+
+test("a kept entry goes with its maker's login, whatever login is stored by then", async () => {
+  const { api } = require("./api");
+  let seen = null;
+  api.defaults.adapter = async (config) => { seen = config.headers; return { data: {}, status: 200, statusText: "OK", headers: {}, config }; };
+  localStorage.setItem("access_token", "old");
+  const going = api.post("/logs", {}, { asLogin: { key: "1:ravi", token: "ravis" } });
+  localStorage.setItem("access_token", "mohans");
+  await going;
+  expect(seen.get("Authorization")).toBe("Bearer ravis");
+  expect(seen.get("X-Stockbook-For")).toBe("1:ravi");
+  await api.post("/logs", {});
+  expect(seen.get("Authorization")).toBe("Bearer mohans");
+  expect(seen.get("X-Stockbook-For")).toBeFalsy();
+});
+
+test("a late answer about the earlier login never brings its key back", async () => {
+  const { api } = require("./api");
+  const key = (sub, n) => `h.${btoa(JSON.stringify({ sub, n }))}.s`;
+  let answer;
+  api.defaults.adapter = (config) => new Promise((r) => { answer = (token) => r({ data: { token }, status: 200, statusText: "OK", headers: {}, config }); });
+  const ask = async (then) => { const p = api.get("/auth/me"); await new Promise((r) => setTimeout(r)); then(); await p; };
+  localStorage.setItem("access_token", key("ravi", 1));
+  await ask(() => { localStorage.setItem("access_token", key("mohan", 1)); answer(key("ravi", 2)); });
+  expect(localStorage.getItem("access_token")).toBe(key("mohan", 1));
+  await ask(() => answer(key("mohan", 2))); // the same person: the newer key is kept
+  expect(localStorage.getItem("access_token")).toBe(key("mohan", 2));
+  await ask(() => { localStorage.removeItem("access_token"); answer(key("mohan", 3)); }); // logged out meanwhile
+  expect(localStorage.getItem("access_token")).toBeNull();
+});

@@ -3,6 +3,7 @@ import { api } from "../lib/api";
 import { setBackgroundAlerts } from "../lib/device";
 import { clearSavedCopies } from "../lib/savedCopy";
 import { refreshDaily } from "../lib/daily";
+import { renewToken } from "../lib/loginToken";
 import { setQueueOwner, mineWaiting, failed as failedEntries } from "../lib/offlineQueue";
 
 const AuthContext = createContext(null);
@@ -37,7 +38,7 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     const ended = () => { clearSavedCopies(); setUser(false); };
     const fresh = (e) => {
-      if (e.detail?.token) localStorage.setItem("access_token", e.detail.token); // a new key for this device
+      if (e.detail?.token) renewToken(e.detail.token); // a new key for this device
       setUser((u) => (u && e.detail?.id === u.id ? e.detail : u));
     };
     window.addEventListener("stockbook-login-ended", ended);

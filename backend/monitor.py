@@ -181,6 +181,16 @@ def check_database(conn) -> Tuple[str, list]:
     return "Database health", []
 
 
+def check_database_updates(refused: list) -> Tuple[str, list]:
+    """refused: (shop, reason) whose database could not be brought to the newest version."""
+    if not refused:
+        return "Database update", []
+    return "Database update", [issue("db-not-updated", "critical", "A database could not be updated",
+                                     "; ".join(f"{name}: {why}" for name, why in refused[:5]),
+                                     "Nothing was changed in it and the shop can still work. Do not delete anything. Download a full "
+                                     "backup now and ask for help: docs/DATABASE_UPDATE_RECOVERY.md has the steps.", 6)]
+
+
 def check_certificate(host: str, now: Optional[float] = None) -> Tuple[str, list]:
     """Days until the https certificate of the site runs out (Caddy renews it by itself; this warns if that fails)."""
     host = (host or "").strip().lower()

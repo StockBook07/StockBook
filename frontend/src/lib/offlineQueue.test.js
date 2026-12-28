@@ -164,8 +164,11 @@ describe("9. login has ended (expired session)", () => {
   test("entries are kept for when the person logs in again", async () => {
     loginAs(RAVI);
     q.enqueue({ medicine_name: "Z", client_id: "c7" });
+    const toLogin = jest.fn();
+    window.addEventListener("stockbook-login-ended", toLogin, { once: true });
     api.post.mockRejectedValueOnce(refused(401, "Login expired"));
     await q.flush();
+    expect(toLogin).toHaveBeenCalled(); // the app shows the login page
     expect(q.pending().length).toBe(1);
     expect(failedCount()).toBe(0);
   });
@@ -179,6 +182,7 @@ describe("10/11. repeated sync and duplicates", () => {
     api.post.mockImplementationOnce(() => new Promise((r) => { release = () => r({ data: { id: "1" } }); }));
     const first = q.flush();
     const second = await q.flush(); // while the first is still sending
+    await new Promise((r) => setTimeout(r));
     release();
     expect(second).toBe(0);
     expect(await first).toBe(1);

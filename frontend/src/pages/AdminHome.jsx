@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import FindBox from "../components/FindBox";
-import { newClientId, enqueue, isNetworkError, blobToDataUrl, sendOrKeep, withPendingChanges } from "../lib/offlineQueue";
+import { noteEntry, tellAboutNote, sendOrKeep, withPendingChanges } from "../lib/offlineQueue";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import { toast } from "sonner";
 import { Download, Copy, CopyPlus, Trash2, PackageOpen, Pencil, LayoutGrid, List, Plus, Check, Camera, MessageCircle, AlertTriangle, Pin, PinOff, Search, X, ImagePlus, Send, Link2, ChevronDown, ChevronUp, Forward, Eye, EyeOff, MoreHorizontal } from "lucide-react";
@@ -27,11 +27,12 @@ import { undoToast } from "../lib/undo";
 import { rangeIds } from "../lib/range";
 import { checkAlreadyNoted } from "../lib/duplicate";
 import { smartMatch } from "../lib/search";
-import { shrinkPhoto, uploadLogPhoto } from "../lib/photo";
+import { shrinkPhoto } from "../lib/photo";
 import { whatsappUrl, openExternal, saveDownload } from "../lib/device";
 import { askConfirm } from "../components/ConfirmDialog";
 import { CATEGORIES, SectionSwitch } from "../lib/categories";
 import { tallyKeys, focusField } from "../lib/tally";
+import LateNote from "../components/LateNote";
 import CompanyInput from "../components/CompanyInput";
 import { capFirst } from "../lib/text";
 import { editOnDoubleClick } from "../lib/dblclick";
@@ -110,7 +111,6 @@ function AdminQuickAdd({ onSaved }) {
   const submitAdd = async () => {
     if (saving) return;
     setSaving(true);
-    let body = null;
     try {
       const verdict = await checkAlreadyNoted({ medicineId: selected?.id, name: selected?.name || name.trim(), quantity, isAdmin: true });
       if (verdict === "cancel") return;
@@ -119,30 +119,19 @@ function AdminQuickAdd({ onSaved }) {
         setName(""); setSelected(null); setQuantity(""); closeQty(); onSaved();
         return;
       }
-      body = {
+      const body = {
         medicine_id: selected?.id || null, medicine_name: selected?.name || name.trim(),
         quantity: quantity.trim(), category: quickCategory || null, urgent: urgentOn && urgent, company: company.trim() || null,
-        client_id: newClientId(),
       };
-      const { data } = await api.post("/logs", body);
-      if (photo) {
-        try { await uploadLogPhoto(data.id, await shrinkPhoto(photo)); }
-        catch { toast.error("Saved, but the photo didn't upload"); }
-      }
-      toast.success(urgentOn && urgent ? "Added as urgent" : "Added");
+      // Written on this phone first, then sent: no internet, a restart or a closed app loses nothing
+      const result = await noteEntry(body, photo ? shrinkPhoto(photo) : null);
+      if (result.status === "sent") toast.success(urgentOn && urgent ? "Added as urgent" : "Added");
+      tellAboutNote(result);
       setName(""); setSelected(null); setQuantity("");
       closeQty();
-      onSaved();
+      if (result.status === "sent") onSaved();
     } catch (err) {
-      if (body && isNetworkError(err)) {
-        // No internet: keep it on this phone; it is sent by itself when the internet is back
-        let photoData = null;
-        if (photo) { try { photoData = await blobToDataUrl(await shrinkPhoto(photo)); } catch { /* without photo */ } }
-        enqueue(body, photoData);
-        toast("No internet — saved on this phone. It will be sent automatically.", { duration: 6000 });
-        setName(""); setSelected(null); setQuantity("");
-        closeQty();
-      } else toast.error(formatApiError(err.response?.data?.detail));
+      toast.error(formatApiError(err.response?.data?.detail), { duration: err.notSaved ? 12000 : undefined });
     }
     finally { setSaving(false); }
   };
@@ -922,6 +911,7 @@ export default function AdminHome() {
                   <div className="text-[0.8125rem] text-[#5B6F6B] leading-snug">
                     by {log.added_by_name}
                     {otherLists.length > 0 && <span className="block">Also in: {otherLists.map((s) => s.name).join(", ")}</span>}
+                    <LateNote log={log} />
                   </div>
                   <div className="flex items-center gap-1.5 mt-2">
                     <button data-testid={`send-to-${key}`} onClick={() => { setAddingFor(null); setSendingFor(sendingFor === key ? null : key); }}
@@ -1184,9 +1174,10 @@ export default function AdminHome() {
                       {l.date}
                       {l.created_at && (
                         <span className="text-xs text-[#5B6F6B] ml-1">
-                          {new Date(l.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                          {new Date(l.noted_at || l.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                         </span>
                       )}
+                      <LateNote log={l} />
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
                       <button onClick={() => openEdit(l)} className="p-1.5 rounded-full text-[#5B6F6B] hover:text-[#1A2E2C] hover:bg-[#EAF3F1]" title="Edit"><Pencil size={14} /></button>
