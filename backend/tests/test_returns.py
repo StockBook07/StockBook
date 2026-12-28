@@ -148,7 +148,7 @@ def test_export_with_or_without_item_dates(tmp_path, monkeypatch):
     """show_dates false: no heading for each day in the Word and PDF files, only today's date at the top."""
     import io
     import zipfile
-    from datetime import datetime
+    import entry_times
     server = make_app(tmp_path, monkeypatch)
     items = [{"medicine_name": "LATER", "quantity": "1", "mrp": "5", "created_at": "2026-12-09T06:00:00+00:00"},
              {"medicine_name": "FIRST", "quantity": "2", "mrp": "9", "created_at": "2026-12-04T06:00:00+00:00"}]
@@ -158,7 +158,7 @@ def test_export_with_or_without_item_dates(tmp_path, monkeypatch):
     with TestClient(server.app) as c:
         a, _, _ = logins(c)
         rid = c.post("/api/returns", json={"supplier_name": "GARG", "medicine_name": "CROCIN", "quantity": "2", "mrp": "9"}, headers=a).json()["id"]
-        now = datetime.now()
+        now = entry_times.shop_now()
         day, top = f"{now.day} {now.strftime('%B %Y')}", now.strftime("%d %b %Y")
 
         def word(**extra):
