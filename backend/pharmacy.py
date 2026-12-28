@@ -12,7 +12,6 @@
 - Two-way Tally: new medicines and supplier orders sent to Tally (the Tally computer's upload script
   takes them and puts them in Tally), with the answer from Tally shown here.
 """
-import entry_times
 import json
 import re
 import sqlite3
@@ -174,7 +173,7 @@ def _now() -> str:
 
 
 def _today() -> str:
-    return entry_times.shop_now().strftime("%Y-%m-%d")
+    return datetime.now().strftime("%Y-%m-%d")
 
 
 def clean_phone(p: str) -> str:
@@ -275,7 +274,7 @@ def mark_in_tally(conn: sqlite3.Connection, items: list, key_fn):
 def expiry_list(conn: sqlite3.Connection, months: int, find_supplier) -> dict:
     """Batches expiring within `months` (or already expired) that are probably still on the shelf.
     With Tally's closing stock: the stock is taken to be from the newest bills (first in, first out)."""
-    limit = (entry_times.shop_now().date() + timedelta(days=31 * months)).strftime("%Y-%m-%d")
+    limit = (date.today() + timedelta(days=31 * months)).strftime("%Y-%m-%d")
     done = {r["key"]: r["action"] for r in conn.execute("SELECT key, action FROM expiry_done")}
     stock = stock_map(conn)
     have_stock = bool(stock)
@@ -295,7 +294,7 @@ def expiry_list(conn: sqlite3.Connection, months: int, find_supplier) -> dict:
                 left -= take
             else:
                 take = None
-                if ln["date"] and ln["date"] < (entry_times.shop_now().date() - timedelta(days=540)).strftime("%Y-%m-%d"):
+                if ln["date"] and ln["date"] < (date.today() - timedelta(days=540)).strftime("%Y-%m-%d"):
                     continue  # bought long ago: probably sold
             if not ln["expiry"] or ln["expiry"] > limit:
                 continue
@@ -495,7 +494,7 @@ def make_router(d) -> APIRouter:
     def lost_sales(days: int = 30, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
         """Most asked-for items that weren't in stock (each noted item = one time a customer asked)."""
         days = max(1, min(days, 730))
-        since = (entry_times.shop_now().date() - timedelta(days=days - 1)).strftime("%Y-%m-%d")
+        since = (date.today() - timedelta(days=days - 1)).strftime("%Y-%m-%d")
         rows = conn.execute(
             "SELECT COALESCE(l.medicine_id, 'n:' || sbkey(l.medicine_name)) AS k, MAX(l.medicine_name) AS name,"
             " COUNT(*) AS times, COUNT(DISTINCT l.date) AS days, MAX(l.date) AS last, MIN(l.date) AS first,"
@@ -604,7 +603,7 @@ def make_router(d) -> APIRouter:
         if not p.customer.strip():
             raise HTTPException(status_code=400, detail="Customer name is needed")
         every = max(1, min(p.every_days, 365))
-        due = _date_ok(p.next_due) or (entry_times.shop_now().date() + timedelta(days=every)).strftime("%Y-%m-%d")
+        due = _date_ok(p.next_due) or (date.today() + timedelta(days=every)).strftime("%Y-%m-%d")
         rid = new_id()
         conn.execute("INSERT INTO refills (id, customer, phone, medicines, every_days, next_due, note, created_at, added_by_name)"
                      " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -642,7 +641,7 @@ def make_router(d) -> APIRouter:
     def refill_done(rid: str, user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db)):
         """The customer took the medicines: the next reminder is due after `every_days` from today."""
         x = _refill(conn, rid)
-        nxt = (entry_times.shop_now().date() + timedelta(days=x["every_days"])).strftime("%Y-%m-%d")
+        nxt = (date.today() + timedelta(days=x["every_days"])).strftime("%Y-%m-%d")
         conn.execute("UPDATE refills SET last_done = ?, next_due = ?, reminded_at = NULL WHERE id = ?", (_today(), nxt, rid))
         log(conn, user, "Refill given", x["customer"])
         return _refill(conn, rid)
@@ -738,7 +737,7 @@ def make_router(d) -> APIRouter:
     # ----- Schedule H1 register -----
     @r.get("/h1")
     def list_h1(month: str = "", user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db)):
-        month = month or entry_times.shop_now().strftime("%Y-%m")
+        month = month or datetime.now().strftime("%Y-%m")
         rows = conn.execute("SELECT * FROM h1_register WHERE substr(date, 1, 7) = ? ORDER BY date, created_at", (month,)).fetchall()
         return {"month": month, "items": [dict(x) for x in rows]}
 
@@ -785,7 +784,7 @@ def make_router(d) -> APIRouter:
                 out[sid]["due"] = x["amount"]
         for x in conn.execute("SELECT id, supplier_id, medicine_name, quantity, mrp, returned_at FROM returns"
                               " WHERE status = 'returned' AND credit_status != 'received' AND supplier_id IS NOT NULL"
-                              " AND returned_at >= ?", ((entry_times.shop_now().date() - timedelta(days=365)).isoformat(),)):
+                              " AND returned_at >= ?", ((date.today() - timedelta(days=365)).isoformat(),)):
             if x["supplier_id"] in out:
                 o = out[x["supplier_id"]]
                 o["credit_pending"].append(dict(x))
@@ -859,9 +858,9 @@ def make_router(d) -> APIRouter:
                 lines.append({"item": x["medicine_name"], "qty": order_qty_number(x["order_qty"] or x["quantity"] or "")})
         if not lines:
             raise HTTPException(status_code=400, detail="No items to send")
-        number = f"SB-{entry_times.shop_now():%y%m%d-%H%M%S}"
+        number = f"SB-{datetime.now():%y%m%d-%H%M%S}"
         jid = _job(conn, "order", f"Purchase order {number} — {sup['name']} ({len(lines)} items)",
-                   order_xml(sup["name"], lines, entry_times.shop_now().date(), number), admin)
+                   order_xml(sup["name"], lines, date.today(), number), admin)
         log(conn, admin, "Sent order to Tally", f"{sup['name']}: {len(lines)} items")
         return {"job": jid, "number": number}
 

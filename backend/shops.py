@@ -16,7 +16,6 @@ accounts.db (in DATA_DIR) is shared by all shops and holds only:
   masters — the Stockbook Master login (the server owner's own login, apart from every shop)
   owner_settings, feedback — the owner's name/phone for the brochure, and what shops wrote to the owner
 """
-import entry_times
 import contextvars
 import hashlib
 import hmac
@@ -234,7 +233,7 @@ def _day(value: Optional[str]):
 
 def days_left(shop: dict) -> Optional[int]:
     """Days of free trial (or paid plan) left; None = no end."""
-    today = entry_times.shop_now().date()
+    today = datetime.now().date()
     if shop["status"] == "trial":
         end = _day(shop.get("trial_ends"))
     else:
@@ -275,7 +274,7 @@ def seen(shop_id: int):
 
 def create(name: str, owner_name: str, mobile: str, email: str) -> int:
     """A new shop on a free trial: its row and its (empty) data folder. Returns its number."""
-    trial_ends = (entry_times.shop_now().date() + timedelta(days=TRIAL_DAYS)).isoformat()
+    trial_ends = (datetime.now().date() + timedelta(days=TRIAL_DAYS)).isoformat()
     with _lock, accounts() as conn:
         cur = conn.execute(
             "INSERT INTO shops (name, owner_name, mobile, email, status, trial_ends, created_at) VALUES (?, ?, ?, ?, 'trial', ?, ?)",

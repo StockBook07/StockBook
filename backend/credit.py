@@ -5,10 +5,9 @@
   entry, within 15 minutes) can delete one. Every change can be undone from Activity.
 - "Remind on WhatsApp" opens a polite message with the amount due.
 """
-import entry_times
 import re
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -129,7 +128,7 @@ def make_router(d) -> APIRouter:
 
     def _day(s: Optional[str]) -> str:
         if not s:
-            return entry_times.shop_now().date().strftime("%Y-%m-%d")
+            return date.today().strftime("%Y-%m-%d")
         try:
             return datetime.strptime(s[:10], "%Y-%m-%d").strftime("%Y-%m-%d")
         except ValueError:

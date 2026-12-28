@@ -5,10 +5,9 @@
 - A scheme like "10+1" (buy 10, get 1 free) lowers the real price of one piece: 10 x rate / 11.
 Only admins see rates (they are purchase prices).
 """
-import entry_times
 import re
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -68,7 +67,7 @@ def rates_for(conn: sqlite3.Connection, keys: List[str], med_ids: List[str], fin
     keys = [k for k in dict.fromkeys(keys) if k]
     if not keys:
         return {}
-    since = (entry_times.shop_now().date() - timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d")
+    since = (date.today() - timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d")
     names = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM suppliers")}
     party_cache: Dict[str, Optional[str]] = {}
     best: Dict[str, Dict[str, dict]] = {}
@@ -159,7 +158,7 @@ def make_router(d) -> APIRouter:
         scheme = re.sub(r"\s+", "", p.scheme or "")[:20]
         if scheme and not parse_scheme(scheme):
             raise HTTPException(status_code=400, detail="Write the scheme like 10+1 (buy 10, get 1 free), or leave it empty")
-        day = (p.date or "")[:10] or entry_times.shop_now().date().strftime("%Y-%m-%d")
+        day = (p.date or "")[:10] or date.today().strftime("%Y-%m-%d")
         try:
             datetime.strptime(day, "%Y-%m-%d")
         except ValueError:
