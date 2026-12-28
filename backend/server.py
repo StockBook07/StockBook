@@ -67,6 +67,7 @@ import desk
 import devices
 import rates
 import credit
+import challan
 import soft_import
 import notebook
 import shops
@@ -8862,6 +8863,13 @@ api_router.include_router(rates.make_router({
 }))
 api_router.include_router(credit.make_router({
     "get_db": get_db, "get_current_user": get_current_user, "log_activity": log_activity, "new_id": new_id,
+    "quick_undo": lambda aid, user: _quick_undo_token(aid, user),
+}))
+api_router.include_router(challan.make_router({
+    "get_db": get_db, "require_admin": require_admin, "log_activity": log_activity, "new_id": new_id,
+    "find_supplier": _find_supplier, "make_supplier": _get_or_create_supplier, "link_supplier": _link_supplier,
+    "clean_name": clean_med_name, "clean_company": clean_company, "name_key": _name_key, "loose_key": loose_key,
+    "same_medicine": same_key_medicine, "fuzzy": fuzzy_medicine_ids, "remember_price": _remember_price,
     "quick_undo": lambda aid, user: _quick_undo_token(aid, user),
 }))
 api_router.include_router(notebook.make_router({

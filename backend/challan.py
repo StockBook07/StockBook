@@ -1,0 +1,127 @@
+"""Medicines from a challan or bill photo.
+
+The photo is read on the phone itself (frontend/src/lib/challan/): it never comes here and goes to nobody else.
+The admin checks the list, and only what they approved is sent to /medicines/challan and saved, all or nothing,
+as one Activity that can be undone.
+"""
+import re
+import sqlite3
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+MAX_ITEMS = 200
+
+
+class LookIn(BaseModel):
+    supplier: str = Field("", max_length=200)
+    names: List[str] = Field(default_factory=list, max_length=MAX_ITEMS)
+    companies: List[str] = Field(default_factory=list, max_length=MAX_ITEMS)
+
+
+class ItemIn(BaseModel):
+    medicine_id: Optional[str] = None  # already in the list: this one; None = a new medicine
+    name: str = Field("", max_length=120)
+    company: str = Field("", max_length=80)
+    pack: str = Field("", max_length=40)
+    mrp: str = Field("", max_length=20)
+
+
+class SaveIn(BaseModel):
+    supplier_id: Optional[str] = None
+    supplier_name: str = Field("", max_length=120)  # a supplier who is not in the list yet
+    items: List[ItemIn] = Field(max_length=MAX_ITEMS)
+
+
+def full_company(short: str, known: List[str]) -> str:
+    """Bills print companies cut short ("NOVARTI", "GLEN"): the one known company that begins so, else as printed."""
+    s = " ".join((short or "").split())
+    for t in (s, s[1:] if s[:1] in "Ss" else ""):  # a 9 of the code before it is sometimes read as S
+        k = t.lower()
+        if len(k) < 3:
+            continue
+        same = [c for c in known if c.lower() == k]
+        hits = same or [c for c in known if c.lower().startswith(k)]
+        if len({h.lower() for h in hits}) == 1:
+            return hits[0]
+    return s
+
+
+def make_router(d) -> APIRouter:
+    r = APIRouter()
+    get_db, admin_dep, log, new_id = d["get_db"], d["require_admin"], d["log_activity"], d["new_id"]
+
+    def _view(conn, mid: str) -> dict:
+        m = conn.execute("SELECT id, name, company, pack, mrp FROM medicines WHERE id = ?", (mid,)).fetchone()
+        return dict(m) if m else {}
+
+    @r.post("/medicines/challan/look")
+    def look(p: LookIn, _: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+        """For each name read: the same medicine in the list, or ones that are nearly the same. Changes nothing."""
+        sid = d["find_supplier"](conn, p.supplier) if p.supplier.strip() else None
+        by_loose = {}
+        for m in conn.execute("SELECT id, name FROM medicines"):
+            by_loose.setdefault(d["loose_key"](m["name"]), []).append(m["id"])
+        out = []
+        for raw in p.names:
+            name = d["clean_name"](raw)
+            same = d["same_medicine"](conn, name)
+            if same:
+                out.append({"match": _view(conn, same["id"]), "near": [], "twin": False})
+                continue
+            loose = d["loose_key"](name)
+            twins = by_loose.get(loose, []) if loose else []
+            ids = twins or sorted((f := d["fuzzy"](conn, name)), key=f.get)
+            out.append({"match": None, "near": [_view(conn, i) for i in ids[:3]], "twin": bool(twins)})
+        known = [x[0] for x in conn.execute("SELECT DISTINCT company FROM medicines WHERE company != ''")]
+        return {"supplier_id": sid, "items": out, "companies": [full_company(c, known) for c in p.companies]}
+
+    @r.post("/medicines/challan")
+    def save(p: SaveIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+        """Saves what the admin approved. New medicines are added; one already in the list keeps its name, and gets
+        the new MRP (the old one stays in its MRP history), and its packing and company only where they were empty."""
+        items = [(it, d["clean_name"](it.name)) for it in p.items]
+        if not items:
+            raise HTTPException(status_code=400, detail="Tick at least one medicine")
+        for it, name in items:
+            if not it.medicine_id and not name:
+                raise HTTPException(status_code=400, detail="A medicine has no name")
+            if it.mrp.strip() and not re.fullmatch(r"\d{1,6}(\.\d{1,2})?", it.mrp.strip().replace(",", "")):
+                raise HTTPException(status_code=400, detail=f"The MRP of {name or 'a medicine'} is not a number")
+        sid = p.supplier_id or None
+        if sid and not conn.execute("SELECT 1 FROM suppliers WHERE id = ?", (sid,)).fetchone():
+            raise HTTPException(status_code=400, detail="This supplier is no longer in the list. Choose another one.")
+        if not sid and p.supplier_name.strip():
+            sid = d["find_supplier"](conn, p.supplier_name) or d["make_supplier"](conn, p.supplier_name)
+        added = prices = known = 0
+        for it, name in items:
+            mrp = it.mrp.strip().replace(",", "")
+            if it.medicine_id:
+                m = conn.execute("SELECT * FROM medicines WHERE id = ?", (it.medicine_id,)).fetchone()
+                if not m:
+                    raise HTTPException(status_code=409, detail=f"{name or 'A medicine'} was deleted meanwhile. Read the photo again.")
+            else:
+                m = d["same_medicine"](conn, name)  # twice on the challan, or added meanwhile: never twice in the list
+                m = conn.execute("SELECT * FROM medicines WHERE id = ?", (m["id"],)).fetchone() if m else None
+            if m:
+                mid, known = m["id"], known + 1
+                if it.company.strip() and not m["company"]:
+                    conn.execute("UPDATE medicines SET company = ? WHERE id = ?", (d["clean_company"](it.company), mid))
+                if sid and not m["default_supplier_id"]:
+                    conn.execute("UPDATE medicines SET default_supplier_id = ? WHERE id = ?", (sid, mid))
+                before = m["mrp"] or ""
+                d["remember_price"](conn, mid, mrp, "" if m["pack"] else it.pack, admin, "Challan photo")
+                prices += (conn.execute("SELECT mrp FROM medicines WHERE id = ?", (mid,)).fetchone()["mrp"] or "") != before
+            else:
+                mid, added = new_id(), added + 1
+                conn.execute("DELETE FROM deleted_medicines WHERE name_key = ?", (d["name_key"](name),))  # wanted again
+                conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id, default_manual) VALUES (?, ?, ?, ?, ?)",
+                             (mid, name, d["clean_company"](it.company), sid, 1 if sid else 0))
+                d["remember_price"](conn, mid, mrp, it.pack, admin, "Challan photo")
+            d["link_supplier"](conn, mid, sid)
+        who = conn.execute("SELECT name FROM suppliers WHERE id = ?", (sid,)).fetchone()["name"] if sid else "no supplier"
+        aid = log(conn, admin, "Added medicines from a challan", f"{who}: {added} new, {prices} MRP changed, {known} already in the list")
+        return {"added": added, "mrp_changed": prices, "already": known, "quick_undo": d["quick_undo"](aid, admin)}
+
+    return r
