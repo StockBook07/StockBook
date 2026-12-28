@@ -6,6 +6,7 @@
 import { api } from "./api";
 import { searchKey, searchWords } from "./search";
 import { sortNatural } from "./sort";
+import { soundMatches } from "./soundMatch";
 
 let rows = null;      // [{ id, name, company, default_supplier_id, nk, ck }] in number-wise A to Z order
 let version = "";
@@ -76,8 +77,15 @@ export function searchMedicines(q, limit = 150) {
     else if (r.nk.includes(whole)) { if (inside.length < limit) inside.push(r); }
     else if (rest.length < limit) rest.push(r);
   }
-  return starts.concat(inside, rest).slice(0, limit).map(({ id, name, company, default_supplier_id }) =>
-    (default_supplier_id ? { id, name, company, default_supplier_id } : { id, name, company }));
+  return starts.concat(inside, rest).slice(0, limit).map(plain);
+}
+const plain = ({ id, name, company, default_supplier_id }) =>
+  (default_supplier_id ? { id, name, company, default_supplier_id } : { id, name, company });
+
+/** Names that sound like what was typed or dictated ("In detail 40" -> INDITEL 40), the closest first. */
+export function soundsLike(q, limit = 5) {
+  loadSaved();
+  return rows ? soundMatches(q, rows, limit).map(plain) : [];
 }
 
 // Something was saved somewhere (maybe a new or renamed medicine): check the list soon
