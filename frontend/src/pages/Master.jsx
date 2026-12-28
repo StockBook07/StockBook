@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Crown, Store, Sparkles, Server, UserCog, LogOut, KeyRound, Smartphone, Mail, Download, Monitor } from "lucide-react";
+import { Crown, Store, Sparkles, Server, UserCog, LogOut, KeyRound, Smartphone, Mail, Download, Monitor, MessageSquare } from "lucide-react";
 import { api, API, formatApiError } from "../lib/api";
 import { MASTER_TOKEN, MASTER_LOGIN_ENDED } from "../lib/master";
 import PasswordInput from "../components/PasswordInput";
@@ -9,6 +9,7 @@ import MasterInstallButton, { canOfferDesktop } from "../components/MasterInstal
 import UpdateCard from "../components/UpdateCard";
 import StorageCard, { PhoneAppOnServer } from "../components/StorageCard";
 import HealthAlertsCard from "../components/HealthAlertsCard";
+import FeedbackPanel from "../components/FeedbackPanel";
 import NotebookCard from "../components/NotebookCard";
 import { ShopsPanel } from "./OwnerShops";
 import MasterSecurity from "../components/MasterSecurity";
@@ -263,12 +264,23 @@ function AccountPanel({ me, onOut, onToken }) {
 const TABS = [
   { id: "shops", label: "Shops", icon: Store },
   { id: "updates", label: "Updates", icon: Sparkles },
+  { id: "feedback", label: "Feedback", icon: MessageSquare },
   { id: "server", label: "Server", icon: Server },
   { id: "account", label: "Account", icon: UserCog },
 ];
 
+function Unread({ n, corner }) {
+  if (!n) return null;
+  return (
+    <span data-testid="feedback-unread" aria-label={`${n} new`}
+      className={`min-w-[1.125rem] h-[1.125rem] px-1 rounded-full bg-[#DC2626] text-white text-[0.6875rem] font-semibold leading-[1.125rem] text-center ${corner ? "absolute -top-1.5 -right-2.5" : ""}`}>{n > 99 ? "99+" : n}</span>
+  );
+}
+
 function MasterHome({ me, onOut, onToken }) {
   const [tab, setTab] = useState(() => sessionStorage.getItem("master-tab") || "shops");
+  const [unread, setUnread] = useState(0);
+  useEffect(() => { api.get("/master/feedback/unread").then((r) => setUnread(r.data.unread)).catch(() => {}); }, []);
   const pick = (t) => { setTab(t); sessionStorage.setItem("master-tab", t); window.scrollTo(0, 0); };
   return (
     <div className="min-h-screen bg-[#F6F5FC] pb-24 md:pb-10">
@@ -284,7 +296,7 @@ function MasterHome({ me, onOut, onToken }) {
           {TABS.map((t) => (
             <button key={t.id} type="button" onClick={() => pick(t.id)} data-testid={`master-tab-${t.id}`}
               className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm rounded-t-xl ${tab === t.id ? "bg-[#F6F5FC] text-[#2A2170] font-semibold" : "text-[#D9D5FF] hover:bg-white/10"}`}>
-              <t.icon size={16} /> {t.label}
+              <t.icon size={16} /> {t.label}{t.id === "feedback" && <Unread n={unread} />}
             </button>
           ))}
         </nav>
@@ -309,6 +321,13 @@ function MasterHome({ me, onOut, onToken }) {
             </div>
           </>
         )}
+        {tab === "feedback" && (
+          <>
+            <h2 className="font-serif font-bold text-2xl text-[#1E1A4D] mb-1">Feedback</h2>
+            <p className="text-sm text-[#5C5A7A] mb-4">What shops wrote to you. Only you can see this.</p>
+            <FeedbackPanel onSeen={setUnread} />
+          </>
+        )}
         {tab === "server" && (
           <>
             <h2 className="font-serif font-bold text-2xl text-[#1E1A4D] mb-1">Server</h2>
@@ -320,11 +339,11 @@ function MasterHome({ me, onOut, onToken }) {
         )}
         {tab === "account" && <AccountPanel me={me} onOut={onOut} onToken={onToken} />}
       </main>
-      <nav className="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-[#E4E1F5] grid grid-cols-4 pb-[env(safe-area-inset-bottom)]">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 bg-white border-t border-[#E4E1F5] grid grid-cols-5 pb-[env(safe-area-inset-bottom)]">
         {TABS.map((t) => (
           <button key={t.id} type="button" onClick={() => pick(t.id)} data-testid={`master-mtab-${t.id}`}
             className={`flex flex-col items-center gap-0.5 py-2 text-xs ${tab === t.id ? "text-[#3B2F8F] font-semibold" : "text-[#7A789A]"}`}>
-            <t.icon size={20} /> {t.label}
+            <span className="relative"><t.icon size={20} />{t.id === "feedback" && <Unread n={unread} corner />}</span> {t.label}
           </button>
         ))}
       </nav>

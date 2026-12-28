@@ -14,6 +14,7 @@ accounts.db (in DATA_DIR) is shared by all shops and holds only:
             logs in with just their mobile number or email, without choosing a shop
   codes   — email codes for sign-up and forgotten passwords (only a hash of the code is kept)
   masters — the Stockbook Master login (the server owner's own login, apart from every shop)
+  owner_settings, feedback — the owner's name/phone for the brochure, and what shops wrote to the owner
 """
 import contextvars
 import hashlib
@@ -87,6 +88,20 @@ CREATE TABLE IF NOT EXISTS master_log (
     who TEXT NOT NULL DEFAULT '',
     action TEXT NOT NULL,
     detail TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS owner_settings (     -- the server owner's own, the same for every shop
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS feedback (           -- what shops wrote to the server owner
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    shop_id INTEGER NOT NULL,                   -- the shop whose login sent it
+    sent_by TEXT NOT NULL DEFAULT '',
+    shop TEXT NOT NULL,                         -- shop name and phone as typed in the form
+    phone TEXT NOT NULL,
+    text TEXT NOT NULL,
+    read_at TEXT
 );
 """
 
@@ -508,3 +523,58 @@ def master_log_list(limit: int = 200) -> list:
     with accounts() as conn:
         return [dict(r) for r in conn.execute("SELECT at, who, action, detail FROM master_log ORDER BY id DESC LIMIT ?",
                                               (int(limit),))]
+
+
+# ---------- The server owner's own settings (name and phone on the Features page, reviews) ----------
+def owner_setting(key: str) -> Optional[str]:
+    """None = never saved (an empty text means it was cleared on purpose)."""
+    with accounts() as conn:
+        r = conn.execute("SELECT value FROM owner_settings WHERE key = ?", (key,)).fetchone()
+    return r["value"] if r else None
+
+
+def set_owner_setting(key: str, value: str):
+    with accounts() as conn:
+        conn.execute("INSERT INTO owner_settings (key, value) VALUES (?, ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
+
+
+# ---------- Feedback from shops ----------
+FEEDBACK_A_DAY = 10  # from one shop
+
+
+def add_feedback(shop_id: int, sent_by: str, shop: str, phone: str, text: str) -> bool:
+    """False = this shop already sent FEEDBACK_A_DAY in the last 24 hours."""
+    now = datetime.now(timezone.utc)
+    with _lock, accounts() as conn:
+        n = conn.execute("SELECT COUNT(*) FROM feedback WHERE shop_id = ? AND at > ?",
+                         (int(shop_id), (now - timedelta(days=1)).isoformat())).fetchone()[0]
+        if n >= FEEDBACK_A_DAY:
+            return False
+        conn.execute("INSERT INTO feedback (at, shop_id, sent_by, shop, phone, text) VALUES (?, ?, ?, ?, ?, ?)",
+                     (now.isoformat(), int(shop_id), sent_by, shop, phone, text))
+    return True
+
+
+def feedback_list(limit: int = 500) -> list:
+    """Newest first. account = the sending shop's name in the shop list (empty when the shop is gone)."""
+    with accounts() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT f.id, f.at, f.shop_id, f.sent_by, f.shop, f.phone, f.text, f.read_at, COALESCE(s.name, '') AS account "
+            "FROM feedback f LEFT JOIN shops s ON s.id = f.shop_id ORDER BY f.id DESC LIMIT ?", (int(limit),))]
+
+
+def feedback_unread() -> int:
+    with accounts() as conn:
+        return conn.execute("SELECT COUNT(*) FROM feedback WHERE read_at IS NULL").fetchone()[0]
+
+
+def feedback_read(up_to: int):
+    """Everything up to this id has been seen (newer ones that came meanwhile stay unread)."""
+    with accounts() as conn:
+        conn.execute("UPDATE feedback SET read_at = ? WHERE read_at IS NULL AND id <= ?", (_now(), int(up_to)))
+
+
+def delete_feedback(feedback_id: int) -> bool:
+    with accounts() as conn:
+        return conn.execute("DELETE FROM feedback WHERE id = ?", (int(feedback_id),)).rowcount > 0
