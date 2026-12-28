@@ -2,7 +2,8 @@
 
 Each printed / exported list keeps a copy of exactly what is on the paper (supplier, date, quantity, item, MRP).
 The QR code holds a secret web address of that copy, so it can show nothing else, and later changes to the list
-don't change it. A link ends by itself after KEEP_DAYS, or when the admin presses Stop; the copy is then emptied."""
+don't change it. The admin switches the QR code on for a list (off at first). A link ends by itself after
+KEEP_DAYS, or when the admin presses Stop; the admin can extend it, and can always open the copy in the app."""
 import io
 import json
 import secrets
@@ -23,16 +24,20 @@ CREATE TABLE IF NOT EXISTS return_links (
     kind TEXT NOT NULL,                  -- pdf / docx / print: what the QR code opens
     supplier TEXT NOT NULL DEFAULT '',
     item_ids TEXT NOT NULL DEFAULT '[]', -- the return items it was made from (to find a list's links)
-    copy TEXT NOT NULL DEFAULT '',       -- the list as printed (JSON); emptied when the link ends
+    copy TEXT NOT NULL DEFAULT '',       -- the list as printed (JSON); kept for the shop after the link ends
     created_at TEXT NOT NULL,
     created_by TEXT NOT NULL DEFAULT '',
     ends_at TEXT NOT NULL,
     opened_at TEXT,
     stopped_at TEXT
 );
+-- Return lists whose print / PDF / Word gets a QR code (a list that isn't here: no QR code, no link)
+CREATE TABLE IF NOT EXISTS return_qr_lists (
+    list_id TEXT PRIMARY KEY
+);
 """
-KEEP_DAYS = 90
-FORGET_DAYS = 365  # an ended link is remembered this long, so an old paper isn't taken for someone guessing
+KEEP_DAYS = 7
+EXTEND_DAYS = (7, 30)
 TRIES = "return-list-link"  # wrong addresses count like wrong passwords (so links can't be guessed)
 PATH = "/api/list/"
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -72,12 +77,11 @@ def qr_png(text: str, scale: int = 8, border: int = 2) -> bytes:
 
 
 def make(conn: sqlite3.Connection, kind: str, supplier: str, copy: dict, item_ids: list, by: str) -> str:
-    """Keeps the copy and returns the link's secret. The same list again on the same day: the same link."""
+    """Keeps the copy and returns the link's secret. The same list again on the same day: the same link, while it works."""
     now = _now()
-    conn.execute("UPDATE return_links SET copy = '' WHERE copy != '' AND ends_at < ?", (now.isoformat(),))
-    conn.execute("DELETE FROM return_links WHERE ends_at < ?", ((now - timedelta(days=FORGET_DAYS)).isoformat(),))
     text = json.dumps(copy, ensure_ascii=False, sort_keys=True)
-    have = conn.execute("SELECT token FROM return_links WHERE kind = ? AND copy = ? AND stopped_at IS NULL", (kind, text)).fetchone()
+    have = conn.execute("SELECT token FROM return_links WHERE kind = ? AND copy = ? AND stopped_at IS NULL AND ends_at > ?",
+                        (kind, text, now.isoformat())).fetchone()
     if have:
         return have["token"]
     token = shops.tag(secrets.token_urlsafe(18))
@@ -86,8 +90,13 @@ def make(conn: sqlite3.Connection, kind: str, supplier: str, copy: dict, item_id
     return token
 
 
+def is_on(conn: sqlite3.Connection, list_id: Optional[str]) -> bool:
+    return bool(list_id and conn.execute("SELECT 1 FROM return_qr_lists WHERE list_id = ?", (list_id,)).fetchone())
+
+
 def shop_of_path(path: str) -> Optional[int]:
-    return shops.shop_of_tag(path[len(PATH):]) if path.startswith(PATH) else None
+    """The link alone says which shop it is, whoever is logged in on the phone that opens it."""
+    return (shops.shop_of_tag(path[len(PATH):]) or shops.MAIN) if path.startswith(PATH) else None
 
 
 def _page(title: str, body: str, status: int = 200) -> Response:
@@ -139,7 +148,15 @@ def excel(copy: dict, days: list) -> bytes:
 
 
 class LinksOf(BaseModel):
-    ids: List[str]
+    ids: Optional[List[str]] = None  # nothing: every QR code of the shop
+
+
+class Extend(BaseModel):
+    days: int = KEEP_DAYS
+
+
+class Switch(BaseModel):
+    on: bool
 
 
 def make_router(d) -> APIRouter:
@@ -148,26 +165,65 @@ def make_router(d) -> APIRouter:
     get_db, admin_dep = d["get_db"], d["require_admin"]
 
     def _for_admin(x) -> dict:
-        return {"id": x["token"], "kind": x["kind"], "created_at": x["created_at"], "ends_at": x["ends_at"], "opened_at": x["opened_at"],
-                "stopped_at": x["stopped_at"], "items": len(json.loads(x["item_ids"]))}
+        state = "stopped" if x["stopped_at"] else "on" if x["ends_at"] > _now().isoformat() else "ended"
+        return {"id": x["token"], "kind": x["kind"], "supplier": x["supplier"], "state": state, "created_at": x["created_at"], "ends_at": x["ends_at"], "opened_at": x["opened_at"],
+                "items": len(json.loads(x["item_ids"]))}
 
     @r.post("/returns/links")
     def links_of_list(payload: LinksOf, _: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
-        """The QR links still working that were made from this list, newest first."""
-        ids = set(payload.ids)
+        """The QR codes made from this list (or all of them), also ended ones, newest first."""
+        ids = None if payload.ids is None else set(payload.ids)
         return [_for_admin(x) for x in conn.execute(
-            "SELECT * FROM return_links WHERE stopped_at IS NULL AND ends_at > ? ORDER BY created_at DESC", (_now().isoformat(),))
-            if ids & set(json.loads(x["item_ids"]))]
+            "SELECT token, kind, supplier, item_ids, created_at, ends_at, opened_at, stopped_at FROM return_links ORDER BY created_at DESC, rowid DESC")
+            if ids is None or ids & set(json.loads(x["item_ids"]))]
 
-    @r.delete("/returns/links/{token}")
-    def stop_link(token: str, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def _found(conn, token: str):
         x = conn.execute("SELECT * FROM return_links WHERE token = ?", (token,)).fetchone()
         if not x:
             raise HTTPException(status_code=404, detail="Not found")
+        return x
+
+    @r.get("/returns/qr-lists")
+    def lists_with_qr(_: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+        return [x["list_id"] for x in conn.execute("SELECT list_id FROM return_qr_lists")]
+
+    @r.put("/returns/qr-lists/{list_id}")
+    def switch_qr(list_id: str, payload: Switch, _: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+        """QR code on / off for the next print or export of this list. Codes already given out go on until they end."""
+        if not payload.on:
+            conn.execute("DELETE FROM return_qr_lists WHERE list_id = ?", (list_id,))
+        elif not conn.execute("SELECT 1 FROM returns WHERE list_id = ?", (list_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="Not found")
+        else:
+            conn.execute("INSERT OR IGNORE INTO return_qr_lists (list_id) VALUES (?)", (list_id,))
+        return {"on": payload.on}
+
+    @r.post("/returns/links/{token}/extend")
+    def extend_link(token: str, payload: Extend, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+        """More time for a QR code. One that ended or was stopped works again, from now."""
+        if payload.days not in EXTEND_DAYS:
+            raise HTTPException(status_code=400, detail="Choose 1 week or 1 month")
+        x, now = _found(conn, token), _now()
+        start = now if x["stopped_at"] else max(now, datetime.fromisoformat(x["ends_at"]))
+        conn.execute("UPDATE return_links SET ends_at = ?, stopped_at = NULL WHERE token = ?",
+                     ((start + timedelta(days=payload.days)).isoformat(), token))
+        d["log_activity"](conn, admin, "Return list QR code: extended", x["supplier"])
+        return _for_admin(_found(conn, token))
+
+    @r.get("/returns/links/{token}/{kind}")
+    def open_for_shop(token: str, kind: str, _: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+        """The shop's own way in: any QR code's list, for as long as the shop likes."""
+        if kind not in ("pdf", "docx", "xlsx"):
+            raise HTTPException(status_code=404, detail="Not found")
+        return _file(json.loads(_found(conn, token)["copy"]), kind)
+
+    @r.delete("/returns/links/{token}")
+    def stop_link(token: str, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+        x = _found(conn, token)
         if not x["stopped_at"]:
-            conn.execute("UPDATE return_links SET stopped_at = ?, copy = '' WHERE token = ?", (_now().isoformat(), token))
-            d["log_activity"](conn, admin, "Return list QR link: stopped", x["supplier"])
-        return {"ok": True}
+            conn.execute("UPDATE return_links SET stopped_at = ? WHERE token = ?", (_now().isoformat(), token))
+            d["log_activity"](conn, admin, "Return list QR code: stopped", x["supplier"])
+        return _for_admin(_found(conn, token))
 
     def _open(conn, token: str, request: Request):
         """(kind, copy), or None when the link has ended or never was."""
@@ -178,7 +234,7 @@ def make_router(d) -> APIRouter:
             d["login_failed"](address, TRIES)
             return None
         now = _now().isoformat()
-        if x["stopped_at"] or x["ends_at"] <= now or not x["copy"]:
+        if x["stopped_at"] or x["ends_at"] <= now:
             return None
         conn.execute("UPDATE return_links SET opened_at = ? WHERE token = ?", (now, x["token"]))
         return x["kind"], json.loads(x["copy"])
@@ -186,18 +242,15 @@ def make_router(d) -> APIRouter:
     def _ended() -> Response:
         return _page("Link ended", "<h1>This link doesn't work any more</h1><p>Ask the shop for a new list.</p>", 404)
 
-    def _file(copy: dict, kind: str, url: str) -> Response:
+    def _file(copy: dict, kind: str) -> Response:  # without the QR code: only the shop's own print / export has it
         args = (copy["title"], copy["subtitle"], copy["items"])
         if kind == "pdf":
-            body, media, how = d["pdf"](*args, show_dates=copy["show_dates"], qr=url), "application/pdf", "inline"
+            body, media, how = d["pdf"](*args, show_dates=copy["show_dates"]), "application/pdf", "inline"
         elif kind == "docx":
-            body, media, how = d["docx"](*args, show_dates=copy["show_dates"], qr=url), DOCX, "attachment"
+            body, media, how = d["docx"](*args, show_dates=copy["show_dates"]), DOCX, "attachment"
         else:
             body, media, how = excel(copy, d["days"](copy["items"], copy["show_dates"])), XLSX, "attachment"
         return Response(body, media_type=media, headers={**SAFE, "Content-Disposition": f'{how}; filename="{copy["name"]}.{kind}"'})
-
-    def _url(request: Request, token: str) -> str:
-        return f"{str(request.base_url).rstrip('/')}{PATH}{token}"
 
     @r.get("/list/{token}", include_in_schema=False)
     def open_list(token: str, request: Request, conn: sqlite3.Connection = Depends(get_db)):
@@ -207,7 +260,7 @@ def make_router(d) -> APIRouter:
             return _ended()
         kind, copy = found
         if kind != "print":
-            return _file(copy, kind, _url(request, token))
+            return _file(copy, kind)
         lines = ""
         for day, group in d["days"](copy["items"], copy["show_dates"]):
             if day:
@@ -225,6 +278,6 @@ def make_router(d) -> APIRouter:
         if kind not in ("pdf", "docx", "xlsx"):
             raise HTTPException(status_code=404, detail="Not found")
         found = _open(conn, token, request)
-        return _file(found[1], kind, _url(request, token)) if found else _ended()
+        return _file(found[1], kind) if found else _ended()
 
     return r

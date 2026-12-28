@@ -6227,16 +6227,21 @@ def _returns_for_export(conn: sqlite3.Connection, payload: ReturnExport):
 
 
 def _return_list_file(kind: str, payload: ReturnExport, request: Request, admin: dict, conn: sqlite3.Connection) -> Response:
-    """The list as a PDF / Word file, with the QR code that opens a copy of exactly this list."""
+    """The list as a PDF / Word file. QR code switched on for this list: with the code that opens a copy of exactly it."""
     items, title, subtitle, name = _returns_for_export(conn, payload)
+    url = _return_qr(kind, payload, request, admin, conn, items, title, subtitle, name) if return_links.is_on(conn, items[0]["list_id"]) else ""
+    build, media = (returns_pdf, "application/pdf") if kind == "pdf" else (returns_docx, return_links.DOCX)
+    return Response(content=build(title, subtitle, items, show_dates=payload.show_dates, qr=url), media_type=media,
+                    headers={"Content-Disposition": f'attachment; filename="{name}.{kind}"'})
+
+
+def _return_qr(kind, payload, request, admin, conn, items, title, subtitle, name) -> str:
+    """Keeps a copy of the list as printed; returns the web address for its QR code."""
     copy = {"title": title, "subtitle": subtitle, "name": name, "show_dates": payload.show_dates,
             "items": [{k: r[k] or "" for k in ("quantity", "medicine_name", "mrp", "created_at")} for r in items]}
     token = return_links.make(conn, "print" if payload.for_print else kind, items[0]["supplier_name"] or "", copy,
                               [r["id"] for r in items], admin["name"])
-    url = f"{str(request.base_url).rstrip('/')}{return_links.PATH}{token}"
-    build, media = (returns_pdf, "application/pdf") if kind == "pdf" else (returns_docx, return_links.DOCX)
-    return Response(content=build(title, subtitle, items, show_dates=payload.show_dates, qr=url), media_type=media,
-                    headers={"Content-Disposition": f'attachment; filename="{name}.{kind}"'})
+    return f"{str(request.base_url).rstrip('/')}{return_links.PATH}{token}"
 
 
 @api_router.post("/returns/export/docx")
