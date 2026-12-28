@@ -25,6 +25,7 @@ import TallySendCard from "../components/TallySendCard";
 import DeskCard from "../components/DeskCard";
 import ShopNameCard from "../components/ShopNameCard";
 import MotionCard from "../components/MotionCard";
+import WhatsAppCard from "../components/WhatsAppCard";
 import FeaturesCard from "../components/FeaturesCard";
 import DevicesPanel from "../components/DevicesPanel";
 import ComputerKey from "../components/ComputerKey";
@@ -558,6 +559,7 @@ export default function Settings() {
           </p>
         </SettingsSection>
 
+        <WhatsAppCard />
         <MotionCard />
 
         {/* Daily board + alerts */}
