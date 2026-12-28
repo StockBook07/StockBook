@@ -17,11 +17,12 @@ import { useLiveRefresh } from "../lib/live";
 import { whatsappUrl, openExternal, saveDownload, printPdf } from "../lib/device";
 import { byDay, dayLabel, returnText, datesShown, saveDatesShown } from "../lib/returnText";
 import { toast } from "sonner";
-import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X, FileText, Printer, ChevronDown, Combine } from "lucide-react";
+import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X, FileText, Printer, ChevronDown, Combine, QrCode } from "lucide-react";
 import { smartMatch } from "../lib/search";
 import CompanyInput from "../components/CompanyInput";
 import { editOnDoubleClick } from "../lib/dblclick";
 import { useFindParam } from "../lib/findParam";
+import ReturnLinksSheet from "../components/ReturnLinksSheet";
 import { groupReturns, NO_SUPPLIER } from "../lib/returnGroups";
 
 const emptyForm = { supplier_name: "", medicine_id: null, medicine_name: "", company: "", quantity: "", mrp: "", pack: "" };
@@ -400,7 +401,7 @@ export default function ReturnsPage() {
   const printList = async (supplier, list) => {
     const name = `return-list-${supplier.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") || "list"}.pdf`;
     try {
-      const res = await api.post("/returns/export/pdf", { ids: list.map((r) => r.id), show_dates: showDates }, { responseType: "blob" });
+      const res = await api.post("/returns/export/pdf", { ids: list.map((r) => r.id), show_dates: showDates, for_print: true }, { responseType: "blob" });
       await printPdf(res.data, name);
     } catch { toast.error("Couldn't make the list for printing"); }
   };
@@ -424,6 +425,8 @@ export default function ReturnsPage() {
   };
 
   // Admin: one list of all the lists of a supplier (Undo separates them again)
+  const [linksOf, setLinksOf] = useState(null); // admin: the list whose QR links are shown
+  const closeLinks = useCallback(() => setLinksOf(null), []);
   const [merging, setMerging] = useState(false);
   const mergeLists = async (card) => {
     if (merging) return;
@@ -479,6 +482,8 @@ export default function ReturnsPage() {
             className="px-2 py-1 rounded-full text-[0.6875rem] font-bold text-[#B23A2E] hover:bg-white inline-flex items-center gap-0.5"><FileText size={13} />PDF</button>
           <button onClick={() => exportList(supplier, list, "docx")} title="Export this list to Word" data-testid={`return-word-${id}`}
             className="px-2 py-1 rounded-full text-[0.6875rem] font-bold text-[#2B579A] hover:bg-white inline-flex items-center gap-0.5"><FileText size={13} />Word</button>
+          <button onClick={() => setLinksOf({ supplier, ids: list.map((r) => r.id) })} title="QR links: see or stop the QR codes of this list" data-testid={`return-links-${id}`}
+            className="px-2 py-1 rounded-full text-[0.6875rem] font-bold text-[#0F766E] hover:bg-white inline-flex items-center gap-0.5"><QrCode size={13} />QR links</button>
           <button onClick={() => deleteList(supplier, list)} title="Delete this whole list" data-testid={`return-delete-list-${id}`}
             className="p-2 rounded-full text-[#5B6F6B] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><Trash2 size={15} /></button>
           {tab === "pending" ? (
@@ -755,6 +760,7 @@ export default function ReturnsPage() {
         </div>
       )}
 
+      <ReturnLinksSheet list={linksOf} onClose={closeLinks} />
       {editing && <ReturnEditDialog initial={editing} isAdmin={isAdmin} suppliers={suppliers} onSave={saveEdit} onCancel={() => setEditing(null)} />}
     </AppShell>
   );
