@@ -52,6 +52,8 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib import colors
 from reportlab.lib.units import cm
+from reportlab.graphics.barcode.qr import QrCodeWidget
+from reportlab.graphics.shapes import Drawing
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
 from xml.sax.saxutils import escape as xml_escape
 
@@ -64,6 +66,7 @@ import app_features
 import upkeep
 import pharmacy
 import desk
+import return_links
 import devices
 import rates
 import credit
@@ -562,6 +565,7 @@ def init_db():
         )
         pharmacy.migrate(conn)  # customer orders, refills, expiry, H1 register, two-way Tally...
         desk.migrate(conn)  # Desk login: the shop phone visiting suppliers tick on
+        return_links.migrate(conn)  # QR code on a return list: opens that list without a login
         rates.migrate(conn)  # rate & scheme memory
         credit.migrate(conn)  # credit book (udhaar khata)
         notebook.migrate(conn)  # paid plans for notebook photo (owner's server)
@@ -799,7 +803,7 @@ def _activity_col(name: str, table: str = "") -> str:
 # Tables whose changes can be undone (settings / activity are not: they change by themselves all the time)
 UNDO_TABLES = ("users", "suppliers", "medicines", "logs", "medicine_suppliers", "log_suppliers", "barcodes",
                "deleted_logs", "deleted_medicines", "returns", "tally_bills", "medicine_mrps", "return_pool",
-               "supplier_rates") + credit.TABLES + pharmacy.UNDO_TABLES
+               "supplier_rates", "supplier_aliases") + credit.TABLES + pharmacy.UNDO_TABLES
 UNDO_KEEP_DAYS = 30
 # Login columns of users that Undo never changes (see _apply_undo)
 USER_LOGIN_COLUMNS = ("password_hash", "token_version", "must_change", "temp_until", "blocked_at", "password_set_at")
@@ -6065,9 +6069,9 @@ def _xml_text(t: str) -> str:
     return (t or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def returns_docx(title: str, subtitle: str, items: list, show_dates: bool = True) -> bytes:
+def returns_docx(title: str, subtitle: str, items: list, show_dates: bool = True, qr: str = "") -> bytes:
     """A small Word file: heading, then a table Quantity | Item Name | MRP with bold headings (no total),
-    the items under the day they were noted (show_dates=False: one plain list)."""
+    the items under the day they were noted (show_dates=False: one plain list). qr: the web address in the QR code at the top left."""
     def run(text, bold=False, size=None):
         props = ("<w:b/>" if bold else "") + (f'<w:sz w:val="{size}"/>' if size else "")
         return f'<w:r>{"<w:rPr>" + props + "</w:rPr>" if props else ""}<w:t xml:space="preserve">{_xml_text(text)}</w:t></w:r>'
@@ -6100,15 +6104,31 @@ def returns_docx(title: str, subtitle: str, items: list, show_dates: bool = True
                                               for r in group)
                        for day, group in return_days(items, show_dates))
              + "</w:tbl>")
-    body = para(title, bold=True, size=32) + (para(subtitle, size=22) if subtitle else "") + para("") + table
+    head = para(title, bold=True, size=32) + (para(subtitle, size=22) if subtitle else "")
+    if qr:  # QR code on the left, the heading beside it
+        side = 900000  # 2.5 cm
+        a, pic = "http://schemas.openxmlformats.org/drawingml/2006/main", "http://schemas.openxmlformats.org/drawingml/2006/picture"
+        picture = (f'<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{side}" cy="{side}"/>'
+                   f'<wp:docPr id="1" name="QR code" descr="QR code: scan to open this list"/><a:graphic xmlns:a="{a}"><a:graphicData uri="{pic}">'
+                   f'<pic:pic xmlns:pic="{pic}"><pic:nvPicPr><pic:cNvPr id="1" name="qr.png"/><pic:cNvPicPr/></pic:nvPicPr>'
+                   '<pic:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+                   f'<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{side}" cy="{side}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>'
+                   '</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>')
+        head = ('<w:tbl><w:tblPr><w:tblW w:w="9000" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>'
+                '<w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="7000"/></w:tblGrid><w:tr>'
+                f'<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>{picture}{para("Scan to open this list", size=14)}</w:tc>'
+                f'<w:tc><w:tcPr><w:tcW w:w="7000" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>{head}</w:tc></w:tr></w:tbl>')
+    body = head + para("") + table
     document = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+                'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+                'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>'
                 + body + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" '
                 'w:left="1134" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>')
     content_types = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
                      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-                     '<Default Extension="xml" ContentType="application/xml"/>'
+                     '<Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>'
                      '<Override PartName="/word/document.xml" '
                      'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
     rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -6120,6 +6140,12 @@ def returns_docx(title: str, subtitle: str, items: list, show_dates: bool = True
         z.writestr("[Content_Types].xml", content_types)
         z.writestr("_rels/.rels", rels)
         z.writestr("word/document.xml", document)
+        if qr:
+            z.writestr("word/_rels/document.xml.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                       '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                       '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" '
+                       'Target="media/qr.png"/></Relationships>')
+            z.writestr("word/media/qr.png", return_links.qr_png(qr))
     return buf.getvalue()
 
 
@@ -6139,9 +6165,9 @@ def return_days(items: list, show_dates: bool = True) -> list:
     return [(label, group) for (_, label), group in out.items()]
 
 
-def returns_pdf(title: str, subtitle: str, items: list, show_dates: bool = True) -> bytes:
+def returns_pdf(title: str, subtitle: str, items: list, show_dates: bool = True, qr: str = "") -> bytes:
     """A tiny PDF (a few KB): heading, then a table Quantity | Item Name | MRP with bold headings, no total.
-    show_dates=False leaves out the day headings.
+    show_dates=False leaves out the day headings. qr: the web address in the QR code at the top left.
     Uses the PDF's built-in Helvetica (nothing embedded) and compressed pages to keep the file small."""
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, pageCompression=1, title=title, author="Stockbook",
@@ -6170,12 +6196,22 @@ def returns_pdf(title: str, subtitle: str, items: list, show_dates: bool = True)
     ] + [x for n in day_rows for x in (("SPAN", (0, n), (-1, n)), ("BACKGROUND", (0, n), (-1, n), colors.HexColor("#F6F6F4")))]))
     head = ParagraphStyle("head", fontName="Helvetica-Bold", fontSize=16, leading=20)
     sub = ParagraphStyle("sub", fontName="Helvetica", fontSize=10.5, leading=14, textColor=colors.HexColor("#555555"))
-    doc.build([Paragraph(esc(title), head), Paragraph(esc(subtitle), sub), Spacer(1, 10), table])
+    top = [Paragraph(esc(title), head), Paragraph(esc(subtitle), sub)]
+    if qr:  # QR code on the left, the heading beside it
+        code = QrCodeWidget(qr, barLevel="M", barWidth=2.5 * cm, barHeight=2.5 * cm, barBorder=0)
+        picture = Drawing(2.5 * cm, 2.5 * cm)
+        picture.add(code)
+        note = ParagraphStyle("note", fontName="Helvetica", fontSize=7, leading=9, textColor=colors.HexColor("#555555"))
+        top = [Table([[[picture, Spacer(1, 3), Paragraph("Scan to open this list", note)], top]], colWidths=[3.1 * cm, width - 3.1 * cm],
+                     style=[("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (0, 0), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                            ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)])]
+    doc.build([*top, Spacer(1, 10), table])
     return buf.getvalue()
 
 
 class ReturnExport(ReturnIds):
     show_dates: bool = True  # False: only today's date at the top, no heading for each day the items were noted
+    for_print: bool = False  # printed on paper: the QR code opens a page to choose PDF, Word or Excel
 
 
 def _returns_for_export(conn: sqlite3.Connection, payload: ReturnExport):
@@ -6191,21 +6227,34 @@ def _returns_for_export(conn: sqlite3.Connection, payload: ReturnExport):
     return items, f"Return List — {supplier}", entry_times.shop_now().strftime("%d %b %Y"), f"return-list-{safe}"
 
 
-@api_router.post("/returns/export/docx")
-def export_returns_docx(payload: ReturnExport, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    """One list (the items shown in a supplier's card) as a Word file."""
+def _return_list_file(kind: str, payload: ReturnExport, request: Request, admin: dict, conn: sqlite3.Connection) -> Response:
+    """The list as a PDF / Word file. QR code switched on for this list: with the code that opens a copy of exactly it."""
     items, title, subtitle, name = _returns_for_export(conn, payload)
-    return Response(content=returns_docx(title, subtitle, items, show_dates=payload.show_dates),
-                    media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    headers={"Content-Disposition": f'attachment; filename="{name}.docx"'})
+    url = _return_qr(kind, payload, request, admin, conn, items, title, subtitle, name) if return_links.is_on(conn, items[0]["list_id"]) else ""
+    build, media = (returns_pdf, "application/pdf") if kind == "pdf" else (returns_docx, return_links.DOCX)
+    return Response(content=build(title, subtitle, items, show_dates=payload.show_dates, qr=url), media_type=media,
+                    headers={"Content-Disposition": f'attachment; filename="{name}.{kind}"'})
+
+
+def _return_qr(kind, payload, request, admin, conn, items, title, subtitle, name) -> str:
+    """Keeps a copy of the list as printed; returns the web address for its QR code."""
+    copy = {"title": title, "subtitle": subtitle, "name": name, "show_dates": payload.show_dates,
+            "items": [{k: r[k] or "" for k in ("quantity", "medicine_name", "mrp", "created_at")} for r in items]}
+    token = return_links.make(conn, "print" if payload.for_print else kind, items[0]["supplier_name"] or "", copy,
+                              [r["id"] for r in items], admin["name"])
+    return f"{str(request.base_url).rstrip('/')}{return_links.PATH}{token}"
+
+
+@api_router.post("/returns/export/docx")
+def export_returns_docx(payload: ReturnExport, request: Request, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    """One list (the items shown in a supplier's card) as a Word file."""
+    return _return_list_file("docx", payload, request, admin, conn)
 
 
 @api_router.post("/returns/export/pdf")
-def export_returns_pdf(payload: ReturnExport, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def export_returns_pdf(payload: ReturnExport, request: Request, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     """One list as a small PDF."""
-    items, title, subtitle, name = _returns_for_export(conn, payload)
-    return Response(content=returns_pdf(title, subtitle, items, show_dates=payload.show_dates), media_type="application/pdf",
-                    headers={"Content-Disposition": f'attachment; filename="{name}.pdf"'})
+    return _return_list_file("pdf", payload, request, admin, conn)
 
 
 # ---------- History & reports ----------
@@ -8721,6 +8770,8 @@ def _shop_of_request(request: Request) -> int:
     if sid is None and request.url.path.startswith("/api/link/"):
         sid = shops.shop_of_tag(request.url.path[len("/api/link/"):])
     if sid is None:
+        sid = return_links.shop_of_path(request.url.path)
+    if sid is None:
         auth = request.headers.get("Authorization", "")
         token = auth[7:] if auth.startswith("Bearer ") else request.cookies.get("access_token")
         if token:
@@ -8857,6 +8908,11 @@ api_router.include_router(desk.make_router({
     "client_address": _client_address, "login_check": _login_check, "login_failed": _login_failed, "login_ok": _login_ok,
     "verify_password": verify_password, "shop_name": lambda conn: _get_settings(conn, ["shop_name"])["shop_name"],
 }))
+api_router.include_router(return_links.make_router({
+    "get_db": get_db, "require_admin": require_admin, "log_activity": log_activity,
+    "client_address": _client_address, "login_check": _login_check, "login_failed": _login_failed,
+    "pdf": returns_pdf, "docx": returns_docx, "days": return_days,
+}))
 api_router.include_router(rates.make_router({
     "get_db": get_db, "require_admin": require_admin, "log_activity": log_activity, "new_id": new_id,
     "search_key": search_key, "find_supplier": _find_supplier,
@@ -8868,7 +8924,7 @@ api_router.include_router(credit.make_router({
 api_router.include_router(challan.make_router({
     "get_db": get_db, "require_admin": require_admin, "log_activity": log_activity, "new_id": new_id,
     "find_supplier": _find_supplier, "make_supplier": _get_or_create_supplier, "link_supplier": _link_supplier,
-    "clean_name": clean_med_name, "clean_company": clean_company, "name_key": _name_key, "loose_key": loose_key,
+    "remember_name": _remember_old_name, "clean_name": clean_med_name, "clean_company": clean_company, "name_key": _name_key, "loose_key": loose_key,
     "same_medicine": same_key_medicine, "fuzzy": fuzzy_medicine_ids, "remember_price": _remember_price,
     "quick_undo": lambda aid, user: _quick_undo_token(aid, user),
 }))

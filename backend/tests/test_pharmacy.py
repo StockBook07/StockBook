@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_categories_photos_sync import make_app, logins  # noqa: E402
 from tally_import import tally_expiry, tally_number, parse_tally_stream  # noqa: E402
+import entry_times  # noqa: E402  (the shop's date: India time, whatever the computer is set to)
 import pharmacy  # noqa: E402
 
 
@@ -140,9 +141,9 @@ def test_orders_refills_salts_h1_lost_sales(tmp_path, monkeypatch):
 
         # Refill reminder
         rf = c.post("/api/refills", json={"customer": "Gupta", "phone": "9999988888", "medicines": "Glycomet 500", "every_days": 30,
-                                          "next_due": date.today().isoformat()}, headers=e).json()
+                                          "next_due": entry_times.shop_now().date().isoformat()}, headers=e).json()
         rf = c.post(f"/api/refills/{rf['id']}/done", headers=e).json()
-        assert rf["next_due"] == (date.today() + timedelta(days=30)).isoformat() and rf["last_done"] == date.today().isoformat()
+        assert rf["next_due"] == (entry_times.shop_now().date() + timedelta(days=30)).isoformat() and rf["last_done"] == entry_times.shop_now().date().isoformat()
         assert c.post("/api/refills", json={"customer": "X", "next_due": "31-12-2026"}, headers=e).status_code == 400
 
         # Salts and substitutes
@@ -309,7 +310,7 @@ def test_deletes_can_be_undone(tmp_path, monkeypatch):
         assert [x["id"] for x in c.get("/api/customer-orders", headers=e).json()] == [o["id"]]
 
         rf = c.post("/api/refills", json={"customer": "Gupta", "phone": "9999988888", "medicines": "Glycomet 500", "every_days": 30,
-                                          "next_due": date.today().isoformat()}, headers=e).json()
+                                          "next_due": entry_times.shop_now().date().isoformat()}, headers=e).json()
         tok = c.delete(f"/api/refills/{rf['id']}", headers=e).json()["quick_undo"]
         assert c.post(f"/api/undo/quick/{tok}", headers=e).status_code == 200
         assert any(x["id"] == rf["id"] for x in c.get("/api/refills", headers=e).json())

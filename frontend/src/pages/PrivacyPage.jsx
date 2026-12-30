@@ -57,6 +57,7 @@ export default function PrivacyPage() {
           <p>Only to run Stockbook for your shop: show your lists, send them to suppliers, make reports and keep backups. Nothing else.</p>
           <H>Who can see it</H>
           <p>People in your shop who have a login. The person who runs the Stockbook server can reach the data only to keep it working, fix problems or restore a backup when you ask.</p>
+          <p>If you switch on the QR code for a return list, anyone who has that paper or file can open that one list for 1 week, or longer if you extend it. You can stop it at any time. It shows nothing else.</p>
           <H>Customer details</H>
           <p>Add a customer's phone number only when they agree to get messages from your shop. WhatsApp messages are sent from your own phone; Stockbook does not send them by itself.</p>
           <H>Voice typing and scanning</H>

@@ -17,11 +17,12 @@ import { useLiveRefresh } from "../lib/live";
 import { whatsappUrl, openExternal, saveDownload, printPdf } from "../lib/device";
 import { byDay, dayLabel, returnText, datesShown, saveDatesShown } from "../lib/returnText";
 import { toast } from "sonner";
-import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X, FileText, Printer, ChevronDown, Combine } from "lucide-react";
+import { Undo2, Plus, Pencil, Trash2, Copy, MessageCircle, Check, PackageOpen, X, FileText, Printer, ChevronDown, Combine, QrCode } from "lucide-react";
 import { smartMatch } from "../lib/search";
 import CompanyInput from "../components/CompanyInput";
 import { editOnDoubleClick } from "../lib/dblclick";
 import { useFindParam } from "../lib/findParam";
+import ReturnLinksSheet from "../components/ReturnLinksSheet";
 import { groupReturns, NO_SUPPLIER } from "../lib/returnGroups";
 
 const emptyForm = { supplier_name: "", medicine_id: null, medicine_name: "", company: "", quantity: "", mrp: "", pack: "" };
@@ -400,7 +401,7 @@ export default function ReturnsPage() {
   const printList = async (supplier, list) => {
     const name = `return-list-${supplier.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") || "list"}.pdf`;
     try {
-      const res = await api.post("/returns/export/pdf", { ids: list.map((r) => r.id), show_dates: showDates }, { responseType: "blob" });
+      const res = await api.post("/returns/export/pdf", { ids: list.map((r) => r.id), show_dates: showDates, for_print: true }, { responseType: "blob" });
       await printPdf(res.data, name);
     } catch { toast.error("Couldn't make the list for printing"); }
   };
@@ -424,6 +425,20 @@ export default function ReturnsPage() {
   };
 
   // Admin: one list of all the lists of a supplier (Undo separates them again)
+  const [linksOf, setLinksOf] = useState(null); // admin: the list whose QR codes are shown
+  const [qrLists, setQrLists] = useState(() => new Set()); // lists whose print / PDF / Word gets a QR code
+  const [qrBusy, setQrBusy] = useState(false);
+  useEffect(() => { if (isAdmin) api.get("/returns/qr-lists").then((r) => setQrLists(new Set(r.data))).catch(() => {}); }, [isAdmin, items]);
+  const switchQr = async (listId, on) => {
+    setQrBusy(true);
+    try {
+      await api.put(`/returns/qr-lists/${encodeURIComponent(listId)}`, { on });
+      setQrLists((p) => { const n = new Set(p); if (on) n.add(listId); else n.delete(listId); return n; });
+      toast.success(on ? "QR code on: print or export this list to get it" : "QR code off for this list");
+    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    finally { setQrBusy(false); }
+  };
+  const closeLinks = useCallback(() => setLinksOf(null), []);
   const [merging, setMerging] = useState(false);
   const mergeLists = async (card) => {
     if (merging) return;
@@ -479,6 +494,8 @@ export default function ReturnsPage() {
             className="px-2 py-1 rounded-full text-[0.6875rem] font-bold text-[#B23A2E] hover:bg-white inline-flex items-center gap-0.5"><FileText size={13} />PDF</button>
           <button onClick={() => exportList(supplier, list, "docx")} title="Export this list to Word" data-testid={`return-word-${id}`}
             className="px-2 py-1 rounded-full text-[0.6875rem] font-bold text-[#2B579A] hover:bg-white inline-flex items-center gap-0.5"><FileText size={13} />Word</button>
+          <button onClick={() => setLinksOf({ supplier, ids: list.map((r) => r.id) })} title="QR codes: open, extend or stop the QR codes of this list" data-testid={`return-links-${id}`}
+            className="px-2 py-1 rounded-full text-[0.6875rem] font-bold text-[#0F766E] hover:bg-white inline-flex items-center gap-0.5"><QrCode size={13} />QR</button>
           <button onClick={() => deleteList(supplier, list)} title="Delete this whole list" data-testid={`return-delete-list-${id}`}
             className="p-2 rounded-full text-[#5B6F6B] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><Trash2 size={15} /></button>
           {tab === "pending" ? (
@@ -489,6 +506,17 @@ export default function ReturnsPage() {
             <button onClick={() => setStatus(list.map((r) => r.id), "pending", `${supplier}: back on the list`, "returned")}
               className="pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#D9E6E3] bg-white"><Undo2 size={13} /> Put back</button>
           )}
+        </div>
+      )}
+      {isAdmin && list[0].list_id && (
+        <div className="flex items-center gap-2.5 px-4 py-2 border-b border-[#D9E6E3]" data-testid={`return-qr-${id}`}>
+          <button type="button" role="switch" aria-checked={qrLists.has(list[0].list_id)} disabled={qrBusy} aria-label="QR code on this list"
+            onClick={() => switchQr(list[0].list_id, !qrLists.has(list[0].list_id))} data-testid={`return-qr-switch-${id}`}
+            className={`relative shrink-0 w-11 h-6 rounded-full disabled:opacity-60 ${qrLists.has(list[0].list_id) ? "bg-[#0F766E]" : "bg-[#B7CBC7]"}`}>
+            <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow ${qrLists.has(list[0].list_id) ? "translate-x-5" : ""}`} />
+          </button>
+          <span className="shrink-0 text-sm text-[#1A2E2C]">QR code: <b>{qrLists.has(list[0].list_id) ? "On" : "Off"}</b></span>
+          <span className="text-xs text-[#5B6F6B]">{qrLists.has(list[0].list_id) ? "Print, PDF and Word get a QR code" : "Print, PDF and Word stay plain"}</span>
         </div>
       )}
       <table className="w-full text-sm">
@@ -628,13 +656,17 @@ export default function ReturnsPage() {
         }} />
 
         {/* Tabs */}
-        <div className="flex gap-2 mt-5 mb-3" role="tablist">
+        <div className="flex flex-wrap gap-2 mt-5 mb-3" role="tablist">
           {(isAdmin ? [["pending", "To return"], ["returned", "Returned"]] : [["pending", "To return"]]).map(([k, label]) => (
             <button key={k} role="tab" aria-selected={tab === k} data-testid={`returns-tab-${k}`} onClick={() => setTab(k)}
               className={`pill-btn px-4 py-2 text-sm border ${tab === k ? "bg-[#1A2E2C] text-white border-[#1A2E2C]" : "bg-white border-[#D9E6E3] text-[#1A2E2C] hover:bg-[#EAF3F1]"}`}>
               {label}{tab === k && !loading ? ` (${items.length})` : ""}
             </button>
           ))}
+          {isAdmin && (
+            <button type="button" onClick={() => setLinksOf({ all: true })} data-testid="returns-all-qr"
+              className="ml-auto pill-btn inline-flex items-center gap-1.5 px-3 py-2 text-sm border border-[#D9E6E3] bg-white text-[#0F766E] hover:bg-[#EAF3F1]"><QrCode size={15} /> All QR codes</button>
+          )}
         </div>
 
         {isAdmin && groups.length > 0 && (
@@ -755,6 +787,7 @@ export default function ReturnsPage() {
         </div>
       )}
 
+      <ReturnLinksSheet list={linksOf} onClose={closeLinks} />
       {editing && <ReturnEditDialog initial={editing} isAdmin={isAdmin} suppliers={suppliers} onSave={saveEdit} onCancel={() => setEditing(null)} />}
     </AppShell>
   );

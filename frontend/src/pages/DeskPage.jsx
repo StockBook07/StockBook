@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { ArrowLeft, Check, Lock, LockOpen, LogOut, Search, X } from "lucide-react";
 import { smartMatch } from "../lib/search";
 import { useAuth } from "../context/AuthContext";
+import OfflineSign from "../components/OfflineSign";
 
 const KEY = "sb-desk"; // { id, name, locked } — survives a reload, so a locked screen stays locked
 const readState = () => { try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch { return null; } };
@@ -44,6 +45,7 @@ function Choose({ onPick }) {
             <div className="text-sm uppercase tracking-[0.25em] text-[#5B6F6B]">{today()}</div>
             <h1 className="font-serif text-4xl mt-1">Which supplier is here?</h1>
           </div>
+          <OfflineSign />
           <button type="button" onClick={logout} title="Log out" className="shrink-0 p-3 rounded-full text-[#5B6F6B] hover:bg-[#EAF3F1]" data-testid="desk-logout">
             <LogOut size={20} />
           </button>
@@ -129,6 +131,7 @@ function SupplierList({ sel, onBack, setLocked }) {
               </button>
             )}
             <div className="flex-1 text-sm text-[#8BA09B]">{shortDay()}</div>
+            <OfflineSign />
             {locked ? (
               <button type="button" onClick={() => setUnlocking(true)} title="Unlock" data-testid="desk-unlock"
                 className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#D9E6E3] text-[#5B6F6B] text-sm">

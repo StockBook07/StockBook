@@ -23,6 +23,8 @@ export default function ChallanDialog({ suppliers, onClose, onSaved, readPhoto =
   const [found, setFound] = useState(true);
   const [readName, setReadName] = useState(""); // the supplier's name on the paper
   const [supplier, setSupplier] = useState("");
+  const [supNear, setSupNear] = useState([]); // suppliers in the list with nearly the printed name: the admin says which
+  const [sameAs, setSameAs] = useState("");   // the one the admin said it is
   const [saving, setSaving] = useState(false);
   const alive = useRef(true);
   const busy = !!step || saving;
@@ -46,17 +48,17 @@ export default function ChallanDialog({ suppliers, onClose, onSaved, readPhoto =
       const out = await readPhoto(file, (s) => alive.current && setStep(s));
       if (!alive.current) return;
       let list = out.items.map((it) => ({ ...emptyRow(), ...it }));
-      let sid = "";
+      let sid = "", near = [];
       try {
-        const data = await look(list, { supplier: out.supplier });
+        const data = await look(list, { supplier: out.supplier, other_names: out.otherNames || [] });
         list = list.map((r, i) => looked({ ...r, company: data.companies[i] }, data.items[i]));
-        sid = data.supplier_id || "";
+        sid = data.supplier_id || ""; near = data.supplier_near || [];
       } catch (err) {
         toast.error(formatApiError(err.response?.data?.detail) || "Couldn't compare with your medicine list. Check the internet.");
       }
       if (!alive.current) return;
       setPhoto(out.photo); setReadName(out.supplier);
-      setSupplier(sid || (out.supplier ? NEW : ""));
+      setSupplier(sid || (out.supplier && !near.length ? NEW : "")); setSupNear(near); setSameAs("");
       setFound(list.length > 0); setShowPhoto(!list.length);
       setRows(list.length ? list : [emptyRow()]);
     } catch (err) {
@@ -79,6 +81,7 @@ export default function ChallanDialog({ suppliers, onClose, onSaved, readPhoto =
 
   const chosen = (rows || []).filter((r) => r.include && r.name.trim());
   const undecided = chosen.filter((r) => !r.match && r.twin);
+  const askSupplier = !supplier && supNear.length > 0;
   const wrongMrp = chosen.filter(badMrp);
   const priceChange = (r) => !!r.match && !!money(r.mrp) && money(r.mrp) !== money(r.match.mrp || "");
   const fresh = chosen.filter((r) => !r.match).length, changes = chosen.filter(priceChange).length;
@@ -96,6 +99,7 @@ export default function ChallanDialog({ suppliers, onClose, onSaved, readPhoto =
       const { data } = await api.post("/medicines/challan", {
         supplier_id: supplier && supplier !== NEW ? supplier : null,
         supplier_name: supplier === NEW ? readName.trim() : "",
+        printed_name: supplier && supplier === sameAs ? readName.trim() : "",
         items: chosen.map((r) => ({ medicine_id: r.match?.id || null, name: r.name.trim(), company: r.company.trim(), pack: r.pack.trim(), mrp: String(r.mrp).trim() })),
       });
       const said = [`${data.added} new medicine${data.added === 1 ? "" : "s"} added`, data.mrp_changed && `${data.mrp_changed} MRP${data.mrp_changed === 1 ? "" : "s"} changed`].filter(Boolean).join(", ");
@@ -158,10 +162,18 @@ export default function ChallanDialog({ suppliers, onClose, onSaved, readPhoto =
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[#5B6F6B]">Supplier</span>
                 <div className="flex-1 min-w-[12rem]" data-testid="challan-supplier">
-                  <SupplierPicker suppliers={supplier === NEW ? [...suppliers, { id: NEW, name: `${readName} (new)` }] : suppliers} value={supplier} onChange={setSupplier} placeholder="Choose supplier…" testid="challan-supplier-pick" />
+                  <SupplierPicker suppliers={supplier === NEW ? [...suppliers, { id: NEW, name: `${readName} (new)` }] : suppliers} value={supplier} onChange={(id) => { setSupplier(id); setSupNear([]); }} placeholder="Choose supplier…" testid="challan-supplier-pick" />
                 </div>
                 <button type="button" onClick={() => setShowPhoto((v) => !v)} aria-expanded={showPhoto} className="pill-btn px-3 py-1.5 border border-[#D9E6E3] text-sm hover:bg-[#EAF3F1]">{showPhoto ? "Hide photo" : "Show photo"}</button>
               </div>
+              {askSupplier && (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5 text-sm text-[#7A5A10]" data-testid="challan-supplier-ask">
+                  <span className="w-full">{readName ? <>The challan says <b>{readName}</b>. Is it one of your suppliers?</> : "Is it one of your suppliers?"}</span>
+                  {supNear.map((s) => <button key={s.id} type="button" onClick={() => { setSupplier(s.id); setSameAs(s.id); }} className="px-3 py-1.5 rounded-full bg-[#0F766E] text-white font-medium">{s.name}</button>)}
+                  {readName && <button type="button" onClick={() => setSupplier(NEW)} className="px-3 py-1.5 rounded-full border border-[#D9E6E3] bg-white text-[#1A2E2C]">Add as new supplier</button>}
+                </div>
+              )}
+              {supplier && supplier !== NEW && readName && <p className="mt-1.5 text-xs text-[#115E59]" data-testid="challan-supplier-found">From your supplier list. The challan says {readName}.</p>}
               {supplier === NEW && <p className="mt-1.5 text-xs text-[#7A5A10]">This supplier is not in your list. It will be added when you save, or choose another one.</p>}
               {found && <p className="mt-1.5 text-xs text-[#5B6F6B]">Count them on the paper: {rows.length} read. Compare each line with its picture, and look carefully at the yellow ones.</p>}
             </div>
@@ -220,11 +232,11 @@ export default function ChallanDialog({ suppliers, onClose, onSaved, readPhoto =
             </div>
             <div className="px-4 sm:px-6 py-3 border-t border-[#EAF3F1] flex flex-wrap items-center gap-2">
               <span className="flex-1 min-w-[10rem] text-xs text-[#5B6F6B]" data-testid="challan-summary">
-                {undecided.length ? `Choose "Same medicine" or "Add as new" for ${undecided.length} line${undecided.length === 1 ? "" : "s"}`
+                {askSupplier ? "Choose the supplier above first" : undecided.length ? `Choose "Same medicine" or "Add as new" for ${undecided.length} line${undecided.length === 1 ? "" : "s"}`
                   : `${fresh} new, ${changes} MRP change${changes === 1 ? "" : "s"}, ${chosen.length - fresh} already in list`}
               </span>
               <button type="button" onClick={() => { setRows(null); setPhoto(""); }} disabled={saving} className="pill-btn px-4 py-2 border border-[#D9E6E3] text-sm hover:bg-[#EAF3F1]">New photo</button>
-              <button type="button" onClick={save} disabled={!chosen.length || saving || !!undecided.length || !!wrongMrp.length} data-testid="challan-save"
+              <button type="button" onClick={save} disabled={!chosen.length || saving || askSupplier || !!undecided.length || !!wrongMrp.length} data-testid="challan-save"
                 className="pill-btn px-5 py-2 bg-[#0F766E] text-white text-sm hover:bg-[#115E59] disabled:opacity-40">{saving ? "Saving…" : `Save ${chosen.length} medicine${chosen.length === 1 ? "" : "s"}`}</button>
             </div>
           </>

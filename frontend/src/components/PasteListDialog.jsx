@@ -1,12 +1,13 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ClipboardPaste, X, Check, AlertTriangle, Trash2, ListPlus, Camera } from "lucide-react";
 import { toast } from "sonner";
 import { api, formatApiError } from "../lib/api";
 import { noteMany, keptText } from "../lib/offlineQueue";
 import { CATEGORIES } from "../lib/categories";
-import { parsePastedList } from "../lib/pasteList";
+import { parsePastedList, splitItems } from "../lib/pasteList";
 import { searchKey } from "../lib/search";
 import { refreshMedicines, searchMedicines } from "../lib/medIndex";
+import { suggestHere, withNear } from "../lib/suggest";
 import { shrinkPhoto } from "../lib/photo";
 
 // Is "Notebook photo to list" turned on (the admin saved a Gemini key in Settings)? Asked once per page load.
@@ -68,10 +69,50 @@ export function PasteListButton({ onAdded, needSection = false, className = "" }
   );
 }
 
+const inList = (name) => (searchMedicines(name, 5) || []).find((m) => searchKey(m.name) === searchKey(name)) || null;
+
+/** While writing or speaking: for the line the cursor is in, the medicines each of its names may be. */
+function LineSuggestions({ text, at, known, onUse }) {
+  const [items, setItems] = useState([]);
+  useEffect(() => {
+    // a moment after the last letter, so typing stays smooth
+    const t = setTimeout(() => {
+      const start = text.lastIndexOf("\n", at - 1) + 1;
+      const end = text.indexOf("\n", at);
+      const line = text.slice(start, end < 0 ? text.length : end);
+      const out = [];
+      for (const p of parsePastedList(line, known)) {
+        if (known.includes(p.name) || inList(p.name)) continue;
+        const found = suggestHere(p.name, 3);
+        if (found.length) out.push({ name: p.name, qty: p.qty, start, line, found });
+      }
+      setItems(out.slice(-3)); // the last ones said
+    }, 200);
+    return () => clearTimeout(t);
+  }, [text, at, known]);
+  if (!items.length) return null;
+  return (
+    <div className="mt-2 space-y-2 rounded-2xl border border-[#EFE0B4] bg-[#FFF8E6] px-3 py-2.5" data-testid="paste-line-suggestions">
+      {items.map((it, i) => (
+        <div key={`${i}-${it.name}`} className="flex flex-wrap items-center gap-1.5 text-sm text-[#7A5A10]">
+          <span className="basis-full text-xs"><span className="font-medium" data-no-translate>{it.name}</span> · <span>Did you mean</span></span>
+          {it.found.map((m) => (
+            <button key={m.id} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => onUse(it, m)} data-testid={`paste-line-use-${m.id}`}
+              className="px-3 py-1.5 rounded-full bg-[#0F766E] text-white text-sm font-medium hover:bg-[#115E59]">{m.name}</button>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 const field = "w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-[#D9E6E3] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30";
 
 export default function PasteListDialog({ onClose, onAdded, needSection, initialText = "" }) {
   const [text, setText] = useState(initialText);
+  const [at, setAt] = useState(initialText.length); // where the cursor is in the box
+  const [known, setKnown] = useState([]); // names chosen from the suggestions while writing
+  const box = useRef(null);
   const [rows, setRows] = useState(null); // null = still pasting
   const [section, setSection] = useState("");
   const [today, setToday] = useState(new Set());
@@ -90,24 +131,40 @@ export default function PasteListDialog({ onClose, onAdded, needSection, initial
     catch { toast.message("Long-press in the box and choose Paste"); }
   };
 
-  // Find each item in the medicine list: the same name → linked; spelt a bit differently → "Did you mean"
+  // A suggestion tapped while writing: the right name takes the place of what was written, the quantity stays
+  const useName = (it, m) => {
+    if (text.slice(it.start, it.start + it.line.length) !== it.line) return; // the line changed meanwhile
+    let line;
+    if (it.line.includes(it.name)) line = it.line.replace(it.name, () => m.name);
+    else {
+      const piece = splitItems(it.line).find((p) => parsePastedList(p, known)[0]?.name === it.name);
+      if (!piece) return;
+      line = it.line.replace(piece, () => (it.qty ? `${m.name} - ${it.qty}` : m.name));
+    }
+    setText(text.slice(0, it.start) + line + text.slice(it.start + it.line.length));
+    setKnown((k) => (k.includes(m.name) ? k : [...k, m.name]));
+    const to = it.start + line.length;
+    setAt(to);
+    setTimeout(() => { try { box.current?.focus(); box.current?.setSelectionRange(to, to); } catch { /* closed meanwhile */ } }, 0);
+  };
+
+  // Find each item in the medicine list: the same name → linked; spelt or heard a bit differently → "Did you mean"
   const review = async (from) => {
-    const parsed = parsePastedList(typeof from === "string" ? from : text);
+    const parsed = parsePastedList(typeof from === "string" ? from : text, known);
     if (!parsed.length) { toast.error("No items found in the text"); return; }
     await refreshMedicines();
     const base = parsed.map((p, i) => {
-      const local = searchMedicines(p.name, 5) || [];
-      const exact = local.find((m) => searchKey(m.name) === searchKey(p.name));
-      return { ...p, key: i, include: true, match: exact || null, suggestion: null, dup: false };
+      const exact = inList(p.name);
+      return { ...p, key: i, include: true, match: exact, suggestions: exact ? [] : suggestHere(p.name, 3), dup: false };
     });
     setRows(base);
     const need = base.filter((r) => !r.match);
     await Promise.all(need.map(async (r) => {
       try {
         const { data } = await api.get("/medicines/suggest", { params: { q: r.name } });
-        const top = (data || [])[0];
-        if (top) setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, suggestion: top } : x)));
-      } catch { /* offline: added as written */ }
+        const found = withNear(r.name, data).slice(0, 3);
+        if (found.length) setRows((rs) => (rs || []).map((x) => (x.key === r.key && x.name === r.name ? { ...x, suggestions: found } : x)));
+      } catch { /* offline: the ones found on this device stay */ }
     }));
   };
   // Came from a notebook photo: go straight to checking the items
@@ -171,11 +228,13 @@ export default function PasteListDialog({ onClose, onAdded, needSection, initial
 
         {!rows ? (
           <div className="p-4 sm:p-6 overflow-y-auto">
-            <p className="text-sm text-[#5B6F6B]">One item per line, with what's left. For example:</p>
+            <p className="text-sm text-[#5B6F6B]">One item per line, with what's left. You can also speak several items, with a comma between them. For example:</p>
             <pre className="mt-1.5 text-xs bg-[#F5FAF9] border border-[#D9E6E3] rounded-xl px-3 py-2 text-[#3E4F4C] whitespace-pre-wrap">{"Dolo 650 - 2\nPan 40 - 1 strip\nLiv 52 (Himalaya) - 1\nTelvas AM —        (a line means Nil)\nAcizap D - 1LB     (1 left behind)"}</pre>
-            <textarea value={text} onChange={(e) => setText(e.target.value)} rows={9} autoFocus data-testid="paste-list-text"
-              placeholder="Paste the list here…"
+            <textarea value={text} onChange={(e) => { setText(e.target.value); setAt(e.target.selectionStart); }} rows={9} autoFocus data-testid="paste-list-text"
+              ref={box} onSelect={(e) => setAt(e.currentTarget.selectionStart)}
+              placeholder="Paste the list here, or speak it…"
               className="mt-3 w-full px-3 py-2.5 rounded-2xl border border-[#D9E6E3] bg-white text-base focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30" />
+            <LineSuggestions text={text} at={at} known={known} onUse={useName} />
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <button type="button" onClick={pasteClipboard} className="pill-btn inline-flex items-center gap-1.5 px-4 py-2 border border-[#D9E6E3] text-sm hover:bg-[#EAF3F1]">
                 <ClipboardPaste size={15} /> Paste from clipboard
@@ -196,18 +255,19 @@ export default function PasteListDialog({ onClose, onAdded, needSection, initial
                   {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
                 </select>
               </label>
-              <span className="text-xs text-[#5B6F6B]">Items go to today's list. Check the yellow ones — the handwriting may have been read wrong.</span>
+              <span className="text-xs text-[#5B6F6B]">Items go to today's list. Check the yellow ones — the name may have been read or heard wrong.</span>
             </div>
             <ul className="flex-1 overflow-y-auto divide-y divide-[#EAF3F1]" data-testid="paste-list-rows">
               {rows.map((r) => {
-                const warn = !r.match && (r.check || !r.suggestion || searchKey(r.suggestion.name) !== searchKey(r.name));
+                const same = r.suggestions.find((m) => searchKey(m.name) === searchKey(r.name));
+                const warn = !r.match && (r.check || !same);
                 return (
                   <li key={r.key} className={`px-4 sm:px-6 py-2.5 ${!r.include ? "opacity-50" : warn ? "bg-[#FFF8E6]" : ""}`} data-testid={`paste-row-${r.key}`}>
                     <div className="flex items-start gap-2.5">
                       <input type="checkbox" checked={r.include} onChange={(e) => set(r.key, { include: e.target.checked })} aria-label="Add this item"
                         className="mt-2 w-5 h-5 accent-[#0F766E] shrink-0" />
                       <div className="flex-1 min-w-0 grid gap-1.5 sm:grid-cols-[minmax(0,1fr)_7rem_9rem]">
-                        <input value={r.match ? r.match.name : r.name} onChange={(e) => set(r.key, { name: e.target.value, match: null, suggestion: null })}
+                        <input value={r.match ? r.match.name : r.name} onChange={(e) => set(r.key, { name: e.target.value, match: null, suggestions: suggestHere(e.target.value, 3) })}
                           aria-label="Item name" className={`${field} font-medium`} data-testid={`paste-name-${r.key}`} />
                         <input value={r.qty} onChange={(e) => set(r.key, { qty: e.target.value })} placeholder="Qty left" aria-label="Quantity left" className={field} />
                         <select value={r.section || ""} onChange={(e) => set(r.key, { section: e.target.value || null })} aria-label="Section"
@@ -220,17 +280,19 @@ export default function PasteListDialog({ onClose, onAdded, needSection, initial
                     </div>
                     <div className="ml-7 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
                       {r.match && <span className="inline-flex items-center gap-1 text-[#115E59]"><Check size={12} /> In your medicine list{r.match.company ? ` · ${r.match.company}` : ""}</span>}
-                      {!r.match && r.suggestion && searchKey(r.suggestion.name) !== searchKey(r.name) && (
+                      {!r.match && !same && r.suggestions.length > 0 && (
                         <span className="inline-flex flex-wrap items-center gap-1.5 text-[#7A5A10]">
-                          Did you mean
-                          <button type="button" onClick={() => set(r.key, { match: r.suggestion })} data-testid={`paste-use-${r.key}`}
-                            className="px-2 py-0.5 rounded-full bg-[#0F766E] text-white font-medium">{r.suggestion.name}</button>?
+                          <span>Did you mean</span>
+                          {r.suggestions.map((m, i) => (
+                            <button key={m.id} type="button" onClick={() => set(r.key, { match: m })} data-testid={`paste-use-${r.key}${i ? `-${i}` : ""}`}
+                              className="px-2.5 py-1 rounded-full bg-[#0F766E] text-white font-medium">{m.name}</button>
+                          ))}
                         </span>
                       )}
-                      {!r.match && r.suggestion && searchKey(r.suggestion.name) === searchKey(r.name) && (
-                        <button type="button" onClick={() => set(r.key, { match: r.suggestion })} className="text-[#115E59] underline">Link to {r.suggestion.name}</button>
+                      {!r.match && same && (
+                        <button type="button" onClick={() => set(r.key, { match: same })} className="text-[#115E59] underline">Link to {same.name}</button>
                       )}
-                      {!r.match && !r.suggestion && <span className="text-[#7A5A10]">New medicine (not in your list yet)</span>}
+                      {!r.match && !r.suggestions.length && <span className="text-[#7A5A10]">New medicine (not in your list yet)</span>}
                       {r.check && <span className="inline-flex items-center gap-1 text-[#B04A3A]"><AlertTriangle size={12} /> Not read clearly — please check</span>}
                       {r.company && !r.match && <span className="text-[#5B6F6B]">Company: {r.company}</span>}
                       {r.dup && <span className="text-[#B04A3A]">Already on today's list</span>}

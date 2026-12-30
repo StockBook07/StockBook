@@ -74,3 +74,27 @@ def test_a_known_suppliers_own_default_stays(tmp_path, monkeypatch):
         c.post("/api/medicines/challan", headers=a, json={"supplier_id": s2, "items": [{"medicine_id": old["id"], "name": "PAN 40"}]})
         now = c.get("/api/medicines", headers=a).json()[0]
         assert now["default_supplier_name"] == "Alpha" and now["other_suppliers"] == ["Beta"]
+
+
+def test_the_supplier_comes_from_the_shops_own_list(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, e, m = logins(c)
+        ids = {n: c.post("/api/suppliers", json={"name": n}, headers=a).json()["id"] for n in ("Kiran Medical Agency", "Ved Pharma", "Medical Store")}
+        look = lambda name, *more: c.post("/api/medicines/challan/look", headers=a, json={"supplier": name, "other_names": list(more)}).json()
+        kiran = ids["Kiran Medical Agency"]
+        assert look("KIRAN MEDICAL AGENCY")["supplier_id"] == kiran
+        assert look("AUTHORISED STOCKIST", "KIRAN MEDICAL AGENCY")["supplier_id"] == kiran  # another line was printed bigger
+        for name in ("KIRAM MEDICAL AGENCY", "KIRAN MEDICOS", "KIRAN MEDICAL AGENCY AMBALA"):  # nearly: asked, not chosen
+            r = look(name)
+            assert r["supplier_id"] is None and [s["id"] for s in r["supplier_near"]] == [kiran], name
+        r = look("AMBALA MEDICAL AGENCY")  # only the common words are the same
+        assert r["supplier_id"] is None and r["supplier_near"] == []
+        # The admin says it is Kiran: no second supplier, and the printed name is known the next time
+        body = {"supplier_id": kiran, "printed_name": "KIRAN MEDICOS", "items": [{"name": "PAN 40"}]}
+        undo = c.post("/api/medicines/challan", headers=a, json=body).json()["quick_undo"]
+        assert len(c.get("/api/suppliers", headers=a).json()) == 3
+        assert c.get("/api/medicines", headers=a).json()[0]["default_supplier_name"] == "Kiran Medical Agency"
+        assert look("KIRAN MEDICOS")["supplier_id"] == kiran
+        assert c.post(f"/api/undo/quick/{undo}", headers=a).status_code == 200
+        assert look("KIRAN MEDICOS")["supplier_id"] is None  # a wrong tap is forgotten with Undo

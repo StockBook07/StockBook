@@ -98,7 +98,7 @@ const oddNumber = (name) => name.split(/[\s/-]+/).some((p) => /^(?=.*[OIlSB])[\d
 /** words: [{ text, sure, low, box }] -> { supplier, items: [{ name, pack, mrp, company, check: [what to look at] , y }], found: headings seen } */
 export function parseChallan(read) {
   const words = read.map((r) => ({ text: r.text, sure: r.sure, low: r.low, gap: r.gap || 0, x: r.box.cx, y: r.box.cy, w: r.box.w, h: r.box.h, ux: r.box.ux, uy: r.box.uy }));
-  const none = { supplier: "", items: [], found: false };
+  const none = { supplier: "", otherNames: [], items: [], found: false };
   if (words.length < 5) return none;
   straighten(words);
 
@@ -117,7 +117,7 @@ export function parseChallan(read) {
     const ys = head.row.map((o) => o.row).sort((a, b) => a - b);
     head.y = ys[Math.floor(ys.length / 2)];
   }
-  if (!head || !head.kinds.has("mrp")) return { ...none, supplier: supplierOf(words, head) };
+  if (!head || !head.kinds.has("mrp")) return { ...none, ...supplierOf(words, head) };
   const cols = [];
   for (const o of head.row) {
     const parts = o.text.trim().split(/\s+/);
@@ -174,16 +174,22 @@ export function parseChallan(read) {
         l: Math.min(...names.map((w) => w.x - w.w / 2)), r: Math.max(...names.map((w) => w.x + w.w / 2)),
         t: Math.min(...names.map((w) => w.y - w.h / 2)), b: Math.max(...names.map((w) => w.y + w.h / 2)) } : null };
   }).filter((it) => it.name);
-  return { supplier: supplierOf(words, head), items, found: true };
+  return { ...supplierOf(words, head), items, found: true };
 }
 
-/** The seller's name: the biggest line above the headings that isn't the paper's own title or the buyer. */
+/** The seller's name: the biggest line above the headings that isn't the paper's own title or the buyer.
+ *  otherNames: the other lines there, biggest first, in case one of them is a supplier in the shop's own list. */
 function supplierOf(words, head) {
   const top = words.filter((w) => (!head || w.row < head.y - head.h) && /[A-Za-z]{4}/.test(w.text) && w.sure > 0.85 && w.w > w.h * 3
     && (!head || (w.x > Math.min(...head.row.map((o) => o.x)) - head.h && w.x < Math.max(...head.row.map((o) => o.x)) + head.h))
     && !/^(M\/?S\b|TAX|GST|SALE|CHALLAN|INVOICE|BILL|CASH|CREDIT|PARTY|ORIGINAL|DUPLICATE|ESTIMATE|PHONE|PAGE|FOR\b|DL|D\.L|SHOP|DATE|MOB)/i.test(w.text.trim()) && !/\d{3}/.test(w.text));
-  if (!top.length) return "";
-  const big = top.reduce((a, b) => (b.h > a.h ? b : a));
-  const line = top.filter((w) => Math.abs(w.row - big.row) < 0.5 * big.h && w.h > big.h * 0.7 && Math.abs(w.x - big.x) < (w.w + big.w) / 2 + 2 * big.h).sort((a, b) => a.x - b.x);
-  return line.map((w) => w.text).join(" ").replace(/\s+/g, " ").trim();
+  if (!top.length) return { supplier: "", otherNames: [] };
+  const names = [];
+  for (let left = [...top].sort((a, b) => b.h - a.h); left.length && names.length < 8;) {
+    const big = left[0];
+    const line = left.filter((w) => w === big || (Math.abs(w.row - big.row) < 0.5 * big.h && w.h > big.h * 0.7 && Math.abs(w.x - big.x) < (w.w + big.w) / 2 + 2 * big.h)).sort((a, b) => a.x - b.x);
+    names.push(line.map((w) => w.text).join(" ").replace(/\s+/g, " ").trim());
+    left = left.filter((w) => !line.includes(w));
+  }
+  return { supplier: names[0], otherNames: names.slice(1) };
 }

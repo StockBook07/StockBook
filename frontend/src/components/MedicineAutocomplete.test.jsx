@@ -87,3 +87,43 @@ test("Enter: an answer asked for before the login changed is not chosen and not 
   expect(onSelect).toHaveBeenCalledTimes(1);
   expect(onSelect.mock.calls[0][0].name).toBe("DOLO OF SHOP B");
 });
+
+test("names only sounding or spelt nearly like it: Enter asks first, and keeps what was typed when pressed again", async () => {
+  await draw("In detail 40");
+  await wait(150);
+  await act(async () => mockAnswers[0].answer(["INDERAL 40 TAB"]));
+  expect(box.textContent).toContain("Sounds like");
+  await enter();
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(onEnter).not.toHaveBeenCalled();
+  expect(box.textContent).toContain("press Enter again");
+  await enter();
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(onEnter).toHaveBeenCalledWith("In detail 40");
+});
+
+test("Enter pressed before the answer came does not take a nearly-like name either", async () => {
+  await draw("In detail 40");
+  await enter();
+  await act(async () => mockAnswers[0].answer(["INDERAL 40 TAB"]));
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(onEnter).not.toHaveBeenCalled();
+  expect(box.textContent).toContain("INDERAL 40 TAB");
+});
+
+test("a sound-alike is taken with the arrow key and Enter, or a tap", async () => {
+  await draw("In detail 40");
+  await wait(150);
+  await act(async () => mockAnswers[0].answer(["INDERAL 40 TAB"]));
+  await act(async () => { box.querySelector("input").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); });
+  await enter();
+  expect(onSelect.mock.calls).toEqual([[{ id: "INDERAL 40 TAB", name: "INDERAL 40 TAB" }]]);
+});
+
+test("a name with the typed words in it is still taken with one Enter", async () => {
+  await draw("dolo 650");
+  await wait(150);
+  await act(async () => mockAnswers[0].answer(["DOLO 650 TAB", "COLO 650"]));
+  await enter();
+  expect(onSelect.mock.calls[0][0].name).toBe("DOLO 650 TAB");
+});

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useRef, useState, useCallback } from "react";
 import { toast } from "sonner";
 import { CloudOff, AlertTriangle, X, RotateCcw, Trash2, Users, Download, Clock, Check, Camera, ChevronUp, RefreshCw } from "lucide-react";
 import {
@@ -8,6 +8,7 @@ import {
 } from "../lib/offlineQueue";
 import { isShowingSaved } from "../lib/savedCopy";
 import { useKeyboardOpen } from "../lib/keyboard";
+import { setOfflineNow, OPEN_WAITING } from "../lib/offlineNote";
 import { useAuth } from "../context/AuthContext";
 
 const describe = (e) => {
@@ -27,13 +28,16 @@ const describe = (e) => {
 };
 const when = (iso) => { try { return new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }); } catch { return ""; } };
 
+const NOTE_MS = 5000; // the note at the bottom, then only the sign in the top bar (OfflineSign) stays
+const QUIET_MS = 60000; // slow internet goes on and off: don't bring the note back every time
+
 /** Whole app: sends entries saved on this phone while offline as soon as the internet is back, shows a
- *  small note while there is no internet, and shows entries the server refused (never dropped silently).
+ *  note for a few seconds when the internet goes or an entry has to wait, and shows entries the server refused (never dropped silently).
  *  Only the person who made an entry sees it or can send it; another login only sees how many wait. */
 export default function OfflineSync() {
   const { user } = useAuth();
   const [offline, setOffline] = useState(() => navigator.onLine === false || isShowingSaved());
-  const [counts, setCounts] = useState({ mine: 0, others: 0, unknown: 0, failed: 0 });
+  const [counts, setCounts] = useState({ mine: 0, unsafe: 0, others: 0, unknown: 0, failed: 0 });
   const [open, setOpen] = useState(false);
   const [, setTick] = useState(0);
   const typing = useKeyboardOpen();
@@ -42,7 +46,7 @@ export default function OfflineSync() {
   const sendNow = async () => { setSending(true); try { await flush(); } finally { setSending(false); count(); } };
 
   const count = useCallback(() => {
-    setCounts({ mine: mineWaiting(), others: othersWaiting(), unknown: unknownOwner(), failed: failed().length });
+    setCounts({ mine: mineWaiting(), unsafe: myWaiting().filter((e) => !e.safe).length, others: othersWaiting(), unknown: unknownOwner(), failed: failed().length });
     setTick((t) => t + 1);
   }, []);
 
@@ -57,6 +61,31 @@ export default function OfflineSync() {
       window.removeEventListener("stockbook-saved-copy", update);
     };
   }, []);
+
+  // The note covers the page: it shows for a few seconds, when the internet goes or one more entry has to wait.
+  const [noted, setNoted] = useState(0); // goes up each time it is shown; 0 = hidden
+  const last = useRef({ offline: false, mine: 0, at: -Infinity });
+  const signedIn = !!user;
+  useEffect(() => {
+    if (!signedIn) return;
+    const before = last.current;
+    const wentOff = offline && !before.offline && Date.now() - before.at > QUIET_MS;
+    const show = wentOff || counts.mine > before.mine;
+    last.current = { offline, mine: counts.mine, at: show ? Date.now() : before.at };
+    if (show) setNoted((n) => n + 1);
+  }, [signedIn, offline, counts.mine]);
+  useEffect(() => {
+    if (!noted) return undefined;
+    const t = setTimeout(() => setNoted(0), NOTE_MS);
+    return () => clearTimeout(t);
+  }, [noted]);
+
+  useEffect(() => { setOfflineNow(signedIn && offline, signedIn ? counts.mine : 0); }, [signedIn, offline, counts.mine]);
+  useEffect(() => {
+    const show = () => { count(); setOpen(true); };
+    window.addEventListener(OPEN_WAITING, show);
+    return () => window.removeEventListener(OPEN_WAITING, show);
+  }, [count]);
 
   useEffect(() => {
     if (!user) return undefined;
@@ -90,7 +119,7 @@ export default function OfflineSync() {
   if (!user) return null;
   const isAdmin = user.role === "admin";
   const problems = counts.failed + (isAdmin ? counts.unknown : 0);
-  const showNote = !typing && (offline || counts.mine > 0);
+  const showNote = noted > 0 && (offline || counts.mine > 0);
   const old = isAdmin ? reviewUnknown() : [];
   const allFailed = failed();
   const mineFailed = allFailed.filter((f) => !f.conflict);
@@ -115,8 +144,8 @@ export default function OfflineSync() {
 
   return (
     <>
-      {(showNote || problems > 0 || counts.others > 0 || counts.unknown > 0) && !typing && (
-        <div className="fixed bottom-20 md:bottom-4 left-1/2 -translate-x-1/2 z-[60] flex flex-col items-center gap-1.5 print:hidden">
+      {(showNote || counts.unsafe > 0 || problems > 0 || counts.others > 0 || counts.unknown > 0) && !typing && (
+        <div className="fixed bottom-[calc(5.75rem+env(safe-area-inset-bottom))] md:bottom-4 left-1/2 -translate-x-1/2 z-[60] flex flex-col items-center gap-1.5 print:hidden">
           {showNote && (
             <button type="button" onClick={() => setOpen(true)} title="See what is waiting on this phone"
               className="pill-btn inline-flex items-center gap-2 px-4 py-2 bg-[#1A2E2C] text-white text-xs shadow-lg whitespace-nowrap" data-testid="offline-note">
@@ -124,6 +153,13 @@ export default function OfflineSync() {
               {offline ? "Offline · showing the last saved copy" : "Sending notes…"}
               {counts.mine > 0 && <span className="px-2 py-0.5 rounded-full bg-white/15">{counts.mine} waiting</span>}
               <ChevronUp size={13} className="opacity-70" />
+            </button>
+          )}
+          {counts.unsafe > 0 && (
+            <button type="button" onClick={() => setOpen(true)} data-testid="offline-unsafe"
+              className="pill-btn inline-flex items-center gap-2 px-4 py-2 bg-[#FBF3E8] border border-[#E8C9A0] text-[#7A4B12] text-xs shadow-lg whitespace-nowrap">
+              <AlertTriangle size={14} />
+              {counts.unsafe} not safely stored · keep the app open
             </button>
           )}
           {(problems > 0 || counts.others > 0 || (!isAdmin && counts.unknown > 0)) && (

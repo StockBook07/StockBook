@@ -25,7 +25,7 @@ const type = (n, v) => act(async () => {
 });
 const saves = () => mockPosts.filter(([u]) => u === "/medicines/challan").map(([, b]) => b);
 const open = async (items) => {
-  await act(async () => { root.render(<ChallanDialog suppliers={[]} onClose={() => { closed++; }} onSaved={() => { saved++; }} readPhoto={async () => ({ supplier: "SAMPLE PHARMA", items, photo: "data:," })} />); });
+  await act(async () => { root.render(<ChallanDialog suppliers={[{ id: "s1", name: "Sample Pharma Agency" }]} onClose={() => { closed++; }} onSaved={() => { saved++; }} readPhoto={async () => ({ supplier: "SAMPLE PHARMA", items, photo: "data:," })} />); });
   const input = el("challan-gallery");
   Object.defineProperty(input, "files", { value: [new File(["x"], "a.jpg")] });
   await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
@@ -47,7 +47,7 @@ test("shows old and new MRP, marks doubtful lines, and saves only what is ticked
   expect(saves()).toEqual([]);
   await click(rows()[2].querySelector("input[type=checkbox]"));
   await click(el("challan-save"));
-  expect(saves()).toEqual([{ supplier_id: null, supplier_name: "SAMPLE PHARMA", items: [
+  expect(saves()).toEqual([{ supplier_id: null, supplier_name: "SAMPLE PHARMA", printed_name: "", items: [
     { medicine_id: "m1", name: "DOLO 650", company: "", pack: "15", mrp: "33.50" },
     { medicine_id: null, name: "PAN 40", company: "", pack: "15", mrp: "155.00" }] }]);
   expect([saved, closed]).toEqual([1, 1]);
@@ -82,4 +82,22 @@ test("nothing read (handwritten): says so and gives an empty line to type in", a
   expect(el("challan-unread")).not.toBeNull();
   expect(rows()).toHaveLength(1);
   expect(el("challan-save").disabled).toBe(true);
+});
+
+test("a supplier found in the list is used; a nearly same one is asked about first", async () => {
+  const plain = mockLook;
+  mockLook = (b) => ({ ...plain(b), supplier_id: "s1" });
+  await open([item("PAN 40", "155.00")]);
+  expect(el("challan-supplier-found").textContent).toContain("SAMPLE PHARMA");
+  await click(el("challan-save"));
+  expect(saves()[0]).toMatchObject({ supplier_id: "s1", supplier_name: "", printed_name: "" });
+
+  await act(async () => root.unmount()); root = createRoot(box);
+  mockLook = (b) => ({ ...plain(b), supplier_near: [{ id: "s1", name: "Sample Pharma Agency" }] });
+  await open([item("PAN 40", "155.00")]);
+  expect(el("challan-save").disabled).toBe(true);
+  await click(button("Sample Pharma Agency"));
+  expect(el("challan-supplier-ask")).toBeNull();
+  await click(el("challan-save"));
+  expect(saves()[1]).toMatchObject({ supplier_id: "s1", supplier_name: "", printed_name: "SAMPLE PHARMA" });
 });

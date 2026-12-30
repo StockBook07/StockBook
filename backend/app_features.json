@@ -21,6 +21,7 @@
         { "title": "Speak or scan", "text": "Say the medicine name, or scan the barcode on the strip." },
         { "title": "One search for everything", "text": "Tap the search button at the top and type a medicine, supplier, customer or phone number. It finds it all and takes you there.", "new": true },
         { "title": "Speak in Hindi too", "text": "Say \"Dolo 650 do patta\" and the name and quantity fill in. Tap EN / हि next to the mic to switch.", "new": true },
+        { "title": "Finds names heard wrong", "text": "Using a voice keyboard? If it writes the name wrong, medicines that sound like it are shown to choose from.", "new": true },
         { "title": "Paste a whole list", "text": "Paste a list from WhatsApp or notes and add everything at once.", "new": true },
         { "title": "Notebook photo to list", "text": "Paid plans: take a photo of the notebook page. The items come up typed, ready to check and add.", "new": true },
         { "title": "Every section", "text": "Ethical, Generic, Ayurvedic, Homeopathic, Veterinary, Surgical, Milk & Cereals." },
@@ -55,6 +56,7 @@
         { "title": "Return list", "text": "Note returns any time, even if you don’t know the supplier yet." },
         { "title": "Sort later", "text": "Drag each item to the right supplier when you have time." },
         { "title": "Ready to send", "text": "Export a small PDF or Word file for each supplier." },
+        { "title": "QR code on the return list", "text": "The supplier scans it and the list opens as PDF, Word or Excel, with no login. Choose it for each list. Extend or stop it any time.", "new": true },
         { "title": "Dates on or off", "text": "Print, export or send a return list with each day’s date, or with only today’s date.", "new": true },
         { "title": "One card per supplier", "text": "Open only the supplier you need. If a list is put back, it stays apart by date, or merge it in one tap.", "new": true }
       ]
@@ -93,7 +95,7 @@
       "items": [
         { "title": "Two-way Tally link", "text": "Stock, batches and expiry come in from Tally. New medicines and purchase orders go back." },
         { "title": "Bring your list from Marg or Busy", "text": "Import items, suppliers and purchase rates from an Excel file made in Marg, Busy or any software.", "new": true },
-        { "title": "Medicines from a challan photo", "text": "Take a photo of a printed challan or bill. Check the list, press Save, and the medicines are in your database.", "new": true }
+        { "title": "Medicines from a challan photo", "text": "Take a photo of a printed challan or bill. Check the list, press Save, and the medicines are in your database under that supplier.", "new": true }
       ]
     },
     {
