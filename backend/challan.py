@@ -57,27 +57,25 @@ trader traders trading distributor distributors enterprise enterprises store sto
 bros brothers pvt private ltd limited m s ms the new""".split())
 
 
-def near_suppliers(names: List[str], known: List[dict]) -> List[dict]:
+def near_suppliers(name: str, known: List[dict]) -> List[dict]:
     """Suppliers whose own name is nearly the printed one ("SACHDEV MEDICOS" ~ "Sachdeva Medical Agency").
     Two real suppliers can be this close, so these are only asked about, never chosen."""
     def own(name):
         words = re.findall(r"[a-z0-9]+", name.lower())
         return [w for w in words if w not in COMMON] or words
 
-    found = {}
-    for name in names:
-        a = own(name)
-        if len("".join(a)) < 4:
-            continue
-        for s in known:
-            b = own(s["name"])
-            short, long_ = sorted((a, b), key=len)
-            score = SequenceMatcher(None, "".join(a), "".join(b), autojunk=False).ratio()
-            if len("".join(short)) >= 4 and set(short) <= set(long_):
-                score = max(score, 0.9)
-            if score >= 0.8:
-                found[s["id"]] = max(found.get(s["id"], (0,))[0], score), s
-    return [{"id": s["id"], "name": s["name"]} for _, s in sorted(found.values(), key=lambda x: (-x[0], x[1]["name"]))[:3]]
+    a, found = own(name), []
+    if len("".join(a)) < 4:
+        return []
+    for s in known:
+        b = own(s["name"])
+        short, long_ = sorted((a, b), key=len)
+        score = SequenceMatcher(None, "".join(a), "".join(b), autojunk=False).ratio()
+        if len("".join(short)) >= 4 and set(short) <= set(long_):
+            score = max(score, 0.9)
+        if score >= 0.8:
+            found.append((-score, s["name"], s["id"]))
+    return [{"id": i, "name": n} for _, n, i in sorted(found)[:3]]
 
 
 def make_router(d) -> APIRouter:
@@ -92,8 +90,18 @@ def make_router(d) -> APIRouter:
     def look(p: LookIn, _: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
         """For each name read: the same medicine in the list, or ones that are nearly the same. Changes nothing."""
         printed = [n.strip()[:200] for n in (p.supplier, *p.other_names) if n.strip()]
-        sid = next((s for s in (d["find_supplier"](conn, n) for n in printed) if s), None)
-        near_sup = [] if sid else near_suppliers(printed, [dict(s) for s in conn.execute("SELECT id, name FROM suppliers")])
+        known_sup = [dict(s) for s in conn.execute("SELECT id, name FROM suppliers")]
+        sid, near_sup, read = None, [], p.supplier.strip()
+        for n in printed:
+            sid = d["find_supplier"](conn, n)
+            if sid:
+                read = n
+                break
+        for n in [] if sid else printed:  # the biggest line first: a town's name further down is not the supplier
+            near_sup = near_suppliers(n, known_sup)
+            if near_sup:
+                read = n
+                break
         by_loose = {}
         for m in conn.execute("SELECT id, name FROM medicines"):
             by_loose.setdefault(d["loose_key"](m["name"]), []).append(m["id"])
@@ -109,7 +117,7 @@ def make_router(d) -> APIRouter:
             ids = twins or sorted((f := d["fuzzy"](conn, name)), key=f.get)
             out.append({"match": None, "near": [_view(conn, i) for i in ids[:3]], "twin": bool(twins)})
         known = [x[0] for x in conn.execute("SELECT DISTINCT company FROM medicines WHERE company != ''")]
-        return {"supplier_id": sid, "supplier_near": near_sup, "items": out, "companies": [full_company(c, known) for c in p.companies]}
+        return {"supplier_id": sid, "supplier_near": near_sup, "supplier_read": read, "items": out, "companies": [full_company(c, known) for c in p.companies]}
 
     @r.post("/medicines/challan")
     def save(p: SaveIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):

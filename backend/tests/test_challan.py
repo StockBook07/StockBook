@@ -84,7 +84,8 @@ def test_the_supplier_comes_from_the_shops_own_list(tmp_path, monkeypatch):
         look = lambda name, *more: c.post("/api/medicines/challan/look", headers=a, json={"supplier": name, "other_names": list(more)}).json()
         kiran = ids["Kiran Medical Agency"]
         assert look("KIRAN MEDICAL AGENCY")["supplier_id"] == kiran
-        assert look("AUTHORISED STOCKIST", "KIRAN MEDICAL AGENCY")["supplier_id"] == kiran  # another line was printed bigger
+        r = look("BEST PRICES", "KIRAN MEDICAL AGENCY")  # another line was printed bigger
+        assert (r["supplier_id"], r["supplier_read"]) == (kiran, "KIRAN MEDICAL AGENCY")
         for name in ("KIRAM MEDICAL AGENCY", "KIRAN MEDICOS", "KIRAN MEDICAL AGENCY AMBALA"):  # nearly: asked, not chosen
             r = look(name)
             assert r["supplier_id"] is None and [s["id"] for s in r["supplier_near"]] == [kiran], name

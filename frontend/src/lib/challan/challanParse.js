@@ -177,12 +177,15 @@ export function parseChallan(read) {
   return { ...supplierOf(words, head), items, found: true };
 }
 
+// Lines of an address, printed as big as the name on some papers
+const ADDRESS = /\b(STREET|ROAD|GATE|GALI|LANE|CHOWK|BAZAA?R|MARKET|NAGAR|COLONY|COMPLEX|FLOOR|NEAR|OPP|DISTT?|TEHSIL|WHOLESALE|AUTHORI[SZ]ED|CHEMISTS? (&|AND) DRUGGISTS?)\b/i;
+
 /** The seller's name: the biggest line above the headings that isn't the paper's own title or the buyer.
  *  otherNames: the other lines there, biggest first, in case one of them is a supplier in the shop's own list. */
 function supplierOf(words, head) {
   const top = words.filter((w) => (!head || w.row < head.y - head.h) && /[A-Za-z]{4}/.test(w.text) && w.sure > 0.85 && w.w > w.h * 3
     && (!head || (w.x > Math.min(...head.row.map((o) => o.x)) - head.h && w.x < Math.max(...head.row.map((o) => o.x)) + head.h))
-    && !/^(M\/?S\b|TAX|GST|SALE|CHALLAN|INVOICE|BILL|CASH|CREDIT|PARTY|ORIGINAL|DUPLICATE|ESTIMATE|PHONE|PAGE|FOR\b|DL|D\.L|SHOP|DATE|MOB)/i.test(w.text.trim()) && !/\d{3}/.test(w.text));
+    && !/^(M\/?S\b|TAX|GST|SALE|CHALLAN|INVOICE|BILL|CASH|CREDIT|PARTY|ORIGINAL|DUPLICATE|ESTIMATE|PHONE|PAGE|FOR\b|DL|D\.L|SHOP|DATE|MOB)/i.test(w.text.trim()) && !/\d{3}/.test(w.text) && !ADDRESS.test(w.text));
   if (!top.length) return { supplier: "", otherNames: [] };
   const names = [];
   for (let left = [...top].sort((a, b) => b.h - a.h); left.length && names.length < 8;) {

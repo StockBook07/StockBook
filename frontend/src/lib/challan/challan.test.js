@@ -82,3 +82,9 @@ test("text pieces: tilted box, and letters from the model's answer", () => {
   const r = lettersOf(data, 5, 3, abc);
   expect(r.text).toBe("AAB"); expect(r.low).toBeCloseTo(0.5);
 });
+
+test("the supplier is not the address, even when it is printed as big; other lines are kept to compare with the list", () => {
+  const r = parseChallan(bend([...top, cell("SOME STREET, OLD GATE", 60, 230, { h: 62, w: 600 }), cell("SECOND NAME", 60, 180), ...ITEMS]));
+  expect(r.supplier).toBe("SAMPLE PHARMA");
+  expect(r.otherNames).toEqual(["SECOND NAME"]);
+});

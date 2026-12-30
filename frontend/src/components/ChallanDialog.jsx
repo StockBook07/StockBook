@@ -48,17 +48,17 @@ export default function ChallanDialog({ suppliers, onClose, onSaved, readPhoto =
       const out = await readPhoto(file, (s) => alive.current && setStep(s));
       if (!alive.current) return;
       let list = out.items.map((it) => ({ ...emptyRow(), ...it }));
-      let sid = "", near = [];
+      let sid = "", near = [], printed = out.supplier;
       try {
         const data = await look(list, { supplier: out.supplier, other_names: out.otherNames || [] });
         list = list.map((r, i) => looked({ ...r, company: data.companies[i] }, data.items[i]));
-        sid = data.supplier_id || ""; near = data.supplier_near || [];
+        sid = data.supplier_id || ""; near = data.supplier_near || []; printed = data.supplier_read || printed;
       } catch (err) {
         toast.error(formatApiError(err.response?.data?.detail) || "Couldn't compare with your medicine list. Check the internet.");
       }
       if (!alive.current) return;
-      setPhoto(out.photo); setReadName(out.supplier);
-      setSupplier(sid || (out.supplier && !near.length ? NEW : "")); setSupNear(near); setSameAs("");
+      setPhoto(out.photo); setReadName(printed);
+      setSupplier(sid || (printed && !near.length ? NEW : "")); setSupNear(near); setSameAs("");
       setFound(list.length > 0); setShowPhoto(!list.length);
       setRows(list.length ? list : [emptyRow()]);
     } catch (err) {
