@@ -6109,14 +6109,14 @@ def returns_docx(title: str, subtitle: str, items: list, show_dates: bool = True
         side = 900000  # 2.5 cm
         a, pic = "http://schemas.openxmlformats.org/drawingml/2006/main", "http://schemas.openxmlformats.org/drawingml/2006/picture"
         picture = (f'<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{side}" cy="{side}"/>'
-                   f'<wp:docPr id="1" name="QR code" descr="QR code: scan to open this list"/><a:graphic xmlns:a="{a}"><a:graphicData uri="{pic}">'
+                   f'<wp:docPr id="1" name="QR code" descr="QR code: scan to save this list"/><a:graphic xmlns:a="{a}"><a:graphicData uri="{pic}">'
                    f'<pic:pic xmlns:pic="{pic}"><pic:nvPicPr><pic:cNvPr id="1" name="qr.png"/><pic:cNvPicPr/></pic:nvPicPr>'
                    '<pic:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
                    f'<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{side}" cy="{side}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>'
                    '</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>')
         head = ('<w:tbl><w:tblPr><w:tblW w:w="9000" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>'
                 '<w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="7000"/></w:tblGrid><w:tr>'
-                f'<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>{picture}{para("Scan to open this list", size=14)}</w:tc>'
+                f'<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>{picture}{para("Scan to save this list", size=14)}</w:tc>'
                 f'<w:tc><w:tcPr><w:tcW w:w="7000" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>{head}</w:tc></w:tr></w:tbl>')
     body = head + para("") + table
     document = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -6170,7 +6170,7 @@ def returns_pdf(title: str, subtitle: str, items: list, show_dates: bool = True,
     show_dates=False leaves out the day headings. qr: the web address in the QR code at the top left.
     Uses the PDF's built-in Helvetica (nothing embedded) and compressed pages to keep the file small."""
     buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, pageCompression=1, title=title, author="Stockbook",
+    doc = SimpleDocTemplate(buf, pagesize=A4, pageCompression=1, title=title, author="",
                             topMargin=1.5 * cm, bottomMargin=1.5 * cm, leftMargin=1.5 * cm, rightMargin=1.5 * cm)
     cell = ParagraphStyle("cell", fontName="Helvetica", fontSize=10.5, leading=13)
     right = ParagraphStyle("right", parent=cell, alignment=2)
@@ -6202,7 +6202,7 @@ def returns_pdf(title: str, subtitle: str, items: list, show_dates: bool = True,
         picture = Drawing(2.5 * cm, 2.5 * cm)
         picture.add(code)
         note = ParagraphStyle("note", fontName="Helvetica", fontSize=7, leading=9, textColor=colors.HexColor("#555555"))
-        top = [Table([[[picture, Spacer(1, 3), Paragraph("Scan to open this list", note)], top]], colWidths=[3.1 * cm, width - 3.1 * cm],
+        top = [Table([[[picture, Spacer(1, 3), Paragraph("Scan to save this list", note)], top]], colWidths=[3.1 * cm, width - 3.1 * cm],
                      style=[("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (0, 0), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
                             ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)])]
     doc.build([*top, Spacer(1, 10), table])
