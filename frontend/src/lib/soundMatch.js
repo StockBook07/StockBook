@@ -37,43 +37,71 @@ export function numbersInWords(words) {
   return out;
 }
 
-// Spellings that sound the same are written the same way
-const SAME = [[/ph/g, "f"], [/th/g, "t"], [/[sc]h/g, "s"], [/ck/g, "k"], [/x/g, "ks"], [/q/g, "k"], [/z/g, "s"], [/w/g, "v"], [/y/g, "i"],
-  [/ee/g, "i"], [/oo/g, "u"], [/c(?=[ei])/g, "s"], [/c/g, "k"], [/j/g, "g"], [/(.)\1+/g, "$1"]];
-const sound = (letters) => SAME.reduce((s, [from, to]) => s.replace(from, to), letters);
+// ---- Letters -> sounds. One sign for each sound; vowels a e i o u. ----
+// Capital signs: S = sh, C = ch, J = j, and two spellings that are read in more than one way:
+// G = g before e, i, y ("Gelusil", "Gemer"), X = ch in a name ("Chymoral", "Cheston").
+const RULES = [
+  // English spellings a voice keyboard uses for its words ("my know safe", "edges", "sight")
+  [/^x/, "z"], [/^kn/, "n"], [/^wr/, "r"], [/^ps/, "s"], [/^wh/, "v"], [/igh/g, "ai"], [/gh(?=t|$)/g, ""], [/dge?/g, "J"], [/ge$/, "J"],
+  [/tch/g, "C"], [/[ts]ion/g, "San"], [/[tc]ia/g, "Sa"], [/ould/g, "ud"], [/ture$/, "Car"], [/mb$/, "m"], [/que$/, "k"], [/ck/g, "k"],
+  [/([^aeiouy])e(s?)$/, "$1$2"], // silent e: "fine", "clone"
+  [/sch/g, "sk"], [/sh/g, "S"], [/ch/g, "X"], [/ph/g, "f"], [/th/g, "t"], [/gh/g, "g"], [/bh/g, "b"], [/dh/g, "d"], [/kh/g, "k"], [/jh/g, "J"],
+  [/x/g, "ks"], [/qu/g, "kv"], [/q/g, "k"], [/c(?=[eiy])/g, "s"], [/c/g, "k"], [/g(?=[eiy])/g, "G"], [/j/g, "J"], [/w(?=[aeiouy])/g, "v"],
+  [/ee|ea|ie(?=.)|ey$/g, "i"], [/oo|ou|ew/g, "u"], [/a[iy]|ei/g, "e"], [/au|aw|oa|ow/g, "o"], [/aa/g, "a"], [/w/g, "v"], [/y/g, "i"],
+];
+const sound = (word) => RULES.reduce((s, [from, to]) => s.replace(from, to), word).replace(/(.)\1+/g, "$1");
 
-/** A name (or what was typed) -> { s: its sound, n: the numbers in it } */
+/** A name (or what was typed) -> { w: the sound of each word, n: the numbers in it } */
 export function soundOf(text, wordsAsNumbers = true) {
   const words = toLatin(text).toLowerCase().match(/\d+(?:\.\d+)?|[a-z]+/g) || [];
   const all = (wordsAsNumbers ? numbersInWords(words) : words).filter((w) => !NOISE.has(w));
-  return { s: sound(all.filter((w) => !/^\d/.test(w)).join("")), n: all.filter((w) => /^\d/.test(w)) };
+  return { w: all.filter((w) => !/^\d/.test(w)).map(sound), n: all.filter((w) => /^\d/.test(w)) };
 }
 
-// How different two sounds are (0 = the same). Vowels are heard wrong most easily, then pairs like t/d.
+// ---- How easily one sound is heard or written as another (0 = the same, 1 = never) ----
+const SIGNS = "aeioubdfghjklmnpqrstvzSCJGX";
+const at = Object.fromEntries(Array.from(SIGNS, (c, i) => [c, i])), N = SIGNS.length;
 const VOWEL = new Set("aeiou");
-const PAIRS = ["td", "pb", "kg", "fv", "mn", "lr", "sk"];
-const code = (c) => c.charCodeAt(0) - 97;
-const CHANGE = Array.from({ length: 676 }, (_, i) => {
-  const a = String.fromCharCode(97 + Math.floor(i / 26)), b = String.fromCharCode(97 + (i % 26));
-  if (a === b) return 0;
-  if (VOWEL.has(a) && VOWEL.has(b)) return 0.35;
-  return PAIRS.some((p) => p.includes(a) && p.includes(b)) ? 0.5 : 1;
-});
-const SKIP = Array.from({ length: 26 }, (_, i) => (VOWEL.has(String.fromCharCode(97 + i)) || i === 7 ? 0.4 : 0.8)); // 7 = h
-const codes = (s) => Array.from(s, code);
+const NEAR = { "ae": 0.2, "ao": 0.15, "au": 0.25, "ei": 0.15, "ou": 0.15, "ai": 0.25, "eo": 0.3, "eu": 0.3, "io": 0.35, "iu": 0.35,
+  "sz": 0.15, "zJ": 0.2, "sJ": 0.35, "sS": 0.2, "zS": 0.35, "SC": 0.3, "CJ": 0.3, "sC": 0.35, "zC": 0.4, "SJ": 0.35, "gJ": 0.5,
+  "Gg": 0, "GJ": 0, "Gz": 0.2, "Gs": 0.35, "GC": 0.3, "GS": 0.35, "Gk": 0.35, "XC": 0, "Xk": 0.1, "XS": 0.1, "Xs": 0.3, "XJ": 0.3, "XG": 0.3, "Xz": 0.4, "Xg": 0.4,
+  "pb": 0.3, "td": 0.25, "kg": 0.3, "fv": 0.3, "pf": 0.35, "bv": 0.35, "mn": 0.3, "lr": 0.5, "nl": 0.6, "dr": 0.6, "ts": 0.6, "tC": 0.5, "dJ": 0.5, "ks": 0.7 };
+const CHANGE = new Float64Array(N * N).fill(1);
+for (let i = 0; i < N; i++) CHANGE[i * N + i] = 0;
+for (const [p, v] of Object.entries(NEAR)) CHANGE[at[p[0]] * N + at[p[1]]] = CHANGE[at[p[1]] * N + at[p[0]]] = v;
+// A sound left out or put in: vowels easily, then h, r ("defcaut" for DEFCORT) and n
+const SKIP = Float64Array.from(SIGNS, (c) => (VOWEL.has(c) ? 0.3 : c === "h" ? 0.3 : c === "r" ? 0.5 : c === "n" || c === "l" ? 0.65 : 0.8));
 
-/** Distance from `a` to the start of `b` (the name may go on: a little is added for that), or Infinity above `max`. */
+const codes = (s) => Array.from(s, (c) => at[c]).filter((c) => c !== undefined);
+
+/** What a name needs for comparing: its sounds in one row (words run together: "In detail"), and what it costs to stop after each. */
+function prepare(text) {
+  const { w, n } = soundOf(text);
+  const c = codes(w.join("")), end = new Float64Array(c.length + 1);
+  const stops = new Set();
+  let len = 0;
+  for (const x of w) { len += codes(x).length; stops.add(len); }
+  // words of the name that were not said ("… PLUS", "… DSR") count little; half a word counts more
+  for (let j = c.length - 1, cost = 0; j >= 0; j--) {
+    cost += stops.has(j + 1) ? 0.15 : 0;
+    end[j] = stops.has(j) ? cost : Math.min(end[j + 1] + (VOWEL.has(SIGNS[c[j]]) ? 0.12 : 0.3), 1.6);
+  }
+  return { c, end, n };
+}
+
+/** How differently `a` sounds from the name `b`, or Infinity above `max`. */
 function distance(a, b, max) {
-  const m = Math.min(b.length, a.length + 6);
-  let prev = new Array(m + 1), cur = new Array(m + 1);
-  prev[0] = 0;
-  for (let j = 1; j <= m; j++) prev[j] = prev[j - 1] + SKIP[b[j - 1]];
+  const m = Math.min(b.c.length, a.length + 6), bc = b.c;
+  let prev = new Float64Array(m + 1), cur = new Float64Array(m + 1);
+  for (let j = 1; j <= m; j++) prev[j] = prev[j - 1] + SKIP[bc[j - 1]];
   for (let i = 0; i < a.length; i++) {
     const x = a[i];
     let low = cur[0] = prev[0] + SKIP[x];
     for (let j = 1; j <= m; j++) {
-      const y = b[j - 1];
-      const v = Math.min(prev[j] + SKIP[x], cur[j - 1] + SKIP[y], prev[j - 1] + CHANGE[x * 26 + y]);
+      const y = bc[j - 1];
+      let v = prev[j - 1] + CHANGE[x * N + y];
+      if (prev[j] + SKIP[x] < v) v = prev[j] + SKIP[x];
+      if (cur[j - 1] + SKIP[y] < v) v = cur[j - 1] + SKIP[y];
       cur[j] = v;
       if (v < low) low = v;
     }
@@ -81,31 +109,32 @@ function distance(a, b, max) {
     [prev, cur] = [cur, prev];
   }
   let best = Infinity;
-  for (let j = 0; j <= m; j++) best = Math.min(best, prev[j] + Math.min(0.12 * (b.length - j), 0.6));
+  for (let j = 0; j <= m; j++) if (prev[j] + b.end[j] < best) best = prev[j] + b.end[j];
   return best;
 }
 
-const LIMIT = 0.3; // how different it may be, for each letter's sound
+const LIMIT = 0.27; // how different it may be, for each sound
 
 /** The rows ({ name, … }) whose name sounds like `q`, the closest first. The sound of a name is worked out once and kept in the row. */
 export function soundMatches(q, rows, limit = 5) {
   // A number word may also be part of the name itself: "Zero doll" is ZERODOL, "Lay six" is LASIX
   const asked = [soundOf(q)], plain = soundOf(q, false);
-  if (plain.s !== asked[0].s) asked.push(plain);
+  if (plain.w.join() !== asked[0].w.join()) asked.push(plain);
   const best = new Map();
-  for (const { s, n } of asked) {
-    if (s.length < 3) continue;
+  for (const { w, n } of asked) {
+    const a = codes(w.join(""));
+    if (a.length < 3) continue;
     const joined = n.length > 1 ? n.join("") : null; // "6 50" is often how 650 is written down
-    const a = codes(s), max = LIMIT * a.length;
+    const size = Math.max(a.length, 4), max = LIMIT * size;
     for (const r of rows) {
-      if (!r.snd) { const o = soundOf(r.name); r.snd = { c: codes(o.s), n: o.n }; }
+      if (!r.snd) r.snd = prepare(r.name);
       const { c, n: has } = r.snd;
       if (!c.length) continue;
-      let d = distance(a, c, max);
+      let d = distance(a, r.snd, max);
       if (d > max) continue;
-      if (CHANGE[a[0] * 26 + c[0]] === 1) d += 0.4; // begins with quite another sound
-      if (n.length && !(has.includes(joined) || n.every((x) => has.includes(x)))) d += (has.length ? 0.12 : 0.05) * a.length; // another strength: lower down
-      d /= a.length;
+      if (CHANGE[a[0] * N + c[0]] === 1) d += 0.3; // begins with quite another sound
+      if (n.length && !(has.includes(joined) || n.every((x) => has.includes(x)))) d += (has.length ? 0.08 : 0.04) * size; // another strength: lower down
+      d /= size;
       if (d <= LIMIT && !(best.get(r) <= d)) best.set(r, d);
     }
   }

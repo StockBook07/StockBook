@@ -30,3 +30,14 @@ test("numbers in words", () => {
   expect(n("x one thousand")).toBe("x 1000");
   expect(n("salt and pepper")).toBe("salt and pepper");
 });
+
+// Written by sound alone, as a voice keyboard may do it, in a list with many names close to each other
+const SHOP = ["PIOZ 15", "PIOZ 30", "PIOGLAR 15", "PIOGLIT 30", "PAUSE 500", "ZIFI 200", "ZENTEL", "JARDIANCE 10", "JALRA M", "GELUSIL", "GEMER 1", "XYLOCAINE", "XARELTO 10",
+  "MAHACEF 200", "TOPCEF 200", "MONOCEF 1GM", "CEFIX", "ADVENT 625", "BACTRIM DS", "SIZODON", "DEFCORT 6", "IBUGESIC PLUS", "WIKORYL", "CHYMORAL FORTE", "CHESTON COLD",
+  "CARDACE 5", "ESOZ 40", "DUPHASTON", "RIVOTRIL", "ECONORM", "NOVELON", "SOLVIN COLD", "PENEGRA", "AZITHRAL 500", "PACITANE", "PHEXIN 500", "GLYCIPHAGE 500", "WYSOLONE 10", ...NAMES];
+test.each([
+  ["PYOJ", "PIOZ 15"], ["Pyoj 30", "PIOZ 30"], ["Payoj 15", "PIOZ 15"], ["Payoge 15", "PIOZ 15"], ["पायोज 15", "PIOZ 15"], ["पियोज़ 30", "PIOZ 30"],
+  ["Jifi 200", "ZIFI 200"], ["Jental", "ZENTEL"], ["Zardiance 10", "JARDIANCE 10"], ["Jelusil", "GELUSIL"], ["Zylo cane", "XYLOCAINE"], ["Kymoral forte", "CHYMORAL FORTE"],
+  ["my house of 200", "MAHACEF 200"], ["my know safe 1 GM", "MONOCEF 1GM"], ["odd went 625", "ADVENT 625"], ["backed rhyme DS", "BACTRIM DS"], ["edges 40", "ESOZ 40"],
+  ["do fast in", "DUPHASTON"], ["abuse sick plus", "IBUGESIC PLUS"], ["pen agree", "PENEGRA"], ["fexin 500", "PHEXIN 500"], ["glycifage 500", "GLYCIPHAGE 500"],
+])("by pronunciation: %s -> %s first", (said, name) => expect(found(said, SHOP)[0]).toBe(name));
