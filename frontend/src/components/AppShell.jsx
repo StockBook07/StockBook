@@ -119,7 +119,14 @@ export default function AppShell({ children }) {
               );
             })}
           </nav>
-          <div className="mt-4 pt-4 border-t border-[#D9E6E3] space-y-3">
+          <div className="mt-3 pt-3 border-t border-[#D9E6E3]">
+            <button type="button" data-testid="logout-btn" onClick={handleLogout}
+              className="w-full flex items-center gap-3 px-4 py-3 rounded-full text-[#B04A3A] hover:bg-[#F7E9E4] transition-colors duration-200">
+              <LogOut size={18} />
+              <span className="text-sm">Log out</span>
+            </button>
+          </div>
+          <div className="mt-3 pt-4 border-t border-[#D9E6E3] space-y-3">
             <div className="flex items-center justify-between gap-2 px-1">
               <span className="text-xs text-[#5B6F6B]">Light / dark</span>
               <ThemeSwitch />
@@ -167,14 +174,6 @@ export default function AppShell({ children }) {
             {user?.role !== "desk" && <GlobalSearch />}
             {/* phones: no room for the sign, the shop's name and this one together, and installing needs the internet */}
             <span className={away.offline || away.waiting ? "hidden sm:contents" : "contents"}><InstallAppButton /></span>
-            <button
-              data-testid="logout-btn"
-              onClick={handleLogout}
-              className="pill-btn inline-flex items-center gap-2 px-3 sm:px-5 py-2 border border-[#D9E6E3] bg-white text-[#1A2E2C] hover:bg-[#EAF3F1]"
-            >
-              <LogOut size={16} />
-              <span className="text-sm hidden sm:inline">Logout</span>
-            </button>
             </div>
           </div>
         </header>
