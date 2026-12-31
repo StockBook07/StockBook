@@ -2,7 +2,7 @@
 // into the box the cursor is in; fingers write one letter at a time and are left alone.
 import { useEffect, useRef } from "react";
 import { readItem } from "./voiceItem";
-import { searchMedicines } from "./medIndex";
+import { companyLike, searchMedicines } from "./medIndex";
 import { searchKey } from "./search";
 import { focusStep } from "./tally";
 import { fillDetails, fillPicked } from "./returnFill";
@@ -10,7 +10,7 @@ import { api } from "./api";
 import { loginNumber } from "./savedCopy";
 
 const SETTLE_MS = 350; // the phrase may arrive in a few parts
-const FIELDS = ["quantity", "medicine_name", "pack", "mrp"];
+const FIELDS = ["quantity", "medicine_name", "company", "pack", "mrp"];
 
 /** Does the medicine list have this name with this number? null when it doesn't know the name at all. */
 export function hasStrength(name, number) {
@@ -62,7 +62,7 @@ export function useVoiceBoxes({ formRef, form, setForm, steps, onPick, onHeard }
     // Said into a box that already had something: the new part counts. A name being written is read whole ("Dolo" + "650").
     const whole = b.field === "medicine_name" && !b.chosen;
     const text = whole ? value : writtenIn(b.before, value);
-    const item = readItem(text, b.field, hasStrength);
+    const item = readItem(text, b.field, hasStrength, companyLike);
     cb.current.onHeard?.({ text, field: b.field, item });
     if (!item) return;
     if (item[b.field] === undefined && !b.before) theirs.current.delete(b.field);
@@ -79,6 +79,7 @@ export function useVoiceBoxes({ formRef, form, setForm, steps, onPick, onHeard }
         if (b.chosen) ["company", "pack", "mrp"].forEach((x) => { if (!kept.has(x)) filled[x] = ""; });
       }
       if (b.field === "quantity" && said.quantity === undefined) filled.quantity = b.before; // it was no quantity
+      if (b.field === "company" && said.company === undefined) filled.company = b.before;
       if (b.field === "pack" && said.pack === undefined) filled.pack = b.before;              // "leave", or only the MRP
       if (b.field === "mrp" && said.mrp === undefined) filled.mrp = b.before;
       return exact ? fillPicked(filled, exact) : filled;

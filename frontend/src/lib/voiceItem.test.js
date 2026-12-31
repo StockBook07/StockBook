@@ -60,3 +60,30 @@ test.each([
   ["hello there", "mrp", null],
   ["something else", "pack", null],
 ])("one box: %s (%s)", (t, from, want) => expect(row(t, from, strengths)).toEqual(want));
+
+// The company: said with the word "company", or one the shop knows
+const FIRMS = { glenmark: "Glenmark", glenamark: "Glenmark", lupin: "Lupin", cipla: "Cipla", "sun pharma": "Sun Pharma", "glen mark": "Glenmark" };
+const firm = (t, exact) => { const k = require("./voiceParse").toLatin(t).toLowerCase(); return exact && k === "glen mark" ? null : FIRMS[k] || null; };
+const full = (t, from) => { const r = readItem(t, from, strengths, firm); return r && [r.quantity ?? "", r.medicine_name ?? "", r.company ?? "", r.skipPack ? "skip" : r.pack ?? "", r.mrp ?? "", r.next]; };
+test.each([
+  ["1 piece बुड्ढा मेड 100, कंपनी उसकी है ग्लेनमार्क, ठीक है।", "quantity", ["1 piece", "Buddha Med 100", "Glenmark", "", "", "pack"]],
+  ["1 piece Buddha med 100, company uski hai Glenmark, theek hai", "quantity", ["1 piece", "Buddha med 100", "Glenmark", "", "", "pack"]],
+  ["1 piece Budamate 400 company Glenmark leave 450", "quantity", ["1 piece", "Budamate 400", "Glenmark", "skip", "450", null]],
+  ["1 piece Budamate 400 Glenmark company leave 450", "quantity", ["1 piece", "Budamate 400", "Glenmark", "skip", "450", null]],
+  ["1 piece, Budamate 400, Glenmark, leave, 450", "quantity", ["1 piece", "Budamate 400", "Glenmark", "skip", "450", null]],
+  ["1 piece Budamate 400 Glenmark leave 450", "quantity", ["1 piece", "Budamate 400", "Glenmark", "skip", "450", null]],
+  ["1 piece Budamate 400 Sun Pharma 10 450", "quantity", ["1 piece", "Budamate 400", "Sun Pharma", "10", "450", null]],
+  ["1 piece Budamate 400, leave, MRP 450, company Glenmark", "quantity", ["1 piece", "Budamate 400", "Glenmark", "skip", "450", null]],
+  ["1 piece Budamate 400, company, Glenmark, 10, 450", "quantity", ["1 piece", "Budamate 400", "Glenmark", "10", "450", null]],
+  ["1 piece Budamate 400 company Newfirm Labs", "quantity", ["1 piece", "Budamate 400", "Newfirm Labs", "", "", "pack"]],
+  ["2 strips Becosules Cipla", "quantity", ["2 strips", "Becosules", "Cipla", "", "", "pack"]],
+  ["ਇੱਕ ਪੀਸ ਬੁਡਾਮੇਟ 400 ਕੰਪਨੀ ਲੁਪਿਨ ਛੱਡੋ ਚਾਰ ਸੌ", "quantity", ["1 piece", "Budamet 400", "Lupin", "skip", "400", null]],
+  ["Budamate 400 company Glenmark", "medicine_name", ["", "Budamate 400", "Glenmark", "", "", "pack"]],
+  ["Glenmark.", "company", ["", "", "Glenmark", "", "", "pack"]],
+  ["Glen mark, 10, 450", "company", ["", "", "Glenmark", "10", "450", null]],
+  ["leave", "company", ["", "", "", "", "", "pack"]],
+  ["company Glenmark", "pack", ["", "", "Glenmark", "", "", "pack"]],
+  ["Glenmark", "pack", ["", "", "Glenmark", "", "", "pack"]],
+  ["Glenmark leave 450", "pack", ["", "", "Glenmark", "skip", "450", null]],
+  ["company Glenmark", "mrp", ["", "", "Glenmark", "", "", "mrp"]],
+])("company: %s (%s)", (t, from, want) => expect(full(t, from)).toEqual(want));
