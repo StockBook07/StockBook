@@ -41,3 +41,9 @@ test.each([
   ["my house of 200", "MAHACEF 200"], ["my know safe 1 GM", "MONOCEF 1GM"], ["odd went 625", "ADVENT 625"], ["backed rhyme DS", "BACTRIM DS"], ["edges 40", "ESOZ 40"],
   ["do fast in", "DUPHASTON"], ["abuse sick plus", "IBUGESIC PLUS"], ["pen agree", "PENEGRA"], ["fexin 500", "PHEXIN 500"], ["glycifage 500", "GLYCIPHAGE 500"],
 ])("by pronunciation: %s -> %s first", (said, name) => expect(found(said, SHOP)[0]).toBe(name));
+
+test.each([["GF 200", "ZIFI 200"], ["G F 200", "ZIFI 200"], ["G.F. 200", "ZIFI 200"], ["ZF 200", "ZIFI 200"], ["GF", "ZIFI 200"], ["gf 200", "ZIFI 200"], ["Giphi 200", "ZIFI 200"], ["Gfi 200", "ZIFI 200"]])(
+  "a name written as letters: %s -> %s first", (said, name) => expect(found(said, SHOP)[0]).toBe(name));
+test("the same when the medicine itself is spelt GIFI or GIPHY", () => {
+  for (const n of ["GIFI 200", "GIPHY 200"]) expect(found("GF 200", [n, ...NAMES])[0]).toBe(n);
+});

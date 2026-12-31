@@ -51,6 +51,26 @@ const RULES = [
 ];
 const sound = (word) => RULES.reduce((s, [from, to]) => s.replace(from, to), word).replace(/(.)\1+/g, "$1");
 
+// A voice keyboard may write a short name as letters: "GF 200" (jee-eff) for ZIFI 200, "CT" (see-tee).
+const LETTER = { a: "e", b: "bi", c: "si", d: "di", e: "i", f: "ef", g: "Ji", h: "eC", i: "ai", j: "Je", k: "ke", l: "el", m: "em", n: "en", o: "o", p: "pi",
+  q: "kiu", r: "ar", s: "es", t: "ti", u: "iu", v: "vi", w: "dabliu", x: "eks", y: "vai", z: "Jed" };
+const lettersOnly = (raw) => raw.length > 1 && raw.length <= 5 && (raw === raw.toUpperCase() || !/[aeiouy]/i.test(raw));
+
+/**
+ * What was typed, with a first word that looks like letters read out one by one; none ([]) when it does not.
+ * Only the first word: what comes after the name ("… SR", "… DSR") is written as letters in the name too.
+ */
+function spelledOut(text) {
+  const words = toLatin(text).match(/\d+(?:\.\d+)?|[A-Za-z]+/g) || [];
+  // letters written apart: "G F 200", "G.F. 200"
+  while (words.length > 1 && /^[A-Za-z]{1,4}$/.test(words[0]) && /^[A-Za-z]$/.test(words[1]) && lettersOnly(words[0] + words[1])) words.splice(0, 2, words[0] + words[1]);
+  if (!words.length || !lettersOnly(words[0])) return [];
+  const { w, n } = soundOf(words.slice(1).join(" "));
+  const said = Array.from(words[0].toLowerCase(), (c) => LETTER[c]).join("");
+  // Z is "zed" here, but many voice keyboards write it for "zee": "ZF" (zee-eff), "AZ" (a-zee)
+  return [...new Set([said, said.replace(/Jed/g, "zi")])].map((x) => ({ w: [x, ...w], n }));
+}
+
 /** A name (or what was typed) -> { w: the sound of each word, n: the numbers in it } */
 export function soundOf(text, wordsAsNumbers = true) {
   const words = toLatin(text).toLowerCase().match(/\d+(?:\.\d+)?|[a-z]+/g) || [];
@@ -63,7 +83,7 @@ const SIGNS = "aeioubdfghjklmnpqrstvzSCJGX";
 const at = Object.fromEntries(Array.from(SIGNS, (c, i) => [c, i])), N = SIGNS.length;
 const VOWEL = new Set("aeiou");
 const NEAR = { "ae": 0.2, "ao": 0.15, "au": 0.25, "ei": 0.15, "ou": 0.15, "ai": 0.25, "eo": 0.3, "eu": 0.3, "io": 0.35, "iu": 0.35,
-  "sz": 0.15, "zJ": 0.2, "sJ": 0.35, "sS": 0.2, "zS": 0.35, "SC": 0.3, "CJ": 0.3, "sC": 0.35, "zC": 0.4, "SJ": 0.35, "gJ": 0.5,
+  "sz": 0.15, "zJ": 0.2, "sJ": 0.35, "sS": 0.2, "zS": 0.35, "SC": 0.3, "CJ": 0.3, "sC": 0.35, "zC": 0.4, "SJ": 0.35, "gJ": 0.5, "gz": 0.6,
   "Gg": 0, "GJ": 0, "Gz": 0.2, "Gs": 0.35, "GC": 0.3, "GS": 0.35, "Gk": 0.35, "XC": 0, "Xk": 0.1, "XS": 0.1, "Xs": 0.3, "XJ": 0.3, "XG": 0.3, "Xz": 0.4, "Xg": 0.4,
   "pb": 0.3, "td": 0.25, "kg": 0.3, "fv": 0.3, "pf": 0.35, "bv": 0.35, "mn": 0.3, "lr": 0.5, "nl": 0.6, "dr": 0.6, "ts": 0.6, "tC": 0.5, "dJ": 0.5, "ks": 0.7 };
 const CHANGE = new Float64Array(N * N).fill(1);
@@ -75,8 +95,7 @@ const SKIP = Float64Array.from(SIGNS, (c) => (VOWEL.has(c) ? 0.3 : c === "h" ? 0
 const codes = (s) => Array.from(s, (c) => at[c]).filter((c) => c !== undefined);
 
 /** What a name needs for comparing: its sounds in one row (words run together: "In detail"), and what it costs to stop after each. */
-function prepare(text) {
-  const { w, n } = soundOf(text);
+function prepare({ w, n }) {
   const c = codes(w.join("")), end = new Float64Array(c.length + 1);
   const stops = new Set();
   let len = 0;
@@ -120,6 +139,7 @@ export function soundMatches(q, rows, limit = 5) {
   // A number word may also be part of the name itself: "Zero doll" is ZERODOL, "Lay six" is LASIX
   const asked = [soundOf(q)], plain = soundOf(q, false);
   if (plain.w.join() !== asked[0].w.join()) asked.push(plain);
+  asked.push(...spelledOut(q));
   const best = new Map();
   for (const { w, n } of asked) {
     const a = codes(w.join(""));
@@ -127,7 +147,7 @@ export function soundMatches(q, rows, limit = 5) {
     const joined = n.length > 1 ? n.join("") : null; // "6 50" is often how 650 is written down
     const size = Math.max(a.length, 4), max = LIMIT * size;
     for (const r of rows) {
-      if (!r.snd) r.snd = prepare(r.name);
+      if (!r.snd) r.snd = prepare(soundOf(r.name));
       const { c, n: has } = r.snd;
       if (!c.length) continue;
       let d = distance(a, r.snd, max);
