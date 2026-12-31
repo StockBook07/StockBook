@@ -136,6 +136,9 @@ def test_sign_up_with_a_username_and_help_by_email(tmp_path, monkeypatch):
         for name in ("zoya", "9000000009", "zed@example.com"):
             assert login(c, name, "secret1").status_code == 200
         assert c.post("/api/auth/signup/start", json={**new, "mobile": "9000000008", "email": "q@example.com"}).status_code == 400
+        for again in ({"username": "zoya2", "mobile": "9000000008"}, {"username": "zoya2", "email": "q@example.com"}):  # same email, then same number
+            r = c.post("/api/auth/signup/start", json={**new, **again})
+            assert r.status_code == 409 and "already has" in r.json()["detail"]
 
         assert c.post("/api/auth/forgot/start", json={"login": "zed@example.com"}).status_code == 200
         to, _, body = sent[-1]

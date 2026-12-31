@@ -1669,7 +1669,8 @@ def signup_start(p: SignupIn, request: Request):
         raise HTTPException(status_code=400, detail="This username is taken. Please choose another one.")
     for v, what in ((mobile, "mobile number"), (email, "email")):
         if shops.find_login(v):
-            raise HTTPException(status_code=400, detail=f"This {what} already has a Stockbook account. Please log in, or use Forgot password.")
+            # 409: the app shows a Log in button with this message
+            raise HTTPException(status_code=409, detail=f"This {what} already has a Stockbook account. Please log in.")
     _code_limit(request)
     try:
         code = shops.new_code(email, "signup", {"shop_name": shop_name, "owner_name": owner, "mobile": mobile, "email": email,

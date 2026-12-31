@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from "react";
-import { useAuth } from "../context/AuthContext";
+import { useAuth, KNOWN_DEVICE } from "../context/AuthContext";
 import { useNavigate, Navigate, Link } from "react-router-dom";
 import { api, formatApiError } from "../lib/api";
-import { Eye, EyeOff, ShieldCheck, Pill, HeartPulse } from "lucide-react";
+import { Eye, EyeOff, ShieldCheck, Pill, HeartPulse, LogIn, Store, ChevronRight } from "lucide-react";
 import LoginBox from "../components/LoginBox";
 import { allFine } from "../lib/loginBoxes";
 import Logo, { LogoMark } from "../components/Logo";
@@ -38,7 +38,10 @@ function PasswordField({ label = "Password", testid, value, onChange, autoComple
   );
 }
 
+const known = () => { try { return localStorage.getItem(KNOWN_DEVICE) === "1"; } catch { return true; } };
+
 const TITLES = {
+  welcome: ["Welcome to Stockbook", "Do you already have an account?"],
   login: ["Welcome back", "Log in with your username, mobile number or email."],
   signup: ["Create your shop's account", ""],
   signupCode: ["Check your email", ""],
@@ -49,7 +52,7 @@ const TITLES = {
 export default function Login() {
   const { user, login, accept } = useAuth();
   const navigate = useNavigate();
-  const [mode, setMode] = useState("login"); // login / signup / signupCode / forgot / forgotCode
+  const [mode, setMode] = useState(() => (known() ? "login" : "welcome")); // welcome (nobody has logged in here yet) / login / signup / signupCode / forgot / forgotCode
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [shop, setShop] = useState({ shop_name: "", owner_name: "", mobile: "", email: "", username: "" });
@@ -58,18 +61,20 @@ export default function Login() {
   const [code, setCode] = useState("");
   const [sentTo, setSentTo] = useState("");
   const [error, setError] = useState("");
+  const [have, setHave] = useState(""); // the email or number that already has an account
   const [submitting, setSubmitting] = useState(false);
-  const [signup, setSignup] = useState({ open: false, trial_days: 30 });
+  const [signup, setSignup] = useState({ open: false, trial_days: 30, asked: false });
 
   useEffect(() => {
-    api.get("/auth/signup", { noRetry: true }).then(({ data }) => setSignup(data)).catch(() => {});
+    api.get("/auth/signup", { noRetry: true }).then(({ data }) => { setSignup({ ...data, asked: true }); if (!data.open) setMode((m) => (m === "welcome" ? "login" : m)); })
+      .catch(() => setMode((m) => (m === "welcome" ? "login" : m)));
   }, []);
 
   if (user && user.role) {
     return <Navigate to={user.role === "admin" ? "/admin" : user.role === "desk" ? "/desk" : "/employee"} replace />;
   }
 
-  const go = (m) => { setMode(m); setError(""); setCode(""); setCheck(false); };
+  const go = (m) => { setMode(m); setError(""); setCode(""); setCheck(false); setHave(""); };
   const home = (data) => navigate(data.role === "admin" ? "/admin" : data.role === "desk" ? "/desk" : "/employee");
 
   const run = async (e, job) => {
@@ -90,7 +95,13 @@ export default function Login() {
     setCheck(true);
     if (!allFine([["shop", shop.shop_name], ["person", shop.owner_name], ["mobile", shop.mobile], ["email", shop.email],
       ["username", shop.username], ["password", password]])) return;
-    const { data } = await api.post("/auth/signup/start", { ...shop, password });
+    setHave("");
+    let data;
+    try { ({ data } = await api.post("/auth/signup/start", { ...shop, password })); }
+    catch (err) {
+      if (err.response?.status === 409) setHave(/email/.test(formatApiError(err.response.data?.detail)) ? shop.email.trim() : shop.mobile);
+      throw err;
+    }
     setSentTo(data.to);
     go("signupCode");
   });
@@ -158,6 +169,23 @@ export default function Login() {
             <h2 className="font-serif text-3xl text-[#1A2E2C]" data-testid="login-title">{title}</h2>
             {subtitle && <p className="mt-2 text-[#5B6F6B] text-sm">{subtitle}</p>}
           </div>
+          {mode === "welcome" && signup.asked && (
+            <div className="space-y-3" data-testid="welcome">
+              {[["login", LogIn, "Yes, log in", "Shop owner or employee"],
+                ["signup", Store, "No, I'm new here", `Create an account for my shop, ${signup.trial_days} days free`]].map(([m, Icon, t, sub]) => (
+                  <button key={m} type="button" onClick={() => go(m)} data-testid={`welcome-${m}`}
+                    className="w-full flex items-center gap-4 text-left p-4 rounded-2xl border border-[#D9E6E3] bg-[#F5FAF9] hover:border-[#0F766E] hover:bg-[#E6F4F1] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E]/40">
+                    <span className="h-11 w-11 shrink-0 rounded-full bg-[#0F766E] text-white grid place-items-center"><Icon size={20} /></span>
+                    <span className="flex-1 min-w-0">
+                      <span className="block font-semibold text-[#1A2E2C]">{t}</span>
+                      <span className="block text-sm text-[#5B6F6B]">{sub}</span>
+                    </span>
+                    <ChevronRight size={18} className="shrink-0 text-[#5B6F6B]" />
+                  </button>
+              ))}
+            </div>
+          )}
+
           {mode === "login" && (
           <form onSubmit={handleSubmit} className="space-y-5" data-testid="login-form">
             <Field label="Username, mobile number or email" testid="login-email" type="text" autoCapitalize="none" autoCorrect="off"
@@ -191,6 +219,12 @@ export default function Login() {
             <LoginBox {...box} kind="username" label="Username" testid="signup-username" value={shop.username} onChange={setShopField("username")} placeholder="e.g. raj.sharma" />
             <LoginBox {...box} kind="password" label="Password" testid="signup-password" value={password} onChange={setPassword} placeholder="At least 6 letters or numbers" />
             {errorBox}
+            {have && (
+              <button type="button" data-testid="signup-have-login" onClick={() => { setUsername(have); setPassword(""); go("login"); }}
+                className="pill-btn w-full px-6 py-3 font-semibold border-2 border-[#0F766E] text-[#0F766E] hover:bg-[#E6F4F1]">
+                Log in as {have}
+              </button>
+            )}
             <button data-testid="signup-submit" type="submit" disabled={submitting} className={MAIN_BTN}>
               {submitting ? "Sending code…" : "Send code to my email"}
             </button>
