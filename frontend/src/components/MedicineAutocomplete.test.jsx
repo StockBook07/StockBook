@@ -127,3 +127,19 @@ test("a name with the typed words in it is still taken with one Enter", async ()
   await enter();
   expect(onSelect.mock.calls[0][0].name).toBe("DOLO 650 TAB");
 });
+
+test("a name chosen from Sounds like is remembered for what was heard; an ordinary choice is not", async () => {
+  const { heardAs } = require("../lib/heard");
+  const tap = (name) => act(async () => { [...box.querySelectorAll("[data-testid^=suggestion-]")].find((e) => e.tagName === "LI" && e.textContent.includes(name)).dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); });
+  await draw("Zethrin 500");
+  await wait(150);
+  await act(async () => mockAnswers[0].answer(["ZATHRIN 500"]));
+  await tap("ZATHRIN 500");
+  expect(onSelect.mock.calls[0][0]).toEqual({ id: "ZATHRIN 500", name: "ZATHRIN 500" });
+  expect(heardAs("Zethrin 250")).toBe("ZATHRIN 500");
+  await draw("dolo");
+  await wait(150);
+  await act(async () => mockAnswers[1].answer(["DOLO 650"]));
+  await tap("DOLO 650");
+  expect(heardAs("dolo")).toBe(null);
+});

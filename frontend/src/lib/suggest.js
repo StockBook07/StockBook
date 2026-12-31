@@ -4,11 +4,13 @@
 import { searchKey, searchWords } from "./search";
 import { searchMedicines, soundsLike } from "./medIndex";
 import { toLatin } from "./voiceParse";
+import { heardAs } from "./heard";
 
 const NEAR_MAX = 6;
 
 /** Enough typed to look for names that are only nearly like it (a Hindi letter counts as it sounds). */
-export const enoughForNear = (q) => searchKey(toLatin(q)).length >= 4 || /^\s*[A-Z]\.?\s?[A-Z][A-Z.]*\s*$/.test(q); // "GF": a name written as letters
+export const enoughForNear = (q) => searchKey(toLatin(q)).length >= 4 || /^\s*[A-Z]\.?\s?[A-Z][A-Z.]*\s*$/.test(q) // "GF": a name written as letters
+  || !!heardAs(q); // chosen for this before
 
 /** Is every typed word in the name, or every one in the company? (the search on the phone and the server) */
 function hasWords(m, words) {

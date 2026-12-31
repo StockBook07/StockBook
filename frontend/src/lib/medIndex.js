@@ -7,6 +7,7 @@ import { api } from "./api";
 import { searchKey, searchWords } from "./search";
 import { sortNatural } from "./sort";
 import { soundMatches } from "./soundMatch";
+import { heardAs } from "./heard";
 
 let rows = null;      // [{ id, name, company, default_supplier_id, nk, ck }] in number-wise A to Z order
 let version = "";
@@ -85,7 +86,7 @@ const plain = ({ id, name, company, default_supplier_id }) =>
 /** Names that sound like what was typed or dictated ("In detail 40" -> INDITEL 40), the closest first. */
 export function soundsLike(q, limit = 5) {
   loadSaved();
-  return rows ? soundMatches(q, rows, limit).map(plain) : [];
+  return rows ? soundMatches(q, rows, limit, heardAs(q)).map(plain) : [];
 }
 
 // Something was saved somewhere (maybe a new or renamed medicine): check the list soon

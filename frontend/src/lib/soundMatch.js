@@ -42,7 +42,7 @@ export function numbersInWords(words) {
 // G = g before e, i, y ("Gelusil", "Gemer"), X = ch in a name ("Chymoral", "Cheston").
 const RULES = [
   // English spellings a voice keyboard uses for its words ("my know safe", "edges", "sight")
-  [/^x/, "z"], [/^kn/, "n"], [/^wr/, "r"], [/^ps/, "s"], [/^wh/, "v"], [/igh/g, "ai"], [/gh(?=t|$)/g, ""], [/dge?/g, "J"], [/ge$/, "J"],
+  [/^x(?=[^aeiouy]|$)/, "eks"], [/^x/, "z"], [/^kn/, "n"], [/^wr/, "r"], [/^ps/, "s"], [/^wh/, "v"], [/igh/g, "ai"], [/gh(?=t|$)/g, ""], [/dge?/g, "J"], [/ge$/, "J"],
   [/tch/g, "C"], [/[ts]ion/g, "San"], [/[tc]ia/g, "Sa"], [/ould/g, "ud"], [/ture$/, "Car"], [/mb$/, "m"], [/que$/, "k"], [/ck/g, "k"],
   [/([^aeiouy])e(s?)$/, "$1$2"], // silent e: "fine", "clone"
   [/sch/g, "sk"], [/sh/g, "S"], [/ch/g, "X"], [/ph/g, "f"], [/th/g, "t"], [/gh/g, "g"], [/bh/g, "b"], [/dh/g, "d"], [/kh/g, "k"], [/jh/g, "J"],
@@ -70,6 +70,12 @@ function spelledOut(text) {
   // Z is "zed" here, but many voice keyboards write it for "zee": "ZF" (zee-eff), "AZ" (a-zee)
   return [...new Set([said, said.replace(/Jed/g, "zi")])].map((x) => ({ w: [x, ...w], n }));
 }
+
+/** A name that is itself letters ("HCQS", "CCM") may be written down as heard: "each seek yes". */
+const spelledName = (name) => {
+  const m = /^\s*([A-Za-z]{3,5})(?![A-Za-z])/.exec(name);
+  return m && !/[aeiouy]/i.test(m[1]) ? spelledOut(name) : [];
+};
 
 /** A name (or what was typed) -> { w: the sound of each word, n: the numbers in it } */
 export function soundOf(text, wordsAsNumbers = true) {
@@ -133,30 +139,46 @@ function distance(a, b, max) {
 }
 
 const LIMIT = 0.27; // how different it may be, for each sound
+const FAR = 0.34;   // …when little else was found: the first few of these are better than an empty list
+const FEW = 3;
+const OTHER_STRENGTH = 0.18, NO_STRENGTH = 0.12; // a strength was said, and the name has another one / none
 
-/** The rows ({ name, … }) whose name sounds like `q`, the closest first. The sound of a name is worked out once and kept in the row. */
-export function soundMatches(q, rows, limit = 5) {
+/**
+ * The rows ({ name, … }) whose name sounds like `q`, the closest first. The sound of a name is worked out once and kept in the row.
+ * known: the name the person chose the last time they were heard like this (lib/heard.js); it comes first, in the strength said now.
+ */
+export function soundMatches(q, rows, limit = 5, known = null) {
   // A number word may also be part of the name itself: "Zero doll" is ZERODOL, "Lay six" is LASIX
   const asked = [soundOf(q)], plain = soundOf(q, false);
   if (plain.w.join() !== asked[0].w.join()) asked.push(plain);
   asked.push(...spelledOut(q));
+  if (known) asked.push({ w: soundOf(known).w, n: asked[0].n, known: true });
   const best = new Map();
-  for (const { w, n } of asked) {
+  for (const { w, n, known: sure } of asked) {
     const a = codes(w.join(""));
-    if (a.length < 3) continue;
+    const tiny = a.length < 3 && !sure; // "to 60" for TAYO 60: enough only together with the right strength
+    if (tiny && (a.length < 2 || !n.length)) continue;
     const joined = n.length > 1 ? n.join("") : null; // "6 50" is often how 650 is written down
-    const size = Math.max(a.length, 4), max = LIMIT * size;
+    const size = Math.max(a.length, 4), max = (sure ? 0.1 : FAR) * size;
     for (const r of rows) {
-      if (!r.snd) r.snd = prepare(soundOf(r.name));
-      const { c, n: has } = r.snd;
-      if (!c.length) continue;
-      let d = distance(a, r.snd, max);
+      if (!r.snd) r.snd = [soundOf(r.name), ...spelledName(r.name)].map(prepare);
+      const has = r.snd[0].n;
+      let d = Infinity;
+      for (const s of r.snd) {
+        if (!s.c.length) continue;
+        const x = distance(a, s, max) + (CHANGE[a[0] * N + s.c[0]] === 1 ? 0.2 : 0); // begins with quite another sound
+        if (x < d) d = x;
+      }
       if (d > max) continue;
-      if (CHANGE[a[0] * N + c[0]] === 1) d += 0.3; // begins with quite another sound
-      if (n.length && !(has.includes(joined) || n.every((x) => has.includes(x)))) d += (has.length ? 0.08 : 0.04) * size; // another strength: lower down
+      const other = n.length && !(has.includes(joined) || n.every((x) => has.includes(x))); // another strength: lower down
+      if (other && tiny) continue;
+      if (other) d += (has.length ? OTHER_STRENGTH : NO_STRENGTH) * size;
       d /= size;
-      if (d <= LIMIT && !(best.get(r) <= d)) best.set(r, d);
+      if (sure) d -= r.name === known ? 1.01 : 1; // chosen before: ahead of everything else
+      if (!(best.get(r) <= d)) best.set(r, d);
     }
   }
-  return [...best].sort((x, y) => x[1] - y[1]).slice(0, limit).map(([r]) => r); // equally close: as in the list (number-wise A to Z)
+  const found = [...best].sort((x, y) => x[1] - y[1]); // equally close: as in the list (number-wise A to Z)
+  const close = found.filter(([, d]) => d <= LIMIT + OTHER_STRENGTH).length;
+  return found.slice(0, Math.min(limit, Math.max(close, FEW))).map(([r]) => r);
 }

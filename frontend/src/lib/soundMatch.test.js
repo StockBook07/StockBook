@@ -47,3 +47,11 @@ test.each([["GF 200", "ZIFI 200"], ["G F 200", "ZIFI 200"], ["G.F. 200", "ZIFI 2
 test("the same when the medicine itself is spelt GIFI or GIPHY", () => {
   for (const n of ["GIFI 200", "GIPHY 200"]) expect(found("GF 200", [n, ...NAMES])[0]).toBe(n);
 });
+
+test("names made of letters, names beginning with X, and very short names with their strength", () => {
+  const list = [...NAMES, "HCQS 200", "XTOR 10", "TAYO 60", "TAYO 90", "ZATHRIN 500", "ZATHRIN 250", "CETZINE"];
+  for (const [said, name] of [["Each seek yes 200", "HCQS 200"], ["X tor 10", "XTOR 10"], ["To 60", "TAYO 60"], ["Zethrin 500", "ZATHRIN 500"], ["Zethrin 250", "ZATHRIN 250"]]) {
+    expect([said, found(said, list)[0]]).toEqual([said, name]);
+  }
+  expect(found("To", list)).toEqual([]);
+});

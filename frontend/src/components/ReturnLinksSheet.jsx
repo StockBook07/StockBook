@@ -51,7 +51,7 @@ export default function ReturnLinksSheet({ list, onClose }) {
   const btn = "pill-btn px-3 py-1.5 text-xs border bg-white disabled:opacity-60";
   return (
     <Sheet open={!!list} onClose={onClose} title={list?.all ? "All QR codes" : `QR codes for ${list?.supplier || ""}`} testid="return-links-sheet">
-      <p className="text-sm text-[#5B6F6B] -mt-2">A supplier can open a list by scanning its QR code for 1 week, with no login. You can give more time or stop it.
+      <p className="text-sm text-[#5B6F6B] -mt-2">A supplier can save a list by scanning its QR code for 1 week, with no login. You can give more time or stop it.
         You can always open the list here, also after it has ended.</p>
       {links?.length > 6 && (
         <input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a supplier…" aria-label="Find a supplier" data-testid="return-links-find"
