@@ -3,7 +3,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { act } from "react";
 
-let mockCalls;
+let mockCalls, mockPut;
 jest.mock("../lib/api", () => ({
   formatApiError: (d) => String(d),
   api: {
@@ -13,7 +13,7 @@ jest.mock("../lib/api", () => ({
         mockCalls.push({ check: !!opts?.params?.check, answer: (data) => resolve({ data }), fail: () => reject(new Error("no answer")) });
       });
     },
-    put: (url, body) => Promise.resolve({ data: { release_pin: body.commit } }),
+    put: (url, body) => mockPut(body),
   },
 }));
 
@@ -21,6 +21,7 @@ const UpdateCard = require("./UpdateCard").default;
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
 const PIN = "b".repeat(40);
+const WAITS = { latest: "bbbbbbb", update_available: false, waits_for_approval: true, newest: { commit: PIN, date: "2026-12-31", title: "Speak the item" } };
 const QUICK = { commit: "aaaaaaa", date: "2026-12-27", can_update: true, release_pin: "", auto_update: true };
 let box, root;
 const el = (id) => box.querySelector(`[data-testid="${id}"]`);
@@ -35,6 +36,7 @@ const type = (node, value) => act(async () => {
 
 beforeEach(async () => {
   mockCalls = [];
+  mockPut = jest.fn((body) => Promise.resolve({ data: { release_pin: body.commit, started: body.update } }));
   box = document.createElement("div");
   document.body.appendChild(box);
   root = createRoot(box);
@@ -79,29 +81,46 @@ test("GitHub couldn't be reached by the server: Try again too", async () => {
   expect(el("update-retry")).not.toBeNull();
 });
 
-test("a version that waits is called that; approving it checks again by itself", async () => {
+const waiting = async () => {
   localStorage.setItem("master_token", "x");
-  await answer(mockCalls[0], QUICK);
-  await answer(mockCalls[1], { ...QUICK, latest: "bbbbbbb", update_available: false, waits_for_approval: true });
+  await answer(mockCalls[0], { ...QUICK, release_pin: "a".repeat(40) });
+  await answer(mockCalls[1], { ...QUICK, release_pin: "a".repeat(40), ...WAITS });
   await click(el("update-card-toggle"));
+};
+
+test("a waiting version shows its name; password and one button approve exactly that one and start it", async () => {
+  await waiting();
   expect(el("update-status").textContent).toContain("waiting for your approval");
-  expect(text()).not.toContain("This is the newest version");
-  await type(el("release-pin-commit"), PIN);
+  expect(el("release-waiting").textContent).toBe("Speak the item2026-12-31 · bbbbbbb");
+  expect(el("update-now")).toBeNull();
+  expect(el("release-approve").disabled).toBe(true); // no password yet
   await type(box.querySelector('input[type="password"]'), "pw");
-  await click([...box.querySelectorAll("button")].find((b) => b.textContent === "Approve this version"));
-  expect(mockCalls[2].check).toBe(true);
-  await answer(mockCalls[2], { ...QUICK, release_pin: PIN, latest: "bbbbbbb", update_available: true, waits_for_approval: false });
-  expect(el("update-status").textContent).toContain("A new version is available");
+  await click(el("release-approve"));
+  expect(mockPut).toHaveBeenCalledWith({ commit: PIN, password: "pw", code: "", update: true });
+  expect(el("update-status").textContent).toContain("Updating");
+  expect(el("release-approve")).toBeNull();
 });
 
-test("an older check that answers late doesn't replace the newer one", async () => {
-  localStorage.setItem("master_token", "x");
-  await answer(mockCalls[0], QUICK);
-  await click(el("update-card-toggle"));
-  await type(el("release-pin-commit"), PIN);
+test("a newer version came meanwhile: nothing starts, the new one is looked up and shown", async () => {
+  await waiting();
+  mockPut = jest.fn(() => Promise.reject({ response: { status: 409, data: { detail: "newer" } } }));
   await type(box.querySelector('input[type="password"]'), "pw");
-  await click([...box.querySelectorAll("button")].find((b) => b.textContent === "Approve this version"));
-  await answer(mockCalls[2], { ...QUICK, release_pin: PIN, latest: "bbbbbbb", update_available: true, waits_for_approval: false });
-  await answer(mockCalls[1], { ...QUICK, latest: "bbbbbbb", update_available: false, waits_for_approval: true });
+  await click(el("release-approve"));
+  expect(el("update-status").textContent).not.toContain("Updating");
+  await answer(mockCalls[2], { ...QUICK, release_pin: "a".repeat(40), ...WAITS, newest: { commit: "c".repeat(40), date: "", title: "Even newer" } });
+  expect(el("release-waiting").textContent).toContain("Even newer");
+});
+
+test("nothing waits: Turn off asks for the password first; an older check that answers late is ignored", async () => {
+  localStorage.setItem("master_token", "x");
+  await answer(mockCalls[0], { ...QUICK, release_pin: PIN });
+  await click(el("update-card-toggle"));
+  expect(box.querySelector('input[type="password"]')).toBeNull();
+  await click(el("release-open"));
+  await type(box.querySelector('input[type="password"]'), "pw");
+  await click(el("release-off"));
+  expect(mockPut).toHaveBeenCalledWith({ commit: "", password: "pw", code: "", update: false });
+  await answer(mockCalls[2], { ...QUICK, latest: "bbbbbbb", update_available: true });
+  await answer(mockCalls[1], { ...QUICK, release_pin: PIN, ...WAITS });
   expect(el("update-status").textContent).toContain("A new version is available");
 });

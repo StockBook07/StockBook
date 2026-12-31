@@ -7090,6 +7090,7 @@ def system_version(request: Request, check: bool = False, conn: sqlite3.Connecti
         info["update_available"] = newer and not waits
         if owner:
             info["waits_for_approval"] = waits
+            info["newest"] = updater.newest_details(latest)
     info["update"] = dict(updater.status)
     if owner:
         info["access"] = updater.access_info()
@@ -7328,19 +7329,36 @@ class ReleasePinIn(BaseModel):
     commit: str = ""  # full 40-letter commit id; empty = turn controlled release off
     password: str
     code: str = ""
+    update: bool = False  # "Approve and update": put it in right away
 
 
 @api_router.put("/master/release-pin")
 def master_release_pin(p: ReleasePinIn, request: Request, m: dict = Depends(require_master)):
     """Stockbook Master approves the exact version the server may update to (password + 2-step code)."""
-    _master_big_step(request, m, p.password, p.code)
     sha = p.commit.strip().lower()
     if sha and not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise HTTPException(status_code=400, detail="Give the full 40-letter commit id of the approved version")
+    update = bool(sha) and p.update
+    if update:  # checked before the password step, so a 2-step code isn't used up for nothing
+        ok, reason = updater.can_update()
+        if not ok:
+            raise HTTPException(status_code=400, detail=reason)
+        if updater.status.get("running"):
+            raise HTTPException(status_code=400, detail="An update is already running.")
+        latest = updater.latest_commit()
+        if not latest:
+            raise HTTPException(status_code=400, detail="Couldn't reach GitHub right now. Nothing was approved. Try again in a minute.")
+        if not sha.startswith(latest.lower()):
+            raise HTTPException(status_code=409, detail="A newer version has come out meanwhile. Nothing was approved. Look at the new one and approve again.")
+    _master_big_step(request, m, p.password, p.code)
     with shops.use(shops.MAIN), open_db() as c:
         _put_settings(c, {"release_pin": sha})
     master_log(m, "Approved a release" if sha else "Turned off controlled release", sha[:12])
-    return {"release_pin": sha}
+    if update:
+        err = updater.start(_backup_all, approved=sha)
+        if err and not updater.status.get("running"):  # running: the automatic look was a moment faster
+            raise HTTPException(status_code=400, detail=f"Approved, but the update didn't start: {err}")
+    return {"release_pin": sha, "started": update}
 
 
 def _auto_update_on(conn: sqlite3.Connection) -> bool:

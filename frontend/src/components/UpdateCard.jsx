@@ -7,43 +7,65 @@ import { openExternal } from "../lib/device";
 import { reloadToNewest } from "../lib/reload";
 import { useMasterTwoStep } from "../lib/master";
 
-/** Controlled release (Stockbook Master): the server only puts in the one version approved here. */
-function ReleasePin({ pin, onSaved }) {
+/** Controlled release (Stockbook Master): the server only puts in the one version approved here.
+ *  newest: the newest version on GitHub {commit, date, title}; waits: it still needs the owner's yes. */
+function ReleasePin({ pin, newest, waits, isNewer, busyUpdating, onSaved, onStarted, onMoved }) {
   const twoStep = useMasterTwoStep(api);
-  const [commit, setCommit] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
-  const save = async (value) => {
+  const [open, setOpen] = useState(false); // nothing waits: the password boxes only show when asked for
+  const canApprove = !!newest?.commit && (waits || !pin);
+  const save = async (commit, update) => {
     setBusy(true);
     try {
-      const { data } = await api.put("/master/release-pin", { commit: value, password, code });
-      onSaved(data.release_pin);
-      setCommit(""); setPassword(""); setCode("");
-      toast.success(data.release_pin ? "Approved: only this version will be put in" : "Controlled release off: the newest version is used");
-    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
-    finally { setBusy(false); }
+      const { data } = await api.put("/master/release-pin", { commit, password, code, update });
+      setPassword(""); setCode(""); setOpen(false);
+      toast.success(!data.release_pin ? "Controlled release off: the newest version is used"
+        : data.started ? "Approved. The update has started." : "Controlled release is on");
+      onSaved(data.release_pin, data.started);
+      if (data.started) onStarted();
+    } catch (err) {
+      toast.error(formatApiError(err.response?.data?.detail), { duration: 8000 });
+      if (err.response?.status === 409) onMoved();
+    } finally { setBusy(false); }
   };
+  const approve = (e) => { e.preventDefault(); if (canApprove && password && !busy) save(newest.commit, isNewer); };
   const input = "w-full px-3 py-2 rounded-xl bg-white border border-[#D9E6E3] text-sm";
+  const showForm = !busyUpdating && (waits ? canApprove : open);
   return (
-    <div className="mt-4 rounded-2xl border border-[#D9E6E3] bg-[#F5FAF9] p-4 text-sm" data-testid="release-pin">
-      <div className="font-semibold text-[#1A2E2C]">Controlled release</div>
-      <p className="text-xs text-[#5B6F6B] mt-1">
-        {pin ? <>On. Only the approved version <b>{pin.slice(0, 7)}</b> is put in. Anything newer on GitHub waits for your approval.</>
-          : "Off. The newest version on GitHub is put in. Turn it on by approving one exact version (the full commit id)."}
-      </p>
-      <div className="mt-2 grid gap-2 sm:grid-cols-3">
-        <input value={commit} onChange={(e) => setCommit(e.target.value.trim())} placeholder="Full commit id (40 letters)" className={`${input} sm:col-span-3 font-mono`} data-testid="release-pin-commit" />
-        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Master password" className={input} autoComplete="current-password" />
-        {twoStep && <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="2-step code" inputMode="numeric" className={input} />}
-      </div>
-      <div className="mt-2 flex flex-wrap gap-2">
-        <button type="button" disabled={busy || commit.length !== 40 || !password} onClick={() => save(commit)}
-          className="pill-btn px-4 py-2 bg-[#0F766E] text-white text-sm disabled:opacity-50">Approve this version</button>
-        {pin && <button type="button" disabled={busy || !password} onClick={() => save("")}
-          className="pill-btn px-4 py-2 border border-[#D9E6E3] text-sm disabled:opacity-50">Turn off</button>}
-      </div>
-    </div>
+    <form onSubmit={approve} className="mt-4 rounded-2xl border border-[#D9E6E3] bg-[#F5FAF9] p-4 text-sm" data-testid="release-pin">
+      <div className="font-semibold text-[#1A2E2C]">{waits ? "New version waiting" : "Controlled release"}</div>
+      {waits && newest?.commit ? (
+        <div className="mt-1" data-testid="release-waiting">
+          <div className="text-[#1A2E2C] break-words">{newest.title || "Its name couldn't be read"}</div>
+          <div className="text-xs text-[#5B6F6B] mt-0.5">{newest.date && <>{newest.date} · </>}<b>{newest.commit.slice(0, 7)}</b></div>
+        </div>
+      ) : (
+        <p className="text-xs text-[#5B6F6B] mt-1">
+          {pin ? <>On. Only the version you approved (<b>{pin.slice(0, 7)}</b>) is put in. Anything newer waits here for your approval.</>
+            : "Off. The newest version is put in without asking you."}
+        </p>
+      )}
+      {showForm && (
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Master password" aria-label="Master password" className={input} autoComplete="current-password" />
+          {twoStep && <input value={code} onChange={(e) => setCode(e.target.value.trim())} placeholder="2-step code" aria-label="2-step code" inputMode="numeric" autoComplete="one-time-code" className={input} />}
+        </div>
+      )}
+      {!busyUpdating && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {showForm && canApprove && <button type="submit" disabled={busy || !password || (twoStep && !code)} data-testid="release-approve"
+            className="pill-btn px-4 py-2 bg-[#0F766E] text-white text-sm disabled:opacity-50">{isNewer ? "Approve and update" : "Turn on"}</button>}
+          {showForm && pin && <button type="button" disabled={busy || !password || (twoStep && !code)} onClick={() => save("", false)} data-testid="release-off"
+            className="pill-btn px-4 py-2 border border-[#D9E6E3] text-sm disabled:opacity-50">Turn off</button>}
+          {!waits && !open && (pin || canApprove) && <button type="button" onClick={() => setOpen(true)} data-testid="release-open"
+            className="pill-btn px-4 py-2 border border-[#D9E6E3] text-sm">{pin ? "Turn off…" : "Turn on…"}</button>}
+          {!waits && open && <button type="button" onClick={() => { setOpen(false); setPassword(""); setCode(""); }}
+            className="pill-btn px-4 py-2 text-sm">Cancel</button>}
+        </div>
+      )}
+    </form>
   );
 }
 
@@ -88,9 +110,13 @@ export default function UpdateCard() {
   };
   const updateNow = async () => {
     if (!window.confirm("Update Stockbook now?\n\nA safety backup is made first. Everyone can keep working: the other phones and computers switch to the new version by themselves.")) return;
-    const before = version?.commit;
     try { await api.post("/system/update"); }
     catch (err) { toast.error(formatApiError(err.response?.data?.detail), { duration: 10000 }); return; }
+    followUpdate();
+  };
+  // Show the steps of a started update until the new version runs
+  const followUpdate = () => {
+    const before = version?.commit;
     setUpdating("Starting…");
     const started = Date.now();
     const poll = async () => {
@@ -165,10 +191,12 @@ export default function UpdateCard() {
             </div>
           )}
           <div className="mt-4 flex flex-wrap gap-3">
-            <button data-testid="update-now" onClick={updateNow} disabled={!!updating}
-              className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#0F766E] text-white text-sm disabled:opacity-50">
-              <Sparkles size={15} /> {updating ? "Updating…" : "Update now"}
-            </button>
+            {(updating || !version.waits_for_approval) && ( /* a waiting version goes in with "Approve and update" below */
+              <button data-testid="update-now" onClick={updateNow} disabled={!!updating}
+                className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 bg-[#0F766E] text-white text-sm disabled:opacity-50">
+                <Sparkles size={15} /> {updating ? "Updating…" : "Update now"}
+              </button>
+            )}
             <button data-testid="update-check" onClick={checkGitHub} disabled={checking || !!updating}
               className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#D9E6E3] text-sm disabled:opacity-50">
               <RefreshCw size={15} className={checking ? "animate-spin" : ""} /> Check again
@@ -176,7 +204,14 @@ export default function UpdateCard() {
           </div>
           <p className="text-xs text-[#5B6F6B] mt-2">Works from a phone too. A safety backup is made first; your data is kept. Nobody has to stop working — every device switches to the new version by itself.</p>
           {version.release_pin !== undefined && (
-            <ReleasePin pin={version.release_pin} onSaved={(p) => { setVersion((v) => ({ ...v, release_pin: p })); checkGitHub(); }} />
+            <ReleasePin pin={version.release_pin} newest={version.newest} waits={!!version.waits_for_approval} busyUpdating={!!updating}
+              isNewer={!!(version.waits_for_approval || version.update_available)}
+              onSaved={(p, started) => {
+                setVersion((v) => ({ ...v, release_pin: p, ...(started && { waits_for_approval: false, update_available: true }) }));
+                if (started) { lastCheck.current++; setChecking(false); } // an older look must not bring "waiting" back
+                else checkGitHub();
+              }}
+              onStarted={followUpdate} onMoved={checkGitHub} />
           )}
           {version.auto_update !== undefined && (
             <label className="mt-4 flex items-start gap-3 cursor-pointer">
