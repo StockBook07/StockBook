@@ -64,7 +64,7 @@ def test_shops_are_kept_apart(tmp_path, monkeypatch):
         # The same mobile / email can't sign up twice
         r = c.post("/api/auth/signup/start", json={"shop_name": "Again", "owner_name": "Raj", "mobile": "+919876543210",
                                                     "email": "other@example.com", "password": "secret1"})
-        assert r.status_code == 400 and "already" in r.json()["detail"]
+        assert r.status_code == 409 and "already" in r.json()["detail"]
 
         # The new shop is empty: nothing of shop 1
         assert c.get("/api/logs", headers=s).json() == [] or not any(

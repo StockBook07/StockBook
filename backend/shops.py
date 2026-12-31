@@ -378,6 +378,30 @@ def clean_email(value: str) -> str:
     return v if EMAIL_RE.match(v) and len(v) <= 120 else ""
 
 
+def clean_person(value: str) -> str:
+    """A person's name: letters of any language, spaces, dots, hyphens ('' if it has a digit, an @ or no letters)."""
+    v = " ".join((value or "").split())[:60]
+    if len(v) < 2 or re.search(r"[\d@]", v) or not any(ch.isalpha() for ch in v):
+        return ""
+    return v
+
+
+def clean_shop_name(value: str) -> str:
+    """A shop's name ('' if it is an email or has no letters)."""
+    v = " ".join((value or "").split())[:80]
+    return v if len(v) >= 2 and "@" not in v and any(ch.isalpha() for ch in v) else ""
+
+
+USERNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._]{2,29}$")
+RESERVED_USERNAMES = {"admin"}  # the first thing a stranger tries
+
+
+def clean_username(value: str) -> str:
+    """A username starts with a letter, so it can never be mistaken for a mobile number or an email."""
+    v = (value or "").strip().lower()
+    return v if USERNAME_RE.match(v) and v not in RESERVED_USERNAMES else ""
+
+
 def login_key(value: str) -> str:
     """How a login name is looked up: mobile numbers and emails in one form, other names as typed."""
     v = (value or "").strip()
@@ -420,6 +444,31 @@ def remove_logins(shop_id: int, user_id: str, keep: tuple = ()):
         for r in conn.execute("SELECT login FROM logins WHERE shop_id = ? AND user_id = ?", (int(shop_id), user_id)).fetchall():
             if r["login"] not in keep_keys:
                 conn.execute("DELETE FROM logins WHERE login = ?", (r["login"],))
+
+
+def set_logins(shop_id: int, user_id: str, values: list):
+    """This person logs in with exactly these names from now on: all of them or, if one belongs to someone else, none."""
+    keys = [k for k in (login_key(v) for v in values) if k]
+    with _lock, accounts() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for k in keys:
+            r = conn.execute("SELECT shop_id, user_id FROM logins WHERE login = ?", (k,)).fetchone()
+            if r and (r["shop_id"], r["user_id"]) != (int(shop_id), user_id):
+                raise ValueError(k)
+        conn.execute("DELETE FROM logins WHERE shop_id = ? AND user_id = ?", (int(shop_id), user_id))
+        conn.executemany("INSERT OR REPLACE INTO logins (login, shop_id, user_id) VALUES (?, ?, ?)",
+                         [(k, int(shop_id), user_id) for k in keys])
+
+
+def contacts_of(shop_id: int) -> dict:
+    """user id -> {"mobile", "email"} among the names each person of this shop logs in with."""
+    out: dict = {}
+    with accounts() as conn:
+        for r in conn.execute("SELECT login, user_id FROM logins WHERE shop_id = ? ORDER BY login", (int(shop_id),)):
+            kind = "email" if "@" in r["login"] else "mobile" if clean_mobile(r["login"]) else ""
+            if kind:
+                out.setdefault(r["user_id"], {})[kind] = r["login"]
+    return out
 
 
 def logins_of(shop_id: int, user_id: str) -> list:

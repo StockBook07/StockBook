@@ -7,7 +7,6 @@ import HealthAlertsCard from "../components/HealthAlertsCard";
 import GmailBackupCard from "../components/GmailBackupCard";
 import BackupPasswordCard from "../components/BackupPasswordCard";
 import GmailAccountCard from "../components/GmailAccountCard";
-import PasswordInput from "../components/PasswordInput";
 import SettingsSection, { SettingsSearch, SettingsGroup } from "../components/SettingsSection";
 import LanguageSwitch from "../components/LanguageSwitch";
 import TextSizeSwitch from "../components/TextSizeSwitch";
@@ -17,13 +16,15 @@ import { ShopPlanCard } from "../components/ShopsCards";
 import { useAuth } from "../context/AuthContext";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { AlertTriangle, Plus, Trash2, User, KeyRound, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square, MessageCircle, Pencil, Search, X, Users, Languages, Type, Ban, ShieldCheck, History } from "lucide-react";
+import { AlertTriangle, Trash2, User, KeyRound, RefreshCw, PlugZap, HardDrive, Smartphone, Copy, Download, Upload, Sparkles, Phone, Bell, CalendarClock, Square, MessageCircle, Pencil, Search, X, Users, Languages, Type, Ban, ShieldCheck, History } from "lucide-react";
 import { askNotificationPermission, notificationsSupported, notify, whatsappUrl, openExternal, saveDownload } from "../lib/device";
 import { reloadToNewest } from "../lib/reload";
 import { useFeatures, setFeatures } from "../lib/features";
 import TallySendCard from "../components/TallySendCard";
 import DeskCard from "../components/DeskCard";
 import ShopNameCard from "../components/ShopNameCard";
+import ShopOwnerCard from "../components/ShopOwnerCard";
+import NewEmployeeForm from "../components/NewEmployeeForm";
 import MotionCard from "../components/MotionCard";
 import FeaturesCard from "../components/FeaturesCard";
 import DevicesPanel from "../components/DevicesPanel";
@@ -143,6 +144,8 @@ function UserRow({ u, isMe, onDelete, onChanged }) {
         <div className="text-sm min-w-[6.5rem]">
           <div className="text-[0.6875rem] uppercase tracking-wider text-[#5B6F6B]">Username</div>
           <div className="text-[#1A2E2C] font-mono" data-testid={`username-${u.id}`}>{u.username}</div>
+          {u.mobile && u.mobile !== u.username && <div className="text-xs text-[#5B6F6B]" data-testid={`mobile-${u.id}`}>{u.mobile}</div>}
+          {u.email && <div className="text-xs text-[#5B6F6B] break-all" data-testid={`email-${u.id}`}>{u.email}</div>}
         </div>
         <div className="min-w-[7.5rem]"><StatusChips u={u} /></div>
         <div className="flex flex-wrap items-center gap-1 ml-auto">
@@ -197,7 +200,6 @@ export default function Settings() {
   const owner = !user?.shop || !!user.shop.owner;
   const [suppliers, setSuppliers] = useState([]);
   const [users, setUsers] = useState([]);
-  const [newUser, setNewUser] = useState({ name: "", username: "", password: "", role: "employee", must_change: true });
 
   const load = useCallback(async () => {
     try {
@@ -444,15 +446,6 @@ export default function Settings() {
     return () => clearInterval(t);
   }, [agentMode, agentBusy, agentConnecting, load]);
 
-  const addUser = async (e) => {
-    e.preventDefault();
-    try {
-      await api.post("/users", newUser);
-      setNewUser({ name: "", username: "", password: "", role: "employee", must_change: true });
-      load(); toast.success("Account created");
-    } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
-  };
-
   const deleteUser = async (id) => {
     if (!window.confirm("Delete this user?")) return;
     try { await api.delete(`/users/${id}`); load(); } catch { toast.error("Failed"); }
@@ -503,32 +496,16 @@ export default function Settings() {
             Medicine names, customer names and notes stay exactly as typed.
           </p>
         </SettingsSection>
-        <SettingsSection id="team-card" keywords="password login user staff employee account username role admin" title="Team accounts" icon={Users}
+        <SettingsSection id="team-card" keywords="password login user staff employee account username role admin shop owner email mobile number" title="Team accounts" icon={Users}
           desc={<>Logins for father, staff and yourself. Passwords are never shown: to help someone who forgot theirs, tap Reset password.</>}>
+          <ShopOwnerCard onSaved={load} />
           <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_17rem] items-start">
           <ul className="space-y-2" data-testid="users-list">
             {users.map((u) => (
               <UserRow key={u.id} u={u} isMe={u.id === user?.id} onDelete={() => deleteUser(u.id)} onChanged={load} />
             ))}
           </ul>
-          <form onSubmit={addUser} className="rounded-2xl border border-[#D9E6E3] bg-[#F5FAF9] p-4 lg:sticky lg:top-24" data-testid="new-login-card">
-            <div className="text-sm font-semibold text-[#1A2E2C] mb-3 flex items-center gap-2"><Plus size={15} /> New login</div>
-            <div className="grid sm:grid-cols-2 lg:grid-cols-1 gap-2">
-              <input data-testid="new-user-name" required value={newUser.name} onChange={(e) => setNewUser({ ...newUser, name: e.target.value })} placeholder="Name" className="px-4 py-2.5 rounded-xl border border-[#D9E6E3] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30" />
-              <select data-testid="new-user-role" value={newUser.role} onChange={(e) => setNewUser({ ...newUser, role: e.target.value })} className="px-4 py-2.5 rounded-xl border border-[#D9E6E3] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30">
-                <option value="employee">Employee</option>
-                <option value="admin">Admin</option>
-                <option value="desk">Desk (shop phone for visiting suppliers)</option>
-              </select>
-              <input data-testid="new-user-email" type="text" autoCapitalize="none" required value={newUser.username} onChange={(e) => setNewUser({ ...newUser, username: e.target.value })} placeholder="Mobile number (used to log in)" className="px-4 py-2.5 rounded-xl border border-[#D9E6E3] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30" />
-              <PasswordInput testid="new-user-password" required value={newUser.password} onChange={(v) => setNewUser({ ...newUser, password: v })} placeholder="Password (6 or more)" className="w-full px-4 py-2.5 rounded-xl border border-[#D9E6E3] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30" />
-              <label className="flex items-start gap-2 text-xs text-[#1A2E2C] sm:col-span-2 lg:col-span-1">
-                <input type="checkbox" className="mt-0.5" checked={newUser.must_change} onChange={(e) => setNewUser({ ...newUser, must_change: e.target.checked })} data-testid="new-user-must-change" />
-                They choose their own password at the first login
-              </label>
-            </div>
-            <button data-testid="create-user-btn" type="submit" className="pill-btn mt-3 w-full sm:w-auto lg:w-full px-6 py-2.5 bg-[#0F766E] text-white text-sm">Create account</button>
-          </form>
+          <NewEmployeeForm onSaved={load} />
           </div>
           <GmailAccountCard />
         </SettingsSection>
