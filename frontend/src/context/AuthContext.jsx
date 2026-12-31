@@ -6,6 +6,7 @@ import { refreshDaily } from "../lib/daily";
 import { renewToken } from "../lib/loginToken";
 import { setQueueOwner, mineWaiting, failed as failedEntries } from "../lib/offlineQueue";
 
+export const KNOWN_DEVICE = "stockbook-known-device";
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
@@ -30,6 +31,9 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     refresh();
   }, [refresh]);
+
+  // Someone has logged in here: from now on this device opens on the login form, not on "new here?"
+  useEffect(() => { if (user) try { localStorage.setItem(KNOWN_DEVICE, "1"); } catch { /* full */ } }, [user]);
 
   // Entries saved on this phone without internet belong to whoever made them: tell the queue who is here
   useEffect(() => { setQueueOwner(user || null); }, [user]);

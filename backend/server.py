@@ -1215,7 +1215,8 @@ class LoginIn(BaseModel):
 
 class UserCreate(BaseModel):
     username: str
-    name: str
+    name: str = ""
+    mobile: Optional[str] = None  # sent by the form with a box each for number, username and password
     password: str
     role: str = "employee"
     must_change: bool = False  # they choose their own password at the first login
@@ -1254,6 +1255,8 @@ class UserOut(BaseModel):
     blocked: bool = False
     last_login: Optional[str] = None
     password_set_at: Optional[str] = None
+    mobile: str = ""  # what they can log in with, besides the username
+    email: str = ""
 
 
 class SupplierIn(BaseModel):
@@ -1601,12 +1604,21 @@ def _signup_open() -> bool:
             return _get_settings(conn, ["signup_open"])["signup_open"] != "0"
 
 
+BAD_PERSON = "Please write your name in letters only (no number or email)"
+BAD_SHOP = "Please write your shop's name"
+BAD_MOBILE = "Please write a 10-digit mobile number (numbers only)"
+BAD_EMAIL = "Please write a correct email address, like name@gmail.com"
+BAD_USERNAME = ("Please choose another username: 3 to 30 letters or numbers, starting with a letter, no spaces "
+                "(\"admin\" can't be used)")
+
+
 class SignupIn(BaseModel):
     shop_name: str
     owner_name: str
     mobile: str
     email: str
     password: str
+    username: Optional[str] = None  # older app screens don't ask for one: they log in with the mobile number
 
 
 class CodeIn(BaseModel):
@@ -1640,19 +1652,29 @@ def signup_start(p: SignupIn, request: Request):
         raise HTTPException(status_code=400, detail="Please write your shop's name")
     if len(owner) < 2:
         raise HTTPException(status_code=400, detail="Please write your name")
+    username = ""
+    if p.username is not None:
+        shop_name, owner = shops.clean_shop_name(p.shop_name), shops.clean_person(p.owner_name)
+        username = shops.clean_username(p.username)
+        for ok, wrong in ((shop_name, BAD_SHOP), (owner, BAD_PERSON), (username, BAD_USERNAME)):
+            if not ok:
+                raise HTTPException(status_code=400, detail=wrong)
     if not mobile:
-        raise HTTPException(status_code=400, detail="Please write a 10-digit mobile number")
+        raise HTTPException(status_code=400, detail=BAD_MOBILE)
     if not email:
-        raise HTTPException(status_code=400, detail="Please write a correct email address")
+        raise HTTPException(status_code=400, detail=BAD_EMAIL)
     if len(p.password) < 6:
         raise HTTPException(status_code=400, detail="The password needs at least 6 letters or numbers")
+    if username and shops.find_login(username):
+        raise HTTPException(status_code=400, detail="This username is taken. Please choose another one.")
     for v, what in ((mobile, "mobile number"), (email, "email")):
         if shops.find_login(v):
-            raise HTTPException(status_code=400, detail=f"This {what} already has a Stockbook account. Please log in, or use Forgot password.")
+            # 409: the app shows a Log in button with this message
+            raise HTTPException(status_code=409, detail=f"This {what} already has a Stockbook account. Please log in.")
     _code_limit(request)
     try:
         code = shops.new_code(email, "signup", {"shop_name": shop_name, "owner_name": owner, "mobile": mobile, "email": email,
-                                                "password_hash": hash_password(p.password)})
+                                                "username": username, "password_hash": hash_password(p.password)})
     except ValueError as e:
         raise HTTPException(status_code=429, detail=str(e))
     _send_code(email, f"Your Stockbook code: {code}",
@@ -1670,25 +1692,51 @@ def signup_verify(p: CodeIn, request: Request, response: Response):
         raise HTTPException(status_code=400, detail=str(e))
     if shops.find_login(d["mobile"]) or shops.find_login(d["email"]):
         raise HTTPException(status_code=400, detail="This mobile number or email already has a Stockbook account. Please log in.")
+    username = d.get("username") or d["mobile"]
+    if shops.find_login(username):
+        raise HTTPException(status_code=400, detail="This username was just taken. Please go back and choose another one.")
     sid = shops.create(d["shop_name"], d["owner_name"], d["mobile"], d["email"])
     with shops.use(sid):
         init_db()
-        user = {"id": new_id(), "username": d["mobile"], "name": d["owner_name"], "role": "admin", "token_version": 0}
+        user = {"id": new_id(), "username": username, "name": d["owner_name"], "role": "admin", "token_version": 0}
         with open_db() as conn:
             conn.execute(
                 "INSERT INTO users (id, username, name, role, password_hash, created_at) VALUES (?, ?, ?, 'admin', ?, ?)",
                 (user["id"], user["username"], user["name"], d["password_hash"], datetime.now(timezone.utc).isoformat()))
             _put_settings(conn, {"shop_name": d["shop_name"]})
             log_activity(conn, user, "Shop created", f"{d['shop_name']} — free trial of {shops.TRIAL_DAYS} days")
+        shops.add_login(username, sid, user["id"])
         shops.add_login(d["mobile"], sid, user["id"])
         shops.add_login(d["email"], sid, user["id"])
         logger.info("New shop %s: %s", sid, d["shop_name"])
         return _login_reply(user, response, request)
 
 
+def _owner_by_alert_email(email: str) -> Optional[tuple]:
+    """The owner's shop from before logins had an email: its alert email finds its admin (when there is only one)."""
+    email = shops.clean_email(email)
+    if not email:
+        return None
+    with shops.use(shops.MAIN), open_db() as conn:
+        first = shops.clean_email((_get_settings(conn, ["alert_email"])["alert_email"] or "").replace(";", ",").split(",")[0])
+        admins = conn.execute("SELECT id FROM users WHERE role = 'admin'").fetchall()
+    if email != first or len(admins) != 1 or any("@" in x for x in shops.logins_of(shops.MAIN, admins[0]["id"])):
+        return None
+    return shops.MAIN, admins[0]["id"]
+
+
+def _username_of(sid: int, uid: str) -> str:
+    conn = sqlite3.connect(f"file:{shops.db_path(sid)}?mode=ro", uri=True, timeout=15)  # a paused shop too
+    try:
+        r = conn.execute("SELECT username FROM users WHERE id = ?", (uid,)).fetchone()
+    finally:
+        conn.close()
+    return r[0] if r else ""
+
+
 def _reset_target(login: str) -> tuple:
     """(email, shop, user id) a forgotten-password code goes to, for this login."""
-    found = shops.find_login(login)
+    found = shops.find_login(login) or _owner_by_alert_email(login)
     if not found or not shops.exists(found[0]):
         raise HTTPException(status_code=404, detail="No account with this mobile number / email. Check it, or create a new account.")
     sid, uid = found
@@ -1701,7 +1749,7 @@ def _reset_target(login: str) -> tuple:
         if admin and first:
             emails = [first]
     if not emails:
-        raise HTTPException(status_code=400, detail="No email is saved for this login. Ask your shop owner to set a new password (Settings → Users).")
+        raise HTTPException(status_code=400, detail="No email is saved for this login. Ask your shop owner to set a new password (Settings → Team accounts).")
     return emails[0], sid, uid
 
 
@@ -1714,7 +1762,8 @@ def forgot_start(p: ForgotIn, request: Request):
     except ValueError as e:
         raise HTTPException(status_code=429, detail=str(e))
     _send_code(email, f"Your Stockbook code: {code}",
-               f"Your code to set a new Stockbook password is:\n\n    {code}\n\n"
+               f"Your Stockbook username is:\n\n    {_username_of(sid, uid)}\n\n"
+               f"If you also forgot your password, use this code to set a new one:\n\n    {code}\n\n"
                f"It works for {shops.CODE_MINUTES} minutes. If you didn't ask for this, you can ignore this email — "
                f"your password stays the same.\n\n— Stockbook")
     return {"sent": True, "to": _mask_email(email)}
@@ -1743,6 +1792,122 @@ def forgot_verify(p: ForgotDoneIn, request: Request, response: Response):
             if user["role"] == "admin" and sid == shops.MAIN:
                 monitor_poke()
         return _login_reply(user, response, request)
+
+
+# ---------- The shop owner's own details (Settings → Team accounts → Shop owner) ----------
+# The owner's login is changed where it is: the same person (id), so the shop's data, settings and history stay.
+# A new email is saved only after the code sent to it is typed, so a mistyped one can never lock the owner out.
+class ShopOwnerIn(BaseModel):
+    name: str
+    mobile: str
+    shop_name: str
+    email: str
+    username: str
+    current_password: str
+    new_password: str = ""  # empty = the password stays
+
+
+class ShopOwnerCodeIn(BaseModel):
+    code: str
+    email: str
+
+
+def _owner_details(conn: sqlite3.Connection, uid: str) -> dict:
+    u = conn.execute("SELECT username, name FROM users WHERE id = ?", (uid,)).fetchone()
+    mine = shops.contacts_of(shops.current()).get(uid, {})
+    return {"name": u["name"], "username": u["username"], "mobile": mine.get("mobile", ""), "email": mine.get("email", ""),
+            "shop_name": _get_settings(conn, ["shop_name"])["shop_name"]}
+
+
+def _login_free(conn: sqlite3.Connection, value: str, uid: str) -> bool:
+    """Nobody else, in any shop, logs in with this. (A left-over of a deleted login of this shop doesn't count.)"""
+    if conn.execute("SELECT 1 FROM users WHERE username = ? AND id != ?", (value, uid)).fetchone():
+        return False
+    found = shops.find_login(value)
+    if not found or found == (shops.current(), uid):
+        return True
+    if found[0] == shops.current() and not conn.execute("SELECT 1 FROM users WHERE id = ?", (found[1],)).fetchone():
+        shops.remove_logins(*found)
+        return True
+    return False
+
+
+def _check_logins_free(conn: sqlite3.Connection, uid: str, username: str, mobile: str, email: str = ""):
+    for value, what in ((username, "username"), (mobile, "mobile number"), (email, "email")):
+        if value and not _login_free(conn, value, uid):
+            raise HTTPException(status_code=400, detail=f"Someone else already logs in with this {what}. Please use another one.")
+
+
+def _save_owner(conn: sqlite3.Connection, admin: dict, d: dict, request: Request, response: Response) -> dict:
+    uid, sid = admin["id"], getattr(request.state, "sid", None)
+    _check_logins_free(conn, uid, d["username"], d["mobile"], d["email"])
+    conn.execute("UPDATE users SET name = ?, username = ? WHERE id = ?", (d["name"], d["username"], uid))
+    if d.get("password_hash"):
+        conn.execute("UPDATE users SET password_hash = ?, must_change = 0, temp_until = NULL, password_set_at = ?, "
+                     "token_version = token_version + 1 WHERE id = ?",
+                     (d["password_hash"], datetime.now(timezone.utc).isoformat(), uid))
+    _put_settings(conn, {"shop_name": d["shop_name"]})
+    log_activity(conn, {**admin, "name": d["name"]}, "Changed the shop owner's details", d["name"])
+    try:
+        shops.set_logins(shops.current(), uid, [d["username"], d["mobile"], d["email"]])
+    except ValueError:  # taken a moment ago: nothing is saved
+        raise HTTPException(status_code=400, detail="Someone else just took this username, number or email. Please use another one.")
+    shops.update(shops.current(), owner_name=d["name"], mobile=d["mobile"], email=d["email"])
+    out = {"saved": True, "owner": {k: d[k] for k in ("name", "username", "mobile", "email", "shop_name")}}
+    if d.get("password_hash"):  # other phones and computers are logged out; this one stays
+        tv = conn.execute("SELECT token_version FROM users WHERE id = ?", (uid,)).fetchone()[0] or 0
+        devices.end_user(shops.current(), uid, sid or "")
+        if sid:
+            devices.set_tv(sid, tv)
+        out["token"] = create_access_token(uid, "admin", tv, sid)
+        _set_login_cookie(response, out["token"])
+    if shops.current() == shops.MAIN:
+        monitor_poke()
+    return out
+
+
+@api_router.get("/shop-owner")
+def shop_owner(admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+    return _owner_details(conn, admin["id"])
+
+
+@api_router.post("/shop-owner")
+def change_shop_owner(p: ShopOwnerIn, request: Request, response: Response, admin: dict = Depends(require_admin),
+                      conn: sqlite3.Connection = Depends(get_db)):
+    """Saves at once when the email is already theirs; otherwise a code goes to the new email first."""
+    d = {"name": shops.clean_person(p.name), "mobile": shops.clean_mobile(p.mobile), "shop_name": shops.clean_shop_name(p.shop_name),
+         "email": shops.clean_email(p.email), "username": shops.clean_username(p.username)}
+    for key, wrong in (("name", BAD_PERSON), ("mobile", BAD_MOBILE), ("shop_name", BAD_SHOP), ("email", BAD_EMAIL),
+                       ("username", BAD_USERNAME)):
+        if not d[key]:
+            raise HTTPException(status_code=400, detail=wrong)
+    if p.new_password and len(p.new_password) < MIN_PASSWORD:
+        raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD} characters")
+    _check_admin_password(request, admin, p.current_password, conn)
+    _check_logins_free(conn, admin["id"], d["username"], d["mobile"], d["email"])
+    if p.new_password:
+        d["password_hash"] = hash_password(p.new_password)
+    if d["email"] == _owner_details(conn, admin["id"])["email"]:
+        return _save_owner(conn, admin, d, request, response)
+    _code_limit(request)
+    try:
+        code = shops.new_code(d["email"], f"owner:{shops.current()}:{admin['id']}", d)
+    except ValueError as e:
+        raise HTTPException(status_code=429, detail=str(e))
+    _send_code(d["email"], f"Your Stockbook code: {code}",
+               f"Hello {d['name']},\n\nYour code to save this email for {d['shop_name']} on Stockbook is:\n\n    {code}\n\n"
+               f"It works for {shops.CODE_MINUTES} minutes. If you didn't ask for this, you can ignore this email.\n\n— Stockbook")
+    return {"saved": False, "to": d["email"]}
+
+
+@api_router.post("/shop-owner/verify")
+def verify_shop_owner(p: ShopOwnerCodeIn, request: Request, response: Response, admin: dict = Depends(require_admin),
+                      conn: sqlite3.Connection = Depends(get_db)):
+    try:
+        d = shops.check_code(p.email, f"owner:{shops.current()}:{admin['id']}", p.code)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return _save_owner(conn, admin, d, request, response)
 
 
 # ---------- All shops on this server (the server owner only) ----------
@@ -2598,6 +2763,7 @@ def _other_user(conn: sqlite3.Connection, user_id: str, admin: dict) -> dict:
 @api_router.get("/users", response_model=List[UserOut])
 def list_users(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
     last = devices.last_logins(shops.current())
+    contacts = shops.contacts_of(shops.current())
     now = datetime.now(timezone.utc).isoformat()
     out = []
     for u in rows(conn.execute(
@@ -2609,13 +2775,24 @@ def list_users(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depe
         u["temp_expired"] = bool(u["temp_until"] and u["temp_until"] < now)
         u["blocked"] = bool(u.pop("blocked_at"))
         u["last_login"] = last.get(u["id"])
+        u.update(contacts.get(u["id"], {}))
         out.append(u)
     return out
 
 
 @api_router.post("/users", response_model=UserOut)
 def create_user(payload: UserCreate, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
-    username = payload.username.strip()
+    username, mobile = payload.username.strip(), ""
+    if payload.mobile is not None:  # the form with a box each: number, username and password, nothing mixed
+        mobile, username = shops.clean_mobile(payload.mobile), shops.clean_username(username)
+        if not mobile:
+            raise HTTPException(status_code=400, detail=BAD_MOBILE)
+        if not username:
+            raise HTTPException(status_code=400, detail=BAD_USERNAME)
+        if payload.role not in ("employee", "desk"):
+            raise HTTPException(status_code=400, detail="Invalid role")
+        payload.name = payload.name.strip() or username  # entries show the username
+        _check_logins_free(conn, "", username, mobile)
     if not username or not payload.name.strip() or not payload.password:
         raise HTTPException(status_code=400, detail="Name, username and password are required")
     if len(payload.password) < MIN_PASSWORD:
@@ -2643,7 +2820,14 @@ def create_user(payload: UserCreate, admin: dict = Depends(require_admin), conn:
         (doc["id"], doc["username"], doc["name"], doc["role"], hash_password(payload.password),
          1 if payload.must_change else 0, now, doc["created_at"]),
     )
-    shops.add_login(username, shops.current(), doc["id"], replace=True)
+    if mobile:
+        try:
+            shops.set_logins(shops.current(), doc["id"], [username, mobile])
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Someone else just took this username or number. Please use another one.")
+        doc["mobile"] = mobile
+    else:
+        shops.add_login(username, shops.current(), doc["id"], replace=True)
     log_activity(conn, admin, "Added user", f"{doc['name']} ({doc['username']}, {doc['role']})")
     if doc["role"] == "admin":
         monitor_poke()
