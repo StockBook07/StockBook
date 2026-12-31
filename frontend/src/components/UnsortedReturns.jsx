@@ -12,6 +12,7 @@ import { confirmQtyMrp } from "./ConfirmDialog";
 import { api, formatApiError } from "../lib/api";
 import { smartMatch } from "../lib/search";
 import { fillPicked, fillDetails } from "../lib/returnFill";
+import { useVoiceBoxes } from "../lib/useVoiceBoxes";
 import { joinQty, splitQty } from "../lib/returnsQty";
 import { useLiveRefresh } from "../lib/live";
 import CompanyInput from "./CompanyInput";
@@ -21,6 +22,7 @@ import { editOnDoubleClick } from "../lib/dblclick";
 const UNSORTED = "unsorted";
 const emptyForm = { medicine_id: null, medicine_name: "", company: "", quantity: "", pack: "", mrp: "" };
 const inputCls = "w-full px-3 py-2.5 rounded-xl bg-white border border-[#D9E6E3] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40";
+const STEPS = { quantity: 1, medicine_name: 2, company: 3, pack: 4, mrp: 5 }; // each box's data-step, for the voice keyboard
 const supplierOf = (i) => i.supplier_name || "";
 const bucketId = (name) => `b:${name}`;
 
@@ -85,6 +87,7 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
 
   // ---------- Noting items ----------
   const pickMedicine = (m) => setForm((f) => fillPicked(f, m));
+  const voice = useVoiceBoxes({ formRef: poolFormRef, form, setForm, steps: STEPS });
   const add = async (e) => {
     e?.preventDefault();
     if (!form.medicine_name.trim()) { toast.error("Type the item name"); return; }
@@ -349,12 +352,12 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
       </div>
 
       {/* Add items: one by one, or paste a whole list */}
-      <form ref={poolFormRef} onSubmit={add} onKeyDown={tallyKeys({ onSubmit: (f) => f.requestSubmit() })} className="mt-3 bg-white rounded-2xl border border-[#D9E6E3] p-3 sm:p-4" data-testid="pool-form" data-main-input>
+      <form ref={poolFormRef} {...voice} onSubmit={add} onKeyDown={tallyKeys({ onSubmit: (f) => f.requestSubmit() })} className="mt-3 bg-white rounded-2xl border border-[#D9E6E3] p-3 sm:p-4" data-testid="pool-form" data-main-input>
         <div className="grid gap-2 grid-cols-6 sm:grid-cols-12">
           <QtyInput kind="return" data-step="1" enterKeyHint="next" value={form.quantity} onChange={(v) => setForm((f) => ({ ...f, quantity: v }))} placeholder="QTY" aria-label="QTY"
             testid="pool-qty" wrapClassName="col-span-2 sm:col-span-2" className={inputCls} />
           <div className="col-span-4 sm:col-span-4">
-            <MedicineAutocomplete key={formKey} step="2" enterKeyHint="next" returns value={form.medicine_name} compact placeholder="Item name…" testid="pool-item"
+            <MedicineAutocomplete key={formKey} chosen={form.medicine_id ? form.medicine_name : null} step="2" enterKeyHint="next" returns value={form.medicine_name} compact placeholder="Item name…" testid="pool-item"
               onChange={(v) => setForm((f) => ({ ...f, medicine_name: v, medicine_id: null }))} onSelect={pickMedicine}
               onDetails={(name, d, m) => setForm((f) => fillDetails(f, name, d, m))} />
           </div>

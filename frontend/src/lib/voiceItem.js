@@ -58,7 +58,7 @@ function numbers(ws) {
     say = null;
     if (SIZE.has(u)) { one.size = SIZE.get(u); one.as = "pack"; i++; }
     else if (UNIT.has(u)) { one.as = "pack"; i++; }
-    if (!Number.isInteger(n.value)) one.as = one.as || "mrp"; // packing is never 33.50
+    if (!Number.isInteger(n.value) && !one.as) { one.as = "mrp"; one.guess = true; } // packing is never 33.50
     out.push(one);
   }
   return out;
@@ -199,8 +199,9 @@ export function readItem(text, from = "quantity", hasStrength = () => null, find
       if (!isSkip(parts[p][i])) continue;
       while (after.length && (FILL.has(plainWord(after[0])) || (plainWord(after[0]) === "do" && after.length > 1 && !["sau", "hajar"].includes(plainWord(after[1]))))) after.shift();
       const list = numbers(after);
-      if (seen === 0 || !list) continue; // the first word is the name's own
-      tail = list;
+      if (seen === 0) continue; // the first word is the name's own
+      if (!list && !after.length) continue;
+      tail = list || []; // an MRP that could not be read stays empty, to be said again
       parts = [...parts.slice(0, p), parts[p].slice(0, i)].filter((x) => x.length);
       break;
     }
@@ -221,9 +222,11 @@ export function readItem(text, from = "quantity", hasStrength = () => null, find
     if (own.length) {
       let keep = 0;
       const lead = numberAt(ws, at);
-      if (lead && !own[0].as) {
-        const known = hasStrength(nameOf([...parts.slice(0, -1).flat(), ...ws.slice(0, at)]), money(lead.value));
-        if (known !== false && own.length + list.length <= 3) keep = lead.used;
+      if (lead && (!own[0].as || own[0].guess)) {
+        const known = hasStrength(nameOf([...parts.slice(0, -1).flat(), ...ws.slice(0, at)]), String(lead.value));
+        // "Clonotril 0.5" is a strength, "Becosules 33.50" an MRP. A new name: a strength when it is under 1, or more numbers follow
+        const maybe = known === null && !/\d/.test(ws[at - 1]) && (!own[0].guess || lead.value < 1 || own.length + list.length > 1);
+        if ((known || maybe) && own.length + list.length <= 3) keep = lead.used;
       }
       list = [...(numbers(ws.slice(at + keep)) || []), ...list];
       parts = [...parts.slice(0, -1), ws.slice(0, at + keep)];

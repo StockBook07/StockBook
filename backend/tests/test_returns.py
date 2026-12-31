@@ -316,3 +316,12 @@ def test_qty_memory_is_its_own(tmp_path, monkeypatch):
         # Item suggestions no longer carry a QTY
         s = c.get("/api/medicines/suggest", params={"q": "lumivoid", "returns": True}, headers=e).json()[0]
         assert "last_qty" not in s and s["pack"] == "10"
+
+
+def test_packing_is_read_from_a_quantity_said_with_a_word():
+    import server
+    cases = {"2×10": "10", "1*15": "15", "2x10": "10", "2 strips×10": "10", "1 piece×15": "15", "2 boxes×10": "10", "1 bottle×100 ml": "100",
+             "2pc": "", "2 box": "", "2 box 10": "", "": ""}
+    assert {q: server.pack_of(q) for q in cases} == cases
+    kept = {"2×10": "2", "2 strips×10": "2 strips", "1 bottle×100 ml": "1 bottle", "2pc": "2pc", "2 box": "2 box"}
+    assert {q: server.qty_of(q) for q in kept} == kept

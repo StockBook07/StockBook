@@ -14,7 +14,8 @@ const FIELDS = ["quantity", "medicine_name", "company", "pack", "mrp"];
 
 /** Does the medicine list have this name with this number? null when it doesn't know the name at all. */
 export function hasStrength(name, number) {
-  if (searchMedicines(`${name} ${number}`, 1)?.length) return true;
+  const has = (m) => (m.name.match(/\d+(?:\.\d+)?/g) || []).some((n) => Number(n) === Number(number));
+  if (searchMedicines(`${name} ${number}`)?.some(has)) return true;
   return searchMedicines(name, 1)?.length ? false : null;
 }
 /** The medicine with exactly this name (spaces, dashes and capitals don't matter), when there is only one. */
@@ -42,9 +43,10 @@ export function useVoiceBoxes({ formRef, form, setForm, steps, onPick, onHeard }
   cb.current = { onPick, onHeard };
   const burst = useRef(null);   // { field, before, timer }
   const waiting = useRef(null); // the name needs choosing by hand: { next } = the box to go to afterwards
+  const byHand = useRef(new Set()); // boxes last written letter by letter
   const theirs = useRef(new Set()); // boxes the person said or typed; the rest came with the chosen medicine
   const empty = !["medicine_name", "company", "quantity", "pack", "mrp"].some((x) => form[x]);
-  useEffect(() => { if (empty) theirs.current = new Set(); }, [empty]);
+  useEffect(() => { if (empty) { theirs.current = new Set(); byHand.current = new Set(); } }, [empty]);
   useEffect(() => () => clearTimeout(burst.current?.timer), []);
 
   // After the name was chosen from the list, go on where the voice left off
@@ -62,12 +64,22 @@ export function useVoiceBoxes({ formRef, form, setForm, steps, onPick, onHeard }
     // Said into a box that already had something: the new part counts. A name being written is read whole ("Dolo" + "650").
     const whole = b.field === "medicine_name" && !b.chosen;
     const text = whole ? value : writtenIn(b.before, value);
+    // A phone keyboard also writes a word at once (its suggestions, swiping). In a box being typed in by hand
+    // that is part of the typing, not something said: left alone.
+    if (b.field !== "medicine_name" && b.before && byHand.current.has(b.field) && text !== value) return;
+    byHand.current.delete(b.field);
     const item = readItem(text, b.field, hasStrength, companyLike);
     cb.current.onHeard?.({ text, field: b.field, item });
     if (!item) return;
     if (item[b.field] === undefined && !b.before) theirs.current.delete(b.field);
     const { next, skipPack, ...said } = item;
-    const exact = said.medicine_name ? exactMedicine(said.medicine_name) : null;
+    let exact = said.medicine_name ? exactMedicine(said.medicine_name) : null;
+    if (b.field === "medicine_name" && Object.keys(said).length === 1 && !skipPack) {
+      // Only a name: "Dolo" may still become "Dolo 650", so it is taken by itself only when no other name goes on from it
+      const key = searchKey(said.medicine_name);
+      if (exact && (searchMedicines(said.medicine_name, 20) || []).some((m) => m.id !== exact.id && searchKey(m.name).startsWith(key))) exact = null;
+      if (!exact && said.medicine_name === value.trim()) { waiting.current = { next }; return; } // as written, its space too
+    }
     waiting.current = null;
     Object.keys(said).forEach((x) => theirs.current.add(x));
     const kept = new Set(theirs.current);
@@ -106,7 +118,7 @@ export function useVoiceBoxes({ formRef, form, setForm, steps, onPick, onHeard }
         || (value.length > 1 && !!value && !value.startsWith(before) && !before.startsWith(value) && Math.abs(value.length - before.length) !== 1);
       if (burst.current && burst.current.field === field) clearTimeout(burst.current.timer);
       else if (whole) burst.current = { field, before, chosen: !!now.current.medicine_id };
-      else return;
+      else { byHand.current.add(field); return; }
       burst.current.timer = setTimeout(settle, SETTLE_MS);
     },
   };

@@ -61,6 +61,16 @@ test.each([
   ["something else", "pack", null],
 ])("one box: %s (%s)", (t, from, want) => expect(row(t, from, strengths)).toEqual(want));
 
+test.each([
+  ["2 strips Clonotril 0.5", ["2 strips", "Clonotril 0.5", "", "", "pack"]],
+  ["2 strips, Alprax 0.25, 10, 45", ["2 strips", "Alprax 0.25", "10", "45", null]],
+  ["2 strips Paxidep CR 12.5 MRP 120", ["2 strips", "Paxidep CR 12.5", "", "120", null]],
+  ["1 strip Janumet 50/500 15 340", ["1 strip", "Janumet 50/500", "15", "340", null]],
+  ["3 strips Becosules 33.50", ["3 strips", "Becosules", "", "33.50", null]],
+  ["1 piece Budamate 400 leave kuch bhi", ["1 piece", "Budamate 400", "skip", "", "mrp"]],
+  ["1 piece Budamate 400 छोड़ो पैतालिस", ["1 piece", "Budamate 400", "skip", "45", null]],
+])("strengths and odd spellings: %s", (t, want) => expect(row(t, "quantity", strengths)).toEqual(want));
+
 // The company: said with the word "company", or one the shop knows
 const FIRMS = { glenmark: "Glenmark", glenamark: "Glenmark", lupin: "Lupin", cipla: "Cipla", "sun pharma": "Sun Pharma", "glen mark": "Glenmark" };
 const firm = (t, exact) => { const k = require("./voiceParse").toLatin(t).toLowerCase(); return exact && k === "glen mark" ? null : FIRMS[k] || null; };

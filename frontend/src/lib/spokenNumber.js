@@ -4,7 +4,8 @@ import { toLatin } from "./voiceParse";
 
 /** One word -> its plain spelling: "Chaar" and "char", "pachees" and "pachis" become the same. */
 export const plainWord = (w) => toLatin(w).toLowerCase().replace(/[^a-z0-9.]/g, "")
-  .replace(/chh/g, "ch").replace(/ee/g, "i").replace(/oo/g, "u").replace(/ph/g, "f").replace(/w/g, "v").replace(/([a-z])\1+/g, "$1");
+  .replace(/chh/g, "ch").replace(/ee/g, "i").replace(/oo/g, "u").replace(/ph/g, "f").replace(/w/g, "v").replace(/([a-z])\1+/g, "$1")
+  .replace(/thth/g, "th").replace(/n(a?)be$/, "n$1ve");
 
 const WORDS = `
 0 zero शून्य ਸਿਫ਼ਰ sifar
@@ -40,73 +41,73 @@ const WORDS = `
 30 thirty tees तीस ਤੀਹ teeh tih
 31 ikattis iktis इकतीस इकत्तीस ਇਕੱਤੀ ikatti
 32 battis बत्तीस ਬੱਤੀ batti
-33 taintis tentis तैंतीस तेंतीस ਤੇਤੀ ਤੇਂਤੀ teti
+33 taintis tentis तैंतीस तेंतीस ਤੇਤੀ ਤੇਂਤੀ teti तैतीस taitis
 34 chauntis चौंतीस ਚੌਂਤੀ ਚੌਤੀ chaunti chautis
-35 paintis pentis पैंतीस ਪੈਂਤੀ painti
+35 paintis pentis पैंतीस ਪੈਂਤੀ painti पैतीस paitis
 36 chhattis छत्तीस ਛੱਤੀ chhatti
-37 saintis sentis सैंतीस ਸੈਂਤੀ sainti
+37 saintis sentis सैंतीस ਸੈਂਤੀ sainti सैतीस saitis
 38 adtis artis अड़तीस ਅਠੱਤੀ athatti
 39 untalis unchalis उनतालीस उन्तालीस ਉਨਤਾਲੀ untali
 40 forty fourty chalis चालीस ਚਾਲੀ chali
 41 iktalis इकतालीस ਇਕਤਾਲੀ iktali
 42 bayalis byalis बयालीस ब्यालीस ਬਿਆਲੀ ਬਤਾਲੀ biali batali
-43 taintalis tentalis तैंतालीस तिरालीस ਤਰਤਾਲੀ ਤਿਰਤਾਲੀ tirtali
+43 taintalis tentalis तैंतालीस तिरालीस ਤਰਤਾਲੀ ਤਿਰਤਾਲੀ tirtali तैतालिस taitalis
 44 chavalis chauvalis चवालीस चौवालीस ਚੁਤਾਲੀ ਚੌਤਾਲੀ chutali chautali
-45 paintalis pentalis पैंतालीस ਪੰਤਾਲੀ ਪੈਂਤਾਲੀ paintali
+45 paintalis pentalis पैंतालीस ਪੰਤਾਲੀ ਪੈਂਤਾਲੀ paintali पैतालिस ਪੰਜਤਾਲੀ paitalis
 46 chhiyalis छियालीस ਛਿਆਲੀ ਛਿਤਾਲੀ chhiali
-47 saintalis sentalis सैंतालीस ਸੰਤਾਲੀ ਸੈਂਤਾਲੀ saintali
+47 saintalis sentalis सैंतालीस ਸੰਤਾਲੀ ਸੈਂਤਾਲੀ saintali सैतालिस saitalis
 48 adtalis artalis अड़तालीस ਅਠਤਾਲੀ athtali
-49 unchas उनचास उन्चास ਉਨੰਜਾ unanja
+49 unchas उनचास उन्चास ਉਨੰਜਾ unanja ਉਣਿੰਜਾ
 50 fifty pachas पचास ਪੰਜਾਹ panjah panja
-51 ikyavan ikyawan इक्यावन ਇਕਵੰਜਾ ikvanja
-52 bavan बावन ਬਵੰਜਾ bavanja
-53 tirpan तिरपन तिरेपन ਤਰਵੰਜਾ ਤਿਰਵੰਜਾ tirvanja
-54 chauvan chavan चौवन चव्वन ਚੁਰੰਜਾ ਚੌਰੰਜਾ churanja
-55 pachpan पचपन ਪਚਵੰਜਾ ਪਚਪਨ pachvanja
-56 chhappan छप्पन ਛਪੰਜਾ ਛਵੰਜਾ chhapanja
-57 sattavan सत्तावन ਸਤਵੰਜਾ satvanja
-58 atthavan athavan अट्ठावन अठावन ਅਠਵੰਜਾ athvanja
-59 unsath उनसठ ਉਨਾਹਠ unahath
+51 ikyavan ikyawan इक्यावन ਇਕਵੰਜਾ ikvanja ਇਕਵਿੰਜਾ ikvinja
+52 bavan बावन ਬਵੰਜਾ bavanja ਬਵਿੰਜਾ
+53 tirpan तिरपन तिरेपन ਤਰਵੰਜਾ ਤਿਰਵੰਜਾ tirvanja ਤਰਵਿੰਜਾ
+54 chauvan chavan चौवन चव्वन ਚੁਰੰਜਾ ਚੌਰੰਜਾ churanja ਚਰਿੰਜਾ
+55 pachpan पचपन ਪਚਵੰਜਾ ਪਚਪਨ pachvanja ਪਚਵਿੰਜਾ
+56 chhappan छप्पन ਛਪੰਜਾ ਛਵੰਜਾ chhapanja ਛਪਿੰਜਾ
+57 sattavan सत्तावन ਸਤਵੰਜਾ satvanja ਸਤਵਿੰਜਾ
+58 atthavan athavan अट्ठावन अठावन ਅਠਵੰਜਾ athvanja ਅੱਠਵਿੰਜਾ
+59 unsath उनसठ ਉਨਾਹਠ unahath ਉਣਾਠ
 60 sixty saath sath साठ ਸੱਠ
-61 iksath इकसठ ਇਕਾਹਠ ikahath
-62 basath बासठ ਬਾਹਠ bahath
-63 tirsath तिरसठ तिरेसठ ਤਰੇਹਠ ਤਿਰੇਹਠ trehath
-64 chaunsath चौंसठ चौसठ ਚੌਂਹਠ chaunhath
-65 painsath पैंसठ ਪੈਂਹਠ painhath
-66 chhiyasath छियासठ ਛਿਆਹਠ chhiahath
+61 iksath इकसठ ਇਕਾਹਠ ikahath ਇਕਾਠ
+62 basath बासठ ਬਾਹਠ bahath ਬਾਠ੍ਹ
+63 tirsath तिरसठ तिरेसठ ਤਰੇਹਠ ਤਿਰੇਹਠ trehath ਤਰੇਠ੍ਹ
+64 chaunsath चौंसठ चौसठ ਚੌਂਹਠ chaunhath ਚੌਠ੍ਹ
+65 painsath पैंसठ ਪੈਂਹਠ painhath पैसठ ਪੈਂਠ paisath
+66 chhiyasath छियासठ ਛਿਆਹਠ chhiahath ਛਿਆਠ
 67 sadsath sarsath सड़सठ ਸਤਾਹਠ satahath
-68 adsath arsath अड़सठ ਅਠਾਹਠ athahath
+68 adsath arsath अड़सठ ਅਠਾਹਠ athahath ਅੱਠਾਠ
 69 unhattar उनहत्तर उनहतर ਉਨੱਤਰ ਉਨਹੱਤਰ unattar
 70 seventy sattar सत्तर ਸੱਤਰ
 71 ikhattar इकहत्तर ਇਕਹੱਤਰ ikahattar
 72 bahattar बहत्तर ਬਹੱਤਰ
-73 tihattar तिहत्तर ਤਿਹੱਤਰ
+73 tihattar तिहत्तर ਤਿਹੱਤਰ ਤਹੱਤਰ
 74 chauhattar चौहत्तर ਚੁਹੱਤਰ ਚੌਹੱਤਰ chuhattar
-75 pachhattar pichhattar पचहत्तर पिचहत्तर ਪੰਝੱਤਰ ਪਚੱਤਰ ਪਝੱਤਰ panjhattar pachattar
+75 pachhattar pichhattar पचहत्तर पिचहत्तर ਪੰਝੱਤਰ ਪਚੱਤਰ ਪਝੱਤਰ panjhattar pachattar ਪੰਜੱਤਰ
 76 chhihattar छिहत्तर छियत्तर ਛਿਹੱਤਰ
-77 satattar satahattar सतहत्तर सतत्तर ਸਤੱਤਰ ਸਤਹੱਤਰ
+77 satattar satahattar सतहत्तर सतत्तर ਸਤੱਤਰ ਸਤਹੱਤਰ सत्हत्तर
 78 atthattar athhattar अठहत्तर अठत्तर ਅਠੱਤਰ ਅਠਹੱਤਰ
-79 unnasi unasi उन्नासी उनासी ਉਨਾਸੀ
+79 unnasi unasi उन्नासी उनासी ਉਨਾਸੀ उन्यासी unyasi
 80 eighty assi अस्सी ਅੱਸੀ
 81 ikyasi इक्यासी ਇਕਾਸੀ ikasi
 82 bayasi byasi बयासी ਬਿਆਸੀ biasi
-83 tirasi तिरासी ਤਿਰਾਸੀ
-84 chaurasi चौरासी ਚੌਰਾਸੀ
+83 tirasi तिरासी ਤਿਰਾਸੀ ਤਰਾਸੀ
+84 chaurasi चौरासी ਚੌਰਾਸੀ ਚਰਾਸੀ
 85 pachasi पचासी ਪਚਾਸੀ ਪੰਜਾਸੀ
 86 chhiyasi छियासी ਛਿਆਸੀ chhiasi
 87 satasi sattasi सत्तासी सतासी ਸਤਾਸੀ
-88 atthasi athasi अट्ठासी अठासी ਅਠਾਸੀ
+88 atthasi athasi अट्ठासी अठासी ਅਠਾਸੀ अठ्ठासी
 89 navasi नवासी ਨਵਾਸੀ ਉਨਾਨਵੇਂ
 90 ninety nabbe नब्बे ਨੱਬੇ navve
-91 ikyanve ikyanave इक्यानवे ਇਕਾਨਵੇਂ ikanven
-92 banve banave बानवे ਬਾਨਵੇਂ banven
-93 tiranve tiranave तिरानवे ਤਿਰਾਨਵੇਂ tiranven
-94 chauranve chauranave चौरानवे ਚੌਰਾਨਵੇਂ chauranven
-95 pachanve panchanve pachanave पचानवे पंचानवे ਪਚਾਨਵੇਂ ਪੰਚਾਨਵੇਂ pachanven
-96 chhiyanve chhiyanave छियानवे ਛਿਆਨਵੇਂ chhianven
-97 sattanve satanve sattanave सत्तानवे सतानवे ਸਤਾਨਵੇਂ satanven
-98 atthanve athanve atthanave अट्ठानवे अठानवे ਅਠਾਨਵੇਂ athanven
-99 ninyanve ninyanave निन्यानवे ਨਿੜਾਨਵੇਂ ਨੜਿੰਨਵੇਂ narinven`;
+91 ikyanve ikyanave इक्यानवे ਇਕਾਨਵੇਂ ikanven इक्यानबे
+92 banve banave बानवे ਬਾਨਵੇਂ banven बानबे ਬਿਆਨਵੇਂ
+93 tiranve tiranave तिरानवे ਤਿਰਾਨਵੇਂ tiranven तिरान्बे ਤਰਾਨਵੇਂ
+94 chauranve chauranave चौरानवे ਚੌਰਾਨਵੇਂ chauranven चौरान्बे ਚਰਾਨਵੇਂ
+95 pachanve panchanve pachanave पचानवे पंचानवे ਪਚਾਨਵੇਂ ਪੰਚਾਨਵੇਂ pachanven पन्चान्बे pachyanve
+96 chhiyanve chhiyanave छियानवे ਛਿਆਨਵੇਂ chhianven छियान्बे
+97 sattanve satanve sattanave सत्तानवे सतानवे ਸਤਾਨਵੇਂ satanven सत्तान्बे
+98 atthanve athanve atthanave अट्ठानवे अठानवे ਅਠਾਨਵੇਂ athanven अट्ठान्बे
+99 ninyanve ninyanave निन्यानवे ਨਿੜਾਨਵੇਂ ਨੜਿੰਨਵੇਂ narinven निन्यान्बे`;
 const VALUE = new Map();
 WORDS.trim().split("\n").forEach((l) => {
   const [n, ...forms] = l.split(" ");
@@ -129,7 +130,7 @@ export const isRupee = (w) => RUPEE.has(plainWord(w));
 
 /** The number that begins at words[at] -> { value, used } (how many words it took), or null. */
 export function numberAt(words, at = 0) {
-  const w = words.map(plainWord);
+  const w = words.map((x) => (/\d[/-]\d/.test(x) ? "" : plainWord(x))); // "50/500" is a strength, not a number
   let i = at;
   if (i >= w.length) return null;
   const unit = () => (VALUE.has(w[i]) ? VALUE.get(w[i]) : null);
