@@ -434,6 +434,8 @@ def open_db():
         changed = conn.total_changes
         conn.commit()
         req = _SAVING_REQUEST.get()
+        if changed and req is not None:
+            req["saved"] = True
         if changed and req is not None and not req.get("quiet"):
             req["told"] = True
             _changed()
@@ -442,6 +444,15 @@ def open_db():
         raise
     finally:
         conn.close()
+
+
+def _something_saved():
+    req = _SAVING_REQUEST.get()
+    if req is not None:
+        req["saved"] = True
+
+
+shops.on_saved = _something_saved
 
 
 def _quiet_request():
@@ -457,12 +468,24 @@ def get_db():
         yield conn
 
 
+ACCOUNTS = -1  # accounts.db in NOT_UPDATED
 NOT_UPDATED: dict = {}  # shop -> why its database could not be brought to this version (it works on as it was)
 
 
 def _refuse_update(reason):
     NOT_UPDATED[shops.current()] = str(reason)[:300]
     logger.error("The database of shop %s was NOT updated and stays as it was: %s", shops.current(), reason)
+
+
+def _update_accounts():
+    """The list of shops and logins has a version and a history too (see migrations.py)."""
+    try:
+        with shops.accounts() as conn:
+            migrations.run(conn, BUILD_ID, steps=migrations.ACCOUNT_STEPS)
+        NOT_UPDATED.pop(ACCOUNTS, None)
+    except Exception as e:  # undone as a whole: everyone can still log in
+        NOT_UPDATED[ACCOUNTS] = str(e)[:300]
+        logger.error("The list of shops and logins was NOT updated and stays as it was: %s", e)
 
 
 def _damage_before_update() -> str:
@@ -8668,7 +8691,7 @@ def run_monitor(heavy: Optional[bool] = None, send: bool = True) -> dict:
         if heavy:
             checks.append(monitor.check_database(conn))
             checks.append(monitor.check_database_updates(
-                [((shops.get(sid) or {}).get("name") or f"shop {sid}", why) for sid, why in sorted(NOT_UPDATED.items())]))
+                [("Shops and logins" if sid == ACCOUNTS else (shops.get(sid) or {}).get("name") or f"shop {sid}", why) for sid, why in sorted(NOT_UPDATED.items())]))
             checks.append(monitor.check_certificate(st["site_host"], now))
             checks.append(monitor.check_website(st["site_host"]))
             checks.append(monitor.check_android_app(local=upkeep.apk_info(APK_DIR), problem=upkeep.last_apk_problem()))
@@ -8762,6 +8785,21 @@ async def _unexpected_error(request: Request, exc: Exception):
     logger.exception("Unexpected error on %s", request.url.path, exc_info=exc)
     from fastapi.responses import JSONResponse
     return JSONResponse(status_code=500, content={"detail": "Something went wrong on the server. Please try again."})
+
+
+@app.exception_handler(sqlite3.OperationalError)
+async def _database_busy(request: Request, exc: sqlite3.OperationalError):
+    """Something long was being saved and this request waited its full 15 seconds. If it saved nothing yet, "busy" (503)
+    is the true answer: the app waits and sends the same thing again. If a part is saved, it must not be sent twice by itself."""
+    req = _SAVING_REQUEST.get()
+    busy = getattr(exc, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_BUSY or "database is locked" in str(exc)
+    if not busy or (req is not None and req.get("saved")):
+        return await _unexpected_error(request, exc)
+    _server_errors.append(time.time())
+    logger.warning("The database was busy too long on %s", request.url.path)
+    from fastapi.responses import JSONResponse
+    return JSONResponse(status_code=503, headers={"Retry-After": "2"},
+                        content={"detail": "Stockbook is busy saving something big. Please try again in a moment."})
 
 
 class MonitorSettingsIn(BaseModel):
@@ -8906,6 +8944,7 @@ def _start_shops():
 
 @app.on_event("startup")
 def on_startup():
+    _update_accounts()
     init_db()
     seed_admin()
     _start_shops()

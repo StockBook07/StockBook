@@ -11,6 +11,18 @@ A new version may bring database steps (`backend/migrations.py`). They run once,
 4. That shop keeps working on the old structure (late entries then don't keep their own time). Other shops are updated.
 5. Every start, and the nightly backup command, tries again. Steps already done are not repeated.
 
+The list of shops and logins (`accounts.db`) follows the same rules since Batch 4.3, with its own version and history.
+If it can't be updated, everyone can still log in, and the alert names it "Shops and logins".
+
+## Looking at the data without changing it
+`python manage.py check-data` prints, for every shop and for `accounts.db`: version, history, damage check, number of
+records, and records that point to something that isn't there. The files are opened read-only and only numbers are
+printed. `python manage.py check-data FILE` does it for one file, e.g. `stockbook.db` from an opened backup.
+- **broken links**: a record points to something missing. Nothing is deleted or repaired by itself; decide per case.
+- **points to something deleted since, name kept**: normal, e.g. an old entry of a medicine that was deleted later.
+
+SQLite's foreign keys stay off. They can be considered once every shop's report has no broken links.
+
 ## What to do when it was refused
 1. Delete nothing. Download a full backup of the shop as it is now, for safety.
 2. Read the reason in Health & alerts.
@@ -35,9 +47,20 @@ Steps only add columns, so the version before works on the updated database. Nev
 Approving an older version does nothing: the server only installs the newest commit on `main`. Going back is a new
 commit on `main`, with its own two approvals (merge, then the exact commit).
 
+**Batch 4.3** can be taken back whole: it adds one history table to `accounts.db`, which the version before ignores.
+
 **Planned way for Batch 4.2: take back the server part only, and keep the phone part**
 (`frontend/` and `backend/static/`). The phone part works with the earlier server, and entries still waiting on
 phones, with their photos, go on being sent.
 
 Taking back the phone part too is safe but not wanted: the earlier app can't see entries this version keeps on a
 phone. They stay there, are not lost, and go after the next update that has the phone part again.
+
+## Tried on made-up data (31 December 2026)
+A shop with 50,000 entries, 17,000 medicines and 20,000 returns, on a development computer (the real server is slower):
+- version before, new version, back to the version before, forward again: every start worked, an entry was saved each
+  time, and no entry was lost;
+- backup restored into an empty folder with `manage.py restore`: under 2 seconds for a 74 MB database, all entries there;
+- a damaged backup is refused by `manage.py restore`, and data that can't be read any more is kept next to the restored one.
+
+This does not measure a real recovery: getting a new server, its settings and the backup file takes far longer.

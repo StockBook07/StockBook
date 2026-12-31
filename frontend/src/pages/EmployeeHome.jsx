@@ -39,7 +39,7 @@ function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onS
     <section className="bg-white rounded-2xl border border-[#D9E6E3] flex flex-col min-h-[360px]" data-testid={`category-column-${cat.id}`}>
       <header className="px-4 py-3 rounded-t-2xl flex items-center justify-between" style={{ backgroundColor: cat.bg }}>
         <h2 className="font-serif text-2xl" style={{ color: cat.color }}>{cat.label}</h2>
-        <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-white/70" style={{ color: cat.color }}>{logs.length}</span>
+        <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-white/70" style={{ color: cat.color }} data-testid={`category-count-${cat.id}`}>{logs.length + waiting.length}</span>
       </header>
       <div className="p-3 space-y-2">
         <div className="flex items-center gap-1.5">
