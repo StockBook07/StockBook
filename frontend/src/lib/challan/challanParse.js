@@ -72,20 +72,32 @@ function parted(w) {
     return [part(0, at), part(at + skip, len)];
   };
   let m;
+  if ((m = /^([\dIl]{1,3}\s*[xX*×]\s*\d{1,4}\s*[A-Za-z]{0,3}?)\s*(\d{6,8}\s*[A-Z][A-Z .&-]+)$/.exec(w.text))) { // pack + HSN + company
+    const [pack, rest] = cut(m[1].length);
+    return [pack, ...parted(rest)];
+  }
   if ((m = /^(\d{4,8})\s*([A-Z][A-Z .&-]{2,})$/.exec(w.text))) return cut(m[1].length);                    // HSN + company
   if ((m = /^(\d+\+\d)\s*(\d{1,3}\s*[xX*]\s*\d+.*)$/.exec(w.text))) return cut(m[1].length);                    // 10+1 | 1*10
   if ((m = /^(\d+(?:\.\d+)?)\s+([\dI]{1,3}\s*[xX*]\s*\d+.*|[\dIO]+\s*(?:TAB|CAP|ML|GM|S)\S*)$/i.exec(w.text))) return cut(m[1].length); // qty | pack
-  if ((m = /^(\d+\.\d\d)\s+(\d+\.\d\d)$/.exec(w.text))) return cut(m[1].length);                                 // two amounts
+  if ((m = /^(\d+\.\d\d)\s*(\d+\.\d\d)$/.exec(w.text))) return cut(m[1].length);                                 // two amounts
   return [w];
 }
+
+// Marks some suppliers print around an item ("##LASIX TAB", "*DOLO 650"). What belongs to a name stays: . - / + % & ( ) =
+const plainName = (t) => t.replace(/[^\p{L}\p{M}\p{N}\s.\-/+%&()=,]/gu, " ").replace(/\s+/g, " ").replace(/^(?!\([^)]*\))[^\p{L}\p{N}]+/u, "").replace(/[^\p{L}\p{M}\p{N})%+]+$/u, "").trim();
+/** "HIMALAY", "SUN PHARMA"; letters printed apart are one word: "G S K" -> "GSK". */
+const plainCompany = (t) => {
+  const c = t.replace(/[^A-Za-z .&-]/g, "").replace(/\s+/g, " ").replace(/^[^A-Za-z]+|[^A-Za-z.]+$/g, "");
+  return /^[A-Z]{1,2}( [A-Z]{1,2})+$/.test(c) ? c.replace(/ /g, "") : c;
+};
 
 const digits = (t) => t.replace(/[Oo]/g, "0").replace(/[Il|]/g, "1");
 
 /** "1X15" / "IX15" / "1X14 TAB" -> "15"; "10TAB" -> "10"; "15ML" stays as printed. */
 export function packOf(text) {
-  const t = (text || "").trim();
+  const t = (text || "").replace(/^[^\dA-Za-z|]+|[^\dA-Za-z|]+$/g, "");
   const m = /^[\dIl|]{1,3}\s*[xX*×]\s*([\dOIl]+)\s*(.*)$/.exec(t);
-  if (m) return (digits(m[1]) + (/^(ML|GM|G|MG|L)\b/i.test(m[2]) ? ` ${m[2].toUpperCase()}` : "")).trim();
+  if (m) return (digits(m[1]) + (/^(ML|GM|G|MG|L)\b/i.test(m[2]) ? ` ${m[2].toUpperCase()}` : /^M$/i.test(m[2]) ? " ML" : "")).trim();
   const k = /^(?:\d+ )?[1Il]\s*[NHK]\s*(\d+)$/.exec(t); // a blurred X: "6 IN15"
   if (k) return k[1];
   const n = /^([\dOIl]+)\s*([A-Za-z]*)$/.exec(t);
@@ -111,7 +123,7 @@ export function parseChallan(read) {
     const row = near.filter((o, i) => (headKind(o.text) === "other"
       ? Math.abs(o.row - w.row) < 0.8 * w.h : near.findIndex((q) => headKind(q.text) === headKind(o.text)) === i));
     const kinds = new Set(row.map((o) => headKind(o.text)));
-    if (kinds.has("name") && kinds.size >= 4 && (!head || kinds.size > head.kinds.size)) head = { kinds, row, y: w.row, h: w.h };
+    if (kinds.has("name") && kinds.size >= 4 && (!head || kinds.size > head.kinds.size || (kinds.size === head.kinds.size && row.length > head.row.length))) head = { kinds, row, y: w.row, h: w.h };
   }
   if (head) { // the middle one of the headings is where the row is
     const ys = head.row.map((o) => o.row).sort((a, b) => a - b);
@@ -141,7 +153,11 @@ export function parseChallan(read) {
   const end = body.filter((w) => /^(SUB\s*)?TOTAL|^GRAND|^CLASS$|^GST\s*\d|^IRN|^Rs\.?\s*[:.]|^NET AM|^ROUND/i.test(w.text)).reduce((m, w) => Math.min(m, w.row - w.h * 0.6), Infinity);
   body = body.filter((w) => w.row < end);
 
-  const rows = body.filter((w) => w.col === "mrp" && MONEY.test(digits(w.text).replace(/\s/g, ""))).sort((a, b) => a.row - b.row);
+  const money = (t) => digits(t.replace(/^[^\dOoIl|]+|[^\dOoIl|]+$/g, "")).replace(/\s/g, "");
+  const mrpCol = cols.find((k) => k.kind === "mrp");
+  // One MRP in a line: where the amount next to it was taken for one too, the one under the heading is it
+  const rows = body.filter((w) => w.col === "mrp" && MONEY.test(money(w.text))).sort((a, b) => far(a, mrpCol) - far(b, mrpCol))
+    .reduce((kept, w) => (kept.some((k) => Math.abs(k.row - w.row) < 0.5 * Math.min(k.h, w.h)) ? kept : [...kept, w]), []);
   // A line whose MRP couldn't be read must not go missing: it is shown with an empty MRP
   for (const w of body) {
     if (!["expiry", "batch", "rate"].includes(w.col) || !/\d/.test(w.text)) continue;
@@ -159,17 +175,18 @@ export function parseChallan(read) {
       const last = lines[lines.length - 1];
       if (last && Math.abs(last[0].row - w.row) < 0.6 * w.h) last.push(w); else lines.push([w]);
     }
-    const name = lines.map((l) => l.sort((a, b) => a.x - b.x).map((w) => w.text).join(" ")).join(" ").replace(/\s+/g, " ").replace(/[.,;:]+$/, "").trim();
-    const mrp = digits(r.text).replace(/\s/g, "").replace(",", ".");
+    const printed = lines.map((l) => l.sort((a, b) => a.x - b.x).map((w) => w.text).join(" ")).join(" ");
+    const name = plainName(printed);
+    const mrp = money(r.text).replace(",", ".");
     const rate = get("rate").map((w) => Number(digits(w.text))).find((n) => n > 0);
     const check = [];
     // The reader was in doubt, a number has letters in it, or something between two words was not read at all
     const gap = names.some((w) => w.gap > WIDE) || lines.some((l) => l.some((w, i) => i > 0 && w.x - w.w / 2 - (l[i - 1].x + l[i - 1].w / 2) > 1.2 * w.h));
-    if (gap || /(^| )[0O]( |$)/.test(name) || !name || name.replace(/[^A-Za-z]/g, "").length < 3 || Math.min(1, ...names.map((w) => w.low)) < 0.6 || oddNumber(name)) check.push("name");
+    if (gap || /(^| )[0O]( |$)/.test(name) || /\b0\.\d{4,}\b(?!%)/.test(name) || !name || name.replace(/[^A-Za-z]/g, "").length < 3 || Math.min(1, ...names.map((w) => w.low)) < 0.6 || oddNumber(name)) check.push("name");
     if (!mrp || r.low < 0.8 || (rate && rate > Number(mrp))) check.push("mrp");
     const pack = packOf(get("pack").map((w) => w.text).join(" "));
     if (pack && !/^\d+ ?[A-Z]{0,4}$/.test(pack)) check.push("pack");
-    return { name, pack, mrp, company: get("company").map((w) => w.text).join(" ").replace(/[^A-Za-z .&-]/g, "").trim(), check, box: { x: r.x, y: r.y, w: r.col === "gap" ? 0 : r.w, h: r.h },
+    return { name, pack, mrp, company: plainCompany(get("company").map((w) => w.text).join(" ")), check, box: { x: r.x, y: r.y, w: r.col === "gap" ? 0 : r.w, h: r.h },
       nameBox: names.length ? {
         l: Math.min(...names.map((w) => w.x - w.w / 2)), r: Math.max(...names.map((w) => w.x + w.w / 2)),
         t: Math.min(...names.map((w) => w.y - w.h / 2)), b: Math.max(...names.map((w) => w.y + w.h / 2)) } : null };
@@ -187,8 +204,14 @@ function supplierOf(words, head) {
     && (!head || (w.x > Math.min(...head.row.map((o) => o.x)) - head.h && w.x < Math.max(...head.row.map((o) => o.x)) + head.h))
     && !/^(M\/?S\b|TAX|GST|SALE|CHALLAN|INVOICE|BILL|CASH|CREDIT|PARTY|ORIGINAL|DUPLICATE|ESTIMATE|PHONE|PAGE|FOR\b|DL|D\.L|SHOP|DATE|MOB)/i.test(w.text.trim()) && !/\d{3}/.test(w.text) && !ADDRESS.test(w.text));
   if (!top.length) return { supplier: "", otherNames: [] };
+  // Another bill peeping out from behind has its own big name: of two about as big, the one nearer to the medicines
+  // is this paper's, and nothing above this paper's title ("TAX INVOICE") is about it
+  const biggest = Math.max(...top.map((w) => w.h));
+  const own = top.filter((w) => w.h > 0.9 * biggest).sort((a, b) => b.row - a.row)[0];
+  const title = words.filter((w) => /^(TAX |GST |SALE |RETAIL )?(INVOICE|CHALLAN|BILL)$/i.test(w.text.trim()) && w.row < own.row - 0.3 * own.h).sort((a, b) => b.row - a.row)[0];
+  const here = top.filter((w) => !title || w.row > title.row - w.h);
   const names = [];
-  for (let left = [...top].sort((a, b) => b.h - a.h); left.length && names.length < 8;) {
+  for (let left = here.sort((a, b) => (b === own) - (a === own) || b.h - a.h); left.length && names.length < 8;) {
     const big = left[0];
     const line = left.filter((w) => w === big || (Math.abs(w.row - big.row) < 0.5 * big.h && w.h > big.h * 0.7 && Math.abs(w.x - big.x) < (w.w + big.w) / 2 + 2 * big.h)).sort((a, b) => a.x - b.x);
     names.push(line.map((w) => w.text).join(" ").replace(/\s+/g, " ").trim());
