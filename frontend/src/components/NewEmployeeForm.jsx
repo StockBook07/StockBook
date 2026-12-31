@@ -21,7 +21,7 @@ export default function NewEmployeeForm({ onSaved }) {
     if (!allFine(Object.entries(f))) return;
     setBusy(true);
     try {
-      await api.post("/users", { ...f, role: desk ? "desk" : "employee", must_change: true });
+      await api.post("/users", { ...f, role: desk ? "desk" : "employee" });
       setF(EMPTY); setDesk(false); setCheck(false);
       onSaved(); toast.success("Account created");
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
@@ -34,7 +34,7 @@ export default function NewEmployeeForm({ onSaved }) {
       <div className="grid sm:grid-cols-2 lg:grid-cols-1 gap-3 items-start">
         <LoginBox kind="mobile" label="Mobile number" testid="new-user-mobile" value={f.mobile} onChange={set("mobile")} check={check} placeholder="10-digit number" autoComplete="off" />
         <LoginBox kind="username" label="Username" testid="new-user-username" value={f.username} onChange={set("username")} check={check} placeholder="e.g. ravi" hint="Shown on their entries." autoComplete="off" />
-        <LoginBox kind="password" label="Password" testid="new-user-password" value={f.password} onChange={set("password")} check={check} hint="They choose their own at the first login." />
+        <LoginBox kind="password" label="Password" testid="new-user-password" value={f.password} onChange={set("password")} check={check} hint="They log in with this password. Only you can change it." />
         <label className="flex items-start gap-2 text-xs text-[#5B6F6B]">
           <input type="checkbox" className="mt-0.5" checked={desk} onChange={(e) => setDesk(e.target.checked)} data-testid="new-user-desk" />
           This is the shop's Desk phone, for visiting suppliers

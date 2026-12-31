@@ -54,26 +54,10 @@ def test_secret_answers_are_not_kept_by_browsers(tmp_path, monkeypatch):
         a, _, _ = logins(c)
         ravi = [u for u in c.get("/api/users", headers=a).json() if u["username"] == "ravi"][0]
         for r in (c.post("/api/keys/tally_push_key/show", headers=a, json={"admin_password": "pw1234"}),
-                  c.post(f"/api/users/{ravi['id']}/reset-password", headers=a, json={"admin_password": "pw1234", "mode": "temporary"}),
+                  c.post(f"/api/users/{ravi['id']}/reset-password", headers=a, json={"admin_password": "pw1234", "new_password": "ravi-new-9"}),
                   c.post("/api/auth/login", json={"username": "papa", "password": "pw1234"}),
                   c.get("/api/users", headers=a), c.get("/api/gmail-account", headers=a)):
             assert r.status_code == 200 and r.headers.get("cache-control") == "no-store", r.request.url
-
-
-def test_temporary_passwords_are_random_and_replaced(tmp_path, monkeypatch):
-    server = make_app(tmp_path, monkeypatch)
-    made = {server.make_temp_password() for _ in range(500)}
-    assert len(made) == 500 and all(len(p) == 10 and set(p) <= set(server._TEMP_LETTERS) for p in made)
-    import inspect
-    assert "secrets.choice" in inspect.getsource(server.make_temp_password)
-    with TestClient(server.app) as c:
-        a, _, _ = logins(c)
-        ravi = [u for u in c.get("/api/users", headers=a).json() if u["username"] == "ravi"][0]
-        body = {"admin_password": "pw1234", "mode": "temporary"}
-        t1 = c.post(f"/api/users/{ravi['id']}/reset-password", headers=a, json=body).json()["temporary_password"]
-        t2 = c.post(f"/api/users/{ravi['id']}/reset-password", headers=a, json=body).json()["temporary_password"]
-        assert c.post("/api/auth/login", json={"username": "ravi", "password": t1}).status_code == 401  # replaced
-        assert c.post("/api/auth/login", json={"username": "ravi", "password": t2}).status_code == 200
 
 
 OLD_KEY = "-".join(["made", "up", "test", "value"])  # a pretend key saved in plain text by the old version

@@ -3,7 +3,7 @@ import { KeyRound, LogOut } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { ChangeMyPassword } from "./StaffPasswordTools";
 
-// After logging in with a temporary password (or when the owner asked for it): choose your own password.
+// A shop owner whose password was set for them chooses their own at the next login. Staff never see this.
 // Entries saved on this phone wait meanwhile and are sent once the new password is set.
 export default function MustChangePassword() {
   const { user, refresh, logout } = useAuth();
