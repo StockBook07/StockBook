@@ -7546,12 +7546,13 @@ class ReleasePinIn(BaseModel):
 
 @api_router.put("/master/release-pin")
 def master_release_pin(p: ReleasePinIn, request: Request, m: dict = Depends(require_master)):
-    """Stockbook Master approves the exact version the server may update to (password + 2-step code)."""
+    """Stockbook Master approves the exact version the server may update to: the Master password is enough
+    (owner's choice, 31 Dec 2026). Turning controlled release off also needs a 2-step code."""
     sha = p.commit.strip().lower()
     if sha and not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise HTTPException(status_code=400, detail="Give the full 40-letter commit id of the approved version")
     update = bool(sha) and p.update
-    if update:  # checked before the password step, so a 2-step code isn't used up for nothing
+    if update:
         ok, reason = updater.can_update()
         if not ok:
             raise HTTPException(status_code=400, detail=reason)
@@ -7562,7 +7563,10 @@ def master_release_pin(p: ReleasePinIn, request: Request, m: dict = Depends(requ
             raise HTTPException(status_code=400, detail="Couldn't reach GitHub right now. Nothing was approved. Try again in a minute.")
         if not sha.startswith(latest.lower()):
             raise HTTPException(status_code=409, detail="A newer version has come out meanwhile. Nothing was approved. Look at the new one and approve again.")
-    _master_big_step(request, m, p.password, p.code)
+    if sha:
+        _master_check_password(request, m, p.password)
+    else:
+        _master_big_step(request, m, p.password, p.code)
     with shops.use(shops.MAIN), open_db() as c:
         _put_settings(c, {"release_pin": sha})
     master_log(m, "Approved a release" if sha else "Turned off controlled release", sha[:12])

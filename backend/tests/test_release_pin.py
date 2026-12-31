@@ -133,3 +133,15 @@ def test_newest_details_name_and_full_id(tmp_path, monkeypatch):
     git(src, "commit", "-q", "--allow-empty", "-m", "Plain change")
     assert updater.newest_details(updater.latest_commit())["title"] == "Plain change"
     assert updater.newest_details("0000000") == {}
+
+
+def test_approving_needs_only_the_password_turning_off_also_the_code(tmp_path, monkeypatch):
+    from test_master_2step import M, PW, now_code, start, turn_on
+    server, sent, c, tok = start(tmp_path, monkeypatch)
+    secret, _ = turn_on(server, c, tok)
+    put = lambda **b: c.put("/api/master/release-pin", json=b, headers=M(tok))  # noqa: E731
+    pin = lambda: server._release_pin()  # noqa: E731
+    assert put(commit=APPROVED, password="wrong-pass").status_code == 400 and pin() == ""
+    assert put(commit=APPROVED, password=PW).status_code == 200 and pin() == APPROVED
+    assert put(commit="", password=PW).status_code == 401 and pin() == APPROVED  # no code: stays on
+    assert put(commit="", password=PW, code=now_code(server, secret, 30)).status_code == 200 and pin() == ""

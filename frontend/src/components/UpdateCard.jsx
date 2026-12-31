@@ -8,13 +8,14 @@ import { reloadToNewest } from "../lib/reload";
 import { useMasterTwoStep } from "../lib/master";
 
 /** Controlled release (Stockbook Master): the server only puts in the one version approved here.
- *  newest: the newest version on GitHub {commit, date, title}; waits: it still needs the owner's yes. */
+ *  newest: the newest version on GitHub {commit, date, title}; waits: it still needs the owner's yes.
+ *  Approving needs only the Master password; turning this off also needs the 2-step code. */
 function ReleasePin({ pin, newest, waits, isNewer, busyUpdating, onSaved, onStarted, onMoved }) {
   const twoStep = useMasterTwoStep(api);
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState(false); // nothing waits: the password boxes only show when asked for
+  const [open, setOpen] = useState(false); // "Turn off…" (or "Turn on…") was pressed
   const canApprove = !!newest?.commit && (waits || !pin);
   const save = async (commit, update) => {
     setBusy(true);
@@ -30,9 +31,11 @@ function ReleasePin({ pin, newest, waits, isNewer, busyUpdating, onSaved, onStar
       if (err.response?.status === 409) onMoved();
     } finally { setBusy(false); }
   };
-  const approve = (e) => { e.preventDefault(); if (canApprove && password && !busy) save(newest.commit, isNewer); };
+  const approve = (e) => { e.preventDefault(); if (approving && password && !busy) save(newest.commit, isNewer); };
   const input = "w-full px-3 py-2 rounded-xl bg-white border border-[#D9E6E3] text-sm";
-  const showForm = !busyUpdating && (waits ? canApprove : open);
+  const turningOff = open && !!pin;
+  const approving = !turningOff && canApprove && (waits || open);
+  const showForm = !busyUpdating && (turningOff || approving);
   return (
     <form onSubmit={approve} className="mt-4 rounded-2xl border border-[#D9E6E3] bg-[#F5FAF9] p-4 text-sm" data-testid="release-pin">
       <div className="font-semibold text-[#1A2E2C]">{waits ? "New version waiting" : "Controlled release"}</div>
@@ -50,18 +53,18 @@ function ReleasePin({ pin, newest, waits, isNewer, busyUpdating, onSaved, onStar
       {showForm && (
         <div className="mt-3 grid gap-2 sm:grid-cols-2">
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Master password" aria-label="Master password" className={input} autoComplete="current-password" />
-          {twoStep && <input value={code} onChange={(e) => setCode(e.target.value.trim())} placeholder="2-step code" aria-label="2-step code" inputMode="numeric" autoComplete="one-time-code" className={input} />}
+          {turningOff && twoStep && <input value={code} onChange={(e) => setCode(e.target.value.trim())} placeholder="2-step code" aria-label="2-step code" inputMode="numeric" autoComplete="one-time-code" className={input} />}
         </div>
       )}
       {!busyUpdating && (
         <div className="mt-3 flex flex-wrap gap-2">
-          {showForm && canApprove && <button type="submit" disabled={busy || !password || (twoStep && !code)} data-testid="release-approve"
+          {approving && <button type="submit" disabled={busy || !password} data-testid="release-approve"
             className="pill-btn px-4 py-2 bg-[#0F766E] text-white text-sm disabled:opacity-50">{isNewer ? "Approve and update" : "Turn on"}</button>}
-          {showForm && pin && <button type="button" disabled={busy || !password || (twoStep && !code)} onClick={() => save("", false)} data-testid="release-off"
+          {turningOff && <button type="button" disabled={busy || !password || (twoStep && !code)} onClick={() => save("", false)} data-testid="release-off"
             className="pill-btn px-4 py-2 border border-[#D9E6E3] text-sm disabled:opacity-50">Turn off</button>}
-          {!waits && !open && (pin || canApprove) && <button type="button" onClick={() => setOpen(true)} data-testid="release-open"
+          {!open && (pin || canApprove) && <button type="button" onClick={() => setOpen(true)} data-testid="release-open"
             className="pill-btn px-4 py-2 border border-[#D9E6E3] text-sm">{pin ? "Turn off…" : "Turn on…"}</button>}
-          {!waits && open && <button type="button" onClick={() => { setOpen(false); setPassword(""); setCode(""); }}
+          {open && <button type="button" onClick={() => { setOpen(false); setPassword(""); setCode(""); }}
             className="pill-btn px-4 py-2 text-sm">Cancel</button>}
         </div>
       )}
