@@ -99,3 +99,40 @@ def test_the_supplier_comes_from_the_shops_own_list(tmp_path, monkeypatch):
         assert look("KIRAN MEDICOS")["supplier_id"] == kiran
         assert c.post(f"/api/undo/quick/{undo}", headers=a).status_code == 200
         assert look("KIRAN MEDICOS")["supplier_id"] is None  # a wrong tap is forgotten with Undo
+
+
+def test_replace_and_default_supplier(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, e, m = logins(c)
+        s1, s2 = (c.post("/api/suppliers", json={"name": n}, headers=a).json()["id"] for n in ("Alpha", "Beta"))
+        new = lambda **k: c.post("/api/medicines", json=k, headers=a).json()["id"]
+        vaso = new(name="VASOGLOR 90 TAB", company="Glen", mrp="250", pack="14", default_supplier_id=s1)
+        pan = new(name="PAN 40", default_supplier_id=s1)
+        jalra = new(name="JALRA TRIO", default_supplier_id=s1)
+        near = c.post("/api/medicines/challan/look", headers=a, json={"names": ["VASOGLOR 90"]}).json()["items"][0]["near"][0]
+        assert (near["id"], near["default_supplier_name"]) == (vaso, "Alpha")
+        url, lst = "/api/medicines/challan", lambda: {x["name"]: x for x in c.get("/api/medicines", headers=a).json()}
+        before = lst()
+        r = c.post(url, headers=a, json={"supplier_id": s2, "items": [
+            {"medicine_id": vaso, "name": "VASOGLOR 90", "pack": "10", "mrp": "264.84", "replace": True},
+            {"medicine_id": pan, "name": "PAN 40", "make_default": True},
+            {"medicine_id": jalra, "name": "JALRA TRIO"}]}).json()
+        assert (r["added"], r["replaced"], r["defaults"]) == (0, 1, 2)
+        now = lst()
+        assert set(now) == {"VASOGLOR 90", "PAN 40", "JALRA TRIO"}
+        v = now["VASOGLOR 90"]
+        assert (v["id"], v["company"], v["pack"], v["mrp"], v["mrp_count"]) == (vaso, "Glen", "10", "264.84", 2)
+        assert [(x["default_supplier_name"], x["other_suppliers"]) for x in (v, now["PAN 40"], now["JALRA TRIO"])] == [
+            ("Beta", ["Alpha"]), ("Beta", ["Alpha"]), ("Alpha", ["Beta"])]
+        with server.open_db() as conn:
+            assert server._is_deleted_name(conn, "VASOGLOR 90 TAB")  # Tally won't bring the old one back
+        assert c.post(f"/api/undo/quick/{r['quick_undo']}", headers=a).status_code == 200
+        assert lst() == before
+        with server.open_db() as conn:
+            assert not server._is_deleted_name(conn, "VASOGLOR 90 TAB")
+        # Never two medicines with one name, nor two lines for one medicine; nothing is changed then
+        both = [{"medicine_id": vaso, "name": n, "replace": True} for n in ("VASO A", "VASO B")]
+        assert c.post(url, headers=a, json={"items": both}).status_code == 400
+        assert c.post(url, headers=a, json={"items": [{"medicine_id": vaso, "name": "PAN-40", "replace": True}]}).status_code == 409
+        assert lst() == before

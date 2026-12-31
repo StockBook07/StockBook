@@ -48,8 +48,8 @@ test("shows old and new MRP, marks doubtful lines, and saves only what is ticked
   await click(rows()[2].querySelector("input[type=checkbox]"));
   await click(el("challan-save"));
   expect(saves()).toEqual([{ supplier_id: null, supplier_name: "SAMPLE PHARMA", printed_name: "", items: [
-    { medicine_id: "m1", name: "DOLO 650", company: "", pack: "15", mrp: "33.50" },
-    { medicine_id: null, name: "PAN 40", company: "", pack: "15", mrp: "155.00" }] }]);
+    { medicine_id: "m1", name: "DOLO 650", company: "", pack: "15", mrp: "33.50", replace: false, make_default: false },
+    { medicine_id: null, name: "PAN 40", company: "", pack: "15", mrp: "155.00", replace: false, make_default: false }] }]);
   expect([saved, closed]).toEqual([1, 1]);
 });
 
@@ -100,4 +100,18 @@ test("a supplier found in the list is used; a nearly same one is asked about fir
   expect(el("challan-supplier-ask")).toBeNull();
   await click(el("challan-save"));
   expect(saves()[1]).toMatchObject({ supplier_id: "s1", supplier_name: "", printed_name: "SAMPLE PHARMA" });
+});
+
+test("replace the old one, or only change its default supplier", async () => {
+  const mine = { ...OLD, default_supplier_id: "s9", default_supplier_name: "Alpha" };
+  mockLook = (b) => ({ supplier_id: "s1", companies: b.companies, items: b.names.map((n) => (n === "DOLO-650" ? { match: null, near: [mine], twin: true } : { match: { ...mine, id: "m2", name: n }, near: [], twin: false })) });
+  await open([item("DOLO-650", "30.00"), item("PAN 40", "155.00")]);
+  expect(rows()[0].textContent).toContain("Assigned to Alpha");
+  await click(button("Replace old with new"));
+  expect(el("challan-replace").textContent).toContain("DOLO 650 → DOLO-650");
+  expect(rows()[0].textContent).toContain("Default supplier: Alpha → Sample Pharma Agency");
+  expect(rows()[1].textContent).toContain("Assigned to Alpha");
+  await click(button("Make Sample Pharma Agency default"));
+  await click(el("challan-save"));
+  expect(saves()[0].items.map((i) => [i.medicine_id, i.replace, i.make_default])).toEqual([["m1", true, false], ["m2", false, true]]);
 });
