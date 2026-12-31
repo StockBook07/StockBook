@@ -61,7 +61,7 @@ test("a chosen name with a dash in it is not cut", async () => {
   expect($("paste-row-1").textContent).toContain("In your medicine list");
 });
 
-test("checking: up to three choices without internet, and nothing is chosen by itself", async () => {
+test("checking: several choices without internet, and nothing is chosen by itself", async () => {
   await type($("paste-list-text"), "In detail 40, Dolo 650");
   await click($("paste-list-review"));
   await wait(20);

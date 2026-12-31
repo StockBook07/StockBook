@@ -8,6 +8,7 @@ import { parsePastedList, splitItems } from "../lib/pasteList";
 import { searchKey } from "../lib/search";
 import { refreshMedicines, searchMedicines } from "../lib/medIndex";
 import { suggestHere, withNear } from "../lib/suggest";
+import { rememberHeard } from "../lib/heard";
 import { shrinkPhoto } from "../lib/photo";
 
 // Is "Notebook photo to list" turned on (the admin saved a Gemini key in Settings)? Asked once per page load.
@@ -106,6 +107,7 @@ function LineSuggestions({ text, at, known, onUse }) {
   );
 }
 
+const FOUND = 5; // names offered for each item when checking
 const field = "w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-[#D9E6E3] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30";
 
 export default function PasteListDialog({ onClose, onAdded, needSection, initialText = "" }) {
@@ -141,6 +143,7 @@ export default function PasteListDialog({ onClose, onAdded, needSection, initial
       if (!piece) return;
       line = it.line.replace(piece, () => (it.qty ? `${m.name} - ${it.qty}` : m.name));
     }
+    if (m.near) rememberHeard(it.name, m.name);
     setText(text.slice(0, it.start) + line + text.slice(it.start + it.line.length));
     setKnown((k) => (k.includes(m.name) ? k : [...k, m.name]));
     const to = it.start + line.length;
@@ -155,14 +158,14 @@ export default function PasteListDialog({ onClose, onAdded, needSection, initial
     await refreshMedicines();
     const base = parsed.map((p, i) => {
       const exact = inList(p.name);
-      return { ...p, key: i, include: true, match: exact, suggestions: exact ? [] : suggestHere(p.name, 3), dup: false };
+      return { ...p, key: i, include: true, match: exact, suggestions: exact ? [] : suggestHere(p.name, FOUND), dup: false };
     });
     setRows(base);
     const need = base.filter((r) => !r.match);
     await Promise.all(need.map(async (r) => {
       try {
         const { data } = await api.get("/medicines/suggest", { params: { q: r.name } });
-        const found = withNear(r.name, data).slice(0, 3);
+        const found = withNear(r.name, data).slice(0, FOUND);
         if (found.length) setRows((rs) => (rs || []).map((x) => (x.key === r.key && x.name === r.name ? { ...x, suggestions: found } : x)));
       } catch { /* offline: the ones found on this device stay */ }
     }));
@@ -267,7 +270,7 @@ export default function PasteListDialog({ onClose, onAdded, needSection, initial
                       <input type="checkbox" checked={r.include} onChange={(e) => set(r.key, { include: e.target.checked })} aria-label="Add this item"
                         className="mt-2 w-5 h-5 accent-[#0F766E] shrink-0" />
                       <div className="flex-1 min-w-0 grid gap-1.5 sm:grid-cols-[minmax(0,1fr)_7rem_9rem]">
-                        <input value={r.match ? r.match.name : r.name} onChange={(e) => set(r.key, { name: e.target.value, match: null, suggestions: suggestHere(e.target.value, 3) })}
+                        <input value={r.match ? r.match.name : r.name} onChange={(e) => set(r.key, { name: e.target.value, match: null, suggestions: suggestHere(e.target.value, FOUND) })}
                           aria-label="Item name" className={`${field} font-medium`} data-testid={`paste-name-${r.key}`} />
                         <input value={r.qty} onChange={(e) => set(r.key, { qty: e.target.value })} placeholder="Qty left" aria-label="Quantity left" className={field} />
                         <select value={r.section || ""} onChange={(e) => set(r.key, { section: e.target.value || null })} aria-label="Section"
@@ -284,7 +287,7 @@ export default function PasteListDialog({ onClose, onAdded, needSection, initial
                         <span className="inline-flex flex-wrap items-center gap-1.5 text-[#7A5A10]">
                           <span>Did you mean</span>
                           {r.suggestions.map((m, i) => (
-                            <button key={m.id} type="button" onClick={() => set(r.key, { match: m })} data-testid={`paste-use-${r.key}${i ? `-${i}` : ""}`}
+                            <button key={m.id} type="button" onClick={() => { if (m.near) rememberHeard(r.name, m.name); set(r.key, { match: m }); }} data-testid={`paste-use-${r.key}${i ? `-${i}` : ""}`}
                               className="px-2.5 py-1 rounded-full bg-[#0F766E] text-white font-medium">{m.name}</button>
                           ))}
                         </span>
