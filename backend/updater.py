@@ -136,21 +136,48 @@ def current_version() -> dict:
     return info
 
 
+_newest = {"commit": ""}  # full commit id seen by the last look at GitHub
+
+
 def latest_commit() -> str:
     """Short commit id of the newest version on GitHub ('' if it can't be checked)."""
     try:
         line = _from_github("ls-remote", "{src}", "refs/heads/main", timeout=20)
-        return line.split()[0][:7] if line else ""
+        _newest["commit"] = line.split()[0] if line else ""
+        return _newest["commit"][:7]
     except Exception:
         return ""
+
+
+def newest_details(short: str) -> dict:
+    """What the owner approves: full commit id, date and plain name of the version latest_commit() just
+    found ({} if unknown). Kept apart from FETCH_HEAD, which a running update is using."""
+    full = _newest["commit"]
+    if not short or not full.startswith(short):
+        return {}
+    info = {"commit": full, "date": "", "title": ""}
+    try:
+        try:
+            _git("cat-file", "-e", full + "^{commit}", timeout=10)  # already here from an earlier look
+        except Exception:
+            _from_github("fetch", "--depth", "1", "--no-tags", "--no-write-fetch-head", "{src}",
+                         "+refs/heads/main:refs/stockbook/newest", timeout=60)
+        info["date"], subject, body = (_git("log", "-1", "--format=%cs%n%s%n%b", full) + "\n\n").split("\n", 2)
+        # GitHub's merge commits: the name of the change is the first line below "Merge pull request ..."
+        name = next((x.strip() for x in body.splitlines() if x.strip()), "")
+        info["title"] = name if subject.startswith("Merge pull request") and name else subject
+    except Exception:
+        pass  # the id alone is enough to approve
+    return info
 
 
 def _run(make_backup: Callable[[], object], exit_after: bool, approved: str = ""):
     try:
         status["step"] = "Getting the new version"
         _from_github("fetch", "--depth", "1", "{src}", "main", timeout=300)  # -> FETCH_HEAD
+        # From here on by its id: another fetch (the phone app's) can change FETCH_HEAD meanwhile
+        head = _git("rev-parse", "FETCH_HEAD")
         if approved:  # controlled release: only the exact version the owner approved is put in
-            head = _git("rev-parse", "FETCH_HEAD")
             if head.lower() != approved.lower():
                 raise RuntimeError(f"The newest version on GitHub ({head[:7]}) is not the approved release "
                                    f"({approved[:7]}). Nothing was changed.")
@@ -159,7 +186,7 @@ def _run(make_backup: Callable[[], object], exit_after: bool, approved: str = ""
         # Install the new version's packages while the old version keeps serving everyone,
         # then switch the files and restart in one quick step (a second or two).
         status["step"] = "Installing parts"
-        req_text = _git("show", "FETCH_HEAD:backend/requirements.txt")
+        req_text = _git("show", f"{head}:backend/requirements.txt")
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
             f.write(req_text + "\n")
             req = f.name
@@ -171,7 +198,7 @@ def _run(make_backup: Callable[[], object], exit_after: bool, approved: str = ""
         if out.returncode != 0:
             raise RuntimeError("Installing parts failed: " + (out.stderr or out.stdout).strip().splitlines()[-1])
         status["step"] = "Switching to the new version"
-        _git("reset", "--hard", "FETCH_HEAD")
+        _git("reset", "--hard", head)
         status["step"] = "Restarting"
         status["finished_at"] = time.strftime("%Y-%m-%d %H:%M")
         if exit_after:
