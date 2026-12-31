@@ -1002,27 +1002,25 @@ def _forget_readable_passwords_in_undo(conn: sqlite3.Connection):
                  "WHERE tbl = 'users' AND data IS NOT NULL AND json_extract(data, '$.password_view') IS NOT NULL")
 
 
-TEMP_PASSWORD_HOURS = 48   # a temporary password made by the owner works this long
 MIN_PASSWORD = 6           # new passwords (older, shorter ones keep working)
 
 
-def set_user_password(conn: sqlite3.Connection, user_id: str, password: str, must_change: bool = False,
-                      temp_hours: Optional[int] = None) -> int:
-    """New password (signs that person out everywhere). Only its hash is kept. must_change: they choose their
-    own at the next login; temp_hours: the password stops working after that long. Returns rows changed."""
-    now = datetime.now(timezone.utc)
-    until = (now + timedelta(hours=temp_hours)).isoformat() if temp_hours else None
+def set_user_password(conn: sqlite3.Connection, user_id: str, password: str, must_change: bool = False) -> int:
+    """New password (signs that person out everywhere). Only its hash is kept. must_change: a shop owner chooses
+    their own at the next login (staff never do, see _must_change). Returns rows changed."""
     return conn.execute(
-        "UPDATE users SET password_hash = ?, must_change = ?, temp_until = ?, password_set_at = ?, "
+        "UPDATE users SET password_hash = ?, must_change = ?, temp_until = NULL, password_set_at = ?, "
         "token_version = token_version + 1 WHERE id = ?",
-        (hash_password(password), 1 if must_change else 0, until, now.isoformat(), user_id)).rowcount
+        (hash_password(password), 1 if must_change else 0, datetime.now(timezone.utc).isoformat(), user_id)).rowcount
 
 
-_TEMP_LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"  # no 0/o, 1/l/i: easy to read out on the phone
+OWNER_SETS_PASSWORD = "Only the shop owner can set your password. Please ask the shop owner."
 
 
-def make_temp_password() -> str:
-    return "".join(secrets.choice(_TEMP_LETTERS) for _ in range(10))
+def _must_change(user: dict) -> bool:
+    """Staff log in with the password the shop owner gave them, and never choose their own (the owner's rule).
+    Only a shop owner's login can be asked for a new password (after Stockbook set one for them)."""
+    return bool(user.get("must_change")) and user.get("role") == "admin"
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "false").lower() == "true"
 # A login stays valid until that person's password is changed (or the user is deleted):
 # both sign them out on every phone/computer straight away (token_version check).
@@ -1074,7 +1072,7 @@ def get_current_user(request: Request, conn: sqlite3.Connection = Depends(get_db
         raise HTTPException(status_code=401, detail="Signed out — please log in again")
     if user.pop("blocked_at"):
         raise HTTPException(status_code=401, detail=BLOCKED_MESSAGE)
-    user["must_change"] = bool(user["must_change"])
+    user["must_change"] = _must_change(user)
     entry_of = request.headers.get("X-Stockbook-For")  # whose entry this is, as the phone wrote it down (offlineQueue.js)
     if entry_of and entry_of != f"{shops.current()}:{user['id']}":
         # 401: the login on the phone changed on the way; it keeps the entry for its maker
@@ -1219,7 +1217,6 @@ class UserCreate(BaseModel):
     mobile: Optional[str] = None  # sent by the form with a box each for number, username and password
     password: str
     role: str = "employee"
-    must_change: bool = False  # they choose their own password at the first login
 
 
 class PasswordReset(BaseModel):
@@ -1229,9 +1226,7 @@ class PasswordReset(BaseModel):
 
 class UserResetIn(BaseModel):
     admin_password: str
-    mode: str = "temporary"           # "temporary" (made by Stockbook, shown once) or "set"
     new_password: Optional[str] = None
-    must_change: bool = True
 
 
 class MyPasswordIn(BaseModel):
@@ -1474,7 +1469,7 @@ def _login_reply(user: dict, response: Response, request: Request) -> dict:
     _set_login_cookie(response, token)
     devices.login_event(shops.current(), user["id"], True, "", _device_label(request), _client_address(request))
     return {"id": user["id"], "username": user["username"], "name": user["name"], "role": user["role"],
-            "token": token, "shop": _shop_info(user), "must_change": bool(user.get("must_change"))}
+            "token": token, "shop": _shop_info(user), "must_change": _must_change(user)}
 
 
 def _shop_info(user: dict) -> dict:
@@ -1725,13 +1720,14 @@ def _owner_by_alert_email(email: str) -> Optional[tuple]:
     return shops.MAIN, admins[0]["id"]
 
 
-def _username_of(sid: int, uid: str) -> str:
+def _person_of(sid: int, uid: str) -> tuple:
+    """(username, role) of a login."""
     conn = sqlite3.connect(f"file:{shops.db_path(sid)}?mode=ro", uri=True, timeout=15)  # a paused shop too
     try:
-        r = conn.execute("SELECT username FROM users WHERE id = ?", (uid,)).fetchone()
+        r = conn.execute("SELECT username, role FROM users WHERE id = ?", (uid,)).fetchone()
     finally:
         conn.close()
-    return r[0] if r else ""
+    return tuple(r) if r else ("", "")
 
 
 def _reset_target(login: str) -> tuple:
@@ -1740,6 +1736,8 @@ def _reset_target(login: str) -> tuple:
     if not found or not shops.exists(found[0]):
         raise HTTPException(status_code=404, detail="No account with this mobile number / email. Check it, or create a new account.")
     sid, uid = found
+    if _person_of(sid, uid)[1] != "admin":
+        raise HTTPException(status_code=400, detail=OWNER_SETS_PASSWORD)
     emails = [x for x in shops.logins_of(sid, uid) if "@" in x]
     if not emails and sid == shops.MAIN:
         with shops.use(shops.MAIN), open_db() as conn:  # the owner's shop: its admins get the code on the alert email
@@ -1762,7 +1760,7 @@ def forgot_start(p: ForgotIn, request: Request):
     except ValueError as e:
         raise HTTPException(status_code=429, detail=str(e))
     _send_code(email, f"Your Stockbook code: {code}",
-               f"Your Stockbook username is:\n\n    {_username_of(sid, uid)}\n\n"
+               f"Your Stockbook username is:\n\n    {_person_of(sid, uid)[0]}\n\n"
                f"If you also forgot your password, use this code to set a new one:\n\n    {code}\n\n"
                f"It works for {shops.CODE_MINUTES} minutes. If you didn't ask for this, you can ignore this email — "
                f"your password stays the same.\n\n— Stockbook")
@@ -2553,7 +2551,7 @@ class DeviceBlockIn(BaseModel):
 
 class UserPasswordIn(BaseModel):
     password: str
-    must_change: bool = False  # they choose their own password at the next login
+    must_change: bool = False  # a shop owner chooses their own at the next login (staff never do)
 
 
 def _devices_view(shop_id: int, this_sid: Optional[str] = None) -> dict:
@@ -2737,8 +2735,8 @@ def master_user_password(shop_id: int, user_id: str, p: UserPasswordIn, m: dict 
 
 
 # ---------- Users (Admin) ----------
-# Nobody can see a password: only its hash is kept. To help someone who forgot it, the owner makes a
-# temporary password (shown once) or sets a new one; the person then chooses their own at the next login.
+# Nobody can see a password: only its hash is kept. Staff use the password the owner gives them; to help
+# someone who forgot it, the owner sets a new one.
 def _check_admin_password(request: Request, admin: dict, password: str, conn: sqlite3.Connection):
     """The owner types their own password again before changing someone else's login."""
     address = _client_address(request)
@@ -2770,8 +2768,8 @@ def list_users(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depe
             "SELECT id, username, name, role, created_at, must_change, temp_until, blocked_at, password_set_at "
             "FROM users ORDER BY name COLLATE NOCASE")):
         until = u.pop("temp_until")
-        u["must_change"] = bool(u["must_change"])
-        u["temp_until"] = until if until and u["must_change"] else None
+        u["temp_until"] = until if until and u["must_change"] else None  # made before temporary passwords ended
+        u["must_change"] = _must_change(u)
         u["temp_expired"] = bool(u["temp_until"] and u["temp_until"] < now)
         u["blocked"] = bool(u.pop("blocked_at"))
         u["last_login"] = last.get(u["id"])
@@ -2815,10 +2813,9 @@ def create_user(payload: UserCreate, admin: dict = Depends(require_admin), conn:
         "created_at": now,
     }
     conn.execute(
-        "INSERT INTO users (id, username, name, role, password_hash, must_change, password_set_at, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (doc["id"], doc["username"], doc["name"], doc["role"], hash_password(payload.password),
-         1 if payload.must_change else 0, now, doc["created_at"]),
+        "INSERT INTO users (id, username, name, role, password_hash, password_set_at, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (doc["id"], doc["username"], doc["name"], doc["role"], hash_password(payload.password), now, doc["created_at"]),
     )
     if mobile:
         try:
@@ -2831,44 +2828,32 @@ def create_user(payload: UserCreate, admin: dict = Depends(require_admin), conn:
     log_activity(conn, admin, "Added user", f"{doc['name']} ({doc['username']}, {doc['role']})")
     if doc["role"] == "admin":
         monitor_poke()
-    return {**doc, "must_change": bool(payload.must_change)}
+    return doc
 
 
 @api_router.post("/users/{user_id}/reset-password")
 def reset_user_password(user_id: str, p: UserResetIn, request: Request, admin: dict = Depends(require_admin),
                         conn: sqlite3.Connection = Depends(get_db)):
-    """Owner helps someone who forgot their password: a temporary password (shown once, works 48 hours) or a
-    new one. They are logged out everywhere; entries waiting on their phone stay theirs and are sent after they
+    """The owner sets a new password for someone, who then logs in with exactly that one. They are logged out everywhere; entries waiting on their phone stay theirs and are sent after they
     log in again."""
     _check_admin_password(request, admin, p.admin_password, conn)
     u = _other_user(conn, user_id, admin)
-    if p.mode == "temporary":
-        password, must, hours = make_temp_password(), True, TEMP_PASSWORD_HOURS
-    elif p.mode == "set":
-        password, must, hours = p.new_password or "", bool(p.must_change), None
-        if len(password) < MIN_PASSWORD:
-            raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD} characters")
-    else:
-        raise HTTPException(status_code=400, detail="Choose a temporary password or a new password")
-    set_user_password(conn, user_id, password, must_change=must, temp_hours=hours)
+    if len(p.new_password or "") < MIN_PASSWORD:
+        raise HTTPException(status_code=400, detail=f"Type a new password with at least {MIN_PASSWORD} characters")
+    set_user_password(conn, user_id, p.new_password)
     devices.end_user(shops.current(), user_id)
-    log_activity(conn, admin, "Reset password",
-                 f"{u['name']} — " + ("temporary password (48 hours)" if hours else "new password set")
-                 + (", must change at next login" if must else ""))
+    log_activity(conn, admin, "Reset password", f"{u['name']} — new password set")
     if u["role"] == "admin":
         monitor_poke()
-    out = {"ok": True, "must_change": must}
-    if hours:  # shown once; only its hash is kept
-        out["temporary_password"] = password
-        out["valid_hours"] = hours
-    return out
+    return {"ok": True}
 
 
 @api_router.post("/auth/password")
 def change_my_password(p: MyPasswordIn, request: Request, response: Response, user: dict = Depends(get_current_user),
                        conn: sqlite3.Connection = Depends(get_db)):
-    """Anyone changes their own password (also the first time after a temporary one). Other devices are logged
-    out; this one stays logged in."""
+    """The shop owner changes their own password. Other devices are logged out; this one stays logged in."""
+    if user["role"] != "admin":
+        raise HTTPException(status_code=403, detail=OWNER_SETS_PASSWORD)
     address = _client_address(request)
     key = f"recheck:{user['id']}"
     _login_check(address, key)
@@ -2903,8 +2888,8 @@ def reset_password(user_id: str, payload: PasswordReset, request: Request, respo
     if user_id == admin["id"]:
         return change_my_password(MyPasswordIn(current_password=payload.admin_password or "", new_password=payload.password),
                                   request, response, admin, conn)
-    return reset_user_password(user_id, UserResetIn(admin_password=payload.admin_password or "", mode="set",
-                                                    new_password=payload.password, must_change=True),
+    return reset_user_password(user_id, UserResetIn(admin_password=payload.admin_password or "",
+                                                    new_password=payload.password),
                                request, admin, conn)
 
 
