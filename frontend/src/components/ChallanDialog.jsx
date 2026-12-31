@@ -7,9 +7,10 @@ import { quickUndoToast } from "../lib/undo";
 import SupplierPicker from "./SupplierPicker";
 
 const field = "w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-[#D9E6E3] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30";
+const option = "px-2.5 py-1 rounded-full border border-[#D9E6E3] bg-white text-[#1A2E2C]";
 const NEW = "new-supplier";
 let nextKey = 1;
-const emptyRow = () => ({ key: nextKey++, include: true, name: "", company: "", pack: "", mrp: "", check: [], strip: "", match: null, near: [], twin: false, looked: "" });
+const emptyRow = () => ({ key: nextKey++, include: true, name: "", company: "", pack: "", mrp: "", check: [], strip: "", match: null, near: [], twin: false, looked: "", replace: false, makeDefault: false });
 const money = (v) => { const n = Number(String(v || "").replace(/,/g, "")); return v !== "" && Number.isFinite(n) ? n.toFixed(2) : ""; };
 const badMrp = (r) => !!String(r.mrp).trim() && !/^\d{1,6}(\.\d{1,2})?$/.test(String(r.mrp).trim().replace(/,/g, ""));
 
@@ -100,9 +101,9 @@ export default function ChallanDialog({ suppliers, onClose, onSaved, readPhoto =
         supplier_id: supplier && supplier !== NEW ? supplier : null,
         supplier_name: supplier === NEW ? readName.trim() : "",
         printed_name: supplier && supplier === sameAs ? readName.trim() : "",
-        items: chosen.map((r) => ({ medicine_id: r.match?.id || null, name: r.name.trim(), company: r.company.trim(), pack: r.pack.trim(), mrp: String(r.mrp).trim() })),
+        items: chosen.map((r) => ({ medicine_id: r.match?.id || null, name: r.name.trim(), company: r.company.trim(), pack: r.pack.trim(), mrp: String(r.mrp).trim(), replace: !!r.match && r.replace, make_default: !!r.match && r.makeDefault })),
       });
-      const said = [`${data.added} new medicine${data.added === 1 ? "" : "s"} added`, data.mrp_changed && `${data.mrp_changed} MRP${data.mrp_changed === 1 ? "" : "s"} changed`].filter(Boolean).join(", ");
+      const said = [`${data.added} new medicine${data.added === 1 ? "" : "s"} added`, data.replaced && `${data.replaced} replaced`, data.mrp_changed && `${data.mrp_changed} MRP${data.mrp_changed === 1 ? "" : "s"} changed`].filter(Boolean).join(", ");
       quickUndoToast(said, data.quick_undo, onSaved);
       onSaved?.();
       onClose();
@@ -111,6 +112,8 @@ export default function ChallanDialog({ suppliers, onClose, onSaved, readPhoto =
     } finally { if (alive.current) setSaving(false); }
   };
 
+  const supName = supplier === NEW ? readName : suppliers.find((s) => s.id === supplier)?.name || "";
+  const otherDefault = (r) => !!r.match?.default_supplier_id && !!supplier && r.match.default_supplier_id !== supplier;
   const close = () => { if (!rows || window.confirm("Close without saving? Nothing from this challan will be kept.")) onClose(); };
 
   return (
@@ -191,7 +194,7 @@ export default function ChallanDialog({ suppliers, onClose, onSaved, readPhoto =
                         <div className="flex-1 min-w-0">
                           {r.strip && <img src={r.strip} alt="This line on the challan" className="mb-2 max-h-14 max-w-full rounded border border-[#D9E6E3] bg-white" />}
                           <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-[minmax(0,1fr)_8rem_5rem_6.5rem]">
-                            <input value={r.name} onChange={(e) => set(r.key, { name: e.target.value, match: null, near: [], twin: false, check: r.check.filter((c) => c !== "name") })} onBlur={() => lookAgain(r)}
+                            <input value={r.name} onChange={(e) => set(r.key, { name: e.target.value, match: null, near: [], twin: false, replace: false, makeDefault: false, check: r.check.filter((c) => c !== "name") })} onBlur={() => lookAgain(r)}
                               placeholder="Medicine name" aria-label="Medicine name" className={`${field} col-span-2 sm:col-span-1 font-medium ${r.check.includes("name") ? "border-[#C98A1B]" : ""}`} data-testid="challan-name" />
                             <input value={r.company} onChange={(e) => set(r.key, { company: e.target.value })} placeholder="Company" aria-label={`Company of ${label}`} className={`${field} col-span-2 sm:col-span-1`} />
                             <input value={r.pack} onChange={(e) => set(r.key, { pack: e.target.value, check: r.check.filter((c) => c !== "pack") })} placeholder="Packing" aria-label={`Packing of ${label}`} className={`${field} ${r.check.includes("pack") ? "border-[#C98A1B]" : ""}`} />
@@ -199,14 +202,22 @@ export default function ChallanDialog({ suppliers, onClose, onSaved, readPhoto =
                               className={`${field} text-right tabular-nums ${badMrp(r) ? "border-[#B04A3A]" : r.check.includes("mrp") ? "border-[#C98A1B]" : ""}`} data-testid="challan-mrp" />
                           </div>
                           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-                            {r.match && <span className="inline-flex items-center gap-1 text-[#115E59]"><Check size={12} /> Already in list{r.match.name !== r.name ? `: ${r.match.name}` : ""}</span>}
+                            {r.match && !r.replace && <span className="inline-flex items-center gap-1 text-[#115E59]"><Check size={12} /> Already in list{r.match.name !== r.name ? `: ${r.match.name}` : ""}</span>}
+                            {r.match && !r.replace && r.match.name !== r.name.trim() && r.name.trim() && <button type="button" onClick={() => set(r.key, { replace: true })} className={option}>Replace with new</button>}
+                            {r.match && r.replace && (
+                              <span className="inline-flex flex-wrap items-center gap-1.5 font-medium text-[#1A2E2C]" data-testid="challan-replace">
+                                <span><s>{r.match.name}</s> → {r.name}</span>
+                                <button type="button" onClick={() => set(r.key, { replace: false })} className={option}>Keep old</button>
+                              </span>
+                            )}
                             {newPrice && <span className="font-medium text-[#1A2E2C]" data-testid="challan-price">{r.match.mrp ? <>MRP in list <s>₹{money(r.match.mrp)}</s> → ₹{money(r.mrp)}</> : <>MRP ₹{money(r.mrp)} will be added</>}</span>}
-                            {r.match?.pack && r.pack && r.match.pack !== r.pack && <span className="text-[#5B6F6B]">Packing in list stays {r.match.pack}</span>}
+                            {r.match?.pack && !r.replace && r.pack && r.match.pack !== r.pack && <span className="text-[#5B6F6B]">Packing in list stays {r.match.pack}</span>}
                             {!r.match && r.name.trim() && !r.twin && <span className="text-[#0F766E]">New medicine</span>}
                             {!r.match && r.twin && (
                               <span className="inline-flex flex-wrap items-center gap-1.5 text-[#7A5A10]">
-                                Is this {r.near[0].name}?
+                                Is this {r.near[0].name}?{r.near[0].default_supplier_name ? ` Assigned to ${r.near[0].default_supplier_name}.` : ""}
                                 <button type="button" onClick={() => set(r.key, { match: r.near[0] })} className="px-2.5 py-1 rounded-full bg-[#0F766E] text-white font-medium">Same medicine</button>
+                                <button type="button" onClick={() => set(r.key, { match: r.near[0], replace: true })} className={option}>Replace old with new</button>
                                 <button type="button" onClick={() => set(r.key, { twin: false, near: [] })} className="px-2.5 py-1 rounded-full border border-[#D9E6E3] bg-white text-[#1A2E2C]">Add as new</button>
                               </span>
                             )}
@@ -219,6 +230,18 @@ export default function ChallanDialog({ suppliers, onClose, onSaved, readPhoto =
                             {r.check.length > 0 && <span className="inline-flex items-center gap-1 text-[#B04A3A]"><AlertTriangle size={12} /> Not sure of the {r.check.map((c) => ({ name: "name", mrp: "MRP", pack: "packing" }[c])).join(" and ")}. Please check</span>}
                             {badMrp(r) && <span className="text-[#B04A3A]">MRP must be a number, like 86.73</span>}
                           </div>
+                          {r.match && (
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-[#5B6F6B]" data-testid="challan-assigned">
+                              {!r.match.default_supplier_id ? <span>{supName ? `Default supplier will be ${supName}` : "Not assigned to a supplier"}</span>
+                                : otherDefault(r) && (r.replace || r.makeDefault) ? <span>Default supplier: <s>{r.match.default_supplier_name}</s> → <b className="text-[#1A2E2C]">{supName}</b></span>
+                                  : <span>Assigned to <b className="text-[#1A2E2C]">{r.match.default_supplier_name}</b></span>}
+                              {otherDefault(r) && !r.replace && (
+                                <button type="button" onClick={() => set(r.key, { makeDefault: !r.makeDefault })} className={option}>
+                                  {r.makeDefault ? `Keep ${r.match.default_supplier_name}` : `Make ${supName} default`}
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </div>
                         <button type="button" onClick={() => setRows((rs) => rs.filter((x) => x.key !== r.key))} aria-label={`Remove ${label}`} className="p-1.5 rounded-full text-[#B04A3A] hover:bg-[#F7E9E4] shrink-0"><Trash2 size={15} /></button>
                       </div>
@@ -232,7 +255,7 @@ export default function ChallanDialog({ suppliers, onClose, onSaved, readPhoto =
             </div>
             <div className="px-4 sm:px-6 py-3 border-t border-[#EAF3F1] flex flex-wrap items-center gap-2">
               <span className="flex-1 min-w-[10rem] text-xs text-[#5B6F6B]" data-testid="challan-summary">
-                {askSupplier ? "Choose the supplier above first" : undecided.length ? `Choose "Same medicine" or "Add as new" for ${undecided.length} line${undecided.length === 1 ? "" : "s"}`
+                {askSupplier ? "Choose the supplier above first" : undecided.length ? `Choose what to do with the ${undecided.length} yellow line${undecided.length === 1 ? "" : "s"} that ask${undecided.length === 1 ? "s" : ""} "Is this…?"`
                   : `${fresh} new, ${changes} MRP change${changes === 1 ? "" : "s"}, ${chosen.length - fresh} already in list`}
               </span>
               <button type="button" onClick={() => { setRows(null); setPhoto(""); }} disabled={saving} className="pill-btn px-4 py-2 border border-[#D9E6E3] text-sm hover:bg-[#EAF3F1]">New photo</button>
