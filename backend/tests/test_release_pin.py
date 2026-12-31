@@ -71,3 +71,65 @@ def test_update_refuses_a_version_that_is_not_the_approved_one(monkeypatch):
     updater._run(lambda: backups.append(1), exit_after=False, approved=APPROVED)
     assert "not the approved release" in updater.status["error"]
     assert not backups and not any(x and x[0] == "reset" for x in calls if isinstance(x, tuple))  # nothing changed
+
+
+def test_approve_and_update_in_one_step(tmp_path, monkeypatch):
+    """The owner sees the waiting version and approves it with password only: no commit id to paste."""
+    server, sent = setup(tmp_path, monkeypatch)
+    up = server.updater
+    started = []
+    monkeypatch.setattr(up, "can_update", lambda: (True, ""))
+    monkeypatch.setattr(up, "current_version", lambda: {"commit": "aaaaaaa", "can_update": True, "reason": ""})
+    latest = {"v": APPROVED[:7]}
+    monkeypatch.setattr(up, "latest_commit", lambda: latest["v"])
+    monkeypatch.setattr(up, "newest_details", lambda short: {"commit": APPROVED, "date": "2026-12-31", "title": "Speak the item"})
+    monkeypatch.setattr(up, "start", lambda make_backup, exit_after=True, approved="": started.append(approved))
+    with TestClient(server.app) as c:
+        a = H(c.post("/api/auth/login", json={"username": "papa", "password": "pw1234"}).json()["token"])
+        with server.open_db() as conn:
+            server._put_settings(conn, {"smtp_host": "smtp.example.com", "alert_email": "owner@example.com", "release_pin": OTHER})
+        M = {"X-Master-Token": c.post("/api/master/setup", json={"username": "boss", "password": "boss-pass-1"},
+                                      headers=a).json()["token"]}
+        c.cookies.clear()
+        v = c.get("/api/system/version?check=true", headers=M).json()
+        assert v["waits_for_approval"] is True and v["newest"]["commit"] == APPROVED and v["newest"]["title"] == "Speak the item"
+        assert "newest" not in c.get("/api/system/version?check=true", headers=a).json()  # shops don't see it
+        body = {"commit": APPROVED, "password": "boss-pass-1", "update": True}
+        pin = lambda: c.get("/api/system/version", headers=M).json()["release_pin"]  # noqa: E731
+        # Wrong password, a newer version meanwhile, GitHub not reachable: nothing approved, nothing started
+        assert c.put("/api/master/release-pin", json={**body, "password": "wrong"}, headers=M).status_code in (400, 401, 403)
+        latest["v"] = "ddddddd"
+        assert c.put("/api/master/release-pin", json=body, headers=M).status_code == 409
+        latest["v"] = ""
+        assert c.put("/api/master/release-pin", json=body, headers=M).status_code == 400
+        assert pin() == OTHER and not started
+        # Approved: saved, and exactly that version starts
+        latest["v"] = APPROVED[:7]
+        assert c.put("/api/master/release-pin", json=body, headers=M).json() == {"release_pin": APPROVED, "started": True}
+        assert pin() == APPROVED and started == [APPROVED]
+
+
+def test_newest_details_name_and_full_id(tmp_path, monkeypatch):
+    """Real git: the name of a merged change, without touching the running copy or FETCH_HEAD."""
+    import subprocess
+    import updater
+
+    def git(d, *a):
+        return subprocess.run(["git", "-C", str(d), "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                              check=True, capture_output=True, text=True).stdout.strip()
+    src, app = tmp_path / "src", tmp_path / "app"
+    src.mkdir()
+    git(src, "init", "-q", "-b", "main")
+    git(src, "commit", "-q", "--allow-empty", "-m", "First")
+    subprocess.run(["git", "clone", "-q", "--depth", "1", src.as_uri(), str(app)], check=True)
+    old = git(app, "rev-parse", "HEAD")
+    git(src, "commit", "-q", "--allow-empty", "-m", "Merge pull request #9 from x/y", "-m", "Speak the whole item")
+    new = git(src, "rev-parse", "HEAD")
+    monkeypatch.setattr(updater, "APP_DIR", app)
+    monkeypatch.setattr(updater, "KEY_DIR", tmp_path / "nokey")
+    d = updater.newest_details(updater.latest_commit())
+    assert d["commit"] == new and d["title"] == "Speak the whole item" and len(d["date"]) == 10
+    assert git(app, "rev-parse", "HEAD") == old and not (app / ".git" / "FETCH_HEAD").exists()
+    git(src, "commit", "-q", "--allow-empty", "-m", "Plain change")
+    assert updater.newest_details(updater.latest_commit())["title"] == "Plain change"
+    assert updater.newest_details("0000000") == {}
