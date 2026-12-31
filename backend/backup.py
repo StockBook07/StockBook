@@ -297,7 +297,7 @@ def replace_data(db_path: Path, new: Path, keep) -> Optional[Path]:
     try:
         _into(new, db_path)
     except sqlite3.DatabaseError as e:
-        if getattr(e, "sqlite_errorcode", 0) & 0xFF not in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+        if not any(t in str(e) for t in ("not a database", "malformed")):  # the error's number needs Python 3.11
             raise
         # Too damaged to be written into: the new file takes its place. Its old -wal goes first (it is in the kept
         # copy), so it can never be mixed into the new data.

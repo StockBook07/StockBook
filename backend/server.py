@@ -8817,7 +8817,7 @@ async def _database_busy(request: Request, exc: sqlite3.OperationalError):
     """Something long was being saved and this request waited its full 15 seconds. If it saved nothing yet, "busy" (503)
     is the true answer: the app waits and sends the same thing again. If a part is saved, it must not be sent twice by itself."""
     req = _SAVING_REQUEST.get()
-    busy = getattr(exc, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_BUSY or "database is locked" in str(exc)
+    busy = "database is locked" in str(exc)  # the error's number needs Python 3.11
     if not busy or (request.method != "GET" and (req is None or req.get("saved"))):
         return await _unexpected_error(request, exc)
     _server_errors.append(time.time())
