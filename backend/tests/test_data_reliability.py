@@ -201,7 +201,6 @@ def test_command_line_restore(tmp_path, monkeypatch, capsys):
     server, _ = setup(tmp_path, monkeypatch)
     import manage
     monkeypatch.setattr(manage, "server", server)
-    monkeypatch.setattr(manage, "cmd_backup", lambda: 0)
     good, bad = tmp_path / "good.db", tmp_path / "bad.db"
 
     def names():
@@ -233,9 +232,5 @@ def test_command_line_restore(tmp_path, monkeypatch, capsys):
     for suffix in ("-wal", "-shm"):
         Path(str(server.DB_PATH) + suffix).unlink(missing_ok=True)
     server.DB_PATH.write_bytes(b"not a database at all" * 500)
-
-    def cannot():
-        raise RuntimeError("cannot read it")
-    monkeypatch.setattr(manage, "cmd_backup", cannot)
     assert manage.cmd_restore(str(good)) == 0
     assert names() == ["one"] and list(server.DB_PATH.parent.glob("stockbook-before-restore-*.db"))

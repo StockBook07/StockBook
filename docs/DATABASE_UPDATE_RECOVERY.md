@@ -42,6 +42,22 @@ Work on a real shop's data needs the owner's approval.
   `PRAGMA integrity_check`, and compare the number of records with the live app.
 - Have the way back (below) ready and tried on made-up data.
 
+## Saving and sending again
+- "Saved" is answered only after the change is on the disk (`Depends(get_db, scope="function")`, FastAPI 0.121 or newer).
+- The app repeats a change by itself only when the server says nothing was saved (`X-Stockbook-Not-Saved: 1`). After any
+  other 502/503/504, or no answer, it is sent once and the person is told to check. Reading is always tried again.
+- Changes kept on a phone carry their own key, saved together with the change (table `done_changes`, step 3). The same
+  change arriving again is recognised and not done twice. Clearing out old keys belongs to Batch 4.4.
+
+## What a restore does (app and `manage.py restore`)
+1. The backup is copied privately, with anything still in its `-wal` file, and that copy gets the full check.
+2. Today's data gets a normal backup, which is opened and checked. If that is not possible, the files are copied exactly
+   (`stockbook-before-restore-*.db`) and compared. If neither works, the restore stops and nothing is changed.
+   Something saved meanwhile: the safety backup is made again.
+3. The new data goes in as one step. Stopped at any moment, the data is all old or all new; run the restore again.
+4. The result gets the full check. Database backups and recovery copies are readable only by the app's own user.
+Delete a `stockbook-before-restore-*` file only when the owner agrees that it is no longer needed.
+
 ## Going back to the version before
 Steps only add columns, so the version before works on the updated database. Never undo a step by hand.
 Approving an older version does nothing: the server only installs the newest commit on `main`. Going back is a new

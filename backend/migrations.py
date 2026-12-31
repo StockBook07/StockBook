@@ -83,9 +83,15 @@ def _entry_times(conn: sqlite3.Connection):
         add_column(conn, "logs", col, kind)
 
 
+def _done_changes(conn: sqlite3.Connection):
+    """The keys of changes that phones sent from their waiting list, so none is done twice (see server.get_db)."""
+    conn.execute("CREATE TABLE IF NOT EXISTS done_changes (key TEXT PRIMARY KEY, done_at TEXT NOT NULL) WITHOUT ROWID")
+
+
 STEPS: List[Step] = [
     Step(1, "baseline", _baseline),
     Step(2, "entry_times", _entry_times, tuple(("logs", c) for c, _ in LOG_TIME_COLUMNS)),
+    Step(3, "done_changes", _done_changes, (("done_changes", "key"),)),
 ]
 LATEST = STEPS[-1].version
 

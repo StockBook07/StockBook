@@ -492,7 +492,7 @@ def make_router(d) -> APIRouter:
 
     # ----- Lost sales -----
     @r.get("/reports/lost-sales")
-    def lost_sales(days: int = 30, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def lost_sales(days: int = 30, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         """Most asked-for items that weren't in stock (each noted item = one time a customer asked)."""
         days = max(1, min(days, 730))
         since = (entry_times.shop_now().date() - timedelta(days=days - 1)).strftime("%Y-%m-%d")
@@ -523,7 +523,7 @@ def make_router(d) -> APIRouter:
         return o
 
     @r.get("/customer-orders")
-    def list_orders(show: str = "open", user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def list_orders(show: str = "open", user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         if show == "open":
             q = "SELECT * FROM customer_orders WHERE status IN ('waiting', 'arrived') ORDER BY status = 'arrived' DESC, created_at DESC"
         else:
@@ -531,7 +531,7 @@ def make_router(d) -> APIRouter:
         return [dict(x) for x in conn.execute(q)]
 
     @r.post("/customer-orders")
-    def add_order(p: CustomerOrderIn, user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def add_order(p: CustomerOrderIn, user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         if not p.customer.strip() or not p.medicine_name.strip():
             raise HTTPException(status_code=400, detail="Customer name and medicine are needed")
         oid = new_id()
@@ -546,7 +546,7 @@ def make_router(d) -> APIRouter:
         return _order(conn, oid)
 
     @r.patch("/customer-orders/{oid}")
-    def change_order(oid: str, p: CustomerOrderPatch, user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def change_order(oid: str, p: CustomerOrderPatch, user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         o = _order(conn, oid)
         sets = {}
         for f in ("customer", "medicine_name", "quantity", "note", "advance"):
@@ -574,7 +574,7 @@ def make_router(d) -> APIRouter:
         return _order(conn, oid)
 
     @r.delete("/customer-orders/{oid}")
-    def delete_order(oid: str, user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def delete_order(oid: str, user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         o = _order(conn, oid)
         conn.execute("DELETE FROM customer_orders WHERE id = ?", (oid,))
         aid = log(conn, user, "Deleted customer order", f"{o['medicine_name']} for {o['customer']}")
@@ -596,11 +596,11 @@ def make_router(d) -> APIRouter:
             raise HTTPException(status_code=400, detail="Date must look like 2026-12-31")
 
     @r.get("/refills")
-    def list_refills(user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def list_refills(user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         return [dict(x) for x in conn.execute("SELECT * FROM refills ORDER BY active DESC, next_due, customer")]
 
     @r.post("/refills")
-    def add_refill(p: RefillIn, user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def add_refill(p: RefillIn, user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         if not p.customer.strip():
             raise HTTPException(status_code=400, detail="Customer name is needed")
         every = max(1, min(p.every_days, 365))
@@ -613,7 +613,7 @@ def make_router(d) -> APIRouter:
         return _refill(conn, rid)
 
     @r.patch("/refills/{rid}")
-    def change_refill(rid: str, p: RefillPatch, user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def change_refill(rid: str, p: RefillPatch, user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         _refill(conn, rid)
         sets = {}
         for f in ("customer", "medicines", "note"):
@@ -633,13 +633,13 @@ def make_router(d) -> APIRouter:
         return _refill(conn, rid)
 
     @r.post("/refills/{rid}/reminded")
-    def refill_reminded(rid: str, user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def refill_reminded(rid: str, user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         _refill(conn, rid)
         conn.execute("UPDATE refills SET reminded_at = ? WHERE id = ?", (_now(), rid))
         return _refill(conn, rid)
 
     @r.post("/refills/{rid}/done")
-    def refill_done(rid: str, user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def refill_done(rid: str, user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         """The customer took the medicines: the next reminder is due after `every_days` from today."""
         x = _refill(conn, rid)
         nxt = (entry_times.shop_now().date() + timedelta(days=x["every_days"])).strftime("%Y-%m-%d")
@@ -648,7 +648,7 @@ def make_router(d) -> APIRouter:
         return _refill(conn, rid)
 
     @r.delete("/refills/{rid}")
-    def delete_refill(rid: str, user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def delete_refill(rid: str, user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         x = _refill(conn, rid)
         conn.execute("DELETE FROM refills WHERE id = ?", (rid,))
         aid = log(conn, user, "Deleted refill reminder", x["customer"])
@@ -656,13 +656,13 @@ def make_router(d) -> APIRouter:
 
     # ----- Expiry -----
     @r.get("/expiry")
-    def get_expiry(months: int = 3, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def get_expiry(months: int = 3, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         res = expiry_list(conn, max(0, min(months, 24)), d["find_supplier"])
         st = conn.execute("SELECT MAX(updated_at) FROM stock_levels WHERE company = ?", (current_company(conn),)).fetchone()[0]
         return {**res, "months": months, "stock_updated": st or ""}
 
     @r.post("/expiry")
-    def add_expiry(p: ExpiryIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def add_expiry(p: ExpiryIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         from tally_import import tally_expiry
         exp = tally_expiry(p.expiry)
         if not p.medicine_name.strip() or not exp:
@@ -675,7 +675,7 @@ def make_router(d) -> APIRouter:
         return {"id": eid, "expiry": exp}
 
     @r.post("/expiry/done")
-    def expiry_done(p: ExpiryDoneIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def expiry_done(p: ExpiryDoneIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         if p.action == "undo":
             conn.executemany("DELETE FROM expiry_done WHERE key = ?", [(k,) for k in p.keys])
         else:
@@ -688,7 +688,7 @@ def make_router(d) -> APIRouter:
     # ----- Substitutes (same salt) -----
     @r.get("/substitutes")
     def substitutes(medicine_id: Optional[str] = None, name: str = "", user: dict = Depends(user_dep),
-                    conn: sqlite3.Connection = Depends(get_db)):
+                    conn: sqlite3.Connection = Depends(get_db, scope="function")):
         m = None
         if medicine_id:
             m = conn.execute("SELECT id, name, salt FROM medicines WHERE id = ?", (medicine_id,)).fetchone()
@@ -706,7 +706,7 @@ def make_router(d) -> APIRouter:
         return {"salt": m["salt"], "items": items[:50]}
 
     @r.put("/medicines-salt")
-    def set_salt(p: SaltIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def set_salt(p: SaltIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         m = conn.execute("SELECT name FROM medicines WHERE id = ?", (p.medicine_id,)).fetchone()
         if not m:
             raise HTTPException(status_code=404, detail="Medicine not found")
@@ -717,7 +717,7 @@ def make_router(d) -> APIRouter:
         return {"ok": True}
 
     @r.post("/medicines-salt/paste")
-    def paste_salts(p: SaltPasteIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def paste_salts(p: SaltPasteIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         """Lines of "MEDICINE NAME <tab or => or ;> SALT" (e.g. copied from Excel). Adding "H1" at the end marks Schedule H1."""
         done, missing = 0, []
         for line in p.text.splitlines():
@@ -737,17 +737,17 @@ def make_router(d) -> APIRouter:
 
     # ----- Schedule H1 register -----
     @r.get("/h1")
-    def list_h1(month: str = "", user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def list_h1(month: str = "", user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         month = month or entry_times.shop_now().strftime("%Y-%m")
         rows = conn.execute("SELECT * FROM h1_register WHERE substr(date, 1, 7) = ? ORDER BY date, created_at", (month,)).fetchall()
         return {"month": month, "items": [dict(x) for x in rows]}
 
     @r.get("/h1/medicines")
-    def h1_medicines(user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def h1_medicines(user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         return [x["name"] for x in conn.execute("SELECT name FROM medicines WHERE h1 = 1 ORDER BY name")]
 
     @r.post("/h1")
-    def add_h1(p: H1In, user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def add_h1(p: H1In, user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         if not p.patient.strip() or not p.medicine_name.strip():
             raise HTTPException(status_code=400, detail="Patient name and medicine are needed")
         hid = new_id()
@@ -761,7 +761,7 @@ def make_router(d) -> APIRouter:
         return dict(conn.execute("SELECT * FROM h1_register WHERE id = ?", (hid,)).fetchone())
 
     @r.delete("/h1/{hid}")
-    def delete_h1(hid: str, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def delete_h1(hid: str, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         x = conn.execute("SELECT medicine_name, patient FROM h1_register WHERE id = ?", (hid,)).fetchone()
         if not x:
             raise HTTPException(status_code=404, detail="Not found")
@@ -771,7 +771,7 @@ def make_router(d) -> APIRouter:
 
     # ----- Supplier dues and credit notes -----
     @r.get("/reports/suppliers")
-    def supplier_money(admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def supplier_money(admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         """Per supplier: what Tally says we owe, and returned items whose credit note hasn't come."""
         dues = dues_map(conn)
         sups = {x["id"]: x["name"] for x in conn.execute("SELECT id, name FROM suppliers")}
@@ -796,7 +796,7 @@ def make_router(d) -> APIRouter:
         return {"suppliers": rows, "dues_updated": updated or ""}
 
     @r.post("/returns-credit")
-    def credit_note(p: CreditIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def credit_note(p: CreditIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         if p.received:
             conn.executemany("UPDATE returns SET credit_status = 'received', credit_amount = ?, credit_note = ?, credit_at = ? WHERE id = ?",
                              [(p.amount.strip(), p.note.strip(), _now(), i) for i in p.ids])
@@ -816,7 +816,7 @@ def make_router(d) -> APIRouter:
         return jid
 
     @r.get("/tally/jobs")
-    def list_jobs(admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def list_jobs(admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         rows = conn.execute("SELECT id, kind, title, status, created_at, created_by, sent_at, done_at, result FROM tally_jobs"
                             " ORDER BY id DESC LIMIT 50").fetchall()
         seen = conn.execute("SELECT value FROM settings WHERE key = 'tally_items_seen_at'").fetchone()
@@ -826,7 +826,7 @@ def make_router(d) -> APIRouter:
                 "script_version": d.get("script_version", lambda: "")()}
 
     @r.get("/tally/new-medicines")
-    def new_medicines(admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def new_medicines(admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         """Medicines in Stockbook that Tally doesn't have yet (known after one sync with stock items)."""
         if not conn.execute("SELECT 1 FROM settings WHERE key = 'tally_items_seen_at'").fetchone():
             return {"known": False, "items": []}
@@ -834,7 +834,7 @@ def make_router(d) -> APIRouter:
         return {"known": True, "items": [dict(x) for x in rows]}
 
     @r.post("/tally/send-medicines")
-    def send_medicines(p: TallyItemsIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def send_medicines(p: TallyItemsIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         if not p.medicine_ids:
             raise HTTPException(status_code=400, detail="Choose the medicines to send")
         names = [x["name"] for i in p.medicine_ids[:500]
@@ -847,7 +847,7 @@ def make_router(d) -> APIRouter:
         return {"job": jid}
 
     @r.post("/tally/send-order")
-    def send_order(p: TallyOrderIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def send_order(p: TallyOrderIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         """Today's list for one supplier -> a Purchase Order in Tally."""
         sup = conn.execute("SELECT name FROM suppliers WHERE id = ?", (p.supplier_id,)).fetchone()
         if not sup:
@@ -866,19 +866,19 @@ def make_router(d) -> APIRouter:
         return {"job": jid, "number": number}
 
     @r.post("/tally/jobs/{jid}/retry")
-    def retry_job(jid: int, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def retry_job(jid: int, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         conn.execute("UPDATE tally_jobs SET status = 'waiting', result = '', sent_at = NULL, done_at = NULL WHERE id = ?", (jid,))
         d["wake_agent"](conn)
         return {"ok": True}
 
     @r.delete("/tally/jobs/{jid}")
-    def cancel_job(jid: int, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
+    def cancel_job(jid: int, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         conn.execute("DELETE FROM tally_jobs WHERE id = ? AND status != 'sent'", (jid,))
         return {"ok": True}
 
     # For the Tally computer (upload key): take the waiting jobs, then report Tally's answer
     @r.get("/tally/agent-jobs")
-    def agent_jobs(request: Request, conn: sqlite3.Connection = Depends(get_db)):
+    def agent_jobs(request: Request, conn: sqlite3.Connection = Depends(get_db, scope="function")):
         d["check_agent_key"](conn, request)
         stale = (datetime.now(timezone.utc) - timedelta(minutes=30)).isoformat()
         conn.execute("UPDATE tally_jobs SET status = 'waiting' WHERE status = 'sent' AND sent_at < ?", (stale,))  # computer went off
@@ -888,7 +888,7 @@ def make_router(d) -> APIRouter:
         return {"jobs": [dict(x) for x in rows]}
 
     @r.post("/tally/agent-jobs/result")
-    def agent_job_result(p: TallyJobResult, request: Request, conn: sqlite3.Connection = Depends(get_db)):
+    def agent_job_result(p: TallyJobResult, request: Request, conn: sqlite3.Connection = Depends(get_db, scope="function")):
         d["check_agent_key"](conn, request)
         job = conn.execute("SELECT kind, ref FROM tally_jobs WHERE id = ?", (p.id,)).fetchone()
         if not job:

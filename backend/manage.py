@@ -177,38 +177,43 @@ def cmd_restore(path: str):
     if not src.is_file():
         print(f"File not found: {src}")
         return 1
-    # Sanity check that it is a Stockbook database
+    # A private copy next to the data, with what is still in the backup's own -wal file. Only this copy is checked and used.
+    fresh = server.DB_PATH.with_name("stockbook-to-restore.db")
     try:
-        c = sqlite3.connect(str(src))
-        c.execute("SELECT count(*) FROM logs").fetchone()
-        problem = server.migrations.damage(c)
-        c.close()
-    except sqlite3.Error:
-        print("That file is not a Stockbook backup.")
-        return 1
-    if problem:
-        print("That backup is damaged, so nothing was changed. Choose an older backup.")
-        return 1
-    list_no = 0  # the number of the medicine list phones have seen: it must never be used again for another list
-    if server.DB_PATH.exists():
         try:
-            cmd_backup()  # keep a copy of the current data, just in case
+            backup.copy_db(src, fresh)
+            c = sqlite3.connect(str(fresh))
+            try:
+                c.execute("SELECT count(*) FROM logs").fetchone()
+                problem = server.migrations.damage(c)
+            finally:
+                c.close()
+        except sqlite3.Error:
+            print("That file is not a Stockbook backup. Nothing was changed.")
+            return 1
+        except OSError as e:
+            print(f"The backup could not be copied ({e}). Nothing was changed.")
+            return 1
+        if problem:
+            print("That backup is damaged, so nothing was changed. Choose an older backup.")
+            return 1
+        list_no = 0  # the number of the medicine list phones have seen: it must never be used again for another list
+        try:
             with server.open_db() as now:
                 list_no = now.execute("SELECT n FROM med_version WHERE k = 1").fetchone()[0]
-        except Exception as e:  # the data being replaced may be the damaged one: it is kept as it is, next to the new one
-            kept = server.DB_PATH.with_name(f"stockbook-before-restore-{datetime.now():%Y-%m-%d_%H%M%S}.db")
-            for suffix in ("", "-wal", "-shm"):
-                if Path(str(server.DB_PATH) + suffix).exists():
-                    shutil.copyfile(str(server.DB_PATH) + suffix, str(kept) + suffix)
-            print(f"The current data could not be backed up ({e}). It is kept as it is: {kept}")
-    # Copied next to it first: a full disk or a power cut half-way leaves the current data in place
-    fresh = server.DB_PATH.with_name("stockbook-restoring.db")
-    shutil.copyfile(str(src), str(fresh))
-    for suffix in ("-wal", "-shm"):
-        p = Path(str(server.DB_PATH) + suffix)
-        if p.exists():
-            p.unlink()
-    os.replace(fresh, server.DB_PATH)
+        except Exception:
+            pass  # the data being replaced may be the damaged one
+        try:
+            kept = backup.replace_data(server.DB_PATH, fresh, lambda: backup.keep_current(
+                server.DB_PATH, server.PHOTOS_DIR, server.DATA_DIR))
+        except backup.NotKept as e:
+            print(f"The current data could not be saved safely first ({e}). Nothing was changed.")
+            return 1
+    finally:
+        for suffix in ("", "-journal", "-wal", "-shm"):
+            Path(str(fresh) + suffix).unlink(missing_ok=True)
+    if kept:
+        print(f"The data from before is kept: {kept}")
     server.init_db()  # an older backup gets the newer columns
     with server.open_db() as conn:
         conn.execute("UPDATE med_version SET n = max(n, ?) + 1000 WHERE k = 1", (list_no,))

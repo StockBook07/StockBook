@@ -12,6 +12,7 @@ keeps the photo when it is deleted from the app.
 Which backups are kept (unless KEEP_BACKUPS sets a plain number): every backup of the last
 14, then one a week for 8 weeks, then one a month for a year — a long history in ~30 files.
 """
+import hashlib
 import json
 import os
 import shutil
@@ -146,6 +147,176 @@ def _drive_missing(path: Path) -> bool:
     return not Path(anchor).exists()
 
 
+# ---------- Safe copies ----------
+PAGES, on_pages = -1, None  # tests stop a copy in the middle with these
+
+
+class NotKept(RuntimeError):
+    """The current data could not be put aside safely, so it was not replaced."""
+
+
+def _private(path: Path):
+    try:
+        os.chmod(path, 0o600)  # a copy holds customers' names and the shop's logins: only the app's own user may read it
+    except OSError:
+        pass
+
+
+def _flush(path: Path):
+    """Wait until the file is really on the disk (also after a power cut)."""
+    fd = os.open(str(path), os.O_RDWR)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    if os.name != "nt":
+        d = os.open(str(path.parent), os.O_RDONLY)
+        try:
+            os.fsync(d)
+        finally:
+            os.close(d)
+
+
+def _new_private(path: Path):
+    path.unlink(missing_ok=True)
+    os.close(os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+
+
+def _into(src_path: Path, dst_path: Path):
+    """All of src (with what is still in its -wal file) into dst, as one step: all or nothing."""
+    src = sqlite3.connect(str(src_path), timeout=30)
+    try:
+        dst = sqlite3.connect(str(dst_path), timeout=30)
+        try:
+            with dst:
+                src.backup(dst, pages=PAGES, progress=on_pages)  # safe even while the app is running
+        finally:
+            dst.close()
+    finally:
+        src.close()
+
+
+def copy_db(src: Path, dest: Path):
+    """A private copy that gets its name only when it is complete and on the disk."""
+    part = dest.with_name(f".{dest.name}.part")
+    try:
+        _new_private(part)
+        _into(src, part)
+        _flush(part)
+        os.replace(part, dest)
+    except BaseException:
+        for end in ("", "-journal", "-wal", "-shm"):
+            Path(str(part) + end).unlink(missing_ok=True)
+        raise
+
+
+def problem_in(path: Path) -> str:
+    """What is wrong with this database file ("" = whole)."""
+    from migrations import damage
+    try:
+        conn = sqlite3.connect(str(path), timeout=30)
+        try:
+            return damage(conn)
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        return str(e)
+
+
+def _sum(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def keep_exact(db_path: Path) -> Path:
+    """The data files exactly as they are (for data too damaged for a normal backup), compared after copying."""
+    kept = db_path.with_name(f"stockbook-before-restore-{datetime.now():%Y-%m-%d_%H%M%S_%f}.db")
+    for _ in range(3):
+        same = True
+        for end in ("-wal", ""):  # the main file last: once it is there, the copy is complete
+            src, dst = Path(str(db_path) + end), Path(str(kept) + end)
+            if not src.exists():
+                dst.unlink(missing_ok=True)
+                continue
+            before = _sum(src)
+            _new_private(dst)
+            with open(src, "rb") as a, open(dst, "r+b") as b:
+                shutil.copyfileobj(a, b)
+            _flush(dst)
+            same = same and before == _sum(dst) == _sum(src)
+        if same:
+            return kept
+    for end in ("-wal", ""):
+        Path(str(kept) + end).unlink(missing_ok=True)
+    raise NotKept("The data kept changing while it was copied")
+
+
+def keep_current(db_path: Path, photos_dir: Path, data_dir: Path, local: Optional[Path] = None) -> Path:
+    """Before a restore: a normal backup that was opened and checked; if that is not possible, an exact copy."""
+    try:
+        st = run_backup(db_path, photos_dir, data_dir, local=local)
+        saved = Path(st["local_dir"]) / st["file"]
+        if not problem_in(saved):
+            return saved
+    except (OSError, sqlite3.Error):
+        pass
+    return keep_exact(db_path)
+
+
+def _version(conn) -> Optional[int]:
+    try:
+        return conn.execute("PRAGMA data_version").fetchone()[0]
+    except sqlite3.DatabaseError:
+        return None  # not readable at all
+
+
+def replace_data(db_path: Path, new: Path, keep) -> Optional[Path]:
+    """Put the database `new` in place of the current one, after keep() has put the current one aside.
+    Stopped at any moment, the data is either all old or all new. Returns where the old data is."""
+    kept = None
+    if db_path.exists():
+        watch = sqlite3.connect(str(db_path), timeout=30)
+        try:
+            for _ in range(5):
+                before = _version(watch)
+                try:
+                    kept = keep()
+                except NotKept:
+                    raise
+                except Exception as e:
+                    raise NotKept(str(e)) from e
+                if _version(watch) == before:
+                    break  # nothing was saved meanwhile, so nothing is missing in the copy
+            else:
+                raise NotKept("The data kept changing. Stop the app first")
+        finally:
+            watch.close()
+    try:
+        _into(new, db_path)
+    except sqlite3.DatabaseError as e:
+        if getattr(e, "sqlite_errorcode", 0) & 0xFF not in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+            raise
+        # Too damaged to be written into: the new file takes its place. Its old -wal goes first (it is in the kept
+        # copy), so it can never be mixed into the new data.
+        fresh = db_path.with_name("stockbook-restoring.db")
+        try:
+            copy_db(new, fresh)
+            for end in ("-wal", "-shm"):
+                Path(str(db_path) + end).unlink(missing_ok=True)
+            os.replace(fresh, db_path)
+            _flush(db_path)
+        finally:
+            fresh.unlink(missing_ok=True)
+    _private(db_path)
+    problem = problem_in(db_path)
+    if problem:
+        raise RuntimeError(f"The restored data is not whole ({problem}). The data from before is kept: {kept}")
+    return kept
+
+
 def run_backup(db_path: Path, photos_dir: Path, data_dir: Path, local: Optional[Path] = None) -> dict:
     """local: where the copies go (another shop on the same server keeps its own in its own folder)."""
     now = datetime.now()
@@ -154,12 +325,9 @@ def run_backup(db_path: Path, photos_dir: Path, data_dir: Path, local: Optional[
     local = local or local_dir()
     local.mkdir(parents=True, exist_ok=True)
     dest = local / name
-    src = sqlite3.connect(str(db_path))
-    dst = sqlite3.connect(str(dest))
-    with dst:
-        src.backup(dst)  # safe even while the app is running
-    src.close()
-    dst.close()
+    copy_db(db_path, dest)
+    for f in local.glob("stockbook-*.db"):  # earlier versions left them readable for others on the server
+        _private(f)
     keep = keep_count()
     _prune(local, keep)
     photos = _sync_photos(photos_dir, local / "photos", link=True)

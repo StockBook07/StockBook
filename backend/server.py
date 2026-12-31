@@ -406,6 +406,12 @@ class StockConn(sqlite3.Connection):
     """A database connection that remembers the last activity it logged (to attach what changed to it)."""
     last_activity: Optional[int] = None
 
+    def commit(self):
+        changed = self.total_changes
+        super().commit()
+        if changed:  # also a part saved in the middle of a request: it must never be sent again by itself
+            _something_saved()
+
 
 def connect() -> sqlite3.Connection:
     conn = sqlite3.connect(str(shop_db()), timeout=15, check_same_thread=False, factory=StockConn)
@@ -434,8 +440,6 @@ def open_db():
         changed = conn.total_changes
         conn.commit()
         req = _SAVING_REQUEST.get()
-        if changed and req is not None:
-            req["saved"] = True
         if changed and req is not None and not req.get("quiet"):
             req["told"] = True
             _changed()
@@ -463,9 +467,25 @@ def _quiet_request():
         req["quiet"] = True
 
 
-def get_db():
+class AlreadyDone(Exception):
+    """This change was done before: only its answer got lost on the way."""
+
+
+def get_db(request: Request):
+    """Used with scope="function": the changes are on the disk BEFORE the answer goes out, so "saved" is always true.
+    A change from a phone's waiting list carries its own key (offlineQueue.js). The key is saved together with the
+    change, so the same change arriving again is recognised and not done twice."""
+    key = "" if request.method == "GET" else request.headers.get("X-Stockbook-Change", "").strip()[:80]
     with open_db() as conn:
+        key = key if key and migrations.columns(conn, "done_changes") else ""  # a database that could not be updated
+        if key and conn.execute("SELECT 1 FROM done_changes WHERE key = ?", (key,)).fetchone():
+            raise AlreadyDone()
         yield conn
+        if key and conn.total_changes:
+            try:
+                conn.execute("INSERT INTO done_changes (key, done_at) VALUES (?, ?)", (key, datetime.now(timezone.utc).isoformat()))
+            except sqlite3.IntegrityError:  # sent twice at the same moment: the other one was quicker, this one is undone
+                raise AlreadyDone()
 
 
 ACCOUNTS = -1  # accounts.db in NOT_UPDATED
@@ -1073,7 +1093,7 @@ def new_id() -> str:
     return str(uuid.uuid4())
 
 
-def get_current_user(request: Request, conn: sqlite3.Connection = Depends(get_db)) -> dict:
+def get_current_user(request: Request, conn: sqlite3.Connection = Depends(get_db, scope="function")) -> dict:
     auth_header = request.headers.get("Authorization", "")
     token = auth_header[7:] if auth_header.startswith("Bearer ") else request.cookies.get("access_token")
     if not token:
@@ -1197,7 +1217,7 @@ def master_log(who: dict, action: str, detail: str = ""):
         logger.exception("Could not write the Master log")
 
 
-def require_owner(request: Request, conn: sqlite3.Connection = Depends(get_db)) -> dict:
+def require_owner(request: Request, conn: sqlite3.Connection = Depends(get_db, scope="function")) -> dict:
     """The server's own settings (updates, disk, health alerts, all shops). Once Stockbook Master is
     set up: only Master. Before that: the admins of the server owner's shop (shop 1).
     Other shops' admins manage only their own shop."""
@@ -1223,7 +1243,7 @@ def is_owner(request: Request, user: Optional[dict] = None) -> bool:
     return (not shops.has_master() and shops.current() == shops.MAIN and bool(user) and user.get("role") == "admin")
 
 
-def _admin_or_master(request: Request, conn: sqlite3.Connection = Depends(get_db)) -> dict:
+def _admin_or_master(request: Request, conn: sqlite3.Connection = Depends(get_db, scope="function")) -> dict:
     """A shop's admin, or Master (Master works on shop 1's settings, e.g. the photo-reading key)."""
     return _master_of(request) or require_admin(get_current_user(request, conn))
 
@@ -1568,7 +1588,7 @@ def logout(request: Request, response: Response):
 
 @api_router.get("/auth/me")
 def me(request: Request, response: Response, user: dict = Depends(get_current_user),
-       conn: sqlite3.Connection = Depends(get_db)):
+       conn: sqlite3.Connection = Depends(get_db, scope="function")):
     out = {"id": user["id"], "username": user["username"], "name": user["name"], "role": user["role"],
            "shop": _shop_info(user), "must_change": user.get("must_change", False)}
     if not getattr(request.state, "sid", None):
@@ -1888,13 +1908,13 @@ def _save_owner(conn: sqlite3.Connection, admin: dict, d: dict, request: Request
 
 
 @api_router.get("/shop-owner")
-def shop_owner(admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def shop_owner(admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     return _owner_details(conn, admin["id"])
 
 
 @api_router.post("/shop-owner")
 def change_shop_owner(p: ShopOwnerIn, request: Request, response: Response, admin: dict = Depends(require_admin),
-                      conn: sqlite3.Connection = Depends(get_db)):
+                      conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Saves at once when the email is already theirs; otherwise a code goes to the new email first."""
     d = {"name": shops.clean_person(p.name), "mobile": shops.clean_mobile(p.mobile), "shop_name": shops.clean_shop_name(p.shop_name),
          "email": shops.clean_email(p.email), "username": shops.clean_username(p.username)}
@@ -1923,7 +1943,7 @@ def change_shop_owner(p: ShopOwnerIn, request: Request, response: Response, admi
 
 @api_router.post("/shop-owner/verify")
 def verify_shop_owner(p: ShopOwnerCodeIn, request: Request, response: Response, admin: dict = Depends(require_admin),
-                      conn: sqlite3.Connection = Depends(get_db)):
+                      conn: sqlite3.Connection = Depends(get_db, scope="function")):
     try:
         d = shops.check_code(p.email, f"owner:{shops.current()}:{admin['id']}", p.code)
     except ValueError as e:
@@ -1973,14 +1993,14 @@ class SignupOpenIn(BaseModel):
 
 
 @api_router.put("/owner/signup")
-def owner_signup_open(p: SignupOpenIn, admin: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db)):
+def owner_signup_open(p: SignupOpenIn, admin: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     _put_settings(conn, {"signup_open": "1" if p.open else "0"})
     log_activity(conn, admin, "New shop sign-up", "open" if p.open else "closed")
     return {"open": p.open}
 
 
 @api_router.put("/owner/shops/{sid}")
-def owner_change_shop(sid: int, p: ShopChange, admin: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db)):
+def owner_change_shop(sid: int, p: ShopChange, admin: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     s = shops.get(sid, fresh=True)
     if not s:
         raise HTTPException(status_code=404, detail="Shop not found")
@@ -2095,7 +2115,7 @@ def master_setup_state():
 
 
 @api_router.post("/master/setup")
-def master_setup(p: MasterSetupIn, request: Request, conn: sqlite3.Connection = Depends(get_db)):
+def master_setup(p: MasterSetupIn, request: Request, conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Made once, by an admin of the owner's shop (shop 1). From then on the server and all shops
     are managed only from Stockbook Master."""
     user = get_current_user(request, conn)
@@ -2782,7 +2802,7 @@ def _other_user(conn: sqlite3.Connection, user_id: str, admin: dict) -> dict:
 
 
 @api_router.get("/users", response_model=List[UserOut])
-def list_users(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def list_users(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     last = devices.last_logins(shops.current())
     contacts = shops.contacts_of(shops.current())
     now = datetime.now(timezone.utc).isoformat()
@@ -2802,7 +2822,7 @@ def list_users(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depe
 
 
 @api_router.post("/users", response_model=UserOut)
-def create_user(payload: UserCreate, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def create_user(payload: UserCreate, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     username, mobile = payload.username.strip(), ""
     if payload.mobile is not None:  # the form with a box each: number, username and password, nothing mixed
         mobile, username = shops.clean_mobile(payload.mobile), shops.clean_username(username)
@@ -2856,7 +2876,7 @@ def create_user(payload: UserCreate, admin: dict = Depends(require_admin), conn:
 
 @api_router.post("/users/{user_id}/reset-password")
 def reset_user_password(user_id: str, p: UserResetIn, request: Request, admin: dict = Depends(require_admin),
-                        conn: sqlite3.Connection = Depends(get_db)):
+                        conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """The owner sets a new password for someone, who then logs in with exactly that one. They are logged out everywhere; entries waiting on their phone stay theirs and are sent after they
     log in again."""
     _check_admin_password(request, admin, p.admin_password, conn)
@@ -2873,7 +2893,7 @@ def reset_user_password(user_id: str, p: UserResetIn, request: Request, admin: d
 
 @api_router.post("/auth/password")
 def change_my_password(p: MyPasswordIn, request: Request, response: Response, user: dict = Depends(get_current_user),
-                       conn: sqlite3.Connection = Depends(get_db)):
+                       conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """The shop owner changes their own password. Other devices are logged out; this one stays logged in."""
     if user["role"] != "admin":
         raise HTTPException(status_code=403, detail=OWNER_SETS_PASSWORD)
@@ -2906,7 +2926,7 @@ def change_my_password(p: MyPasswordIn, request: Request, response: Response, us
 @api_router.put("/users/{user_id}/password")
 def reset_password(user_id: str, payload: PasswordReset, request: Request, response: Response,
                    admin: dict = Depends(require_admin),
-                   conn: sqlite3.Connection = Depends(get_db)):
+                   conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Older app screens: a new password for someone, now only with the owner's own password typed again."""
     if user_id == admin["id"]:
         return change_my_password(MyPasswordIn(current_password=payload.admin_password or "", new_password=payload.password),
@@ -2918,7 +2938,7 @@ def reset_password(user_id: str, payload: PasswordReset, request: Request, respo
 
 @api_router.post("/users/{user_id}/block")
 def block_user(user_id: str, p: AdminRecheckIn, request: Request, admin: dict = Depends(require_admin),
-               conn: sqlite3.Connection = Depends(get_db)):
+               conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """The login can't be used (on any device) until unblocked. Its entries and history stay."""
     _check_admin_password(request, admin, p.admin_password, conn)
     u = _other_user(conn, user_id, admin)
@@ -2931,7 +2951,7 @@ def block_user(user_id: str, p: AdminRecheckIn, request: Request, admin: dict = 
 
 @api_router.post("/users/{user_id}/unblock")
 def unblock_user(user_id: str, request: Request, admin: dict = Depends(require_admin),
-                 conn: sqlite3.Connection = Depends(get_db)):
+                 conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Unblocks the login and clears the wait after too many wrong passwords."""
     u = _other_user(conn, user_id, admin)
     conn.execute("UPDATE users SET blocked_at = NULL WHERE id = ?", (user_id,))
@@ -2943,7 +2963,7 @@ def unblock_user(user_id: str, request: Request, admin: dict = Depends(require_a
 
 
 @api_router.get("/users/{user_id}/history")
-def user_history(user_id: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def user_history(user_id: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Logins (right and wrong passwords) and password changes of one person. Never shows a password."""
     u = row(conn.execute("SELECT id, name FROM users WHERE id = ?", (user_id,)).fetchone())
     if not u:
@@ -2957,7 +2977,7 @@ def user_history(user_id: str, admin: dict = Depends(require_admin), conn: sqlit
 
 
 @api_router.delete("/users/{user_id}")
-def delete_user(user_id: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def delete_user(user_id: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     if user_id == admin["id"]:
         raise HTTPException(status_code=400, detail="Cannot delete yourself")
     who = conn.execute("SELECT name, username FROM users WHERE id = ?", (user_id,)).fetchone()
@@ -2971,7 +2991,7 @@ def delete_user(user_id: str, admin: dict = Depends(require_admin), conn: sqlite
 
 # ---------- Suppliers ----------
 @api_router.get("/suppliers", response_model=List[SupplierOut])
-def list_suppliers(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def list_suppliers(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     found = conn.execute("SELECT id, name, phone, deals_in FROM suppliers").fetchall()
     return [_supplier_out(r) for r in sorted(found, key=lambda r: natural_key(r["name"]))]
 
@@ -3016,7 +3036,7 @@ def _get_or_create_supplier(conn: sqlite3.Connection, name: str) -> Optional[str
 
 
 @api_router.post("/suppliers", response_model=SupplierOut)
-def create_supplier(payload: SupplierIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def create_supplier(payload: SupplierIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     name = payload.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Name required")
@@ -3040,7 +3060,7 @@ def _clean_phone(phone: str) -> str:
 
 
 @api_router.put("/suppliers/{supplier_id}", response_model=SupplierOut)
-def update_supplier(supplier_id: str, payload: SupplierUpdate, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def update_supplier(supplier_id: str, payload: SupplierUpdate, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     cur = conn.execute("SELECT id, name, phone, deals_in FROM suppliers WHERE id = ?", (supplier_id,)).fetchone()
     if not cur:
         raise HTTPException(status_code=404, detail="Supplier not found")
@@ -3070,7 +3090,7 @@ def update_supplier(supplier_id: str, payload: SupplierUpdate, admin: dict = Dep
 
 
 @api_router.delete("/suppliers/{supplier_id}")
-def delete_supplier(supplier_id: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def delete_supplier(supplier_id: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     who = conn.execute("SELECT name FROM suppliers WHERE id = ?", (supplier_id,)).fetchone()
     cur = conn.execute("DELETE FROM suppliers WHERE id = ?", (supplier_id,))
     if cur.rowcount == 0:
@@ -3088,7 +3108,7 @@ def delete_supplier(supplier_id: str, admin: dict = Depends(require_admin), conn
 
 
 @api_router.post("/suppliers/{supplier_id}/merge")
-def merge_supplier(supplier_id: str, payload: SupplierMerge, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def merge_supplier(supplier_id: str, payload: SupplierMerge, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Merge two suppliers that are really the same (e.g. an old and a '(NEW)' Tally ledger).
     Everything under supplier_id moves to into_id, then supplier_id is deleted."""
     keep = payload.into_id
@@ -3243,7 +3263,7 @@ def _medicine_where(q: Optional[str], show: Optional[str]) -> tuple:
 
 @api_router.get("/medicines", response_model=List[MedicineOut])
 def list_medicines(response: Response, q: Optional[str] = None, show: Optional[str] = None, limit: int = 500, offset: int = 0,
-                   _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+                   _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     where, params = _medicine_where(q, show)
     total = conn.execute("SELECT COUNT(*) FROM medicines m" + where, params).fetchone()[0]
     response.headers["X-Total-Count"] = str(total)
@@ -3252,7 +3272,7 @@ def list_medicines(response: Response, q: Optional[str] = None, show: Optional[s
 
 
 @api_router.get("/medicines/counts")
-def medicine_counts(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def medicine_counts(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     r = conn.execute("SELECT COUNT(*), SUM(default_supplier_id IS NULL) FROM medicines").fetchone()
     return {"total": r[0] or 0, "unassigned": r[1] or 0, "assigned": (r[0] or 0) - (r[1] or 0)}
 
@@ -3345,7 +3365,7 @@ def _sample(names: List[str]) -> str:
 
 
 @api_router.post("/medicines/bulk-delete")
-def bulk_delete_medicines(sel: MedicineSelection, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def bulk_delete_medicines(sel: MedicineSelection, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     batch, names = _forget_medicines(conn, _selected_ids(conn, sel), admin)
     log_activity(conn, admin, f"Deleted {len(names)} medicines", _sample(names))
     return {"deleted": len(names), "undo_token": batch}
@@ -3356,7 +3376,7 @@ class UndoIn(BaseModel):
 
 
 @api_router.post("/medicines/undo-delete")
-def undo_delete_medicines(payload: UndoIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def undo_delete_medicines(payload: UndoIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     n = _restore_deleted(conn, payload.undo_token)
     if not n:
         raise HTTPException(status_code=404, detail="Already brought back")
@@ -3365,7 +3385,7 @@ def undo_delete_medicines(payload: UndoIn, admin: dict = Depends(require_admin),
 
 
 @api_router.get("/medicines/deleted")
-def recently_deleted_medicines(limit: int = 30, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def recently_deleted_medicines(limit: int = 30, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Deletes that can be brought back, newest first: one entry per delete."""
     out = rows(conn.execute(
         "SELECT batch, MAX(deleted_at) AS deleted_at, MAX(deleted_by) AS deleted_by, COUNT(*) AS count, "
@@ -3418,7 +3438,7 @@ def _duplicate_keys(conn: sqlite3.Connection) -> tuple:
 
 
 @api_router.get("/medicines/duplicates")
-def find_duplicates(limit: int = 100, offset: int = 0, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def find_duplicates(limit: int = 100, offset: int = 0, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Groups of medicines whose names have the same letters and digits ("ARIP-MT 2" / "ARIP MT 2"),
     then groups that differ only by TAB / CAP ("STROMAXX-500 (TAB)" / "STROMAXX 500") — those are
     marked similar: check before merging. The suggested one to keep comes first."""
@@ -3471,7 +3491,7 @@ def _merge_groups(conn: sqlite3.Connection, groups: list, actor: str, batch: str
 
 
 @api_router.post("/medicines/merge")
-def merge_medicines(payload: MergeIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def merge_medicines(payload: MergeIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Merge duplicates into the one kept: their suppliers, board entries and barcodes move to it, and
     their names are not added again by Tally sync. Can be undone (Recently deleted)."""
     batch = secrets.token_urlsafe(12)
@@ -3527,7 +3547,7 @@ def _auto_dedupe_shop():
 
 
 @api_router.post("/medicines/bulk-supplier")
-def bulk_set_supplier(sel: MedicineSelection, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def bulk_set_supplier(sel: MedicineSelection, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Set the default supplier of many medicines at once (kept by later Tally syncs)."""
     if sel.supplier_id and not conn.execute("SELECT 1 FROM suppliers WHERE id = ?", (sel.supplier_id,)).fetchone():
         raise HTTPException(status_code=404, detail="Supplier not found")
@@ -3575,7 +3595,7 @@ def _qty_hidden(conn: sqlite3.Connection) -> dict:
 
 
 @api_router.get("/quantities")
-def quantity_memory(kind: Optional[str] = None, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def quantity_memory(kind: Optional[str] = None, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """A QTY box's own memory: quantities typed before in that kind of box, not tied to any item.
     Most used first, then most recent. A removed suggestion only comes back if it's typed again later."""
     kinds = [kind] if kind in _QTY_SOURCES else list(_QTY_SOURCES)
@@ -3613,7 +3633,7 @@ def _company_hidden(conn: sqlite3.Connection) -> dict:
 
 
 @api_router.get("/companies")
-def company_memory(user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def company_memory(user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """The Company boxes' own memory: company names from the Medicine Database and every company typed
     before (noted items, return lists, unsorted items). Most used first, then most recent."""
     hidden = _company_hidden(conn)
@@ -3645,7 +3665,7 @@ class CompanyHideIn(BaseModel):
 
 
 @api_router.post("/companies/hide")
-def hide_company(payload: CompanyHideIn, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def hide_company(payload: CompanyHideIn, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Remove a suggestion (×) from the Company boxes' memory (the Medicine Database keeps the company)."""
     k = " ".join((payload.company or "").split()).lower()
     if not k:
@@ -3664,7 +3684,7 @@ def _company_key(name: Optional[str]) -> str:
 
 
 @api_router.get("/companies/all")
-def all_companies(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def all_companies(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Settings > Companies: every company name in use, with how many medicines / items have it,
     number-wise A to Z. Spellings that differ only in capitals or spaces are one company."""
     found: dict = {}  # key -> {"name", "count", "spellings": {text: count}}
@@ -3687,7 +3707,7 @@ class CompanyRenameIn(BaseModel):
 
 
 @api_router.post("/companies/rename")
-def rename_company(payload: CompanyRenameIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def rename_company(payload: CompanyRenameIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Correct a company name everywhere: Medicine Database, noted items, return lists and unsorted items.
     Renaming to a name already in use joins the two."""
     old_k = _company_key(payload.old)
@@ -3720,7 +3740,7 @@ class QtyHideIn(BaseModel):
 
 
 @api_router.post("/quantities/hide")
-def hide_quantity(payload: QtyHideIn, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def hide_quantity(payload: QtyHideIn, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Remove a suggestion (×) from one QTY box's memory."""
     if payload.kind not in _QTY_SOURCES:
         raise HTTPException(status_code=400, detail="Unknown box")
@@ -4035,7 +4055,7 @@ SUGGEST_LIMIT = 150  # medicine names suggested at most (the list scrolls)
 
 
 @api_router.get("/medicines/names")
-def medicine_names(v: str = "", user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def medicine_names(v: str = "", user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Every medicine name (and company), for searching on the phone itself while typing — instant,
     no waiting for the internet. v: the version the phone has; nothing is sent when it is still current."""
     admin = user.get("role") == "admin"
@@ -4047,7 +4067,7 @@ def medicine_names(v: str = "", user: dict = Depends(get_current_user), conn: sq
 
 
 @api_router.get("/medicines/suggest")
-def suggest_medicines(q: str = "", returns: bool = False, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def suggest_medicines(q: str = "", returns: bool = False, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     t0 = time.perf_counter()
     try:
         return _suggest_medicines(q, returns, user, conn)
@@ -4100,7 +4120,7 @@ def _suggest_medicines(q: str, returns: bool, user: dict, conn: sqlite3.Connecti
 
 
 @api_router.get("/medicines/{medicine_id}/return-details")
-def medicine_return_details(medicine_id: str, _: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def medicine_return_details(medicine_id: str, _: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Item Return List: the MRP and packing to fill in for the medicine just chosen."""
     return _return_details(conn, [medicine_id])[medicine_id]
 
@@ -4115,7 +4135,7 @@ def pack_of(quantity: str) -> str:
 
 
 @api_router.get("/find")
-def find_everything(q: str = "", user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def find_everything(q: str = "", user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """One search box for the whole app: medicines, items noted in the last 2 weeks, suppliers,
     credit-book customers, customer orders and return lists. Employees never see supplier info."""
     out = {"medicines": [], "items": [], "suppliers": [], "customers": [], "orders": [], "returns": []}
@@ -4192,7 +4212,7 @@ def _return_details(conn: sqlite3.Connection, ids: List[str]) -> dict:
 
 
 @api_router.post("/medicines", response_model=MedicineOut)
-def create_medicine(payload: MedicineIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def create_medicine(payload: MedicineIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     name = clean_med_name(payload.name)
     if not name:
         raise HTTPException(status_code=400, detail="Name required")
@@ -4252,14 +4272,14 @@ def _remember_price(conn: sqlite3.Connection, medicine_id: Optional[str], mrp: O
 
 
 @api_router.get("/medicines/{medicine_id}/mrps")
-def medicine_mrps(medicine_id: str, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def medicine_mrps(medicine_id: str, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Every MRP this medicine has had, newest first."""
     return rows(conn.execute("SELECT id, mrp, set_at, by_name, source FROM medicine_mrps WHERE medicine_id = ? "
                              "ORDER BY set_at DESC, id DESC", (medicine_id,)))
 
 
 @api_router.delete("/medicines/{medicine_id}/mrps/{mrp_id}")
-def delete_medicine_mrp(medicine_id: str, mrp_id: int, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def delete_medicine_mrp(medicine_id: str, mrp_id: int, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Remove a wrong MRP from the history (if it was the current one, the one before becomes current)."""
     r = conn.execute("SELECT mrp FROM medicine_mrps WHERE id = ? AND medicine_id = ?", (mrp_id, medicine_id)).fetchone()
     if not r:
@@ -4274,7 +4294,7 @@ def delete_medicine_mrp(medicine_id: str, mrp_id: int, admin: dict = Depends(req
 
 
 @api_router.put("/medicines/{medicine_id}", response_model=MedicineOut)
-def update_medicine(medicine_id: str, payload: MedicineIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def update_medicine(medicine_id: str, payload: MedicineIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     name = clean_med_name(payload.name)
     if not name:
         raise HTTPException(status_code=400, detail="Name required")
@@ -4305,7 +4325,7 @@ def update_medicine(medicine_id: str, payload: MedicineIn, admin: dict = Depends
 
 
 @api_router.delete("/medicines/{medicine_id}")
-def delete_medicine(medicine_id: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def delete_medicine(medicine_id: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     batch, names = _forget_medicines(conn, [medicine_id], admin)
     if not names:
         raise HTTPException(status_code=404, detail="Not found")
@@ -4448,7 +4468,7 @@ def _import_rows(conn: sqlite3.Connection, triples: list) -> dict:
 
 
 @api_router.post("/medicines/import/csv")
-def import_csv(file: UploadFile = File(...), _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def import_csv(file: UploadFile = File(...), _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     text = file.file.read().decode("utf-8-sig", errors="ignore")
     all_rows = list(csv.reader(io.StringIO(text)))
     if not all_rows:
@@ -4459,7 +4479,7 @@ def import_csv(file: UploadFile = File(...), _: dict = Depends(require_admin), c
 
 
 @api_router.post("/medicines/import/xlsx")
-def import_xlsx(file: UploadFile = File(...), _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def import_xlsx(file: UploadFile = File(...), _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Looks through every sheet and uses the best one: a sheet with item + supplier
     columns if there is one (most rows wins), otherwise a sheet with just item names."""
     from openpyxl import load_workbook
@@ -4520,7 +4540,7 @@ def _save_file_rates(conn: sqlite3.Connection, admin: dict, rows: list) -> int:
 
 
 @api_router.post("/medicines/import/file")
-def import_file(file: UploadFile = File(...), admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def import_file(file: UploadFile = File(...), admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Any item list: Excel (.xlsx / old .xls), CSV, or a Marg / Busy report (title rows on top are fine).
     A purchase register with rates also fills the supplier rates."""
     raw = file.file.read(IMPORT_FILE_LIMIT + 1)
@@ -4555,7 +4575,7 @@ def import_file(file: UploadFile = File(...), admin: dict = Depends(require_admi
 
 
 @api_router.post("/medicines/import/paste")
-def import_paste(payload: PasteImport, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def import_paste(payload: PasteImport, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     lines = [l for l in payload.text.splitlines() if l.strip()]
     if not lines:
         return _import_rows(conn, [])
@@ -4570,7 +4590,7 @@ def import_tally(
     file: UploadFile = File(...),
     update_defaults: bool = Form(False),
     _: dict = Depends(require_admin),
-    conn: sqlite3.Connection = Depends(get_db),
+    conn: sqlite3.Connection = Depends(get_db, scope="function"),
 ):
     """Learn which items come from which party, from Tally Prime purchase bills (XML export).
 
@@ -4886,7 +4906,7 @@ def run_tally_sync() -> dict:
 
 
 @api_router.get("/tally/settings")
-def get_tally_settings(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def get_tally_settings(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     out = _get_settings(conn, list(TALLY_DEFAULTS))
     out["tally_running"] = _tally_lock.locked()
     out["tally_progress"] = _tally_progress["text"]
@@ -4895,7 +4915,7 @@ def get_tally_settings(_: dict = Depends(require_admin), conn: sqlite3.Connectio
 
 
 @api_router.put("/tally/settings")
-def put_tally_settings(payload: TallySettingsIn, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def put_tally_settings(payload: TallySettingsIn, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     url = payload.tally_url.strip() or TALLY_DEFAULTS["tally_url"]
     if not url.startswith(("http://", "https://")):
         url = "http://" + url
@@ -5097,7 +5117,7 @@ def _own_log_or_admin(conn: sqlite3.Connection, log_id: str, user: dict) -> dict
 
 
 @api_router.post("/logs/{log_id}/photo")
-def upload_log_photo(log_id: str, file: UploadFile = File(...), user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def upload_log_photo(log_id: str, file: UploadFile = File(...), user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Attach a photo of the medicine (employees: only to their own entries). Replaces any earlier photo."""
     log = _own_log_or_admin(conn, log_id, user)
     ext = PHOTO_TYPES.get((file.content_type or "").lower())
@@ -5116,7 +5136,7 @@ def upload_log_photo(log_id: str, file: UploadFile = File(...), user: dict = Dep
 
 
 @api_router.get("/logs/{log_id}/photo")
-def get_log_photo(log_id: str, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def get_log_photo(log_id: str, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     log = _own_log_or_admin(conn, log_id, user)
     path = shop_photos() / Path(log["photo"] or "").name if log["photo"] else None
     if not path or not path.is_file():
@@ -5125,7 +5145,7 @@ def get_log_photo(log_id: str, user: dict = Depends(get_current_user), conn: sql
 
 
 @api_router.delete("/logs/{log_id}/photo")
-def delete_log_photo(log_id: str, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def delete_log_photo(log_id: str, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     log = _own_log_or_admin(conn, log_id, user)
     conn.execute("UPDATE logs SET photo = NULL WHERE id = ?", (log_id,))
     _remove_photo_file(log["photo"])
@@ -5133,7 +5153,7 @@ def delete_log_photo(log_id: str, user: dict = Depends(get_current_user), conn: 
 
 
 @api_router.post("/logs")
-def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     name = clean_med_name(payload.medicine_name)
     if not name:
         raise HTTPException(status_code=400, detail="Medicine name required")
@@ -5225,7 +5245,7 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
 
 
 @api_router.get("/logs")
-def list_logs(date: Optional[str] = None, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def list_logs(date: Optional[str] = None, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     if not date or date == today_str():
         _carry_forward(conn)
     sql, params = "SELECT * FROM logs WHERE date = ?", [date or today_str()]
@@ -5241,7 +5261,7 @@ def list_logs(date: Optional[str] = None, user: dict = Depends(get_current_user)
 
 @api_router.get("/logs/same")
 def same_on_board(medicine_name: str = "", medicine_id: Optional[str] = None, user: dict = Depends(get_current_user),
-                  conn: sqlite3.Connection = Depends(get_db)):
+                  conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Before noting an item: is the same medicine already on today's list and not ordered yet?
     (so it isn't noted twice). mine = the person asking noted it (they may change its quantity)."""
     key = search_key(medicine_name)
@@ -5273,7 +5293,7 @@ class UrgentIn(BaseModel):
 
 
 @api_router.put("/logs/{log_id}/urgent")
-def set_log_urgent(log_id: str, payload: UrgentIn, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def set_log_urgent(log_id: str, payload: UrgentIn, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     log = _own_log_or_admin(conn, log_id, user)
     if payload.urgent and not _urgent_on(conn):
         raise HTTPException(status_code=400, detail="Urgent is turned off in Settings")
@@ -5286,7 +5306,7 @@ def set_log_urgent(log_id: str, payload: UrgentIn, user: dict = Depends(get_curr
 
 
 @api_router.get("/logs/feed")
-def logs_feed(since: Optional[str] = None, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def logs_feed(since: Optional[str] = None, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """New items since a time, for notifications on the admin's phone/computer."""
     now = datetime.now(timezone.utc).isoformat()
     if not since:
@@ -5331,7 +5351,7 @@ def _learn_supplier(conn: sqlite3.Connection, log: dict, supplier_id: str) -> tu
 
 
 @api_router.put("/logs/{log_id}/assign")
-def assign_log_supplier(log_id: str, payload: LogAssignSupplier, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def assign_log_supplier(log_id: str, payload: LogAssignSupplier, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     log = _get_log(conn, log_id)
     if not log:
         raise HTTPException(status_code=404, detail="Not found")
@@ -5381,7 +5401,7 @@ def assign_log_supplier(log_id: str, payload: LogAssignSupplier, admin: dict = D
 
 
 @api_router.post("/logs/{log_id}/suppliers")
-def add_log_supplier(log_id: str, payload: LogSupplierAdd, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def add_log_supplier(log_id: str, payload: LogSupplierAdd, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Also show this item in another supplier's list. The medicine remembers this supplier too
     (and takes it as default only if it had none)."""
     log = _get_log(conn, log_id)
@@ -5399,7 +5419,7 @@ def add_log_supplier(log_id: str, payload: LogSupplierAdd, _: dict = Depends(req
 
 
 @api_router.delete("/logs/{log_id}/suppliers/{supplier_id}")
-def remove_log_supplier(log_id: str, supplier_id: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def remove_log_supplier(log_id: str, supplier_id: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Take the item out of one supplier's list. If that was its last list, the item is deleted."""
     log = _get_log(conn, log_id)
     if not log:
@@ -5417,7 +5437,7 @@ def remove_log_supplier(log_id: str, supplier_id: str, admin: dict = Depends(req
 
 
 @api_router.put("/logs/{log_id}/order")
-def set_log_ordered(log_id: str, payload: LogOrder, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def set_log_ordered(log_id: str, payload: LogOrder, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Tick (supplier_id) or untick (null) 'ordered'. In the other supplier lists the
     item then shows as crossed out with 'ordered to <supplier>'."""
     log = _get_log(conn, log_id)
@@ -5444,7 +5464,7 @@ class LogOrderBulk(BaseModel):
 
 
 @api_router.post("/logs/order-bulk")
-def set_logs_ordered_bulk(payload: LogOrderBulk, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def set_logs_ordered_bulk(payload: LogOrderBulk, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Select all in a supplier's column: tick (or untick) every item there in one go.
     Items already ordered to another supplier are left as they are."""
     sup = conn.execute("SELECT name FROM suppliers WHERE id = ?", (payload.supplier_id,)).fetchone()
@@ -5471,7 +5491,7 @@ def set_logs_ordered_bulk(payload: LogOrderBulk, admin: dict = Depends(require_a
 
 
 @api_router.put("/logs/{log_id}")
-def update_log(log_id: str, payload: LogUpdate, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def update_log(log_id: str, payload: LogUpdate, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Change a noted item. Employees can change their own items (name, quantity left, section);
     the admin can change any item, and the quantity to order."""
     is_admin = user.get("role") == "admin"
@@ -5540,7 +5560,7 @@ def _day_logs_with_suppliers(conn: sqlite3.Connection, date: Optional[str]) -> L
 
 
 @api_router.delete("/logs")
-def delete_logs_bulk(date: Optional[str] = None, supplier_id: Optional[str] = None, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def delete_logs_bulk(date: Optional[str] = None, supplier_id: Optional[str] = None, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Clear a day: everything, the Unassigned column (supplier_id='unassigned'), or one
     supplier's list. Clearing a supplier's list removes items from that list only; an item
     that was in no other list is deleted."""
@@ -5577,7 +5597,7 @@ def _bulk_clear(conn: sqlite3.Connection, logs: List[dict], day: str, supplier_i
 
 
 @api_router.delete("/logs/{log_id}")
-def delete_log(log_id: str, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def delete_log(log_id: str, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     sql, params = "SELECT id FROM logs WHERE id = ?", [log_id]
     if user.get("role") != "admin":
         sql += " AND added_by_id = ?"
@@ -5821,7 +5841,7 @@ def _return_for(user: dict, r: Optional[dict]) -> Optional[dict]:
 
 
 @api_router.get("/returns")
-def list_returns(status: str = "pending", days: int = 60, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def list_returns(status: str = "pending", days: int = 60, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     lists = _pending_lists(conn)
     if user.get("role") != "admin":  # lists by number (List 1, List 2 …), no supplier names
         found = [_with_list_no(conn, r, lists) for r in rows(conn.execute(
@@ -5839,7 +5859,7 @@ def list_returns(status: str = "pending", days: int = 60, user: dict = Depends(g
 
 
 @api_router.get("/returns/suppliers")
-def return_suppliers(user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def return_suppliers(user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Supplier names to choose from (names only). Admin only: employees don't pick a supplier."""
     if user.get("role") != "admin":
         return []
@@ -5847,7 +5867,7 @@ def return_suppliers(user: dict = Depends(get_current_user), conn: sqlite3.Conne
 
 
 @api_router.post("/returns")
-def add_return(payload: ReturnIn, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def add_return(payload: ReturnIn, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     name = clean_med_name(payload.medicine_name)
     if not name:
         raise HTTPException(status_code=400, detail="Type the item name")
@@ -5887,7 +5907,7 @@ def add_return(payload: ReturnIn, user: dict = Depends(get_current_user), conn: 
 
 
 @api_router.put("/returns/{rid}")
-def update_return(rid: str, payload: ReturnUpdate, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def update_return(rid: str, payload: ReturnUpdate, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     r = _own_return(conn, rid, user)
     upd = {}
     if payload.medicine_name is not None:
@@ -5920,7 +5940,7 @@ def update_return(rid: str, payload: ReturnUpdate, user: dict = Depends(get_curr
 
 
 @api_router.delete("/returns/{rid}")
-def delete_return(rid: str, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def delete_return(rid: str, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     r = _own_return(conn, rid, user)
     conn.execute("UPDATE returns SET status = 'deleted' WHERE id = ?", (rid,))
     log_activity(conn, user, "Removed from return list", r["medicine_name"])
@@ -5928,7 +5948,7 @@ def delete_return(rid: str, user: dict = Depends(get_current_user), conn: sqlite
 
 
 @api_router.post("/returns/status")
-def set_return_status(payload: ReturnStatusIn, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def set_return_status(payload: ReturnStatusIn, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Mark items as returned (given back to the party), or put them back on the list (also undoes a delete)."""
     if payload.status not in ("pending", "returned"):
         raise HTTPException(status_code=400, detail="Unknown status")
@@ -5956,7 +5976,7 @@ class ReturnIds(BaseModel):
 
 
 @api_router.post("/returns/bulk-delete")
-def bulk_delete_returns(payload: ReturnIds, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def bulk_delete_returns(payload: ReturnIds, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Delete a whole list at once (kept, so Undo puts it back)."""
     ids = list(dict.fromkeys(i for i in payload.ids if i))
     if not ids:
@@ -5975,7 +5995,7 @@ class ReturnMove(BaseModel):
 
 
 @api_router.post("/returns/move")
-def move_returns(payload: ReturnMove, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def move_returns(payload: ReturnMove, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Change the supplier (party) of a whole list: any supplier, or a new name typed in."""
     ids = list(dict.fromkeys(i for i in payload.ids if i))
     if not ids:
@@ -6008,7 +6028,7 @@ def move_returns(payload: ReturnMove, admin: dict = Depends(require_admin), conn
 
 
 @api_router.post("/returns/merge")
-def merge_returns(payload: ReturnIds, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def merge_returns(payload: ReturnIds, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Make one list of one supplier's lists. Each item keeps the day it was noted; Undo separates them again."""
     ids = list(dict.fromkeys(i for i in payload.ids if i))
     found = rows(conn.execute(f"SELECT * FROM returns WHERE status = 'pending' AND id IN ({','.join('?' * len(ids))}) "
@@ -6108,12 +6128,12 @@ def _pool_delete(conn: sqlite3.Connection, ids: List[str]):
 
 
 @api_router.get("/returns/pool")
-def list_pool(user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def list_pool(user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     return _pool_out(conn, user, _pool_rows(conn))
 
 
 @api_router.post("/returns/pool")
-def add_pool(payload: PoolIn, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def add_pool(payload: PoolIn, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Anyone notes an item without a supplier. Nothing goes into the Medicine Database yet."""
     name = clean_med_name(payload.medicine_name)
     if not name:
@@ -6144,7 +6164,7 @@ def _paste_lines(text: str) -> List[tuple]:
 
 
 @api_router.post("/returns/pool/paste")
-def paste_pool(payload: PoolPaste, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def paste_pool(payload: PoolPaste, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Many items at once (no limit): one per line."""
     at, added = datetime.now(timezone.utc), 0
     for n, (name, quantity, mrp) in enumerate(_paste_lines(payload.text)):
@@ -6160,7 +6180,7 @@ def paste_pool(payload: PoolPaste, user: dict = Depends(get_current_user), conn:
 
 
 @api_router.put("/returns/pool/{pid}")
-def update_pool(pid: str, payload: PoolUpdate, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def update_pool(pid: str, payload: PoolUpdate, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     r = row(conn.execute("SELECT * FROM return_pool WHERE id = ?", (pid,)).fetchone())
     if not r:
         raise HTTPException(status_code=404, detail="Not found")
@@ -6184,7 +6204,7 @@ def update_pool(pid: str, payload: PoolUpdate, user: dict = Depends(get_current_
 
 
 @api_router.post("/returns/pool/delete")
-def delete_pool(payload: ReturnIds, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def delete_pool(payload: ReturnIds, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     ids = list(dict.fromkeys(i for i in payload.ids if i))
     found = _pool_rows(conn, ids) if ids else []
     token = None
@@ -6197,7 +6217,7 @@ def delete_pool(payload: ReturnIds, user: dict = Depends(get_current_user), conn
 
 
 @api_router.post("/returns/pool/assign")
-def assign_pool(payload: PoolAssign, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def assign_pool(payload: PoolAssign, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Sorting: put items under a supplier ("" = back to unsorted). Only a plan: nothing is saved
     in the return lists or the Medicine Database until Save."""
     ids = list(dict.fromkeys(i for i in payload.ids if i))
@@ -6213,7 +6233,7 @@ def assign_pool(payload: PoolAssign, admin: dict = Depends(require_admin), conn:
 
 
 @api_router.post("/returns/pool/suggested")
-def assign_pool_suggested(admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def assign_pool_suggested(admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Every unsorted item whose supplier Stockbook knows goes under that supplier (still only a plan until Save)."""
     items = [i for i in _pool_rows(conn) if not (i["supplier_id"] or i["supplier_name"])]
     hints, n = _pool_suggestions(conn, items), 0
@@ -6226,7 +6246,7 @@ def assign_pool_suggested(admin: dict = Depends(require_admin), conn: sqlite3.Co
 
 
 @api_router.post("/returns/pool/save")
-def save_pool(admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def save_pool(admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Save: the sorted items go on their suppliers' return lists and into the Medicine Database
     (new items with that supplier as default, known ones "Also available from", MRP and packing).
     Items still unsorted stay."""
@@ -6438,13 +6458,13 @@ def _return_qr(kind, payload, request, admin, conn, items, title, subtitle, name
 
 
 @api_router.post("/returns/export/docx")
-def export_returns_docx(payload: ReturnExport, request: Request, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def export_returns_docx(payload: ReturnExport, request: Request, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """One list (the items shown in a supplier's card) as a Word file."""
     return _return_list_file("docx", payload, request, admin, conn)
 
 
 @api_router.post("/returns/export/pdf")
-def export_returns_pdf(payload: ReturnExport, request: Request, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def export_returns_pdf(payload: ReturnExport, request: Request, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """One list as a small PDF."""
     return _return_list_file("pdf", payload, request, admin, conn)
 
@@ -6475,7 +6495,7 @@ def _history_where(date_from: Optional[str], date_to: Optional[str], q: Optional
 @api_router.get("/history")
 def history(response: Response, date_from: Optional[str] = None, date_to: Optional[str] = None, q: Optional[str] = None,
             status: Optional[str] = None, supplier_id: Optional[str] = None, limit: int = 200, offset: int = 0,
-            _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+            _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Every noted item across days: what, when, who noted it, ordered to whom."""
     where, params = _history_where(date_from, date_to, q, status, supplier_id)
     total = conn.execute("SELECT COUNT(*) FROM logs l" + where, params).fetchone()[0]
@@ -6487,7 +6507,7 @@ def history(response: Response, date_from: Optional[str] = None, date_to: Option
 
 @api_router.get("/reports")
 def reports(date_from: Optional[str] = None, date_to: Optional[str] = None,
-            _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+            _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Which items run short most often, what went to which supplier, busy days, who notes most."""
     where, params = _history_where(date_from, date_to, None, None, None)
     def q(sql, extra=()):
@@ -6537,7 +6557,7 @@ def barcode_key(raw: str) -> str:
 
 
 @api_router.get("/barcodes/{code:path}")
-def find_barcode(code: str, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def find_barcode(code: str, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """code:path - a QR code can be a web address with slashes in it."""
     key = barcode_key(code)
     found = conn.execute("SELECT code, medicine_id, medicine_name FROM barcodes WHERE code IN (?, ?, ?) ORDER BY code = ? DESC LIMIT 1",
@@ -6550,7 +6570,7 @@ def find_barcode(code: str, user: dict = Depends(get_current_user), conn: sqlite
 # ---------- Activity & trash ----------
 @api_router.get("/activity")
 def activity(response: Response, q: Optional[str] = None, limit: int = 100, offset: int = 0,
-             _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+             _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     where, params = "", []
     if q and q.strip():
         pat = like_pattern(q)
@@ -6565,7 +6585,7 @@ def activity(response: Response, q: Optional[str] = None, limit: int = 100, offs
 
 
 @api_router.post("/activity/{activity_id}/undo")
-def undo_activity(activity_id: int, force: bool = False, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def undo_activity(activity_id: int, force: bool = False, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Undo one activity: every row it changed goes back to how it was. If later activities changed
     the same items, the admin is asked first (force=true), because those changes go back too."""
     return _undo_activity(conn, activity_id, force, admin)
@@ -6588,7 +6608,7 @@ def _quick_undo_token(activity_id: Optional[int], user: dict) -> Optional[str]:
 
 
 @api_router.post("/undo/quick/{token}")
-def quick_undo(token: str, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def quick_undo(token: str, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     v = _QUICK_UNDO.get(token)
     if not v or v[1] != user.get("id") or v[3] != shops.current() or time.time() - v[2] > QUICK_UNDO_SECONDS:
         raise HTTPException(status_code=404, detail="Too late to undo this here — an admin can undo it from Activity")
@@ -6631,7 +6651,7 @@ class ActivityDeleteIn(BaseModel):
 
 
 @api_router.post("/activity/delete")
-def delete_activity(payload: ActivityDeleteIn, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def delete_activity(payload: ActivityDeleteIn, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Delete activity entries for good (frees space). What they could undo goes with them.
     Security records (SECURITY_ACTIONS) are kept: they can't be deleted from the app."""
     ids = list(dict.fromkeys(payload.ids))[:10000]
@@ -6656,7 +6676,7 @@ class TrashDeleteIn(BaseModel):
 
 
 @api_router.post("/trash/delete")
-def delete_trash_forever(payload: TrashDeleteIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def delete_trash_forever(payload: TrashDeleteIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Delete items from the trash for good: their photo and the copies kept for Undo go too
     (so they can't come back and really free space)."""
     ids = list(dict.fromkeys(payload.ids))[:10000]
@@ -6686,7 +6706,7 @@ def delete_trash_forever(payload: TrashDeleteIn, admin: dict = Depends(require_a
 
 
 @api_router.get("/trash")
-def trash(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def trash(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     _purge_trash(conn)
     out = []
     for r in conn.execute("SELECT * FROM deleted_logs ORDER BY deleted_at DESC LIMIT 500"):
@@ -6698,7 +6718,7 @@ def trash(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(g
 
 
 @api_router.post("/trash/{log_id}/restore")
-def restore_from_trash(log_id: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def restore_from_trash(log_id: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     r = conn.execute("SELECT data FROM deleted_logs WHERE id = ?", (log_id,)).fetchone()
     if not r:
         raise HTTPException(status_code=404, detail="Not in the trash any more")
@@ -6795,7 +6815,7 @@ def _restore(conn: sqlite3.Connection, snap: dict):
 
 
 @api_router.post("/undo/{token}")
-def undo_change(token: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def undo_change(token: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     snap = _SNAPS.get(token)
     if snap and snap.get("shop", shops.MAIN) != shops.current():
         snap = None
@@ -6823,12 +6843,12 @@ def _pins(conn: sqlite3.Connection) -> List[str]:
 
 
 @api_router.get("/board/pins")
-def get_pins(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def get_pins(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     return {"ids": _pins(conn)}
 
 
 @api_router.put("/board/pins")
-def put_pins(payload: PinsIn, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def put_pins(payload: PinsIn, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     known = {r[0] for r in conn.execute("SELECT id FROM suppliers")}
     ids = list(dict.fromkeys(i for i in payload.ids if i in known))
     _put_settings(conn, {"pinned_suppliers": json.dumps(ids)})
@@ -6847,12 +6867,12 @@ class FeaturesIn(BaseModel):
 
 
 @api_router.get("/features")
-def get_features(_: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db)):
+def get_features(_: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     return {"urgent": _urgent_on(conn)}
 
 
 @api_router.put("/features")
-def put_features(payload: FeaturesIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def put_features(payload: FeaturesIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     _put_settings(conn, {"urgent_enabled": "1" if payload.urgent else "0"})
     log_activity(conn, admin, "Mark as urgent: " + ("on" if payload.urgent else "off"))
     return {"urgent": payload.urgent}
@@ -6870,12 +6890,12 @@ def _board_settings(conn: sqlite3.Connection) -> dict:
 
 
 @api_router.get("/board-settings")
-def get_board_settings(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def get_board_settings(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     return _board_settings(conn)
 
 
 @api_router.put("/board-settings")
-def put_board_settings(payload: BoardSettingsIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def put_board_settings(payload: BoardSettingsIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     if payload.carry_forward is not None:
         values = {"carry_forward": "1" if payload.carry_forward else "0"}
         if payload.carry_forward:
@@ -6894,12 +6914,12 @@ class InstallMessageIn(BaseModel):
 
 
 @api_router.get("/install-message")
-def get_install_message(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def get_install_message(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     return {"text": _get_settings(conn, ["install_message"])["install_message"]}
 
 
 @api_router.put("/install-message")
-def put_install_message(payload: InstallMessageIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def put_install_message(payload: InstallMessageIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     text = (payload.text or "").replace("\r\n", "\n").strip()[:4000]
     _put_settings(conn, {"install_message": text})
     log_activity(conn, admin, "Edited the app install message" if text else "Install message reset to the standard one")
@@ -6930,7 +6950,7 @@ def _grouped_logs(conn: sqlite3.Connection, date: Optional[str], supplier_id: Op
 
 
 @api_router.get("/logs/export/text")
-def export_text(date: Optional[str] = None, supplier_id: Optional[str] = None, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def export_text(date: Optional[str] = None, supplier_id: Optional[str] = None, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """The list to send on WhatsApp: only items still to order. Items already ticked as ordered
     (and crossed out on the board) are left out, so a second list sent the same day has only the new ones."""
     d = date or today_str()
@@ -6953,7 +6973,7 @@ def export_text(date: Optional[str] = None, supplier_id: Optional[str] = None, _
 
 
 @api_router.get("/logs/export/pdf")
-def export_pdf(date: Optional[str] = None, supplier_id: Optional[str] = None, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def export_pdf(date: Optional[str] = None, supplier_id: Optional[str] = None, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     d = date or today_str()
     grouped = _grouped_logs(conn, d, supplier_id)
 
@@ -7013,7 +7033,7 @@ class DailyIn(BaseModel):
 
 
 @api_router.get("/daily")
-def get_daily(request: Request, conn: sqlite3.Connection = Depends(get_db)):
+def get_daily(request: Request, conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Open to all (also the login page).
     The shop's name only for someone logged in to that shop (so nobody can list shop names from outside)."""
     out = _daily_settings(conn)
@@ -7025,7 +7045,7 @@ def get_daily(request: Request, conn: sqlite3.Connection = Depends(get_db)):
 
 
 @api_router.put("/daily")
-def put_daily(payload: DailyIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def put_daily(payload: DailyIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     if payload.shop_name is not None:
         name = payload.shop_name.strip()[:80]
         _put_settings(conn, {"shop_name": name})
@@ -7085,7 +7105,7 @@ class FeedbackIn(BaseModel):
 
 
 @api_router.post("/app-features/feedback")
-def send_feedback(p: FeedbackIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def send_feedback(p: FeedbackIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """A shop tells the server owner what it thinks. Only the owner can read it."""
     shop, phone, text = " ".join(p.shop.split())[:80], " ".join(p.phone.split())[:20], p.text.strip()[:1000]
     if not shop:
@@ -7190,7 +7210,7 @@ def _key_matches(conn: sqlite3.Connection, name: str, given: Optional[str]) -> b
 
 
 @api_router.get("/keys")
-def get_keys(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def get_keys(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Only the end of each key; the whole key is shown after the owner types their password (POST .../show)."""
     st = _get_settings(conn, list(INTEGRATION_KEYS))
     return {name: {"set": bool(st[name]), "masked": secretbox.mask(st[name]), "about": about}
@@ -7199,7 +7219,7 @@ def get_keys(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depend
 
 @api_router.post("/keys/{name}/show")
 def show_key(name: str, p: AdminRecheckIn, request: Request, admin: dict = Depends(require_admin),
-             conn: sqlite3.Connection = Depends(get_db)):
+             conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """The whole key, to type into the helper script on that computer (made now if there is none)."""
     if name not in INTEGRATION_KEYS:
         raise HTTPException(status_code=404, detail="Unknown key")
@@ -7211,7 +7231,7 @@ def show_key(name: str, p: AdminRecheckIn, request: Request, admin: dict = Depen
 
 @api_router.post("/keys/{name}/new")
 def new_key(name: str, p: AdminRecheckIn, request: Request, admin: dict = Depends(require_admin),
-            conn: sqlite3.Connection = Depends(get_db)):
+            conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Make a new key; the old one stops working (e.g. if it was shared by mistake). Shown once here."""
     if name not in INTEGRATION_KEYS:
         raise HTTPException(status_code=404, detail="Unknown key")
@@ -7223,7 +7243,7 @@ def new_key(name: str, p: AdminRecheckIn, request: Request, admin: dict = Depend
 
 @api_router.delete("/keys/{name}")
 def revoke_key(name: str, p: AdminRecheckIn, request: Request, admin: dict = Depends(require_admin),
-               conn: sqlite3.Connection = Depends(get_db)):
+               conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Stop the key working (the computer that uses it can't send / download until a new key is made)."""
     if name not in INTEGRATION_KEYS:
         raise HTTPException(status_code=404, detail="Unknown key")
@@ -7270,7 +7290,7 @@ def _tally_push_sync(raw: bytes, key: Optional[str], company: str = "", no_alter
 
 # ---------- Update Stockbook from Settings ----------
 @api_router.get("/system/version")
-def system_version(request: Request, check: bool = False, conn: sqlite3.Connection = Depends(get_db)):
+def system_version(request: Request, check: bool = False, conn: sqlite3.Connection = Depends(get_db, scope="function")):
     user = _master_of(request) or get_current_user(request, conn)
     owner = is_owner(request, user)
     info = updater.current_version()
@@ -7380,7 +7400,7 @@ def _photo_owners(conn: sqlite3.Connection) -> dict:
 
 
 @api_router.get("/system/photos")
-def list_photos(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def list_photos(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     owners = _photo_owners(conn)
     out = []
     for f in shop_photos().iterdir() if shop_photos().is_dir() else []:
@@ -7406,7 +7426,7 @@ class PhotosDeleteIn(BaseModel):
 
 
 @api_router.post("/system/photos/delete")
-def delete_photos(payload: PhotosDeleteIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def delete_photos(payload: PhotosDeleteIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Delete photos. The items they were attached to stay (only the photo goes)."""
     names = {Path(n).name for n in payload.files if n and Path(n).name not in ("", ".", "..")}
     if not names:
@@ -7562,7 +7582,7 @@ class AutoUpdateIn(BaseModel):
 
 
 @api_router.put("/system/auto-update")
-def system_auto_update(payload: AutoUpdateIn, admin: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db)):
+def system_auto_update(payload: AutoUpdateIn, admin: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     _put_settings(conn, {"auto_update": "1" if payload.on else "0"})
     log_activity(conn, admin, "Update by itself: " + ("on" if payload.on else "off"))
     return {"auto_update": payload.on}
@@ -7630,7 +7650,7 @@ def _auto_update_loop(stop: threading.Event):
 
 
 @api_router.post("/system/update")
-def system_update(request: Request, conn: sqlite3.Connection = Depends(get_db)):
+def system_update(request: Request, conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """The server owner (Master): any time. Everyone else: only when GitHub has a newer version, so
     the app can't be restarted for nothing in the middle of work."""
     user = _master_of(request) or get_current_user(request, conn)
@@ -7652,7 +7672,7 @@ def system_update(request: Request, conn: sqlite3.Connection = Depends(get_db)):
 
 
 @api_router.get("/tally/push-state")
-def tally_push_state(request: Request, company: str = "", single: bool = False, conn: sqlite3.Connection = Depends(get_db)):
+def tally_push_state(request: Request, company: str = "", single: bool = False, conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """For the Tally computer: the highest Tally AlterID of purchase bills received so far (for this
     company), so the next upload only asks Tally for bills made or changed after that.
     0 = read this company's bills in full. single=true: it is the only company open in Tally, so the
@@ -7711,7 +7731,7 @@ def _agent_state(conn: sqlite3.Connection) -> dict:
 
 
 @api_router.post("/tally/agent")
-def tally_agent(payload: TallyAgentEvent, request: Request, conn: sqlite3.Connection = Depends(get_db)):
+def tally_agent(payload: TallyAgentEvent, request: Request, conn: sqlite3.Connection = Depends(get_db, scope="function")):
     if not _key_matches(conn, "tally_push_key", request.headers.get("X-Stockbook-Key")):
         raise HTTPException(status_code=401, detail="Wrong or missing Tally upload key")
     _quiet_request()  # check-ins and progress (every 2 minutes, or seconds while reading): Settings asks for these itself
@@ -7782,7 +7802,7 @@ class TallyAutoIn(BaseModel):
 
 
 @api_router.put("/tally/auto")
-def set_tally_auto(payload: TallyAutoIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def set_tally_auto(payload: TallyAutoIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Automatic sync every 30 minutes on/off. Off = Tally is read only when Sync now / Read all old bills is pressed."""
     _put_settings(conn, {"tally_agent_auto": "1" if payload.auto else "0"})
     log_activity(conn, admin, "Automatic Tally sync: " + ("on" if payload.auto else "off"))
@@ -7790,7 +7810,7 @@ def set_tally_auto(payload: TallyAutoIn, admin: dict = Depends(require_admin), c
 
 
 @api_router.post("/tally/stop-sync")
-def tally_stop_sync(admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def tally_stop_sync(admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Stop the sync on the Tally computer. It stops after the step it is on (a month of bills);
     what was already sent is kept. Stockbook shows it as stopped at once."""
     _put_settings(conn, {"tally_agent_stop": "1", "tally_agent_request": "", "tally_agent_running": "",
@@ -7801,7 +7821,7 @@ def tally_stop_sync(admin: dict = Depends(require_admin), conn: sqlite3.Connecti
 
 
 @api_router.post("/tally/connect")
-def tally_connect(admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def tally_connect(admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Ask the shop computer to check that Tally is open (and which companies) without syncing."""
     state = _agent_state(conn)
     if state["tally_agent_running"] or state["tally_agent_request"] in ("new", "all"):
@@ -7811,7 +7831,7 @@ def tally_connect(admin: dict = Depends(require_admin), conn: sqlite3.Connection
 
 
 @api_router.post("/tally/cancel-connect")
-def tally_cancel_connect(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def tally_cancel_connect(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Stop waiting for the shop computer's answer to "Connect to Tally"."""
     if _get_settings(conn, ["tally_agent_request"])["tally_agent_request"] == "connect":
         _put_settings(conn, {"tally_agent_request": ""})
@@ -7819,7 +7839,7 @@ def tally_cancel_connect(_: dict = Depends(require_admin), conn: sqlite3.Connect
 
 
 @api_router.post("/tally/request-sync")
-def tally_request_sync(payload: TallySyncRequest, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def tally_request_sync(payload: TallySyncRequest, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     mode = "all" if payload.mode == "all" else "new"
     state = _agent_state(conn)
     if state["tally_agent_running"]:
@@ -7919,7 +7939,7 @@ def _lock_if_set(conn: sqlite3.Connection, data: bytes) -> tuple:
 
 
 @api_router.get("/backup/lock")
-def backup_lock_status(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def backup_lock_status(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     st = _get_settings(conn, ["backup_lock_set_at"])
     return {"set": _backup_lock(conn) is not None, "set_at": st["backup_lock_set_at"] or None,
             "broken": _backup_lock_broken(conn), "min_length": backup_lock.MIN_PASSWORD}
@@ -7927,7 +7947,7 @@ def backup_lock_status(_: dict = Depends(require_admin), conn: sqlite3.Connectio
 
 @api_router.put("/backup/lock")
 def backup_lock_set(p: BackupLockIn, request: Request, admin: dict = Depends(require_admin),
-                    conn: sqlite3.Connection = Depends(get_db)):
+                    conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Set or change the backup password (the owner's own login password typed again first)."""
     _check_admin_password(request, admin, p.admin_password, conn)
     if len(p.password) < backup_lock.MIN_PASSWORD:
@@ -7946,7 +7966,7 @@ def backup_lock_set(p: BackupLockIn, request: Request, admin: dict = Depends(req
 
 @api_router.post("/backup/lock/remove")
 def backup_lock_remove(p: BackupLockIn, request: Request, admin: dict = Depends(require_admin),
-                       conn: sqlite3.Connection = Depends(get_db)):
+                       conn: sqlite3.Connection = Depends(get_db, scope="function")):
     _check_admin_password(request, admin, p.admin_password, conn)
     _put_settings(conn, {"backup_lock_key": "", "backup_lock_salt": "", "backup_lock_set_at": ""})
     log_activity(conn, admin, "Removed the backup password", "backups are not locked any more")
@@ -7954,7 +7974,7 @@ def backup_lock_remove(p: BackupLockIn, request: Request, admin: dict = Depends(
 
 
 @api_router.get("/backup/download")
-def backup_download(request: Request, conn: sqlite3.Connection = Depends(get_db)):
+def backup_download(request: Request, conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Full backup (.zip). Allowed for an admin, or with the backup key (for the daily download script)."""
     key = request.headers.get("X-Stockbook-Key")
     if key:
@@ -8016,7 +8036,6 @@ def backup_restore(file: UploadFile = File(...), password: str = Form(""), admin
             raise HTTPException(status_code=400, detail="This file is not a Stockbook backup.")
         if problem:
             raise HTTPException(status_code=400, detail="This backup is damaged, so nothing was changed. Please choose an older backup.")
-        _backup_shop()  # safety copy of the current data
         with open_db() as c0:  # the person restoring keeps their login (another shop's backup has other people)
             me_before = c0.execute("SELECT * FROM users WHERE id = ?", (admin["id"],)).fetchone()
             # The backup password set now stays set: an older backup (made before it, or with another one)
@@ -8030,15 +8049,26 @@ def backup_restore(file: UploadFile = File(...), password: str = Form(""), admin
         with src:
             if src.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'med_version'").fetchone():
                 src.execute("UPDATE med_version SET n = max(n, ?) + 1000", (med_n,))
-        with dst:
-            src.backup(dst)
+            if lock_before is not None and migrations.columns(src, "settings"):
+                _put_settings(src, lock_before)
         src.close()
         dst.close()
+        own = None if shops.current() == shops.MAIN else shop_dir() / "backups"
+        try:
+            backup.replace_data(shop_db(), db_file, lambda: backup.keep_current(
+                shop_db(), shop_photos(), DATA_DIR if own is None else shop_dir(), own))
+        except backup.NotKept as e:
+            logger.error("Restore stopped: %s", e)
+            raise HTTPException(status_code=500, detail="Today's data could not be saved safely first, so nothing was changed. "
+                                                        "The server's disk may be full. Please ask for help.")
+        _something_saved()
     shop_photos().mkdir(parents=True, exist_ok=True)
     for name, data in photos.items():
         target = shop_photos() / Path(name).name
         if not target.exists():
-            target.write_bytes(data)
+            part = target.with_name(target.name + ".part")
+            part.write_bytes(data)
+            os.replace(part, target)  # never half a photo under its real name
     init_db()  # bring an older backup up to date
     _forget_index(shop_dir())
     with open_db() as conn:
@@ -8318,12 +8348,12 @@ class GmailBackupIn(BaseModel):
 
 
 @api_router.get("/gbackup")
-def gbackup_status(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def gbackup_status(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     return _gbackup_status(conn)
 
 
 @api_router.put("/gbackup/settings")
-def gbackup_settings(payload: GmailBackupIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def gbackup_settings(payload: GmailBackupIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     user = payload.user.strip()
     if user and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", user):
         raise HTTPException(status_code=400, detail="Check the Gmail address")
@@ -8362,12 +8392,12 @@ def _gmail_account(conn: sqlite3.Connection) -> dict:
 
 
 @api_router.get("/gmail-account")
-def gmail_account(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def gmail_account(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     return _gmail_account(conn)
 
 
 @api_router.delete("/gmail-account/password")
-def remove_gmail_password(admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def remove_gmail_password(admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Forget the saved Gmail app password (Gmail backup and alert emails stop until a new one is saved).
     Also remove it in the Google account (Manage your Google Account → Security → App passwords)."""
     st = _get_settings(conn, GBACKUP_KEYS)
@@ -8381,7 +8411,7 @@ def remove_gmail_password(admin: dict = Depends(require_admin), conn: sqlite3.Co
 
 
 @api_router.put("/gmail-account")
-def set_gmail_account(payload: GmailAccountIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def set_gmail_account(payload: GmailAccountIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     user = payload.user.strip()
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", user):
         raise HTTPException(status_code=400, detail="Type the full Gmail address, e.g. shop@gmail.com")
@@ -8411,7 +8441,7 @@ def set_gmail_account(payload: GmailAccountIn, admin: dict = Depends(require_adm
 
 
 @api_router.post("/gmail-account/test")
-def test_gmail_account(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db)):
+def test_gmail_account(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     user, pw = _gbackup_creds(_get_settings(conn, GBACKUP_KEYS))
     if not user or not pw:
         raise HTTPException(status_code=400, detail="Save the Gmail address and app password first")
@@ -8772,18 +8802,24 @@ async def _unexpected_error(request: Request, exc: Exception):
     return JSONResponse(status_code=500, content={"detail": "Something went wrong on the server. Please try again."})
 
 
+@app.exception_handler(AlreadyDone)
+async def _already_done(request: Request, exc: AlreadyDone):
+    from fastapi.responses import JSONResponse
+    return JSONResponse(content={"ok": True, "already_done": True})
+
+
 @app.exception_handler(sqlite3.OperationalError)
 async def _database_busy(request: Request, exc: sqlite3.OperationalError):
     """Something long was being saved and this request waited its full 15 seconds. If it saved nothing yet, "busy" (503)
     is the true answer: the app waits and sends the same thing again. If a part is saved, it must not be sent twice by itself."""
     req = _SAVING_REQUEST.get()
     busy = getattr(exc, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_BUSY or "database is locked" in str(exc)
-    if not busy or (req is not None and req.get("saved")):
+    if not busy or (request.method != "GET" and (req is None or req.get("saved"))):
         return await _unexpected_error(request, exc)
     _server_errors.append(time.time())
     logger.warning("The database was busy too long on %s", request.url.path)
     from fastapi.responses import JSONResponse
-    return JSONResponse(status_code=503, headers={"Retry-After": "2"},
+    return JSONResponse(status_code=503, headers={"Retry-After": "2", "X-Stockbook-Not-Saved": "1"},
                         content={"detail": "Stockbook is busy saving something big. Please try again in a moment."})
 
 
@@ -8818,7 +8854,7 @@ class MonitorAutoIn(BaseModel):
 
 
 @api_router.put("/monitor/auto")
-def monitor_auto(payload: MonitorAutoIn, admin: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db)):
+def monitor_auto(payload: MonitorAutoIn, admin: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Turn the automatic health check (every 6 hours + instant threat alerts) on or off."""
     _put_settings(conn, {"monitor_auto": "1" if payload.on else "0"})
     log_activity(conn, admin, "Turned automatic health check " + ("on" if payload.on else "off"))
@@ -8828,12 +8864,12 @@ def monitor_auto(payload: MonitorAutoIn, admin: dict = Depends(require_owner), c
 
 
 @api_router.get("/monitor")
-def monitor_status(_: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db)):
+def monitor_status(_: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     return _monitor_status(conn)
 
 
 @api_router.put("/monitor/settings")
-def monitor_settings(payload: MonitorSettingsIn, admin: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db)):
+def monitor_settings(payload: MonitorSettingsIn, admin: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     emails = [a.strip() for a in payload.alert_email.replace(";", ",").split(",") if a.strip()]
     if any(not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", a) for a in emails):
         raise HTTPException(status_code=400, detail="Check the email address")
@@ -8871,13 +8907,13 @@ def monitor_settings(payload: MonitorSettingsIn, admin: dict = Depends(require_o
 
 
 @api_router.post("/monitor/check-logins")
-def monitor_check_logins(_: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db)):
+def monitor_check_logins(_: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Check now that the Gmail backup and the alert emails can still sign in (sends nothing)."""
     return {"checks": _verify_email_logins(conn), **_monitor_status(conn)}
 
 
 @api_router.post("/monitor/test-email")
-def monitor_test_email(admin: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db)):
+def monitor_test_email(admin: dict = Depends(require_owner), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     st = _get_settings(conn, MONITOR_KEYS)
     if not (st["alert_email"] and st["smtp_host"]):
         raise HTTPException(status_code=400, detail="Fill in and save the email settings first")
@@ -9112,7 +9148,7 @@ def _agent_script() -> tuple:
 
 
 @api_router.get("/tally/agent-script", include_in_schema=False)
-def tally_agent_script(request: Request, conn: sqlite3.Connection = Depends(get_db)):
+def tally_agent_script(request: Request, conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """The newest upload script, for the Tally computer to update itself (Tally upload key needed)."""
     _check_agent_key(conn, request)
     data, version = _agent_script()
