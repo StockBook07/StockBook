@@ -45,6 +45,7 @@ export default function MedicineAutocomplete({
   onEnter = null, // keyboard Next/Enter with nothing chosen from the list: called with the typed name
   step, // Tally-style keys (lib/tally.js): this box's place in the row
   enterKeyHint,
+  chosen = null, // the name already chosen some other way (said by voice): the list stays closed for it
 }) {
   const [suggestions, setSuggestions] = useState([]);
   const [shown, setShown] = useState(40); // rows drawn so far (more while scrolling): typing stays smooth on phones
@@ -71,6 +72,7 @@ export default function MedicineAutocomplete({
       setOpen(false);
       return;
     }
+    if (chosen !== null && value === chosen) picked.current = chosen;
     if (picked.current !== null && value === picked.current) { setOpen(false); return; }
     picked.current = null;
     const key = (returns ? "r:" : "") + value.trim().toLowerCase();
@@ -107,7 +109,7 @@ export default function MedicineAutocomplete({
       }
     }, local ? 250 : 120);
     return () => { cancel = true; clearTimeout(t); };
-  }, [value, returns]);
+  }, [value, returns, chosen]);
 
   useEffect(() => {
     const onClickOutside = (e) => {

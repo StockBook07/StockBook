@@ -7,7 +7,9 @@ import { api } from "./api";
 import { searchKey, searchWords } from "./search";
 import { sortNatural } from "./sort";
 import { soundMatches } from "./soundMatch";
+import { toLatin } from "./voiceParse";
 
+let companies = [], companiesOf = null; // made from `rows` when first needed
 let rows = null;      // [{ id, name, company, default_supplier_id, nk, ck }] in number-wise A to Z order
 let version = "";
 let loading = null;
@@ -86,6 +88,21 @@ const plain = ({ id, name, company, default_supplier_id }) =>
 export function soundsLike(q, limit = 5) {
   loadSaved();
   return rows ? soundMatches(q, rows, limit).map(plain) : [];
+}
+
+/**
+ * The company, as this shop's medicines have it, for what was typed or dictated ("Glen mark" -> Glenmark), or null.
+ * exact: only the same letters, or its first word ("Himalaya" for Himalaya Wellness); otherwise the closest by sound too.
+ */
+export function companyLike(text, exact = false) {
+  loadSaved();
+  const key = searchKey(toLatin(text));
+  if (!rows || key.length < 2) return null;
+  if (companiesOf !== rows) { companiesOf = rows; companies = [...new Set(rows.map((r) => r.company).filter(Boolean))].map((name) => ({ name, key: searchKey(name) })); }
+  const same = companies.find((c) => c.key === key)
+    || (key.length >= 4 && companies.find((c) => searchKey(c.name.split(/\s+/)[0]) === key));
+  if (same || exact) return same ? same.name : null;
+  return soundMatches(text, companies, 1)[0]?.name || null;
 }
 
 // Something was saved somewhere (maybe a new or renamed medicine): check the list soon

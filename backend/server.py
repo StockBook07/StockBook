@@ -3354,13 +3354,13 @@ def bulk_set_supplier(sel: MedicineSelection, admin: dict = Depends(require_admi
     return {"updated": len(ids), "board_moved": moved, "undo": _save_undo(conn, snap, f"Set supplier of {len(ids)} medicines")}
 
 
-_QTY_PACK_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*[x×*]\s*\d+\s*$", re.I)
+_QTY_PACK_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*[x×*]\s*\d+\s*$|^\s*(\d+(?:\.\d+)?\s+[a-z]+)\s*×\s*\d.*$", re.I)
 
 
 def qty_of(quantity: str) -> str:
-    """The QTY box part of a saved quantity: "2×10" -> "2"; "2pc" -> "2pc"."""
+    """The QTY box part of a saved quantity: "2×10" -> "2"; "2 strips×10" -> "2 strips"; "2pc" -> "2pc"."""
     m = _QTY_PACK_RE.match(quantity or "")
-    return m.group(1) if m else re.sub(r"\s+", " ", (quantity or "").strip())
+    return (m.group(1) or m.group(2)) if m else re.sub(r"\s+", " ", (quantity or "").strip())
 
 
 # Each QTY box has its own memory: "left" = Quantity left (noting short items),
@@ -3913,11 +3913,11 @@ def medicine_return_details(medicine_id: str, _: dict = Depends(get_current_user
     return _return_details(conn, [medicine_id])[medicine_id]
 
 
-_PACK_RE = re.compile(r"\d+(?:\.\d+)?\s*[x×*]\s*(\d+)", re.I)
+_PACK_RE = re.compile(r"\d+(?:\.\d+)?(?:\s*[x×*]|\s*[a-z]+\s*×)\s*(\d+)", re.I)
 
 
 def pack_of(quantity: str) -> str:
-    """Packing typed in a quantity: "2×10" / "1*15" / "2x10" -> "10" / "15"; "2pc" -> ""."""
+    """Packing typed in a quantity: "2×10" / "1*15" / "2x10" -> "10" / "15"; "2 strips×10" -> "10"; "2pc" -> ""."""
     m = _PACK_RE.search(quantity or "")
     return m.group(1) if m else ""
 

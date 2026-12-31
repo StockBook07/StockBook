@@ -1,9 +1,9 @@
 {
   "files": {
     "main.css": "/static/css/main.66b043ec.css",
-    "main.js": "/static/js/main.c9614235.js",
+    "main.js": "/static/js/main.b92079b0.js",
     "static/js/682.845375ef.chunk.js": "/static/js/682.845375ef.chunk.js",
-    "static/js/776.4fdd95a0.chunk.js": "/static/js/776.4fdd95a0.chunk.js",
+    "static/js/874.595039cc.chunk.js": "/static/js/874.595039cc.chunk.js",
     "static/js/446.ebf43372.chunk.js": "/static/js/446.ebf43372.chunk.js",
     "static/js/843.e60c7658.chunk.js": "/static/js/843.e60c7658.chunk.js",
     "static/js/471.08186ee0.chunk.js": "/static/js/471.08186ee0.chunk.js",
@@ -27,7 +27,7 @@
     "static/js/62.67795af0.chunk.js": "/static/js/62.67795af0.chunk.js",
     "static/js/473.08354a07.chunk.js": "/static/js/473.08354a07.chunk.js",
     "static/js/545.097df2c9.chunk.js": "/static/js/545.097df2c9.chunk.js",
-    "static/js/412.2f921a5e.chunk.js": "/static/js/412.2f921a5e.chunk.js",
+    "static/js/412.b1334925.chunk.js": "/static/js/412.b1334925.chunk.js",
     "static/js/292.d2f79696.chunk.js": "/static/js/292.d2f79696.chunk.js",
     "static/media/cormorant-garamond-latin-400-italic.woff": "/static/media/cormorant-garamond-latin-400-italic.aae4b07bf7b4dbde9b4b.woff",
     "static/media/cormorant-garamond-latin-ext-400-italic.woff": "/static/media/cormorant-garamond-latin-ext-400-italic.5e9244ea287f4d700f21.woff",
@@ -115,6 +115,6 @@
   },
   "entrypoints": [
     "static/css/main.66b043ec.css",
-    "static/js/main.c9614235.js"
+    "static/js/main.b92079b0.js"
   ]
 }

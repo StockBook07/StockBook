@@ -12,7 +12,19 @@ const CONS = {
   "प": "p", "फ": "f", "ब": "b", "भ": "bh", "म": "m", "य": "y", "र": "r", "ल": "l", "व": "v", "श": "sh",
   "ष": "sh", "स": "s", "ह": "h", "ळ": "l", "क़": "k", "ख़": "kh", "ग़": "g", "ज़": "z", "ड़": "d", "ढ़": "rh", "फ़": "f",
 };
-const DIGITS = { "०": "0", "१": "1", "२": "2", "३": "3", "४": "4", "५": "5", "६": "6", "७": "7", "८": "8", "९": "9" };
+// Punjabi (Gurmukhi) letters, the same way
+Object.assign(VOWELS, { "ਅ": "a", "ਆ": "aa", "ਇ": "i", "ਈ": "ee", "ਉ": "u", "ਊ": "oo", "ਏ": "e", "ਐ": "ai", "ਓ": "o", "ਔ": "au" });
+Object.assign(MATRAS, { "ਾ": "a", "ਿ": "i", "ੀ": "ee", "ੁ": "u", "ੂ": "oo", "ੇ": "e", "ੈ": "ai", "ੋ": "o", "ੌ": "au" });
+Object.assign(CONS, {
+  "ਕ": "k", "ਖ": "kh", "ਗ": "g", "ਘ": "gh", "ਙ": "n", "ਚ": "ch", "ਛ": "chh", "ਜ": "j", "ਝ": "jh", "ਞ": "n",
+  "ਟ": "t", "ਠ": "th", "ਡ": "d", "ਢ": "dh", "ਣ": "n", "ਤ": "t", "ਥ": "th", "ਦ": "d", "ਧ": "dh", "ਨ": "n",
+  "ਪ": "p", "ਫ": "f", "ਬ": "b", "ਭ": "bh", "ਮ": "m", "ਯ": "y", "ਰ": "r", "ਲ": "l", "ਵ": "v", "ੜ": "d", "ਸ": "s", "ਹ": "h",
+});
+const NASAL = new Set(["ं", "ँ", "ਂ", "ੰ"]);
+const HALF = new Set(["्", "੍"]);
+const SILENT = new Set(["़", "्", "਼", "੍", "ੱ"]); // ੱ only doubles the next letter
+const DIGITS = { "०": "0", "१": "1", "२": "2", "३": "3", "४": "4", "५": "5", "६": "6", "७": "7", "८": "8", "९": "9",
+  "੦": "0", "੧": "1", "੨": "2", "੩": "3", "੪": "4", "੫": "5", "੬": "6", "੭": "7", "੮": "8", "੯": "9" };
 
 export function toLatin(text) {
   const chars = Array.from(String(text || "").normalize("NFC"));
@@ -21,16 +33,16 @@ export function toLatin(text) {
     const c = chars[i], next = chars[i + 1];
     if (CONS[c] !== undefined) {
       out += CONS[c];
-      if (next === "्") { i++; continue; }          // half letter: no vowel
+      if (HALF.has(next)) { i++; continue; }          // half letter: no vowel
       if (MATRAS[next] !== undefined) { out += MATRAS[next]; i++; continue; }
       const after = next;
-      const wordEnd = !after || !(CONS[after] !== undefined || MATRAS[after] !== undefined || after === "ं" || after === "ँ");
+      const wordEnd = !after || !(CONS[after] !== undefined || MATRAS[after] !== undefined || NASAL.has(after) || after === "ੱ");
       if (!wordEnd) out += "a";                       // inherent vowel, dropped at the end of a word
     } else if (VOWELS[c] !== undefined) out += VOWELS[c];
     else if (MATRAS[c] !== undefined) out += MATRAS[c];
-    else if (c === "ं" || c === "ँ") out += "n";
+    else if (NASAL.has(c)) out += "n";
     else if (c === "ः") out += "h";
-    else if (c === "़" || c === "्") continue;
+    else if (SILENT.has(c)) continue;
     else if (DIGITS[c] !== undefined) out += DIGITS[c];
     else if (c === "।") out += ".";
     else out += c;
