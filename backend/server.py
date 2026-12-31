@@ -3354,13 +3354,13 @@ def bulk_set_supplier(sel: MedicineSelection, admin: dict = Depends(require_admi
     return {"updated": len(ids), "board_moved": moved, "undo": _save_undo(conn, snap, f"Set supplier of {len(ids)} medicines")}
 
 
-_QTY_PACK_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*[x×*]\s*\d+\s*$", re.I)
+_QTY_PACK_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*[x×*]\s*\d+\s*$|^\s*(\d+(?:\.\d+)?\s+[a-z]+)\s*×\s*\d.*$", re.I)
 
 
 def qty_of(quantity: str) -> str:
-    """The QTY box part of a saved quantity: "2×10" -> "2"; "2pc" -> "2pc"."""
+    """The QTY box part of a saved quantity: "2×10" -> "2"; "2 strips×10" -> "2 strips"; "2pc" -> "2pc"."""
     m = _QTY_PACK_RE.match(quantity or "")
-    return m.group(1) if m else re.sub(r"\s+", " ", (quantity or "").strip())
+    return (m.group(1) or m.group(2)) if m else re.sub(r"\s+", " ", (quantity or "").strip())
 
 
 # Each QTY box has its own memory: "left" = Quantity left (noting short items),
@@ -3913,11 +3913,11 @@ def medicine_return_details(medicine_id: str, _: dict = Depends(get_current_user
     return _return_details(conn, [medicine_id])[medicine_id]
 
 
-_PACK_RE = re.compile(r"\d+(?:\.\d+)?\s*[x×*]\s*(\d+)", re.I)
+_PACK_RE = re.compile(r"\d+(?:\.\d+)?(?:\s*[x×*]|\s*[a-z]+\s*×)\s*(\d+)", re.I)
 
 
 def pack_of(quantity: str) -> str:
-    """Packing typed in a quantity: "2×10" / "1*15" / "2x10" -> "10" / "15"; "2pc" -> ""."""
+    """Packing typed in a quantity: "2×10" / "1*15" / "2x10" -> "10" / "15"; "2 strips×10" -> "10"; "2pc" -> ""."""
     m = _PACK_RE.search(quantity or "")
     return m.group(1) if m else ""
 
@@ -8924,7 +8924,8 @@ api_router.include_router(credit.make_router({
 api_router.include_router(challan.make_router({
     "get_db": get_db, "require_admin": require_admin, "log_activity": log_activity, "new_id": new_id,
     "find_supplier": _find_supplier, "make_supplier": _get_or_create_supplier, "link_supplier": _link_supplier,
-    "remember_name": _remember_old_name, "clean_name": clean_med_name, "clean_company": clean_company, "name_key": _name_key, "loose_key": loose_key,
+    "remember_name": _remember_old_name, "medicine_links": _medicine_links, "board_follows": _board_follows_medicine,
+    "search_key": search_key, "clean_name": clean_med_name, "clean_company": clean_company, "name_key": _name_key, "loose_key": loose_key,
     "same_medicine": same_key_medicine, "fuzzy": fuzzy_medicine_ids, "remember_price": _remember_price,
     "quick_undo": lambda aid, user: _quick_undo_token(aid, user),
 }))
