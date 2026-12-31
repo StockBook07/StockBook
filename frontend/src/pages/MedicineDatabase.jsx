@@ -5,8 +5,9 @@ import { undoToast } from "../lib/undo";
 import SupplierPicker from "../components/SupplierPicker";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { Plus, Search, Upload, ClipboardPaste, Pencil, Trash2, X, FileUp, CheckSquare, Copy, AlertTriangle } from "lucide-react";
+import { Plus, Search, Upload, ClipboardPaste, Pencil, Trash2, X, FileUp, ReceiptText, CheckSquare, Copy, AlertTriangle } from "lucide-react";
 import CompanyInput from "../components/CompanyInput";
+import ChallanDialog from "../components/ChallanDialog";
 import { capFirst } from "../lib/text";
 import { editOnDoubleClick } from "../lib/dblclick";
 import { useFindParam } from "../lib/findParam";
@@ -21,6 +22,7 @@ export default function MedicineDatabase() {
   useFindParam((v) => { setQ(v); setQText(v); }); // opened from the one search box
   const [showForm, setShowForm] = useState(false);
   const [showPaste, setShowPaste] = useState(false);
+  const [showChallan, setShowChallan] = useState(false);
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({ name: "", company: "", default_supplier_id: "", other_supplier_ids: [], pack: "", mrp: "", salt: "", h1: false });
   const [mrps, setMrps] = useState([]); // MRP history of the medicine being edited (newest first)
@@ -460,6 +462,13 @@ loading ? (
               <Upload size={16} /> Import Excel (Marg, Busy)
               <input data-testid="import-file-input" type="file" accept=".csv,.xlsx,.xls,.txt,.tsv,.htm,.html" onChange={uploadFile} className="hidden" />
             </label>
+            <button
+              data-testid="challan-btn"
+              onClick={() => setShowChallan(true)}
+              className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#0F766E] bg-white text-sm text-[#0F766E] hover:bg-[#EAF3F1]"
+            >
+              <ReceiptText size={16} /> Add from challan
+            </button>
             <button
               data-testid="import-paste-btn"
               onClick={() => setShowPaste(true)}
@@ -937,6 +946,7 @@ loading ? (
         </div>
       )}
 
+      {showChallan && <ChallanDialog suppliers={suppliers} onClose={() => setShowChallan(false)} onSaved={load} />}
       {showPaste && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#1A2E2C]/40 backdrop-blur-sm px-4">
           <div className="bg-white rounded-3xl border border-[#D9E6E3] max-w-2xl w-full p-8">

@@ -70,6 +70,7 @@ import return_links
 import devices
 import rates
 import credit
+import challan
 import soft_import
 import notebook
 import shops
@@ -802,7 +803,7 @@ def _activity_col(name: str, table: str = "") -> str:
 # Tables whose changes can be undone (settings / activity are not: they change by themselves all the time)
 UNDO_TABLES = ("users", "suppliers", "medicines", "logs", "medicine_suppliers", "log_suppliers", "barcodes",
                "deleted_logs", "deleted_medicines", "returns", "tally_bills", "medicine_mrps", "return_pool",
-               "supplier_rates") + credit.TABLES + pharmacy.UNDO_TABLES
+               "supplier_rates", "supplier_aliases") + credit.TABLES + pharmacy.UNDO_TABLES
 UNDO_KEEP_DAYS = 30
 # Login columns of users that Undo never changes (see _apply_undo)
 USER_LOGIN_COLUMNS = ("password_hash", "token_version", "must_change", "temp_until", "blocked_at", "password_set_at")
@@ -8918,6 +8919,13 @@ api_router.include_router(rates.make_router({
 }))
 api_router.include_router(credit.make_router({
     "get_db": get_db, "get_current_user": get_current_user, "log_activity": log_activity, "new_id": new_id,
+    "quick_undo": lambda aid, user: _quick_undo_token(aid, user),
+}))
+api_router.include_router(challan.make_router({
+    "get_db": get_db, "require_admin": require_admin, "log_activity": log_activity, "new_id": new_id,
+    "find_supplier": _find_supplier, "make_supplier": _get_or_create_supplier, "link_supplier": _link_supplier,
+    "remember_name": _remember_old_name, "clean_name": clean_med_name, "clean_company": clean_company, "name_key": _name_key, "loose_key": loose_key,
+    "same_medicine": same_key_medicine, "fuzzy": fuzzy_medicine_ids, "remember_price": _remember_price,
     "quick_undo": lambda aid, user: _quick_undo_token(aid, user),
 }))
 api_router.include_router(notebook.make_router({
