@@ -56,7 +56,7 @@
         { "title": "Return list", "text": "Note returns any time, even if you don’t know the supplier yet." },
         { "title": "Sort later", "text": "Drag each item to the right supplier when you have time." },
         { "title": "Ready to send", "text": "Export a small PDF or Word file for each supplier." },
-        { "title": "QR code on the return list", "text": "The supplier scans it and the list opens as PDF, Word or Excel, with no login. Choose it for each list. Extend or stop it any time.", "new": true },
+        { "title": "QR code on the return list", "text": "The supplier scans it to save the list as PDF, Word or Excel, no login. Choose it for each list. Extend or stop it any time.", "new": true },
         { "title": "Dates on or off", "text": "Print, export or send a return list with each day’s date, or with only today’s date.", "new": true },
         { "title": "One card per supplier", "text": "Open only the supplier you need. If a list is put back, it stays apart by date, or merge it in one tap.", "new": true }
       ]
@@ -94,7 +94,8 @@
       "lead": "No double typing.",
       "items": [
         { "title": "Two-way Tally link", "text": "Stock, batches and expiry come in from Tally. New medicines and purchase orders go back." },
-        { "title": "Bring your list from Marg or Busy", "text": "Import items, suppliers and purchase rates from an Excel file made in Marg, Busy or any software.", "new": true }
+        { "title": "Bring your list from Marg or Busy", "text": "Import items, suppliers and purchase rates from an Excel file made in Marg, Busy or any software.", "new": true },
+        { "title": "Medicines from a challan photo", "text": "Take a photo of a printed challan or bill. Check the list, press Save, and the medicines are in your database under that supplier.", "new": true }
       ]
     },
     {

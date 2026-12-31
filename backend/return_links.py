@@ -1,4 +1,4 @@
-"""QR code on an Item Return List: the supplier scans it and the same list opens on their phone, with no login.
+"""QR code on an Item Return List: the supplier scans it and the same list is downloaded to their phone, with no login.
 
 Each printed / exported list keeps a copy of exactly what is on the paper (supplier, date, quantity, item, MRP).
 The QR code holds a secret web address of that copy, so it can show nothing else, and later changes to the list
@@ -101,16 +101,13 @@ def shop_of_path(path: str) -> Optional[int]:
 
 def _page(title: str, body: str, status: int = 200) -> Response:
     html = f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>{escape(title)}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><link rel="icon" href="data:,"><title>{escape(title)}</title>
 <style>body{{margin:0;background:#F5FAF9;color:#1A2E2C;font:16px/1.45 system-ui,sans-serif}}main{{max-width:34rem;margin:0 auto;padding:1.5rem 1rem 3rem}}
 h1{{font-size:1.35rem;margin:0;overflow-wrap:anywhere}}p{{color:#5B6F6B;margin:.35rem 0 1rem}}
 a{{display:block;text-align:center;text-decoration:none;font-weight:600;padding:.85rem;border-radius:.8rem;margin:.6rem 0;color:#fff}}
-.pdf{{background:#B23A2E}}.docx{{background:#2B579A}}.xlsx{{background:#1D6F42}}
-table{{width:100%;border-collapse:collapse;background:#fff;margin-top:1.2rem;font-size:.92rem}}
-th,td{{border:1px solid #D9E6E3;padding:.45rem .55rem;text-align:left;overflow-wrap:anywhere}}th{{background:#EAF3F1}}
-td:last-child,th:last-child{{text-align:right;white-space:nowrap}}.day{{background:#F6F6F4;font-weight:600;text-align:left}}</style></head><body><main>{body}</main></body></html>"""
+.pdf{{background:#B23A2E}}.docx{{background:#2B579A}}.xlsx{{background:#1D6F42}}</style></head><body><main>{body}</main></body></html>"""
     return Response(html, status_code=status, media_type="text/html; charset=utf-8", headers={
-        **SAFE, "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"})
+        **SAFE, "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"})
 
 
 def excel(copy: dict, days: list) -> bytes:
@@ -245,33 +242,26 @@ def make_router(d) -> APIRouter:
     def _file(copy: dict, kind: str) -> Response:  # without the QR code: only the shop's own print / export has it
         args = (copy["title"], copy["subtitle"], copy["items"])
         if kind == "pdf":
-            body, media, how = d["pdf"](*args, show_dates=copy["show_dates"]), "application/pdf", "inline"
+            body, media = d["pdf"](*args, show_dates=copy["show_dates"]), "application/pdf"
         elif kind == "docx":
-            body, media, how = d["docx"](*args, show_dates=copy["show_dates"]), DOCX, "attachment"
+            body, media = d["docx"](*args, show_dates=copy["show_dates"]), DOCX
         else:
-            body, media, how = excel(copy, d["days"](copy["items"], copy["show_dates"])), XLSX, "attachment"
-        return Response(body, media_type=media, headers={**SAFE, "Content-Disposition": f'{how}; filename="{copy["name"]}.{kind}"'})
+            body, media = excel(copy, d["days"](copy["items"], copy["show_dates"])), XLSX
+        return Response(body, media_type=media, headers={**SAFE, "Content-Disposition": f'attachment; filename="{copy["name"]}.{kind}"'})
 
     @r.get("/list/{token}", include_in_schema=False)
     def open_list(token: str, request: Request, conn: sqlite3.Connection = Depends(get_db)):
-        """What the QR code opens: the PDF, the Word file, or (a printed list) a page to choose."""
+        """What a scan does: the PDF / Word file is downloaded; a printed list gives a plain page to choose the file."""
         found = _open(conn, token, request)
         if not found:
             return _ended()
         kind, copy = found
         if kind != "print":
             return _file(copy, kind)
-        lines = ""
-        for day, group in d["days"](copy["items"], copy["show_dates"]):
-            if day:
-                lines += f'<tr><td colspan="3" class="day">{escape(day)}</td></tr>'
-            lines += "".join(f'<tr><td>{escape(i["quantity"] or "-")}</td><td>{escape(i["medicine_name"])}</td><td>{escape(i["mrp"] or "-")}</td></tr>'
-                             for i in group)
         base = f"{PATH}{escape(token)}"
-        return _page(copy["title"], f'<h1>{escape(copy["title"])}</h1><p>{escape(copy["subtitle"])}</p>'
-                     f'<a class="pdf" href="{base}/pdf">Open PDF</a><a class="docx" href="{base}/docx">Open Word</a>'
-                     f'<a class="xlsx" href="{base}/xlsx">Open Excel</a>'
-                     f"<table><tr><th>Quantity</th><th>Item Name</th><th>MRP</th></tr>{lines}</table>")
+        return _page("Return List", f'<h1>{escape(copy["title"])}</h1><p>{escape(copy["subtitle"])}</p><p>Choose how to save this list:</p>'
+                     f'<a class="pdf" href="{base}/pdf">Download PDF</a><a class="docx" href="{base}/docx">Download Word</a>'
+                     f'<a class="xlsx" href="{base}/xlsx">Download Excel</a>')
 
     @r.get("/list/{token}/{kind}", include_in_schema=False)
     def open_list_as(token: str, kind: str, request: Request, conn: sqlite3.Connection = Depends(get_db)):

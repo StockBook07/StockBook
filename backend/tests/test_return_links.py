@@ -43,7 +43,7 @@ def test_qr_opens_only_that_list(tmp_path, monkeypatch):
             assert r.status_code == 200
             if kind == "docx":
                 z = zipfile.ZipFile(io.BytesIO(r.content))
-                assert z.read("word/media/qr.png").startswith(b"\x89PNG") and "Scan to open" in z.read("word/document.xml").decode()
+                assert z.read("word/media/qr.png").startswith(b"\x89PNG") and "Scan to save" in z.read("word/document.xml").decode()
         c.post("/api/returns/export/pdf", json=ids, headers=a)  # the same list again: the same link
         assert c.post("/api/returns/links", json=ids, headers=e).status_code == 403
         links = {x["kind"]: x for x in _links(c, a, ids=[crocin])}
@@ -55,13 +55,13 @@ def test_qr_opens_only_that_list(tmp_path, monkeypatch):
         c.put(f"/api/returns/{crocin}", json={"medicine_name": "CHANGED LATER"}, headers=a)  # the copy stays as printed
         c.cookies.clear()
         r = c.get(f"/api/list/{links['pdf']['id']}")
-        assert r.content.startswith(b"%PDF") and r.headers["content-disposition"].startswith("inline") and r.headers["cache-control"] == "no-store"
+        assert r.content.startswith(b"%PDF") and r.headers["content-disposition"].startswith("attachment") and b"Stockbook" not in r.content and r.headers["cache-control"] == "no-store"
         z = zipfile.ZipFile(io.BytesIO(c.get(f"/api/list/{links['docx']['id']}").content))
         assert "CROCIN" in z.read("word/document.xml").decode() and "word/media/qr.png" not in z.namelist()  # the opened list has no QR code
         at = f"/api/list/{links['print']['id']}"
         page = c.get(at).text
-        assert "CROCIN &lt;b&gt;&amp;" in page and "SECRET OTHER" not in page and "CHANGED LATER" not in page
-        assert set(re.findall(r'href="([^"]+)"', page)) == {f"{at}/pdf", f"{at}/docx", f"{at}/xlsx"}
+        assert "Return List — GARG" in page and "Stockbook" not in page and "SECRET OTHER" not in page and "CHANGED LATER" not in page
+        assert set(re.findall(r'<a [^>]*href="([^"]+)"', page)) == {f"{at}/pdf", f"{at}/docx", f"{at}/xlsx"}
         sheet = load_workbook(io.BytesIO(c.get(f"{at}/xlsx").content)).active
         assert [[x.value for x in line] for line in sheet.iter_rows()] == [["Quantity", "Item Name", "MRP"], ["2", "CROCIN <b>&", 9], ["2", "=1+1", 9]]
         assert sheet["B3"].data_type == "s"
