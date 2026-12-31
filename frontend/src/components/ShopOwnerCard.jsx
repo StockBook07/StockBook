@@ -70,7 +70,7 @@ export default function ShopOwnerCard({ onSaved }) {
         <Store size={15} className="shrink-0" />
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-semibold">Shop owner</span>
-          {!open && <span className="block text-xs text-[#5B6F6B] truncate">{sentTo ? "Type the code from the email" : "Your name, number, email, username and password"}</span>}
+          {!open && <span className="block text-xs text-[#5B6F6B] truncate">{sentTo ? "Type the code from the email" : "Your name, number, email and login"}</span>}
         </span>
         <ChevronDown size={18} className={`shrink-0 text-[#0F766E] transition-transform duration-200 ${open ? "rotate-180" : ""}`} />
       </button>
