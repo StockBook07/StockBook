@@ -146,8 +146,9 @@ const OTHER_STRENGTH = 0.18, NO_STRENGTH = 0.12; // a strength was said, and the
 /**
  * The rows ({ name, … }) whose name sounds like `q`, the closest first. The sound of a name is worked out once and kept in the row.
  * known: the name the person chose the last time they were heard like this (lib/heard.js); it comes first, in the strength said now.
+ * strict: only what is really close, for a match that is filled in without asking (a company).
  */
-export function soundMatches(q, rows, limit = 5, known = null) {
+export function soundMatches(q, rows, limit = 5, { known = null, strict = false } = {}) {
   // A number word may also be part of the name itself: "Zero doll" is ZERODOL, "Lay six" is LASIX
   const asked = [soundOf(q)], plain = soundOf(q, false);
   if (plain.w.join() !== asked[0].w.join()) asked.push(plain);
@@ -157,9 +158,9 @@ export function soundMatches(q, rows, limit = 5, known = null) {
   for (const { w, n, known: sure } of asked) {
     const a = codes(w.join(""));
     const tiny = a.length < 3 && !sure; // "to 60" for TAYO 60: enough only together with the right strength
-    if (tiny && (a.length < 2 || !n.length)) continue;
+    if (tiny && (strict || a.length < 2 || !n.length)) continue;
     const joined = n.length > 1 ? n.join("") : null; // "6 50" is often how 650 is written down
-    const size = Math.max(a.length, 4), max = (sure ? 0.1 : FAR) * size;
+    const size = Math.max(a.length, 4), max = (sure ? 0.1 : strict ? LIMIT : FAR) * size;
     for (const r of rows) {
       if (!r.snd) r.snd = [soundOf(r.name), ...spelledName(r.name)].map(prepare);
       const has = r.snd[0].n;

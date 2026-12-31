@@ -55,3 +55,9 @@ test("names made of letters, names beginning with X, and very short names with t
   }
   expect(found("To", list)).toEqual([]);
 });
+
+test("strict: a match filled in without asking is never a far one", () => {
+  const rows = ["CLOBEN G", "ZOVIRAX", "CYPON"].map((name) => ({ name }));
+  expect(soundMatches("So bring", rows, 1)).toHaveLength(1);
+  expect(soundMatches("So bring", rows, 1, { strict: true })).toEqual([]);
+});

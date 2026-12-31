@@ -23,6 +23,7 @@ import CompanyInput from "../components/CompanyInput";
 import { editOnDoubleClick } from "../lib/dblclick";
 import { useFindParam } from "../lib/findParam";
 import ReturnLinksSheet from "../components/ReturnLinksSheet";
+import { useVoiceBoxes } from "../lib/useVoiceBoxes";
 import { groupReturns, NO_SUPPLIER } from "../lib/returnGroups";
 
 const emptyForm = { supplier_name: "", medicine_id: null, medicine_name: "", company: "", quantity: "", mrp: "", pack: "" };
@@ -30,6 +31,9 @@ const emptyForm = { supplier_name: "", medicine_id: null, medicine_name: "", com
 function withPack({ pack, ...f }) {
   return { ...f, quantity: joinQty(f.quantity, pack) };
 }
+// Which box is which for the voice keyboard (each box's data-step)
+const GROUP_STEPS = { quantity: 1, medicine_name: 2, company: 3, pack: 4, mrp: 5 };
+const FORM_STEPS = { quantity: 2, medicine_name: 3, company: 4, pack: 5, mrp: 6 };
 const packCls = "w-full px-3 py-2 rounded-lg bg-white border border-[#D9E6E3] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40";
 
 /** "2*15" → 2, "2pc" → 2, "2 strip" → 2; no number typed counts as 1. */
@@ -51,6 +55,7 @@ function GroupAddRow({ supplier, listNo, onAdded, onClose }) {
   const [k, setK] = useState(0);
   const [saving, setSaving] = useState(false);
   const rowRef = useRef(null);
+  const voice = useVoiceBoxes({ formRef: rowRef, form: f, setForm: setF, steps: GROUP_STEPS });
   const cls = "w-full px-3 py-2 rounded-lg bg-white border border-[#D9E6E3] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40";
   const submit = async (e) => {
     e.preventDefault();
@@ -70,13 +75,13 @@ function GroupAddRow({ supplier, listNo, onAdded, onClose }) {
     finally { setSaving(false); }
   };
   return (
-    <form ref={rowRef} onSubmit={submit} onKeyDown={tallyKeys({ onSubmit: (f) => f.requestSubmit() })} className="grid gap-2 grid-cols-6 md:grid-cols-12 items-center px-4 py-2.5 bg-[#F5FAF9] border-t border-[#D9E6E3]" data-testid={`return-group-form-${supplier}`}>
+    <form ref={rowRef} {...voice} onSubmit={submit} onKeyDown={tallyKeys({ onSubmit: (f) => f.requestSubmit() })} className="grid gap-2 grid-cols-6 md:grid-cols-12 items-center px-4 py-2.5 bg-[#F5FAF9] border-t border-[#D9E6E3]" data-testid={`return-group-form-${supplier}`}>
       <QtyInput kind="return" autoFocus data-step="1" enterKeyHint="next" value={f.quantity} onChange={(v) => setF((x) => ({ ...x, quantity: v }))} placeholder="QTY" aria-label="QTY"
         wrapClassName="col-span-2 md:col-span-1 order-1" className={cls} testid={`return-group-qty-${supplier}`} />
       <input value={f.pack} inputMode="numeric" data-step="4" enterKeyHint="next" onChange={(e) => setF((x) => ({ ...x, pack: e.target.value }))} placeholder="Packing" aria-label="Packing"
         className={`${packCls} col-span-3 md:col-span-2 order-4`} data-testid={`return-group-pack-${supplier}`} />
       <div className="col-span-4 md:col-span-3 order-2">
-        <MedicineAutocomplete key={k} step="2" enterKeyHint="next" returns value={f.medicine_name} compact placeholder="Item name…" testid={`return-group-item-${supplier}`}
+        <MedicineAutocomplete key={k} chosen={f.medicine_id ? f.medicine_name : null} step="2" enterKeyHint="next" returns value={f.medicine_name} compact placeholder="Item name…" testid={`return-group-item-${supplier}`}
           onChange={(v) => setF((x) => ({ ...x, medicine_name: v, medicine_id: null }))}
           onSelect={(m) => setF((x) => fillPicked(x, m))}
           onDetails={(name, d, m) => setF((x) => fillDetails(x, name, d, m))} />
@@ -116,6 +121,7 @@ function ReturnAddForm({ isAdmin, suppliers, onAdded }) {
       return next;
     });
   };
+  const voice = useVoiceBoxes({ formRef, form, setForm, steps: FORM_STEPS, onPick: pickMedicine });
   const add = async (e) => {
     e?.preventDefault();
     if (!form.medicine_name.trim()) { toast.error("Type the item name"); return; }
@@ -135,7 +141,7 @@ function ReturnAddForm({ isAdmin, suppliers, onAdded }) {
     finally { setSaving(false); }
   };
   return (
-    <form ref={formRef} onSubmit={add} onKeyDown={tallyKeys({ onSubmit: (f) => f.requestSubmit() })} className="mt-4 bg-white rounded-2xl border border-[#D9E6E3] p-3 sm:p-4" data-testid="return-form" data-main-input>
+    <form ref={formRef} {...voice} onSubmit={add} onKeyDown={tallyKeys({ onSubmit: (f) => f.requestSubmit() })} className="mt-4 bg-white rounded-2xl border border-[#D9E6E3] p-3 sm:p-4" data-testid="return-form" data-main-input>
       {!isAdmin && (
         <label className="mb-3 inline-flex items-center gap-2 text-sm text-[#1A2E2C] cursor-pointer select-none" data-testid="return-new-list">
           <input type="checkbox" checked={newList} onChange={(e) => setNewList(e.target.checked)} className="w-[18px] h-[18px] accent-[#0F766E]" />
@@ -158,7 +164,7 @@ function ReturnAddForm({ isAdmin, suppliers, onAdded }) {
           </div>
           <div className="col-span-2">
             <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-1.5">Item name</label>
-            <MedicineAutocomplete key={formKey} step="3" enterKeyHint="next" returns value={form.medicine_name}
+            <MedicineAutocomplete key={formKey} chosen={form.medicine_id ? form.medicine_name : null} step="3" enterKeyHint="next" returns value={form.medicine_name}
               onChange={(v) => setForm((f) => ({ ...f, medicine_name: v, medicine_id: null }))}
               onDetails={(name, d, m) => setForm((f) => fillDetails(f, name, d, m))}
               onSelect={pickMedicine} testid="return-item" placeholder="Type the medicine…" compact />

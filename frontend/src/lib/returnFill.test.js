@@ -26,3 +26,9 @@ test("a late answer never lands on another item or an emptied form", () => {
 test("nothing known: nothing changes", () => {
   expect(fillDetails(fillPicked({ ...EMPTY, mrp: "" }, INSTANT), NAME, {}, INSTANT)).toMatchObject({ mrp: "", pack: "" });
 });
+
+test("quantity and packing: said with a word, they come apart again for editing", () => {
+  const { joinQty, splitQty } = require("./returnsQty");
+  for (const [q, p] of [["2", "10"], ["2 strips", "10"], ["1 piece", "15"], ["2 boxes", "10"], ["1 bottle", "100 ml"], ["2pc", ""], ["1 strip", ""]]) expect(splitQty(joinQty(q, p))).toEqual([q, p]);
+  expect(splitQty("2 box")).toEqual(["2 box", ""]);
+});
