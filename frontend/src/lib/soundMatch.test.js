@@ -30,3 +30,34 @@ test("numbers in words", () => {
   expect(n("x one thousand")).toBe("x 1000");
   expect(n("salt and pepper")).toBe("salt and pepper");
 });
+
+// Written by sound alone, as a voice keyboard may do it, in a list with many names close to each other
+const SHOP = ["PIOZ 15", "PIOZ 30", "PIOGLAR 15", "PIOGLIT 30", "PAUSE 500", "ZIFI 200", "ZENTEL", "JARDIANCE 10", "JALRA M", "GELUSIL", "GEMER 1", "XYLOCAINE", "XARELTO 10",
+  "MAHACEF 200", "TOPCEF 200", "MONOCEF 1GM", "CEFIX", "ADVENT 625", "BACTRIM DS", "SIZODON", "DEFCORT 6", "IBUGESIC PLUS", "WIKORYL", "CHYMORAL FORTE", "CHESTON COLD",
+  "CARDACE 5", "ESOZ 40", "DUPHASTON", "RIVOTRIL", "ECONORM", "NOVELON", "SOLVIN COLD", "PENEGRA", "AZITHRAL 500", "PACITANE", "PHEXIN 500", "GLYCIPHAGE 500", "WYSOLONE 10", ...NAMES];
+test.each([
+  ["PYOJ", "PIOZ 15"], ["Pyoj 30", "PIOZ 30"], ["Payoj 15", "PIOZ 15"], ["Payoge 15", "PIOZ 15"], ["पायोज 15", "PIOZ 15"], ["पियोज़ 30", "PIOZ 30"],
+  ["Jifi 200", "ZIFI 200"], ["Jental", "ZENTEL"], ["Zardiance 10", "JARDIANCE 10"], ["Jelusil", "GELUSIL"], ["Zylo cane", "XYLOCAINE"], ["Kymoral forte", "CHYMORAL FORTE"],
+  ["my house of 200", "MAHACEF 200"], ["my know safe 1 GM", "MONOCEF 1GM"], ["odd went 625", "ADVENT 625"], ["backed rhyme DS", "BACTRIM DS"], ["edges 40", "ESOZ 40"],
+  ["do fast in", "DUPHASTON"], ["abuse sick plus", "IBUGESIC PLUS"], ["pen agree", "PENEGRA"], ["fexin 500", "PHEXIN 500"], ["glycifage 500", "GLYCIPHAGE 500"],
+])("by pronunciation: %s -> %s first", (said, name) => expect(found(said, SHOP)[0]).toBe(name));
+
+test.each([["GF 200", "ZIFI 200"], ["G F 200", "ZIFI 200"], ["G.F. 200", "ZIFI 200"], ["ZF 200", "ZIFI 200"], ["GF", "ZIFI 200"], ["gf 200", "ZIFI 200"], ["Giphi 200", "ZIFI 200"], ["Gfi 200", "ZIFI 200"]])(
+  "a name written as letters: %s -> %s first", (said, name) => expect(found(said, SHOP)[0]).toBe(name));
+test("the same when the medicine itself is spelt GIFI or GIPHY", () => {
+  for (const n of ["GIFI 200", "GIPHY 200"]) expect(found("GF 200", [n, ...NAMES])[0]).toBe(n);
+});
+
+test("names made of letters, names beginning with X, and very short names with their strength", () => {
+  const list = [...NAMES, "HCQS 200", "XTOR 10", "TAYO 60", "TAYO 90", "ZATHRIN 500", "ZATHRIN 250", "CETZINE"];
+  for (const [said, name] of [["Each seek yes 200", "HCQS 200"], ["X tor 10", "XTOR 10"], ["To 60", "TAYO 60"], ["Zethrin 500", "ZATHRIN 500"], ["Zethrin 250", "ZATHRIN 250"]]) {
+    expect([said, found(said, list)[0]]).toEqual([said, name]);
+  }
+  expect(found("To", list)).toEqual([]);
+});
+
+test("strict: a match filled in without asking is never a far one", () => {
+  const rows = ["CLOBEN G", "ZOVIRAX", "CYPON"].map((name) => ({ name }));
+  expect(soundMatches("So bring", rows, 1)).toHaveLength(1);
+  expect(soundMatches("So bring", rows, 1, { strict: true })).toEqual([]);
+});

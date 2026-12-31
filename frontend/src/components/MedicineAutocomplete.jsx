@@ -5,6 +5,7 @@ import { capFirst } from "../lib/text";
 import { markPicked } from "../lib/tally";
 import { searchMedicines, refreshMedicines } from "../lib/medIndex";
 import { enoughForNear, withNear } from "../lib/suggest";
+import { rememberHeard } from "../lib/heard";
 import { loginNumber } from "../lib/savedCopy";
 
 // Answers already fetched: going back (backspace) or typing the same thing again is instant.
@@ -121,6 +122,7 @@ export default function MedicineAutocomplete({
 
   const pick = ({ near, ...s }) => {
     picked.current = s.name;
+    if (near) { rememberHeard(value, s.name); forgetSuggestions(); } // heard like this again: this one first
     onSelect(s);
     setOpen(false);
     // Suggestions found on this device have no MRP or packing: get them for the chosen medicine

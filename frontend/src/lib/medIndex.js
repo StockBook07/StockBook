@@ -7,6 +7,7 @@ import { api } from "./api";
 import { searchKey, searchWords } from "./search";
 import { sortNatural } from "./sort";
 import { soundMatches } from "./soundMatch";
+import { heardAs } from "./heard";
 import { toLatin } from "./voiceParse";
 
 let companies = [], companiesOf = null; // made from `rows` when first needed
@@ -87,7 +88,7 @@ const plain = ({ id, name, company, default_supplier_id }) =>
 /** Names that sound like what was typed or dictated ("In detail 40" -> INDITEL 40), the closest first. */
 export function soundsLike(q, limit = 5) {
   loadSaved();
-  return rows ? soundMatches(q, rows, limit).map(plain) : [];
+  return rows ? soundMatches(q, rows, limit, { known: heardAs(q) }).map(plain) : [];
 }
 
 /**
@@ -102,7 +103,7 @@ export function companyLike(text, exact = false) {
   const same = companies.find((c) => c.key === key)
     || (key.length >= 4 && companies.find((c) => searchKey(c.name.split(/\s+/)[0]) === key));
   if (same || exact) return same ? same.name : null;
-  return soundMatches(text, companies, 1)[0]?.name || null;
+  return soundMatches(text, companies, 1, { strict: true })[0]?.name || null;
 }
 
 // Something was saved somewhere (maybe a new or renamed medicine): check the list soon
