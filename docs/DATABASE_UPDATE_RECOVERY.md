@@ -51,10 +51,12 @@ Work on a real shop's data needs the owner's approval.
 
 ## What a restore does (app and `manage.py restore`)
 1. The backup is copied privately, with anything still in its `-wal` file, and that copy gets the full check.
-2. Today's data gets a normal backup, which is opened and checked. If that is not possible, the files are copied exactly
-   (`stockbook-before-restore-*.db`) and compared. If neither works, the restore stops and nothing is changed.
-   Something saved meanwhile: the safety backup is made again.
-3. The new data goes in as one step. Stopped at any moment, the data is all old or all new; run the restore again.
+2. SQLite's write lock is taken on today's data and held until the restore is finished. Nobody can save in between:
+   phones, Tally uploads, background jobs and other programs wait (15 seconds, then they are told that nothing was
+   saved and the app sends it again). Reading goes on. If the lock can't be had in 30 seconds, nothing is changed.
+3. Under that lock, today's data gets a normal backup, which is opened and checked. If that is not possible, the files
+   are copied exactly (`stockbook-before-restore-*.db`) and compared. If neither works, nothing is changed.
+   Then the new data goes in as one step. Stopped at any moment, the data is all old or all new; run the restore again.
 4. The result gets the full check. Database backups and recovery copies are readable only by the app's own user.
 Delete a `stockbook-before-restore-*` file only when the owner agrees that it is no longer needed.
 

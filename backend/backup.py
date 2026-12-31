@@ -12,11 +12,12 @@ keeps the photo when it is deleted from the app.
 Which backups are kept (unless KEEP_BACKUPS sets a plain number): every backup of the last
 14, then one a week for 8 weeks, then one a month for a year — a long history in ~30 files.
 """
-import hashlib
 import json
 import os
 import shutil
 import sqlite3
+import subprocess
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -182,14 +183,35 @@ def _new_private(path: Path):
     os.close(os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
 
 
-def _into(src_path: Path, dst_path: Path):
-    """All of src (with what is still in its -wal file) into dst, as one step: all or nothing."""
+WAIT_FOR_LOCK = 30  # seconds
+FIRST_STEP_ONLY = 1  # page
+
+
+def _into(src_path: Path, dst_path: Path, when_locked=None):
+    """All of src (with what is still in its -wal file) into dst, as one step: all or nothing.
+    when_locked(): called once, after SQLite has given this copy the write lock on dst and before anything is replaced.
+    From then until the new data is in place nobody can save there: no phone, no Tally upload, no background job,
+    no other program. They wait, or are told that nothing was saved. If when_locked fails, dst stays as it was."""
     src = sqlite3.connect(str(src_path), timeout=30)
     try:
-        dst = sqlite3.connect(str(dst_path), timeout=30)
+        if when_locked and src.execute("PRAGMA page_count").fetchone()[0] < 3:
+            raise NotKept("The backup is empty")  # it would be copied in one go, before when_locked
+        dst = sqlite3.connect(str(dst_path), timeout=1)
+        state = {"locked": when_locked is None, "since": time.monotonic()}
+
+        def progress(status, remaining, total):
+            if on_pages:
+                on_pages(status, remaining, total)
+            if status != 0:  # someone else is saving just now
+                if time.monotonic() - state["since"] > WAIT_FOR_LOCK:
+                    raise NotKept("The database stayed busy")
+            elif not state["locked"]:
+                state["locked"] = True
+                when_locked()
+
         try:
             with dst:
-                src.backup(dst, pages=PAGES, progress=on_pages)  # safe even while the app is running
+                src.backup(dst, pages=FIRST_STEP_ONLY if when_locked else PAGES, progress=progress, sleep=0.05)
         finally:
             dst.close()
     finally:
@@ -223,35 +245,42 @@ def problem_in(path: Path) -> str:
         return str(e)
 
 
-def _sum(path: Path) -> str:
+# Runs as its own program: when a program closes a file, the system drops all locks that same program has on it,
+# also the ones SQLite holds for the restore.
+_COPY = """
+import hashlib, sys
+def digest(p):
     h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
+    with open(p, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.digest()
+src, dst = sys.argv[1:]
+before = digest(src)
+with open(src, "rb") as a, open(dst, "r+b") as b:
+    for x in iter(lambda: a.read(1 << 20), b""):
+        b.write(x)
+sys.exit(0 if before == digest(dst) == digest(src) else 7)
+"""
 
 
 def keep_exact(db_path: Path) -> Path:
     """The data files exactly as they are (for data too damaged for a normal backup), compared after copying."""
     kept = db_path.with_name(f"stockbook-before-restore-{datetime.now():%Y-%m-%d_%H%M%S_%f}.db")
-    for _ in range(3):
-        same = True
+    try:
         for end in ("-wal", ""):  # the main file last: once it is there, the copy is complete
             src, dst = Path(str(db_path) + end), Path(str(kept) + end)
-            if not src.exists():
-                dst.unlink(missing_ok=True)
-                continue
-            before = _sum(src)
-            _new_private(dst)
-            with open(src, "rb") as a, open(dst, "r+b") as b:
-                shutil.copyfileobj(a, b)
-            _flush(dst)
-            same = same and before == _sum(dst) == _sum(src)
-        if same:
-            return kept
-    for end in ("-wal", ""):
-        Path(str(kept) + end).unlink(missing_ok=True)
-    raise NotKept("The data kept changing while it was copied")
+            if src.exists():
+                _new_private(dst)
+                r = subprocess.run([sys.executable, "-I", "-c", _COPY, str(src), str(dst)], capture_output=True, text=True)
+                if r.returncode:
+                    raise NotKept("The exact copy is not the same" if r.returncode == 7 else r.stderr.strip()[-200:])
+                _flush(dst)
+        return kept
+    except BaseException:
+        for end in ("-wal", ""):
+            Path(str(kept) + end).unlink(missing_ok=True)
+        raise
 
 
 def keep_current(db_path: Path, photos_dir: Path, data_dir: Path, local: Optional[Path] = None) -> Path:
@@ -266,41 +295,28 @@ def keep_current(db_path: Path, photos_dir: Path, data_dir: Path, local: Optiona
     return keep_exact(db_path)
 
 
-def _version(conn) -> Optional[int]:
-    try:
-        return conn.execute("PRAGMA data_version").fetchone()[0]
-    except sqlite3.DatabaseError:
-        return None  # not readable at all
-
-
 def replace_data(db_path: Path, new: Path, keep) -> Optional[Path]:
-    """Put the database `new` in place of the current one, after keep() has put the current one aside.
+    """Put the database `new` in place of the current one. keep() puts the current one aside, and runs while nobody
+    can save (see _into), so nothing can be saved between that copy and the replacement.
     Stopped at any moment, the data is either all old or all new. Returns where the old data is."""
-    kept = None
-    if db_path.exists():
-        watch = sqlite3.connect(str(db_path), timeout=30)
+    kept = []
+
+    def keep_now():
         try:
-            for _ in range(5):
-                before = _version(watch)
-                try:
-                    kept = keep()
-                except NotKept:
-                    raise
-                except Exception as e:
-                    raise NotKept(str(e)) from e
-                if _version(watch) == before:
-                    break  # nothing was saved meanwhile, so nothing is missing in the copy
-            else:
-                raise NotKept("The data kept changing. Stop the app first")
-        finally:
-            watch.close()
-    try:
-        _into(new, db_path)
-    except sqlite3.DatabaseError as e:
-        if not any(t in str(e) for t in ("not a database", "malformed")):  # the error's number needs Python 3.11
+            kept.append(keep())
+        except NotKept:
             raise
-        # Too damaged to be written into: the new file takes its place. Its old -wal goes first (it is in the kept
-        # copy), so it can never be mixed into the new data.
+        except Exception as e:
+            raise NotKept(str(e)) from e
+
+    try:
+        _into(new, db_path, keep_now if db_path.exists() else None)
+    except sqlite3.DatabaseError as e:
+        if "not a database" not in str(e) or kept:
+            raise
+        # The file is no database any more: nobody can save into it, and it can't be written into either. The new file
+        # takes its place. Its old -wal goes first (it is in the kept copy), so it is never mixed into the new data.
+        keep_now()
         fresh = db_path.with_name("stockbook-restoring.db")
         try:
             copy_db(new, fresh)
@@ -314,7 +330,7 @@ def replace_data(db_path: Path, new: Path, keep) -> Optional[Path]:
     problem = problem_in(db_path)
     if problem:
         raise RuntimeError(f"The restored data is not whole ({problem}). The data from before is kept: {kept}")
-    return kept
+    return kept[0] if kept else None
 
 
 def run_backup(db_path: Path, photos_dir: Path, data_dir: Path, local: Optional[Path] = None) -> dict:

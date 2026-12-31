@@ -6,6 +6,7 @@ import stat
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from test_multishop import H, setup  # noqa: E402
 
 ENTRY = {"medicine_name": "Dolo 650", "quantity": "2", "category": "ethical"}
+WHO = ("employee", "background", "tally", "program")
 BACKEND = Path(__file__).resolve().parents[1]
 
 
@@ -232,21 +234,128 @@ def test_changes_still_in_the_wal_are_kept_on_both_sides(tmp_path, monkeypatch):
         assert _names(newest) == ["three", "two"]
 
 
-def test_something_saved_during_the_safety_backup_is_in_it(tmp_path, monkeypatch):
+@pytest.mark.parametrize("way", ["app", "command line"])
+def test_nobody_can_save_between_the_safety_backup_and_the_restore(tmp_path, monkeypatch, way):
+    """Phones, the Tally upload, a background job and another program all try to save the whole time. What was answered
+    as saved is in the safety backup or in the data afterwards; nothing gets in between the two."""
+    server, _ = setup(tmp_path, monkeypatch)
+    import manage
+    monkeypatch.setattr(manage, "server", server)
+    with TestClient(server.app, raise_server_exceptions=False) as c:
+        a, good = _ready(tmp_path, monkeypatch, c, server)
+        saved, stop, inside, late, kept = [], threading.Event(), threading.Event(), [], []
+
+        def keep_on(name, save):
+            n = 0
+            while not stop.is_set():
+                n += 1
+                was_inside = inside.is_set()
+                if save(f"{name}-{n}"):
+                    saved.append(f"{name}-{n}")
+                    if was_inside and inside.is_set():
+                        late.append(f"{name}-{n}")  # started and ended inside the closed time
+                stop.wait(0.01)
+
+        def employee(n):
+            return c.post("/api/logs", json=dict(ENTRY, client_id=n, medicine_name=f"Med {n}"), headers=a).status_code == 200
+
+        def background(n):
+            try:
+                with server.open_db() as conn:
+                    conn.execute("INSERT INTO tally_bills (key, imported_at) VALUES (?, 'x')", (n,))
+                return True
+            except sqlite3.OperationalError:
+                return False
+
+        def tally(n):  # the upload's own saving code, a batch at a time with its rests in between
+            try:
+                with server.open_db() as conn:
+                    conn.execute("INSERT INTO tally_bills (key, imported_at) VALUES (?, 'x')", (n,))
+                    server._rest(conn)
+                return True
+            except sqlite3.OperationalError:
+                return False
+
+        other = tmp_path / "other.txt"
+        program = subprocess.Popen([sys.executable, "-c", """
+import sqlite3, sys, time
+n = 0
+while True:
+    n += 1
+    try:
+        c = sqlite3.connect(sys.argv[1], timeout=20)
+        c.execute("INSERT INTO tally_bills (key, imported_at) VALUES (?, 'x')", (f"program-{n}",))
+        c.commit()
+        c.close()
+        print(f"program-{n}", file=open(sys.argv[2], "a"), flush=True)
+    except sqlite3.Error:
+        pass
+    time.sleep(0.01)
+""", str(server.DB_PATH), str(other)])
+        real = backup.keep_current
+
+        def slow(*args, **k):
+            inside.set()
+            before = other.read_text() if other.exists() else ""
+            path = real(*args, **k)
+            time.sleep(1.5)  # plenty of time for everyone to try after the backup
+            after = other.read_text() if other.exists() else ""
+            late.extend(after[len(before):].split()[1:])  # the first may have been saved just before, and only noted now
+            kept.append(path)
+            inside.clear()
+            return path
+        monkeypatch.setattr(backup, "keep_current", slow)
+        ts = [threading.Thread(target=keep_on, args=x) for x in (("employee", employee), ("background", background), ("tally", tally))]
+        [t.start() for t in ts]
+
+        def all_save_once_more():  # however slow this computer is
+            def count(who):
+                return sum(x.startswith(who) for x in saved + (other.read_text().split() if other.exists() else []))
+            had, until = {w: count(w) for w in WHO}, time.monotonic() + 30
+            while any(count(w) < had[w] + 2 for w in WHO) and time.monotonic() < until:
+                time.sleep(0.05)
+        try:
+            all_save_once_more()
+            if way == "app":
+                r = c.post("/api/backup/restore", files={"file": ("b.db", good.read_bytes())}, headers=a)
+                assert r.status_code == 200, r.text
+            else:
+                assert manage.cmd_restore(str(good)) == 0
+            all_save_once_more()
+        finally:
+            stop.set()
+            [t.join() for t in ts]
+            program.terminate()
+            program.wait()
+
+        def everything(path):
+            k = sqlite3.connect(path)
+            try:
+                return {r[0] for r in k.execute("SELECT client_id FROM logs UNION SELECT key FROM tally_bills")}
+            finally:
+                k.close()
+        assert late == [] and len(kept) == 1
+        old, new = everything(kept[0]), everything(server.DB_PATH)
+        said = set(saved) | set(other.read_text().split())
+        assert said - old - new == set(), "answered as saved, but in neither"
+        assert {"one", "two"} <= old and "one" in new and "two" not in new
+        for who in WHO:  # each of them saved before and after
+            assert any(x.startswith(who) for x in old) and any(x.startswith(who) for x in new), who
+
+
+def test_restore_gives_up_when_the_database_stays_busy(tmp_path, monkeypatch):
     server, _ = setup(tmp_path, monkeypatch)
     with TestClient(server.app) as c:
         a, good = _ready(tmp_path, monkeypatch, c, server)
-        real, n = backup.run_backup, []
-
-        def slow(*args, **k):
-            st = real(*args, **k)
-            n.append(Path(st["local_dir"]) / st["file"])
-            if len(n) == 1:
-                _add(c, a, "late")
-            return st
-        monkeypatch.setattr(backup, "run_backup", slow)
-        assert c.post("/api/backup/restore", files={"file": ("b.db", good.read_bytes())}, headers=a).status_code == 200
-        assert len(n) == 2 and _names(n[-1]) == ["late", "one", "two"]
+        monkeypatch.setattr(backup, "WAIT_FOR_LOCK", 0.3)
+        monkeypatch.setattr(backup, "keep_current", lambda *_a: pytest.fail("the safety backup needs the lock first"))
+        holder = server.connect()
+        holder.execute("BEGIN IMMEDIATE")
+        r = c.post("/api/backup/restore", files={"file": ("b.db", good.read_bytes())}, headers=a)
+        assert r.status_code == 500 and "nothing was changed" in r.json()["detail"]
+        holder.rollback()
+        holder.close()
+        assert _names(server.DB_PATH) == ["one", "two"]
 
 
 KILL = """

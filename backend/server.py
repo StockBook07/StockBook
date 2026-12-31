@@ -8040,11 +8040,13 @@ def backup_restore(file: UploadFile = File(...), password: str = Form(""), admin
             raise HTTPException(status_code=400, detail="This file is not a Stockbook backup.")
         if problem:
             raise HTTPException(status_code=400, detail="This backup is damaged, so nothing was changed. Please choose an older backup.")
-        with open_db() as c0:  # the person restoring keeps their login (another shop's backup has other people)
-            me_before = c0.execute("SELECT * FROM users WHERE id = ?", (admin["id"],)).fetchone()
-            # The backup password set now stays set: an older backup (made before it, or with another one)
-            # must not quietly switch the next backups back to unlocked or to an old password.
-            lock_before = _get_settings(c0, list(BACKUP_LOCK_KEYS)) if _backup_lock(c0) is not None else None
+        def to_carry_over():
+            with open_db() as c0:  # the person restoring keeps their login (another shop's backup has other people)
+                me = c0.execute("SELECT * FROM users WHERE id = ?", (admin["id"],)).fetchone()
+                # The backup password set now stays set: an older backup (made before it, or with another one)
+                # must not quietly switch the next backups back to unlocked or to an old password.
+                return me, _get_settings(c0, list(BACKUP_LOCK_KEYS)) if _backup_lock(c0) is not None else None
+        me_before, lock_before = to_carry_over()
         src = sqlite3.connect(str(db_file))
         dst = connect()
         med_n = dst.execute("SELECT n FROM med_version WHERE k = 1").fetchone()[0]
@@ -8058,9 +8060,13 @@ def backup_restore(file: UploadFile = File(...), password: str = Form(""), admin
         src.close()
         dst.close()
         own = None if shops.current() == shops.MAIN else shop_dir() / "backups"
+
+        def keep():  # nobody can save from here until the backup is in place
+            nonlocal me_before, lock_before
+            me_before, lock_before = to_carry_over()
+            return backup.keep_current(shop_db(), shop_photos(), DATA_DIR if own is None else shop_dir(), own)
         try:
-            backup.replace_data(shop_db(), db_file, lambda: backup.keep_current(
-                shop_db(), shop_photos(), DATA_DIR if own is None else shop_dir(), own))
+            backup.replace_data(shop_db(), db_file, keep)
         except backup.NotKept as e:
             logger.error("Restore stopped: %s", e)
             raise HTTPException(status_code=500, detail="Today's data could not be saved safely first, so nothing was changed. "
