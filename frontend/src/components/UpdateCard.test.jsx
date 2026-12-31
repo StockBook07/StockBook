@@ -8,6 +8,7 @@ jest.mock("../lib/api", () => ({
   formatApiError: (d) => String(d),
   api: {
     get: (url, opts) => {
+      if (url === "/master/security") return Promise.resolve({ data: { two_step: { on: true } } });
       if (url !== "/system/version") return Promise.resolve({ data: {} });
       return new Promise((resolve, reject) => {
         mockCalls.push({ check: !!opts?.params?.check, answer: (data) => resolve({ data }), fail: () => reject(new Error("no answer")) });
@@ -94,11 +95,21 @@ test("a waiting version shows its name; password and one button approve exactly 
   expect(el("release-waiting").textContent).toBe("Speak the item2026-12-31 · bbbbbbb");
   expect(el("update-now")).toBeNull();
   expect(el("release-approve").disabled).toBe(true); // no password yet
+  expect(box.querySelector('[aria-label="2-step code"]')).toBeNull(); // the Master password is enough
   await type(box.querySelector('input[type="password"]'), "pw");
   await click(el("release-approve"));
   expect(mockPut).toHaveBeenCalledWith({ commit: PIN, password: "pw", code: "", update: true });
   expect(el("update-status").textContent).toContain("Updating");
   expect(el("release-approve")).toBeNull();
+});
+
+test("Turn off is also there while a version waits, and Cancel goes back to approving", async () => {
+  await waiting();
+  await click(el("release-open"));
+  expect(el("release-approve")).toBeNull();
+  expect(box.querySelector('[aria-label="2-step code"]')).not.toBeNull();
+  await click([...box.querySelectorAll("button")].find((b) => b.textContent === "Cancel"));
+  expect(el("release-approve")).not.toBeNull();
 });
 
 test("a newer version came meanwhile: nothing starts, the new one is looked up and shown", async () => {
@@ -118,8 +129,10 @@ test("nothing waits: Turn off asks for the password first; an older check that a
   expect(box.querySelector('input[type="password"]')).toBeNull();
   await click(el("release-open"));
   await type(box.querySelector('input[type="password"]'), "pw");
+  expect(el("release-off").disabled).toBe(true); // turning off also needs the 2-step code
+  await type(box.querySelector('[aria-label="2-step code"]'), "123456");
   await click(el("release-off"));
-  expect(mockPut).toHaveBeenCalledWith({ commit: "", password: "pw", code: "", update: false });
+  expect(mockPut).toHaveBeenCalledWith({ commit: "", password: "pw", code: "123456", update: false });
   await answer(mockCalls[2], { ...QUICK, latest: "bbbbbbb", update_available: true });
   await answer(mockCalls[1], { ...QUICK, release_pin: PIN, ...WAITS });
   expect(el("update-status").textContent).toContain("A new version is available");
