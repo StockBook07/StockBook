@@ -32,9 +32,10 @@ function DeviceIcon({ label }) {
 
 const smallBtn = "inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[#D9E6E3] bg-white text-xs text-[#1A2E2C] hover:bg-[#F2F7F6] disabled:opacity-50";
 
-// The server owner sets a new password for someone in a shop (they choose their own at the next login if ticked)
+// The server owner sets a new password for someone in a shop (a shop owner chooses their own at the next login if ticked)
 function ServerNewPassword({ u, base, onDone, onCancel }) {
   const [password, setPassword] = useState("");
+  const owner = u.role === "admin"; // staff keep the password they are given
   const [mustChange, setMustChange] = useState(true);
   const [busy, setBusy] = useState(false);
   const save = async (e) => {
@@ -42,7 +43,7 @@ function ServerNewPassword({ u, base, onDone, onCancel }) {
     if (password.length < MIN_PASSWORD) { toast.error(`Password must be at least ${MIN_PASSWORD} characters`); return; }
     setBusy(true);
     try {
-      await api.post(`${base}/users/${u.id}/password`, { password, must_change: mustChange });
+      await api.post(`${base}/users/${u.id}/password`, { password, must_change: owner && mustChange });
       toast.success(`New password saved. ${u.name} is logged out everywhere and logs in with the new password.`);
       onDone();
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); setBusy(false); }
@@ -51,9 +52,9 @@ function ServerNewPassword({ u, base, onDone, onCancel }) {
     <form onSubmit={save} className="mt-2 flex flex-wrap items-center gap-2" data-testid={`device-password-form-${u.id}`}>
       <PasswordInput testid={`device-password-${u.id}`} value={password} onChange={setPassword} placeholder="New password"
         className="w-48 px-3 py-1.5 rounded-xl border border-[#D9E6E3] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30" />
-      <label className="inline-flex items-center gap-1.5 text-xs text-[#1A2E2C]">
+      {owner && <label className="inline-flex items-center gap-1.5 text-xs text-[#1A2E2C]">
         <input type="checkbox" checked={mustChange} onChange={(e) => setMustChange(e.target.checked)} /> Must choose own at next login
-      </label>
+      </label>}
       <button type="submit" disabled={busy} className={`${smallBtn} !bg-[#0F766E] !text-white !border-[#0F766E]`} data-testid={`device-password-save-${u.id}`}>Save</button>
       <button type="button" onClick={onCancel} className={smallBtn}>Cancel</button>
     </form>

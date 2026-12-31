@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Store } from "lucide-react";
+import { ChevronDown, Store } from "lucide-react";
 import { api, formatApiError } from "../lib/api";
 import { renewToken } from "../lib/loginToken";
 import { refreshDaily } from "../lib/daily";
@@ -16,6 +16,7 @@ const btn = "pill-btn px-6 py-2.5 bg-[#0F766E] text-white text-sm disabled:opaci
 export default function ShopOwnerCard({ onSaved }) {
   const { refresh } = useAuth();
   const [f, setF] = useState(null);
+  const [open, setOpen] = useState(false); // closed at first, so the logins below are easy to reach
   const [now, setNow] = useState("");
   const [next, setNext] = useState("");
   const [check, setCheck] = useState(false);
@@ -40,7 +41,7 @@ export default function ShopOwnerCard({ onSaved }) {
   };
   const done = async (data) => {
     if (data.token) renewToken(data.token); // a new password: this phone or computer stays logged in
-    setF(data.owner); setNow(""); setNext(""); setCode(""); setSentTo(""); setCheck(false);
+    setF(data.owner); setNow(""); setNext(""); setCode(""); setSentTo(""); setCheck(false); setOpen(false);
     toast.success("Shop owner's details saved");
     refreshDaily(true);
     await refresh();
@@ -63,10 +64,19 @@ export default function ShopOwnerCard({ onSaved }) {
   const wrongLine = error && <p role="alert" data-testid="owner-error" className="text-sm text-[#B04A3A] bg-[#F7E9E4] border border-[#E9CCC2] rounded-lg px-3 py-2">{error}</p>;
 
   return (
-    <div className="mt-4 rounded-2xl border border-[#D9E6E3] bg-[#F5FAF9] p-4" data-testid="shop-owner-card">
-      <div className="text-sm font-semibold text-[#1A2E2C] flex items-center gap-2"><Store size={15} /> Shop owner</div>
+    <div className="mt-4 rounded-2xl border border-[#D9E6E3] bg-[#F5FAF9]" data-testid="shop-owner-card" data-keep-open={sentTo ? "" : undefined}>
+      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} data-testid="shop-owner-toggle"
+        className="w-full flex items-center gap-2 text-left p-4 rounded-2xl text-[#1A2E2C] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E]/30">
+        <Store size={15} className="shrink-0" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-semibold">Shop owner</span>
+          {!open && <span className="block text-xs text-[#5B6F6B] truncate">{sentTo ? "Type the code from the email" : "Your name, number, email and login"}</span>}
+        </span>
+        <ChevronDown size={18} className={`shrink-0 text-[#0F766E] transition-transform duration-200 ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && <div className="px-4 pb-4">
       {sentTo ? (
-        <form onSubmit={verify} className="mt-2 space-y-3 max-w-sm" data-testid="owner-code-form" data-keep-open>
+        <form onSubmit={verify} className="mt-2 space-y-3 max-w-sm" data-testid="owner-code-form">
           <p className="text-sm text-[#5B6F6B]">We sent a 6-digit code to <b className="text-[#1A2E2C]">{sentTo}</b>. Type it here to save. It works for 15 minutes. Check Spam too.</p>
           <input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" placeholder="123456"
             aria-label="6-digit code from the email" data-testid="owner-code" className="w-full px-4 py-2.5 rounded-xl border border-[#D9E6E3] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30" />
@@ -95,6 +105,7 @@ export default function ShopOwnerCard({ onSaved }) {
           <button type="submit" disabled={busy} className={`${btn} mt-4`} data-testid="owner-save">{busy ? "Please wait…" : "Save details"}</button>
         </form>
       )}
+      </div>}
     </div>
   );
 }

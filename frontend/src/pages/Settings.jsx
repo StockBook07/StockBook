@@ -125,7 +125,7 @@ function InstallMessage({ copy }) {
 
 
 function UserRow({ u, isMe, onDelete, onChanged }) {
-  // Nobody can see a password: the owner resets it (temporary or new), blocks a login, or looks at its history
+  // Nobody can see a password: the owner sets a new one, blocks a login, or looks at its history
   const [open, setOpen] = useState(""); // "reset" | "mine" | "block" | "history"
   const toggle = (k) => setOpen((v) => (v === k ? "" : k));
   const done = () => { setOpen(""); onChanged(); };
@@ -497,7 +497,7 @@ export default function Settings() {
           </p>
         </SettingsSection>
         <SettingsSection id="team-card" keywords="password login user staff employee account username role admin shop owner email mobile number" title="Team accounts" icon={Users}
-          desc={<>Logins for father, staff and yourself. Passwords are never shown: to help someone who forgot theirs, tap Reset password.</>}>
+          desc={<>Logins for father, staff and yourself. Staff use the password you give them. If someone forgets theirs, tap Reset password.</>}>
           <ShopOwnerCard onSaved={load} />
           <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_17rem] items-start">
           <ul className="space-y-2" data-testid="users-list">

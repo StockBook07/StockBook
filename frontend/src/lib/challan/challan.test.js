@@ -88,3 +88,28 @@ test("the supplier is not the address, even when it is printed as big; other lin
   expect(r.supplier).toBe("SAMPLE PHARMA");
   expect(r.otherNames).toEqual(["SECOND NAME"]);
 });
+
+test("marks printed around an item are not part of its name, company, packing or MRP", () => {
+  const r = parseChallan(bend([...top,
+    ...line(360, { SN: "1", "ITEM NAME": "##LASIX TAB", PACK: "*1X15", MFD: "#SANOFI", RATE: "11.61", "M.R.P.": "*14.51", AMOUNT: "348.30" }),
+    ...line(420, { SN: "2", "ITEM NAME": "* LIV.52 D/S (NEW)*", PACK: "1x100M", MFD: "G S K", RATE: "72.84", "M.R.P.": "91.78", AMOUNT: "437.04" }),
+    ...line(480, { SN: "3", "ITEM NAME": "~CIPLOX-D+ 0.3%", PACK: "1X10", MFD: "DR. REDDY'S", RATE: "20.00", "M.R.P.": "30.00", AMOUNT: "20.00" })]));
+  expect(r.items.map((i) => [i.name, i.company, i.pack, i.mrp])).toEqual([
+    ["LASIX TAB", "SANOFI", "15", "14.51"], ["LIV.52 D/S (NEW)", "GSK", "100 ML", "91.78"], ["CIPLOX-D+ 0.3%", "DR. REDDYS", "10", "30.00"]]);
+});
+
+test("tax and amount columns are not taken for more medicines; pack, HSN and company in one piece are taken apart", () => {
+  // Words above the headings that look like headings themselves ("GST NO") must not hide the real ones
+  const r = parseChallan(bend([cell("GST NO.:", 60, 250), ...top, cell("TAX%", 1590, 300, { w: 40 }),
+    ...line(360, { SN: "1", "ITEM NAME": "GASEX SYRUP", RATE: "114.28", AMOUNT: "114.28" }), cell("1x200M3004901HIMALAY", 620, 360, { w: 220 }), cell("150.00", 1480, 360), cell("5.0", 1590, 360, { w: 40 })]));
+  expect(r.items.map((i) => [i.name, i.company, i.pack, i.mrp])).toEqual([["GASEX SYRUP", "HIMALAY", "200 ML", "150.00"]]);
+});
+
+test("another bill peeping out from behind does not give the supplier", () => {
+  const behind = [cell("OTHER TRADERS & SONS", 60, -120, { h: 61, w: 520 }), cell("OLD TOWN", 60, -60)];
+  const paper = [...behind, ...top.map((c) => (c.text === "CHALLAN" ? { ...c, text: "TAX INVOICE" } : c)), ...ITEMS];
+  const r = parseChallan(bend(paper));
+  expect(r.supplier).toBe("SAMPLE PHARMA");
+  expect(r.otherNames).not.toContain("OTHER TRADERS & SONS");
+  expect(r.items.length).toBe(2);
+});
