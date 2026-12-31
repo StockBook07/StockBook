@@ -19,7 +19,7 @@ import sqlite3
 import subprocess
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
@@ -218,14 +218,23 @@ def _into(src_path: Path, dst_path: Path, when_locked=None):
         src.close()
 
 
+def _name_it(part: Path, dest: Path):
+    """Give the finished copy its name. FileExistsError if there is one with that name: it is never written over."""
+    if os.name == "nt":
+        os.rename(part, dest)  # refuses by itself there
+    else:
+        os.link(part, dest)
+        os.unlink(part)
+
+
 def copy_db(src: Path, dest: Path):
     """A private copy that gets its name only when it is complete and on the disk."""
-    part = dest.with_name(f".{dest.name}.part")
+    part = dest.with_name(f".{dest.name}.{os.getpid()}-{time.monotonic_ns()}.part")
     try:
         _new_private(part)
         _into(src, part)
         _flush(part)
-        os.replace(part, dest)
+        _name_it(part, dest)
     except BaseException:
         for end in ("", "-journal", "-wal", "-shm"):
             Path(str(part) + end).unlink(missing_ok=True)
@@ -319,6 +328,7 @@ def replace_data(db_path: Path, new: Path, keep) -> Optional[Path]:
         keep_now()
         fresh = db_path.with_name("stockbook-restoring.db")
         try:
+            fresh.unlink(missing_ok=True)  # left over from a restore that was stopped
             copy_db(new, fresh)
             for end in ("-wal", "-shm"):
                 Path(str(db_path) + end).unlink(missing_ok=True)
@@ -336,12 +346,23 @@ def replace_data(db_path: Path, new: Path, keep) -> Optional[Path]:
 def run_backup(db_path: Path, photos_dir: Path, data_dir: Path, local: Optional[Path] = None) -> dict:
     """local: where the copies go (another shop on the same server keeps its own in its own folder)."""
     now = datetime.now()
-    name = f"stockbook-{now:%Y-%m-%d_%H%M%S}.db"
     own_folder = local is not None
     local = local or local_dir()
     local.mkdir(parents=True, exist_ok=True)
-    dest = local / name
-    copy_db(db_path, dest)
+    for f in local.glob(".stockbook-*.part"):  # left over from a backup that was stopped
+        if time.time() - f.stat().st_mtime > 86400:
+            f.unlink(missing_ok=True)
+    at = now
+    while True:
+        name = f"stockbook-{at:%Y-%m-%d_%H%M%S}.db"
+        dest = local / name
+        try:
+            if dest.exists():
+                raise FileExistsError(name)
+            copy_db(db_path, dest)
+            break
+        except FileExistsError:  # two backups in the same second: both are kept
+            at += timedelta(seconds=1)
     for f in local.glob("stockbook-*.db"):  # earlier versions left them readable for others on the server
         _private(f)
     keep = keep_count()

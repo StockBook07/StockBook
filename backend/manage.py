@@ -181,6 +181,7 @@ def cmd_restore(path: str):
     fresh = server.DB_PATH.with_name("stockbook-to-restore.db")
     try:
         try:
+            fresh.unlink(missing_ok=True)  # left over from a restore that was stopped
             backup.copy_db(src, fresh)
             c = sqlite3.connect(str(fresh))
             try:

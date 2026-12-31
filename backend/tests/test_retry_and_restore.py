@@ -141,6 +141,12 @@ def test_the_same_change_twice_at_the_same_moment(tmp_path, monkeypatch):
         assert sum(1 for r in out if not r.json().get("already_done")) == 1
 
 
+@pytest.fixture(autouse=True)
+def own_backup_folder(tmp_path, monkeypatch):
+    """Not the shared backend/backups: other test runs write there too."""
+    monkeypatch.setattr(backup, "local_dir", lambda: tmp_path / "own-backups")
+
+
 # ---------- Point 3: backups and restore ----------
 def test_backups_are_private_and_never_half(tmp_path, monkeypatch):
     server, _ = setup(tmp_path, monkeypatch)
@@ -356,6 +362,14 @@ def test_restore_gives_up_when_the_database_stays_busy(tmp_path, monkeypatch):
         holder.rollback()
         holder.close()
         assert _names(server.DB_PATH) == ["one", "two"]
+
+
+def test_two_backups_in_the_same_second_are_both_kept(tmp_path, monkeypatch):
+    server, _ = setup(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        _add(c, _login(c), "one")
+        files = [backup.run_backup(server.DB_PATH, tmp_path / "none", tmp_path, local=tmp_path / "copies")["file"] for _ in range(4)]
+        assert len(set(files)) == 4 and all(_names(tmp_path / "copies" / f) == ["one"] for f in files)
 
 
 KILL = """
