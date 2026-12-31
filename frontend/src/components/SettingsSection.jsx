@@ -34,7 +34,10 @@ export default function SettingsSection({ id, title, icon: Icon, desc, children,
     if (hit && query.length >= 3) setOpen((was) => { if (!was) openedBySearch.current = true; return true; });
   }, [query, keywords]);
   useEffect(() => {
-    const closeWhenLeft = () => { if (document.hidden) setOpen(false); };
+    const closeWhenLeft = () => {
+      // Not while a code from an email is being waited for: people leave the app to read that email
+      if (document.hidden && !headRef.current?.parentElement?.querySelector("[data-keep-open]")) setOpen(false);
+    };
     document.addEventListener("visibilitychange", closeWhenLeft);
     return () => document.removeEventListener("visibilitychange", closeWhenLeft);
   }, []);

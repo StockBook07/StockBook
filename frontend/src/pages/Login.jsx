@@ -3,6 +3,8 @@ import { useAuth } from "../context/AuthContext";
 import { useNavigate, Navigate, Link } from "react-router-dom";
 import { api, formatApiError } from "../lib/api";
 import { Eye, EyeOff, ShieldCheck, Pill, HeartPulse } from "lucide-react";
+import LoginBox from "../components/LoginBox";
+import { allFine } from "../lib/loginBoxes";
 import Logo, { LogoMark } from "../components/Logo";
 
 
@@ -37,10 +39,10 @@ function PasswordField({ label = "Password", testid, value, onChange, autoComple
 }
 
 const TITLES = {
-  login: ["Welcome back", "Log in with your mobile number or email."],
+  login: ["Welcome back", "Log in with your username, mobile number or email."],
   signup: ["Create your shop's account", ""],
   signupCode: ["Check your email", ""],
-  forgot: ["Forgot password", "We'll email you a code to set a new password."],
+  forgot: ["Need help logging in?", "Shop owner: we'll email you your username, and a code to set a new password."],
   forgotCode: ["Set a new password", ""],
 };
 
@@ -50,7 +52,9 @@ export default function Login() {
   const [mode, setMode] = useState("login"); // login / signup / signupCode / forgot / forgotCode
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [shop, setShop] = useState({ shop_name: "", owner_name: "", mobile: "", email: "" });
+  const [shop, setShop] = useState({ shop_name: "", owner_name: "", mobile: "", email: "", username: "" });
+  const [helpEmail, setHelpEmail] = useState("");
+  const [check, setCheck] = useState(false); // someone tapped the button: show what is wrong under each box
   const [code, setCode] = useState("");
   const [sentTo, setSentTo] = useState("");
   const [error, setError] = useState("");
@@ -65,7 +69,7 @@ export default function Login() {
     return <Navigate to={user.role === "admin" ? "/admin" : user.role === "desk" ? "/desk" : "/employee"} replace />;
   }
 
-  const go = (m) => { setMode(m); setError(""); setCode(""); };
+  const go = (m) => { setMode(m); setError(""); setCode(""); setCheck(false); };
   const home = (data) => navigate(data.role === "admin" ? "/admin" : data.role === "desk" ? "/desk" : "/employee");
 
   const run = async (e, job) => {
@@ -83,6 +87,9 @@ export default function Login() {
 
   const handleSubmit = (e) => run(e, async () => home(await login(username, password)));
   const startSignup = (e) => run(e, async () => {
+    setCheck(true);
+    if (!allFine([["shop", shop.shop_name], ["person", shop.owner_name], ["mobile", shop.mobile], ["email", shop.email],
+      ["username", shop.username], ["password", password]])) return;
     const { data } = await api.post("/auth/signup/start", { ...shop, password });
     setSentTo(data.to);
     go("signupCode");
@@ -92,17 +99,20 @@ export default function Login() {
     home(await accept(data));
   });
   const startForgot = (e) => run(e, async () => {
-    const { data } = await api.post("/auth/forgot/start", { login: username });
+    setCheck(true);
+    if (!allFine([["email", helpEmail]])) return;
+    const { data } = await api.post("/auth/forgot/start", { login: helpEmail.trim() });
     setSentTo(data.to);
     setPassword("");
     go("forgotCode");
   });
   const finishForgot = (e) => run(e, async () => {
-    const { data } = await api.post("/auth/forgot/verify", { login: username, code, password });
+    const { data } = await api.post("/auth/forgot/verify", { login: helpEmail.trim(), code, password });
     home(await accept(data));
   });
   const [title, subtitle] = TITLES[mode];
-  const setShopField = (k) => (e) => setShop((v) => ({ ...v, [k]: e.target.value }));
+  const setShopField = (k) => (value) => setShop((v) => ({ ...v, [k]: value }));
+  const box = { check, labelClass: LABEL, inputClass: INPUT };
   const errorBox = error && (
     <div data-testid="login-error" className="text-sm text-[#B04A3A] bg-[#F7E9E4] border border-[#E9CCC2] rounded-lg px-4 py-3">
       {error}
@@ -150,11 +160,11 @@ export default function Login() {
           </div>
           {mode === "login" && (
           <form onSubmit={handleSubmit} className="space-y-5" data-testid="login-form">
-            <Field label="Mobile number or email" testid="login-email" type="text" autoCapitalize="none" autoCorrect="off"
-              autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. 98765 43210" />
+            <Field label="Username, mobile number or email" testid="login-email" type="text" autoCapitalize="none" autoCorrect="off"
+              autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. ravi or 98765 43210" />
             <PasswordField testid="login-password" value={password} onChange={(e) => setPassword(e.target.value)} />
             <div className="-mt-2 text-right">
-              <button type="button" onClick={() => go("forgot")} className="text-xs text-[#0F766E] font-medium" data-testid="forgot-link">Forgot password?</button>
+              <button type="button" onClick={() => go("forgot")} className="text-xs text-[#0F766E] font-medium" data-testid="forgot-link">Need help logging in?</button>
             </div>
             {errorBox}
             <button data-testid="login-submit" type="submit" disabled={submitting} className={MAIN_BTN}>
@@ -173,18 +183,18 @@ export default function Login() {
           )}
 
           {mode === "signup" && (
-          <form onSubmit={startSignup} className="space-y-4" data-testid="signup-form">
-            <Field label="Shop name" testid="signup-shop" value={shop.shop_name} onChange={setShopField("shop_name")} placeholder="e.g. Sharma Medical Store" />
-            <Field label="Your name" testid="signup-owner" autoComplete="name" value={shop.owner_name} onChange={setShopField("owner_name")} placeholder="e.g. Raj Sharma" />
-            <Field label="Mobile number" testid="signup-mobile" type="tel" inputMode="tel" autoComplete="tel" value={shop.mobile} onChange={setShopField("mobile")} placeholder="10-digit mobile number" />
-            <Field label="Email" testid="signup-email" type="email" autoCapitalize="none" autoComplete="email" value={shop.email} onChange={setShopField("email")} placeholder="We'll send a code here" />
-            <PasswordField label="Make a password" testid="signup-password" autoComplete="new-password" value={password}
-              onChange={(e) => setPassword(e.target.value)} placeholder="At least 6 letters or numbers" />
+          <form onSubmit={startSignup} noValidate className="space-y-4" data-testid="signup-form">
+            <LoginBox {...box} kind="person" label="Your name" testid="signup-owner" value={shop.owner_name} onChange={setShopField("owner_name")} placeholder="e.g. Raj Sharma" />
+            <LoginBox {...box} kind="mobile" label="Mobile number" testid="signup-mobile" value={shop.mobile} onChange={setShopField("mobile")} placeholder="10-digit mobile number" />
+            <LoginBox {...box} kind="shop" label="Shop name" testid="signup-shop" value={shop.shop_name} onChange={setShopField("shop_name")} placeholder="e.g. Sharma Medical Store" />
+            <LoginBox {...box} kind="email" label="Shop or personal email" testid="signup-email" value={shop.email} onChange={setShopField("email")} placeholder="We'll send a code here" />
+            <LoginBox {...box} kind="username" label="Username" testid="signup-username" value={shop.username} onChange={setShopField("username")} placeholder="e.g. raj.sharma" />
+            <LoginBox {...box} kind="password" label="Password" testid="signup-password" value={password} onChange={setPassword} placeholder="At least 6 letters or numbers" />
             {errorBox}
             <button data-testid="signup-submit" type="submit" disabled={submitting} className={MAIN_BTN}>
               {submitting ? "Sending code…" : "Send code to my email"}
             </button>
-            <p className="text-xs text-[#5B6F6B] text-center">Free for {signup.trial_days} days. You log in with your mobile number or email.</p>
+            <p className="text-xs text-[#5B6F6B] text-center">Free for {signup.trial_days} days. You log in with your username, mobile number or email.</p>
             <div className="text-center">{back("login")}</div>
           </form>
           )}
@@ -203,21 +213,21 @@ export default function Login() {
           )}
 
           {mode === "forgot" && (
-          <form onSubmit={startForgot} className="space-y-5" data-testid="forgot-form">
-            <Field label="Mobile number or email" testid="forgot-login" type="text" autoCapitalize="none" autoCorrect="off"
-              autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. 98765 43210" />
+          <form onSubmit={startForgot} noValidate className="space-y-5" data-testid="forgot-form">
+            <LoginBox {...box} kind="email" label="Your email" testid="forgot-login" value={helpEmail} onChange={setHelpEmail} placeholder="name@gmail.com" />
             {errorBox}
             <button data-testid="forgot-submit" type="submit" disabled={submitting} className={MAIN_BTN}>
-              {submitting ? "Sending code…" : "Email me a code"}
+              {submitting ? "Sending code…" : "Email me my username and code"}
             </button>
-            <p className="text-xs text-[#5B6F6B] text-center">Staff without an email: ask your shop owner to set a new password.</p>
+            <p className="text-xs text-[#5B6F6B] text-center">Employee? Ask your shop owner. They can see your username and set a new password in Settings → Team accounts.</p>
             <div className="text-center">{back("login")}</div>
           </form>
           )}
 
           {mode === "forgotCode" && (
           <form onSubmit={finishForgot} className="space-y-5" data-testid="forgot-code-form">
-            <p className="text-sm text-[#5B6F6B]">We sent a 6-digit code to <b className="text-[#1A2E2C]">{sentTo}</b>. Check Spam too.</p>
+            <p className="text-sm text-[#5B6F6B]">We sent a 6-digit code to <b className="text-[#1A2E2C]">{sentTo}</b>. Your username is in the same email. Check Spam too.</p>
+            <p className="text-xs text-[#5B6F6B]">Only forgot the username? Go back and log in with it. The code is for a new password.</p>
             {codeField}
             <PasswordField label="New password" testid="forgot-password" autoComplete="new-password" value={password}
               onChange={(e) => setPassword(e.target.value)} placeholder="At least 6 letters or numbers" />
@@ -230,7 +240,7 @@ export default function Login() {
           )}
           </div>
           <p className="mt-6 text-xs text-center text-[#5B6F6B]">
-            Staff: your shop owner makes your login in Settings → Users.
+            Employees: your shop owner makes your login in Settings → Team accounts.
           </p>
           <p className="mt-2 text-xs text-center">
             <Link to="/features" className="text-[#0F766E] font-medium" data-testid="login-features">See what Stockbook can do →</Link>

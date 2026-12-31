@@ -24,7 +24,7 @@ const FAQ = [
   { q: "How do I delete old photos?", a: "Settings → Photos. Tick the photos you don't need and tap Delete. The items stay on the lists; only the picture goes.", admin: true },
   { q: "How do I note items to return?", a: "Open Returns, type the item, quantity, packing and MRP, then press Enter. Items stay on your list until they are sent back." },
   { q: "A customer wants a medicine we don't have. What do I do?", a: "Open Customers → New order. Type the name, phone and medicine. When it comes, tap Arrived, then Tell on WhatsApp." },
-  { q: "How do I add a login for my staff?", a: "Settings → Team accounts → type a name, username and password → Create account. Each person should have their own login.", admin: true },
+  { q: "How do I add a login for my staff?", a: "Settings → Team accounts → New employee → type their mobile number, a username and a password → Create account. Each person should have their own login.", admin: true },
   { q: "How do I put Stockbook on a phone?", a: "Settings → Android app → send the install message on WhatsApp. Open the link on the phone and install. It updates by itself after that.", admin: true },
   { q: "Is my data safe? Is it backed up?", a: "Yes. A backup is made every day on the server, and you can also send one to your own Gmail every 12 hours (Settings → Gmail backup)." },
   { q: "How do I switch to dark mode?", a: "Tap More at the bottom (or open the menu), then pick sun (light), moon (dark) or the phone icon (same as your phone)." },
