@@ -19,7 +19,7 @@ def bill(n, date, party, lines, alter, co=G1, type="Purchase", cancelled="No", l
 
 class Fake:
     def __init__(self):
-        self.asked, self.refuse, self.ignore_dates, self.both, self.slow_months = [], [], False, False, set()
+        self.asked, self.refuse, self.ignore_dates, self.both, self.after_heads = [], [], False, False, []
         self.companies = [dict(name=CO1, guid=G1, books="20260401"), dict(name=CO2, guid=G2, books="20250401")]
         self.items = {CO1: [], CO2: []}
         self.bills = {CO1: [], CO2: []}
@@ -80,6 +80,8 @@ class Fake:
             for v in self.bills[co]:
                 if v["kind"] == kind and (self.ignore_dates or a <= v["date"] <= b):
                     body += self.bill_xml(v, n != "PurchaseHeads", "LedgerEntries" in fetch.split(","))
+        if n == "PurchaseHeads" and self.after_heads:
+            self.after_heads.pop(0)()          # somebody works in Tally just after this answer
         return "<ENVELOPE><BODY><DATA><COLLECTION>" + body + "</COLLECTION></DATA></BODY></ENVELOPE>"
 
 

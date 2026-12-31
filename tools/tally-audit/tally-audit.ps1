@@ -18,15 +18,18 @@ param(
     [string]$OutDir = "",
     [string]$ConnectorDir = "",      # only if the connector's folder is not found by itself
     [int]$TimeoutMinutes = 10,
-    [int]$PauseSeconds = 1
+    [int]$PauseSeconds = 1,          # shortest rest after a question; a slow answer gets a rest twice as long as it took
+    [double]$SlowSeconds = 8,        # while the shop works: one day of bills slower than this = leave the rest for later
+    [switch]$NoWait                  # do not ask before the heavy part (for the tests)
 )
 $ErrorActionPreference = "Stop"
-$ToolVersion = "1"
+$ToolVersion = "2"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $OutDir) { $OutDir = Join-Path $Here "results" }
 $TallyUrl = "http://127.0.0.1:$Port/"
 $script:Company = $null
 $script:Requests = 0
+$script:LastSeconds = 0.0
 $script:Writer = $null
 $script:Counts = @{}
 $script:Problems = New-Object System.Collections.ArrayList
@@ -89,6 +92,7 @@ function Invoke-TallyRead([string]$body) {
     Assert-ReadOnly $body
     $script:Requests++
     $data = [System.Text.Encoding]::UTF8.GetBytes($body)
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
     try {
         $req = [System.Net.HttpWebRequest]::Create($TallyUrl)
         if (-not $req.RequestUri.IsLoopback) { throw "BLOCKED: only Tally on this computer may be asked" }
@@ -114,6 +118,9 @@ function Invoke-TallyRead([string]$body) {
         if (([string]$_.Exception) -match "refused") { throw "TALLY_CLOSED" }
         throw
     }
+    $script:LastSeconds = $clock.Elapsed.TotalSeconds
+    # Rest first, so that Tally is free for the shop for longer than it was busy with this
+    if ($PauseSeconds -gt 0) { Start-Sleep -Milliseconds ([int](1000 * [math]::Max($PauseSeconds, [math]::Min(60, 2 * $script:LastSeconds)))) }
     $bytes = $ms.ToArray()
     $enc = [System.Text.Encoding]::UTF8
     if ($bytes.Length -gt 1 -and ($bytes[1] -eq 0 -or ($bytes[0] -eq 255 -and $bytes[1] -eq 254))) { $enc = [System.Text.Encoding]::Unicode }
@@ -128,7 +135,6 @@ function Invoke-TallyRead([string]$body) {
     $text = [regex]::Replace($text, "&(?!#[0-9]+;|#x[0-9a-fA-F]+;|[A-Za-z][A-Za-z0-9]*;)", "&amp;")
     $text = [regex]::Replace($text, "&#(?:x0*(?:[0-8bcBCefEF]|1[0-9a-fA-F])|0*(?:[0-8]|1[124-9]|2[0-9]|3[01]));", "")
     $text = [regex]::Replace($text, "[\x00-\x08\x0b\x0c\x0e-\x1f]", "")
-    if ($PauseSeconds -gt 0) { Start-Sleep -Seconds $PauseSeconds }
     return $text
 }
 
@@ -276,18 +282,16 @@ function Tally-Date([string]$s) {
     return $null
 }
 
-# The list of every purchase bill (no items yet). Read again at the end: both must agree.
-function Get-Heads([bool]$save) {
+# The list of every purchase bill (no items yet)
+function Get-Heads {
     $h = @{}
     $a = Invoke-Tiers "PurchaseHeads" "Voucher" @("Date,VoucherTypeName,GUID,AlterID,IsCancelled,IsOptional,IsDeleted", "Date,VoucherTypeName,GUID,AlterID,IsCancelled,IsOptional") $KindBuy "" (Period-Vars $script:Books $script:EndDate)
     Read-Elements $a.xml "VOUCHER" {
         param($e)
         $g = Txt $e "GUID"
         if (-not $g) { $g = $e.GetAttribute("REMOTEID") }
-        $rec = [ordered]@{ k = "head"; co = $script:CoNo; guid = $g; date = Txt $e "DATE"; type = Txt $e "VOUCHERTYPENAME"; alter = Txt $e "ALTERID"
+        $h[$g] = [ordered]@{ k = "head"; co = $script:CoNo; guid = $g; date = Txt $e "DATE"; type = Txt $e "VOUCHERTYPENAME"; alter = Txt $e "ALTERID"
             cancelled = Txt $e "ISCANCELLED"; optional = Txt $e "ISOPTIONAL"; deleted = Txt $e "ISDELETED" }
-        if ($save) { Out-Rec $rec }
-        $h[$g] = "$($rec.alter)|$($rec.date)"
     }
     return $h
 }
@@ -327,8 +331,10 @@ function Charges-Of($e, [string]$party) {
 function Save-Voucher($e, [string]$kind, $seen) {
     $g = Txt $e "GUID"
     if (-not $g) { $g = $e.GetAttribute("REMOTEID") }
-    if ($seen.ContainsKey($g)) { return }
-    $seen[$g] = 1
+    if ($kind -ne "bill") {
+        if ($seen.ContainsKey($g)) { return }
+        $seen[$g] = 1
+    }
     $party = Txt $e "PARTYLEDGERNAME"
     $all = @(); $plain = @()
     foreach ($x in (Kids $e "ALLINVENTORYENTRIES.LIST")) { $l = Line-Of $x; if ($l.item) { $all += , $l } }
@@ -342,6 +348,8 @@ function Save-Voucher($e, [string]$kind, $seen) {
         $rec["no"] = Txt $e "VOUCHERNUMBER"
         $rec["party"] = $party
         $rec["charges"] = Charges-Of $e $party
+        $seen[$g] = $rec          # kept, not written yet: read again if the bill is changed meanwhile
+        return
     }
     Out-Rec $rec
 }
@@ -365,30 +373,75 @@ function Read-Lines([datetime]$a, [datetime]$b, $seen) {
     Read-Elements $x.xml "VOUCHER" { param($e) Save-Voucher $e "bill" $seen }
 }
 
-function Read-Bills {
-    $heads = Get-Heads $true
-    $months = @{}
-    foreach ($v in $heads.Values) {
-        $d = Tally-Date ($v -split "\|")[1]
-        if ($d) { $months["{0:yyyyMM}" -f $d] = 1 }
+# The next piece: smaller after a slow answer, bigger after a quick one
+function Next-Days([int]$days) {
+    if ($script:LastSeconds -gt 3) { return [int][math]::Max(1, [math]::Floor($days / 2)) }
+    if ($script:LastSeconds -lt 1) { return [int][math]::Min(31, $days * 2) }
+    return $days
+}
+
+# While the shop works: bills only, starting with one single day, and it gives up as soon as Tally is slow.
+# Whatever is not read here is read in the second part.
+function Read-BillsGently($bills) {
+    $a = $script:Books
+    $today = (Get-Date).Date
+    $days = 1
+    try {
+        while ($a -le $today) {
+            $b = $a.AddDays($days - 1)
+            if ($b -gt $today) { $b = $today }
+            Read-Lines $a $b $bills
+            Write-Host ("    bills up to {0:dd-MM-yyyy}: {1} read (Tally took {2:0.0} seconds)" -f $b, $bills.Count, $script:LastSeconds)
+            if ($days -eq 1 -and $script:LastSeconds -gt $SlowSeconds) {
+                Write-Host "    Tally is slow now: the other bills are left for the second part." -ForegroundColor Yellow
+                return
+            }
+            $a = $b.AddDays(1)
+            $days = Next-Days $days
+        }
+    } catch {
+        $w = Why $_
+        if ($w -eq "TALLY_CLOSED" -or $w -like "BLOCKED*") { throw }
+        Write-Host "    left for the second part: $w" -ForegroundColor Yellow
     }
-    $seen = @{}
-    $n = 0
-    $keys = @($months.Keys | Sort-Object)
-    foreach ($m in $keys) {
-        $n++
-        $left = @($heads.Keys | Where-Object { -not $seen.ContainsKey($_) }).Count
-        if (-not $left) { break }                 # Tally ignored the dates and gave everything at once
-        Write-Host ("    bills {0}-{1} ({2} of {3} months, {4} bills read)" -f $m.Substring(0, 4), $m.Substring(4), $n, $keys.Count, $seen.Count)
-        $a = [datetime]::ParseExact($m + "01", "yyyyMMdd", [Globalization.CultureInfo]::InvariantCulture)
-        Read-Lines $a $a.AddMonths(1).AddDays(-1) $seen
+}
+
+function Bills-ToRead($heads, $bills) {
+    return , @($heads.Values | Where-Object {
+            $x = $bills[$_.guid]
+            -not $x -or $x.alter -ne $_.alter -or $x.date -ne $_.date -or $x.cancelled -ne $_.cancelled })
+}
+
+# Lists the bills, reads those that are new or changed, and lists again, until a new list has nothing new.
+# So an entry made while this tool was running does not spoil the comparison.
+function Read-Bills($bills) {
+    $heads = @{}; $need = @(); $same = $false; $first = 0
+    for ($round = 1; $round -le 4; $round++) {
+        $before = $heads
+        $heads = Get-Heads
+        $need = Bills-ToRead $heads $bills
+        $first = [math]::Max($first, $need.Count * [int]($round -gt 1))
+        $same = $round -gt 1 -and $before.Count -eq $heads.Count
+        if ($same -and -not $need.Count) { break }
+        if ($round -eq 4) { break }
+        $dates = @($need | ForEach-Object { Tally-Date $_.date } | Where-Object { $_ } | Sort-Object -Unique)
+        $days = 7; $i = 0
+        while ($i -lt $dates.Count) {
+            $a = $dates[$i]
+            $b = $a.AddDays($days - 1)
+            Read-Lines $a $b $bills
+            while ($i -lt $dates.Count -and $dates[$i] -le $b) { $i++ }
+            Write-Host ("    bills up to {0:dd-MM-yyyy}: {1} of {2} read" -f $b, $bills.Count, $heads.Count)
+            $days = Next-Days $days
+        }
     }
-    $again = Get-Heads $false
-    $missing = @($heads.Keys | Where-Object { -not $seen.ContainsKey($_) }).Count
-    $changed = @($heads.Keys | Where-Object { $again[$_] -ne $heads[$_] }).Count + @($again.Keys | Where-Object { -not $heads.ContainsKey($_) }).Count
-    # "complete" = every listed bill was read, and the list did not change while reading
-    Out-Rec ([ordered]@{ k = "bills_check"; co = $script:CoNo; listed = $heads.Count; read = $seen.Count; missing = $missing; changed_during = $changed
-            complete = [bool]($heads.Count -gt 0 -and $missing -eq 0 -and $changed -eq 0) })
+    $missing = @($heads.Keys | Where-Object { -not $bills.ContainsKey($_) }).Count
+    foreach ($h in $heads.Values) { Out-Rec $h }
+    # A bill deleted in Tally since the first part is not in the last list: it is not written
+    foreach ($g in $heads.Keys) { if ($bills.ContainsKey($g)) { Out-Rec $bills[$g] } }
+    # "complete" = the last list agrees with the one before it, and every bill on it was read as it is now
+    Out-Rec ([ordered]@{ k = "bills_check"; co = $script:CoNo; listed = $heads.Count; read = $heads.Count - $missing; missing = $missing; changed_during = $first
+            complete = [bool]($heads.Count -gt 0 -and $same -and -not $need.Count) })
 }
 
 function Read-Returns {
@@ -528,11 +581,31 @@ function Read-Connector {
 }
 
 # ---------- Run ----------
+function Use-Company($c) {
+    $script:Company = $c.name
+    Write-Host ("  Company {0}: {1}" -f $script:CoNo, $c.name) -ForegroundColor Cyan
+    $b = Tally-Date $c.books
+    if (-not $b) { $b = Tally-Date $c.from }
+    if (-not $b) { $b = (Get-Date).Date.AddYears(-15) }
+    $script:Books = $b
+    $script:EndDate = (Get-Date).Date.AddYears(1)
+}
+
+# Nothing is asked of Tally while this waits
+function Wait-ForOwner {
+    Write-Host ""
+    Write-Host "  PART 1 IS DONE. Tally is not being read now." -ForegroundColor Green
+    Write-Host "  Keep this window and Tally open. After the shop's work is over, type  go  here and press Enter."
+    for ($i = 0; $i -lt 100; $i++) { if ((Read-Host "  Type go when nobody uses Tally") -match "^\s*go\s*$") { return } }
+    throw "NOT_STARTED"
+}
+
 function Main {
     Write-Host ""
     Write-Host "  STOCKBOOK - Tally audit (read only)" -ForegroundColor Cyan
     Write-Host "  It only reads. Nothing is changed in Tally or Stockbook, and nothing is sent anywhere."
-    Write-Host "  Tally may be slow while this runs. Please leave this window open."
+    Write-Host "  Part 1 reads the bills in small pieces with rests: Tally can be used meanwhile."
+    Write-Host "  Part 2 is heavier. It starts only when you say so, after the shop's work. Leave this window open."
     Write-Host ""
     $null = New-Item -ItemType Directory -Force -Path $OutDir
     $stamp = "{0:yyyy-MM-dd-HHmm}" -f (Get-Date)
@@ -542,6 +615,7 @@ function Main {
     $script:Writer = New-Object System.IO.StreamWriter("$file.part", $false, (New-Object System.Text.UTF8Encoding($false)))
     $finished = $false
     $closed = $false
+    $connectorDone = $false
     try {
         Out-Rec ([ordered]@{ k = "meta"; tool = $ToolVersion; started = "{0:yyyy-MM-ddTHH:mm:sszzz}" -f (Get-Date) })
         try {
@@ -549,24 +623,35 @@ function Main {
             $script:Names = @($cos | ForEach-Object { $_.name })
             if (-not $cos.Count) { $null = $script:Problems.Add("Tally did not name any open company") }
             Write-Host ("  Open companies in Tally: {0}" -f $cos.Count)
+            Section "connector on this computer" { Read-Connector }
+            $connectorDone = $true
+            Write-Host ""
+            Write-Host "  PART 1 (Tally can be used)" -ForegroundColor Cyan
+            $work = @()
             foreach ($c in $cos) {
                 $script:CoNo++
-                $script:Company = $c.name
-                Write-Host ("  Company {0}: {1}" -f $script:CoNo, $c.name) -ForegroundColor Cyan
+                Use-Company $c
                 $c["k"] = "tally_company"; $c["co"] = $script:CoNo
                 Out-Rec $c
-                $b = Tally-Date $c.books
-                if (-not $b) { $b = Tally-Date $c.from }
-                if (-not $b) { $b = (Get-Date).Date.AddYears(-15) }
-                $script:Books = $b
-                $script:EndDate = (Get-Date).Date.AddYears(1)
+                $bills = @{}
+                Read-BillsGently $bills
+                $work += , @($c, $bills)
+            }
+            if ($cos.Count -and -not $NoWait) { Wait-ForOwner }
+            Write-Host ""
+            Write-Host "  PART 2 (please do not use Tally now)" -ForegroundColor Cyan
+            $script:CoNo = 0
+            foreach ($w in $work) {
+                $script:CoNo++
+                Use-Company $w[0]
+                $script:Bills = $w[1]
                 Section "voucher types" { Read-Types }
                 Section "stock items" { Read-Items }
                 Section "stock on today's date" { Read-StockToday }
-                Section "purchase bills" { Read-Bills }
                 Section "purchase returns" { Read-Returns }
                 if ($BatchSample -gt 0) { Section "batch stock (sample)" { Read-Batches } }
                 Section "field names" { Read-FieldNames }
+                Section "purchase bills" { Read-Bills $script:Bills }
             }
         } catch {
             $w = Why $_
@@ -574,7 +659,7 @@ function Main {
             $null = $script:Problems.Add($w)
         }
         $script:Company = $null; $script:CoNo = 0
-        Section "connector on this computer" { Read-Connector }
+        if (-not $connectorDone) { Section "connector on this computer" { Read-Connector } }
         Out-Rec ([ordered]@{ k = "end"; requests = $script:Requests; ended = "{0:yyyy-MM-ddTHH:mm:sszzz}" -f (Get-Date); problems = @($script:Problems) })
         $finished = $true
     } finally { $script:Writer.Close() }

@@ -7,7 +7,8 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-from datetime import date
+import time
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
@@ -141,7 +142,7 @@ def test_strengths_stay_apart():
 def run_tally(tmp_path, fake, encoding="utf-8", connector=None, extra=()):
     s = ft.serve(fake, encoding)
     out = tmp_path / "results"
-    args = ["-File", str(TOOL / "tally-audit.ps1"), "-Port", str(s.server_address[1]), "-OutDir", str(out), "-PauseSeconds", "0", *extra]
+    args = ["-File", str(TOOL / "tally-audit.ps1"), "-Port", str(s.server_address[1]), "-OutDir", str(out), "-PauseSeconds", "0", "-NoWait", *extra]
     if connector:
         args += ["-ConnectorDir", str(connector)]
     r = ps(*args)
@@ -195,6 +196,54 @@ def test_tally_part_with_an_older_or_difficult_tally(tmp_path):
     assert r.returncode == 0, r.stdout
     assert {s["name"] for s in d["section"] if not s["ok"]} == {"batch stock (sample)", "field names"}
     assert len(d["bill"]) == 16 and d["bills_check"][0]["complete"] is True and d["bill"][0]["charges"] == {}
+
+
+@need_ps
+@pytest.mark.parametrize("slow", ["8", "0"])
+def test_work_in_tally_meanwhile_does_not_spoil_it(tmp_path, slow):
+    """New, changed and deleted bills while reading: the end result is Tally as it is at the end."""
+    fake = ft.shop()
+    b = fake.bills[ft.CO1]
+
+    def work():
+        b[0].update(alter=900, lines=[ft.line("FREEMOL TAB", "3 Strip", "3 Strip", "100.00/Strip", "300.00")])
+        del b[1]
+        b.append(ft.bill(50, "20261221", "BETA AGENCY", [ft.line("NEGMOL", "2 Strip", "2 Strip", "9.00/Strip", "18.00")], 901))
+    fake.after_heads = [work]
+    r, d, _ = run_tally(tmp_path, fake, extra=("-SlowSeconds", slow))
+    assert r.returncode == 0, r.stdout
+    got = {x["no"]: x for x in d["bill"] if x["co"] == 1}
+    assert d["bills_check"][0]["complete"] is True and d["bills_check"][0]["changed_during"] == (2 if slow == "8" else 0)  # with 0 all bills are first read after the change
+    assert "B2" not in got and "B50" in got and got["B1"]["lines"][0]["actual"] == "3 Strip" and len(d["bill"]) == len(d["head"]) == 16
+    # part 1 asks for one day first, never for more than a month, and nothing heavy comes before part 2
+    names = [re.search(r"<ID>StockbookAudit(\w+)", q)[1] for q in fake.asked]
+    part1 = fake.asked[:names.index("VoucherTypes")]
+    spans = [[datetime.strptime(x, "%Y%m%d") for x in re.findall(r"<SV(?:FROM|TO)DATE>(\d+)", q)] for q in part1[1:]]
+    assert set(names[1:len(part1)]) == {"PurchaseLines"} and spans[0][0] == spans[0][1]
+    assert max((b - a).days for a, b in spans) <= 30
+    assert (len(part1) == 3) == (slow == "0")
+    assert ("left for the second part" in r.stdout) == (slow == "0")
+
+
+@need_ps
+def test_part_two_waits_for_the_owner(tmp_path):
+    fake = ft.shop()
+    s = ft.serve(fake)
+    p = subprocess.Popen([PS, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(TOOL / "tally-audit.ps1"), "-Port", str(s.server_address[1]),
+                          "-OutDir", str(tmp_path), "-PauseSeconds", "0"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    seen = ""
+    while "PART 1 IS DONE" not in seen:
+        line = p.stdout.readline()
+        assert line, seen
+        seen += line
+    asked = len(fake.asked)
+    p.stdin.write("\nno\n")
+    p.stdin.flush()
+    time.sleep(2)
+    assert len(fake.asked) == asked and not list(tmp_path.glob("*.jsonl"))
+    out, _ = p.communicate("go\n", timeout=120)
+    s.shutdown()
+    assert p.returncode == 0 and "DONE" in out and len(list(tmp_path.glob("*.jsonl"))) == 1
 
 
 @need_ps

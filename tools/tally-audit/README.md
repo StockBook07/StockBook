@@ -21,7 +21,13 @@ Audit branch only: not part of the app, never merged or deployed by itself. No r
 ## What the words mean
 `CONFIRMED` both sides were read completely and differ; `SUSPECTED` another explanation is possible; `UNCHECKED` not read or
 not read completely. A bill missing from Tally's list counts as "probably deleted" only if that company's list was complete:
-read twice with the same answer, and every listed bill read.
+the last two lists agree, and every bill on the last one was read as it is now.
+
+## Step 2 has two parts
+- **Part 1, while the shop works:** bills only. It starts with one day, takes at most a month at a time, rests twice as long as
+  Tally was busy, and leaves the rest for part 2 when one day takes over 8 seconds.
+- **Part 2, after work:** starts only when `go` is typed. Items, stock, returns, batches, and every bill that is new or changed
+  since part 1.
 
 ## Tests
 `python -m pytest tools/tally-audit/tests` with a made-up Tally and database. The *Tally audit tools* workflow runs them on
