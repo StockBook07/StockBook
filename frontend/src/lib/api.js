@@ -36,6 +36,8 @@ api.interceptors.request.use((config) => {
   config.headers = config.headers || {};
   if (token) config.headers.Authorization = `Bearer ${token}`;
   if (config.asLogin) config.headers["X-Stockbook-For"] = config.asLogin.key;
+  // The change's own key: sent again after a lost answer, the server knows it and doesn't do it twice
+  if (config.changeKey) config.headers["X-Stockbook-Change"] = config.changeKey;
   const device = deviceId();
   if (device) config.headers["X-Device-Id"] = device;
   // This app's way of sending the shortage list (offline entries kept with their maker, see offlineQueue.js).
@@ -85,8 +87,9 @@ api.interceptors.response.use((res) => {
 });
 
 // While Stockbook restarts for an update (a second or two), the web server answers 502/503/504
-// or the connection drops. Wait and try again quietly instead of showing an error,
-// so every phone and computer keeps working through an update.
+// or the connection drops. Reading is tried again quietly, so every phone and computer keeps working
+// through an update. A change is tried again ONLY when the server itself says that nothing was saved:
+// any other 502/503/504, or no answer, can also come after it was saved, and it must never be done twice.
 const RETRY_FOR_MS = 90 * 1000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let reconnecting = 0;
@@ -103,9 +106,12 @@ api.interceptors.response.use(undefined, (error) => {
 api.interceptors.response.use(undefined, async (error) => {
   const config = error.config;
   const status = error.response?.status;
-  const restarting = status === 502 || status === 503 || status === 504;
-  // No answer at all: only repeat reads (a save might have arrived before the line dropped)
-  const dropped = !error.response && error.code !== "ERR_CANCELED" && (config?.method || "get") === "get";
+  const reading = (config?.method || "get").toLowerCase() === "get";
+  const failing = status === 502 || status === 503 || status === 504;
+  const notSaved = status === 503 && error.response.headers?.["x-stockbook-not-saved"] === "1";
+  const restarting = failing && (reading || notSaved);
+  const dropped = !error.response && error.code !== "ERR_CANCELED" && reading;
+  if (config && !config.noRetry && !reading && !restarting) throw notSure(error, failing);
   if (!config || config.noRetry || !(restarting || dropped)) throw error; // noRetry: the caller tries again itself
   if (dropped && navigator.onLine === false) throw error; // phone is offline: the saved copy (if any) was already used
   config._retryStart = config._retryStart || Date.now();
@@ -119,6 +125,15 @@ api.interceptors.response.use(undefined, async (error) => {
     if (config._tries === 1) setReconnecting(-1);
   }
 });
+
+export const NOT_SURE = "Stockbook didn't answer, so this may or may not be saved. Please check before doing it again.";
+/** A change without a clear answer: the screen says so instead of "try again". */
+function notSure(error, failing) {
+  const unclear = failing || (!error.response && error.code !== "ERR_CANCELED" && navigator.onLine !== false);
+  if (!unclear || /^\/?auth\//.test(error.config.url || "") || error.response?.data?.detail) return error;
+  error.response = { status: 0, headers: {}, config: error.config, ...error.response, data: { detail: NOT_SURE } };
+  return error;
+}
 
 export function formatApiError(detail) {
   if (detail == null) return "Something went wrong. Please try again.";

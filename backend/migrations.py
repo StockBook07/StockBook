@@ -1,4 +1,4 @@
-"""Database versions (Prompt 4, Batch 4.3a).
+"""Database versions (Prompt 4, Batch 4.3).
 
 Every shop's database remembers which steps it has had (table schema_migrations, and SQLite's own user_version),
 so an update that stopped half-way is noticed and finished at the next start.
@@ -15,6 +15,7 @@ Rules for a step:
 - inside a step use conn.execute only (executescript would save half the step).
 
 Version 1 is the database as server.init_db() brings it up to date (all steps from before this file existed).
+accounts.db (shops and logins) has its own list, ACCOUNT_STEPS, run by server._update_accounts().
 """
 import logging
 import re
@@ -82,11 +83,22 @@ def _entry_times(conn: sqlite3.Connection):
         add_column(conn, "logs", col, kind)
 
 
+def _done_changes(conn: sqlite3.Connection):
+    """The keys of changes that phones sent from their waiting list, so none is done twice (see server.get_db)."""
+    conn.execute("CREATE TABLE IF NOT EXISTS done_changes (key TEXT PRIMARY KEY, done_at TEXT NOT NULL) WITHOUT ROWID")
+
+
 STEPS: List[Step] = [
     Step(1, "baseline", _baseline),
     Step(2, "entry_times", _entry_times, tuple(("logs", c) for c, _ in LOG_TIME_COLUMNS)),
+    Step(3, "done_changes", _done_changes, (("done_changes", "key"),)),
 ]
 LATEST = STEPS[-1].version
+
+# accounts.db: the list of shops, logins, devices and sessions. Its own list of steps, the same rules.
+ACCOUNT_STEPS: List[Step] = [
+    Step(1, "baseline", _baseline, (("shops", "deleted_at"), ("logins", "user_id"), ("sessions", "user_id"))),
+]
 
 HISTORY = ("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, "
            "applied_at TEXT NOT NULL, took_ms INTEGER NOT NULL DEFAULT 0, app_build TEXT NOT NULL DEFAULT '')")
