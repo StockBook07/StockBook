@@ -30,4 +30,5 @@ export const setConflictBox = (fn) => { openBox = fn; };
 /** Ask the person. Without a box on the screen nothing is overwritten: "theirs". */
 export const askConflict = (detail) => (openBox ? new Promise((resolve) => openBox({ ...detail, resolve })) : Promise.resolve("theirs"));
 
+export const ASK_ADMIN = "Money is involved, so only an admin can change this now. Your admin can see what you wanted under Activity.";
 export const KEPT_THEIRS = "Left as the other person saved it.";

@@ -127,8 +127,8 @@ export default function OfflineSync() {
           <div className="mt-1.5 flex gap-2">
             <button type="button" data-testid="settle-theirs" className="pill-btn px-3 py-1 border border-[#D9E6E3] bg-white text-xs"
               onClick={() => settle(f, "theirs")}>Keep theirs</button>
-            <button type="button" data-testid="settle-mine" className="pill-btn px-3 py-1 bg-[#0F766E] text-white text-xs"
-              onClick={() => settle(f, "mine")}>Use mine</button>
+            {!f.ask_admin && <button type="button" data-testid="settle-mine" className="pill-btn px-3 py-1 bg-[#0F766E] text-white text-xs"
+              onClick={() => settle(f, "mine")}>Use mine</button>}
           </div>
         </>
       ) : (

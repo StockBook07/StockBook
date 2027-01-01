@@ -143,6 +143,75 @@ describe("written without internet", () => {
       expect(q.failed()).toHaveLength(0);
     }
   });
+  test("pressed twice is one payment; the same amount once more afterwards is another", async () => {
+    answer = () => ({ data: {} });
+    await Promise.all([pay(), pay()]);
+    expect(calls).toHaveLength(1);
+    await pay();
+    expect(calls).toHaveLength(2);
+    expect(calls[1].changeKey).not.toBe(calls[0].changeKey);
+    answer = noNet;
+    await pay(); await pay();
+    answer = () => ({ data: {} });
+    expect(await q.flush()).toBe(2);
+    expect(new Set(calls.map((c) => c.changeKey)).size).toBe(4);
+  });
+  test("the app was closed before the answer came: the same key goes again", async () => {
+    answer = noNet;
+    await pay();
+    const key = calls[0].changeKey;
+    jest.resetModules();
+    ({ api } = require("./api"));
+    q = require("./offlineQueue");
+    calls = [];
+    jest.spyOn(api, "request").mockImplementation(async (c) => { calls.push(c); return { data: { ok: true, already_done: true } }; });
+    q.setQueueOwner(RAVI);
+    expect(await q.flush()).toBe(1);
+    expect(calls.map((c) => c.changeKey)).toEqual([key]);
+    expect(q.pending()).toHaveLength(0);
+  });
+  test("older than a year: not sent by itself, only after a person looked", async () => {
+    answer = noNet;
+    await pay();
+    const now = jest.spyOn(Date, "now").mockReturnValue(Date.now() + 366 * 86400 * 1000);
+    calls = [];
+    answer = () => ({ data: {} });
+    expect(await q.flush()).toBe(0);
+    expect(calls).toHaveLength(0);
+    const [f] = q.failed();
+    expect(f.reason).toMatch(/NOT sent/);
+    expect(q.retryFailed(f.key)).toBe(true);
+    expect(await q.flush()).toBe(1);
+    expect(calls[0].checked).toBe(true);
+    now.mockRestore();
+  });
+  test("its number already stands for something else: tried again under a new one", async () => {
+    answer = noNet;
+    await pay();
+    answer = refuse({ status: 409, headers: { "x-stockbook-other-change": "1" }, data: { detail: "NOT saved" } });
+    await q.flush();
+    const [f] = q.failed();
+    answer = () => ({ data: {} });
+    q.retryFailed(f.key);
+    expect(await q.flush()).toBe(1);
+    const last = calls[calls.length - 1];
+    expect(last.changeKey).toBeTruthy();
+    expect(last.changeKey).not.toBe(calls[0].changeKey);
+  });
+  test("money: an employee can keep theirs, not decide for their own value", async () => {
+    answer = noNet;
+    await q.sendOrKeep("put", "/returns/r1", { mrp: "3" }, undefined, { seen: { mrp: "2" }, first: true });
+    const b = both({ field: "mrp", label: "MRP", yours: "3", theirs: "5", now: "5" });
+    b.data.detail.ask_admin = true;
+    answer = refuse(b);
+    await q.flush();
+    const [f] = q.failed();
+    expect(f.ask_admin).toBe(true);
+    expect(q.settleConflict(f.key, "mine")).toBe(false);
+    expect(q.failed()).toHaveLength(1);
+    q.settleConflict(f.key, "theirs");
+    expect(q.failed()).toHaveLength(0);
+  });
   test("another login never sees, sends or settles it", async () => {
     answer = noNet;
     await pay();

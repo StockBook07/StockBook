@@ -208,7 +208,8 @@ def make_router(d) -> APIRouter:
         now = _out(_balances(conn, cid))
         bal = now["balance"]
         conflicts.still_same(conn, log, user, saw, c["name"], now, {"balance": "Balance", "entries": "Entries"}, action="Remove",
-                             show=lambda f, v: f"₹{money(v or 0)}" if f == "balance" and isinstance(v, (int, float)) else v, money=("balance",))
+                             show=lambda f, v: f"₹{money(v or 0)}" if f == "balance" and isinstance(v, (int, float)) else v, money=("balance", "entries"),
+                             rec=f"credit:{cid}", need_seen=("balance", "entries"))
         conn.execute("DELETE FROM credit_entries WHERE customer_id = ?", (cid,))
         conn.execute("DELETE FROM credit_customers WHERE id = ?", (cid,))
         aid = log(conn, user, "Credit book: removed customer", f"{c['name']}" + (f" (₹{money(bal)} was due)" if bal else ""))

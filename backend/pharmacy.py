@@ -527,6 +527,12 @@ def make_router(d) -> APIRouter:
     ORDER_LABELS = {"status": "Status", "customer": "Customer", "phone": "Phone", "medicine_name": "Medicine", "quantity": "Quantity",
                     "note": "Note", "advance": "Advance"}
 
+    def _order_money(o) -> tuple:
+        """The fields about money. With an advance taken also how many were ordered, and that the order was closed."""
+        if not (o["advance"] or "").strip():
+            return ("advance",)
+        return ("advance", "quantity") + (("status",) if o["status"] in ("given", "cancelled") else ())
+
     def _order(conn, oid):
         o = _row(conn.execute("SELECT * FROM customer_orders WHERE id = ?", (oid,)).fetchone())
         if not o:
@@ -568,13 +574,14 @@ def make_router(d) -> APIRouter:
             sets["phone"] = clean_phone(p.phone)
         if p.status is not None:
             sets["status"] = p.status
-        sets = conflicts.combine(conn, log, user, saw, f"{o['medicine_name']} for {o['customer']}", o, sets, ORDER_LABELS, money=("advance",))
+        sets = conflicts.combine(conn, log, user, saw, f"{o['medicine_name']} for {o['customer']}", o, sets, ORDER_LABELS,
+                                 money=_order_money(o), rec=f"order:{oid}")
         if p.told:
             sets["told_at"] = _now()
         if p.status is not None:
             if p.status not in ("waiting", "arrived", "given", "cancelled"):
                 raise HTTPException(status_code=400, detail="Unknown status")
-            sets["status"] = p.status
+        if "status" in sets:  # not when someone else's newer status stays
             if p.status == "arrived" and not o["arrived_at"]:
                 sets["arrived_at"] = _now()
             if p.status in ("given", "cancelled"):
@@ -583,15 +590,15 @@ def make_router(d) -> APIRouter:
                 sets.update({"arrived_at": None, "done_at": None, "told_at": None})
         if sets:
             conn.execute(f"UPDATE customer_orders SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?", (*sets.values(), oid))
-            if p.status:
+            if "status" in sets:
                 log(conn, user, f"Customer order {p.status}", f"{o['medicine_name']} for {o['customer']}")
         return _order(conn, oid)
 
     @r.delete("/customer-orders/{oid}")
     def delete_order(oid: str, user: dict = Depends(user_dep), saw: dict = Depends(conflicts.seen), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         o = _order(conn, oid)
-        money = ("status", "advance") if o["advance"] else ()  # an advance was taken: after a conflict only an admin deletes it
-        conflicts.still_same(conn, log, user, saw, f"{o['medicine_name']} for {o['customer']}", o, ORDER_LABELS, money=money)
+        conflicts.still_same(conn, log, user, saw, f"{o['medicine_name']} for {o['customer']}", o, ORDER_LABELS,
+                             money=_order_money(o), rec=f"order:{oid}", need_seen=("advance",))
         conn.execute("DELETE FROM customer_orders WHERE id = ?", (oid,))
         aid = log(conn, user, "Deleted customer order", f"{o['medicine_name']} for {o['customer']}")
         return {"ok": True, "quick_undo": quick_undo(aid, user)}
@@ -735,7 +742,8 @@ def make_router(d) -> APIRouter:
             conn.execute("UPDATE medicines SET salt = ? WHERE id = ?", (new["salt"], p.medicine_id))
         if "h1" in new:
             conn.execute("UPDATE medicines SET h1 = ? WHERE id = ?", (new["h1"], p.medicine_id))
-        log(conn, admin, "Changed salt", f"{m['name']}: {p.salt.strip()}")
+        if new:
+            log(conn, admin, "Changed salt", f"{m['name']}: {new.get('salt', m['salt'])}")
         return {"ok": True}
 
     @r.post("/medicines-salt/paste")
@@ -820,6 +828,11 @@ def make_router(d) -> APIRouter:
     @r.post("/returns-credit")
     def credit_note(p: CreditIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         if p.received:
+            other = conn.execute("SELECT medicine_name, credit_amount FROM returns WHERE credit_status = 'received' AND credit_amount != ? "
+                                 f"AND id IN ({','.join('?' * len(p.ids))})", (p.amount.strip(), *p.ids)).fetchone()
+            if other:
+                raise HTTPException(status_code=409, detail=f"{other['medicine_name']} is already marked received (₹{other['credit_amount'] or '0'}). "
+                                                            "Nothing was changed. Mark it not received first.")
             conn.executemany("UPDATE returns SET credit_status = 'received', credit_amount = ?, credit_note = ?, credit_at = ? WHERE id = ?",
                              [(p.amount.strip(), p.note.strip(), _now(), i) for i in p.ids])
         else:

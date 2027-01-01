@@ -452,7 +452,15 @@ const RESTARTING = [502, 503, 504];
  *  internet and send it later, in the same order. Returns the server's answer, or null when kept.
  *  seen: what the person was looking at (conflict.js). about: what it is about, for the waiting list.
  *  first: written on the phone BEFORE it is sent (money, orders, returns), so closing the app half-way loses nothing. */
-export async function sendOrKeep(method, url, data, params, { seen, about: said, first = false } = {}) {
+const onTheWay = new Map();
+export function sendOrKeep(method, url, data, params, more = {}) {
+  if (!more.first) return sendOrKeepOnce(method, url, data, params, more);
+  // Pressed twice: the second press is the first one again. Entered once more after the answer, it is a new one.
+  const text = JSON.stringify([owner?.key, method, url, data ?? null, params ?? null]);
+  if (!onTheWay.has(text)) onTheWay.set(text, sendOrKeepOnce(method, url, data, params, more).finally(() => onTheWay.delete(text)));
+  return onTheWay.get(text);
+}
+async function sendOrKeepOnce(method, url, data, params, { seen, about: said, first = false } = {}) {
   const action = { method, url, data: data ?? null, params: params ?? null, ...(seen ? { seen } : {}) };
   const who = startWork();
   if (!who) return (await api.request({ method, url, data, params, seen, noRetry: true })).data; // nobody to keep it for
@@ -551,7 +559,8 @@ export const failed = () => all().filter((e) => e.refused && isMine(e));
 export function retryFailed(key) {
   const item = find(key);
   if (!item?.refused || !isMine(item)) return false;
-  return patch(key, ({ refused, reason, status, failed_at, tries, conflict, both, ...entry }) => ({ ...entry, n: nextNumber() }));
+  return patch(key, ({ refused, reason, status, failed_at, tries, conflict, both, ask_admin, other, ...entry }) => ({
+    ...entry, n: nextNumber(), safe: false, checked: Date.now(), ...(other ? { send_key: newKey() } : {}) }));
 }
 
 /** A conflict, after the person looked at both values: "mine" sends the change again, "theirs" keeps what the other person
@@ -559,10 +568,11 @@ export function retryFailed(key) {
 export function settleConflict(key, choice) {
   const item = find(key);
   if (!item?.both || !isMine(item)) return false;
+  if (choice === "mine" && item.ask_admin) return false; // money: the server wouldn't take it either
   const next = settled(item.action, item.both, choice);
   if (!next) { removeFailed(key); return false; }
-  return patch(key, ({ refused, reason, status, failed_at, tries, conflict, both, ...entry }) => ({
-    ...entry, n: nextNumber(), safe: false, action: { ...entry.action, data: entry.action.data === null ? null : next.data, seen: next.seen } }));
+  return patch(key, ({ refused, reason, status, failed_at, tries, conflict, both, ask_admin, ...entry }) => ({
+    ...entry, n: nextNumber(), safe: false, checked: Date.now(), action: { ...entry.action, data: entry.action.data === null ? null : next.data, seen: next.seen } }));
 }
 
 /** Remove a refused entry for good (only its maker can; the screen asks first). */
@@ -581,8 +591,9 @@ function refuse(key, err) {
   return patch(key, ({ hold, ...item }) => {
     const conflict = isConflict(item, status);
     const gone = conflict && status === 404;
-    const both = conflictOf(err)?.fields;
-    return { ...item, ...(both ? { both } : {}), refused: true, status, failed_at: new Date().toISOString(), ...(conflict ? { conflict: true } : {}),
+    const { fields: both, ask_admin } = conflictOf(err) || {};
+    const other = !!err?.response?.headers?.["x-stockbook-other-change"]; // its number already stands for something else
+    return { ...item, ...(both ? { both } : {}), ...(ask_admin ? { ask_admin } : {}), ...(other ? { other } : {}), refused: true, status, failed_at: new Date().toISOString(), ...(conflict ? { conflict: true } : {}),
       reason: gone ? (item.log_id ? "The entry was deleted before its photo arrived." : "The entry was deleted before this change arrived.") : reasonOf(err) };
   });
 }
@@ -657,7 +668,7 @@ async function sendPhoto(logId, blob, timeout, who, key) {
 /** Sends one waiting entry, only as the person who started the sending. Returns a remark for the person, if there is one. */
 async function send(item, who) {
   if (item.action) {
-    await api.request({ ...item.action, data: item.action.data ?? undefined, params: item.action.params ?? undefined, noRetry: true, askConflict: false, timeout: HOLD_MS, asLogin: asLoginOf(who), changeKey: item.key });
+    await api.request({ ...item.action, data: item.action.data ?? undefined, params: item.action.params ?? undefined, noRetry: true, askConflict: false, timeout: HOLD_MS, asLogin: asLoginOf(who), changeKey: item.send_key || item.key, checked: !!item.checked });
     return null;
   }
   const hasPhoto = !!(item.photo || item.photo_kept);
@@ -737,6 +748,11 @@ async function makeSafe(who) {
   if (weak.length && await phone.putEntries(weak)) weak.forEach((e) => patch(e.key, { safe: true }));
 }
 
+// The server remembers for 400 days which changes it has done. An older one could be done twice, so a person looks first.
+const MAX_AGE_MS = 365 * 86400 * 1000;
+export const TOO_OLD = "This was written more than a year ago, so Stockbook can't tell whether it was already saved. It was NOT sent. Look in the book first: if it is missing, try again; if it is there, remove this entry.";
+const tooOld = (item) => { const at = item.checked || Date.parse(item.saved_at); return at > 0 && Date.now() - at > MAX_AGE_MS; };
+
 const MAX_SERVER_TRIES = 30; // about 7 minutes of retries every 15 s, or many app openings
 
 let flushing = false;
@@ -754,6 +770,10 @@ export async function flush() {
       if (!loginOf(who)) break; // logged out or switched while sending
       const item = load().find((e) => e.owner.key === who.tag.key && !isHeld(e) && (sure || !e.action));
       if (!item) break;
+      if (tooOld(item)) {
+        if (!refuse(item.key, { response: { status: 0, data: { detail: TOO_OLD } } })) break;
+        continue;
+      }
       let outcome = "sent";
       let error = null;
       let note = null;

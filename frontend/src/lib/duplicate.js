@@ -27,7 +27,7 @@ export async function checkAlreadyNoted({ medicineId, name, quantity, isAdmin, o
       : { title: "Already noted", yes: "Note again", no: "Don't add" },
   );
   if (ans === true && canChange) {
-    await api.put(`/logs/${d.id}`, orderQty.trim() ? { quantity: qty, order_qty: orderQty.trim() } : { quantity: qty }, { seen: { quantity: d.quantity || "" } });
+    await api.put(`/logs/${d.id}`, orderQty.trim() ? { quantity: qty, order_qty: orderQty.trim() } : { quantity: qty }, { seen: { quantity: d.quantity || "", ...("order_qty" in d ? { order_qty: d.order_qty || "" } : {}) } });
     return "updated";
   }
   return ans === true || ans === "other" ? "add" : "cancel";
@@ -47,7 +47,7 @@ async function alreadyNotedFor(supplier, found, logs, qty) {
       : { title: "Already noted", yes: "Note again", no: "Don't add" },
   );
   if (ans === true && change) {
-    if (newQty) await api.put(`/logs/${d.id}`, { quantity: newQty }, { seen: { quantity: d.quantity || "" } });
+    if (newQty) await api.put(`/logs/${d.id}`, { quantity: newQty }, { seen: { quantity: d.quantity || "", ...("order_qty" in d ? { order_qty: d.order_qty || "" } : {}) } });
     // from_supplier_id: already here, so any other list it is in stays as it is
     await api.put(`/logs/${d.id}/assign`, { supplier_id: supplier.id, remember: true, ...(here ? { from_supplier_id: supplier.id } : {}) });
     return "updated";

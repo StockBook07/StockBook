@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Users } from "lucide-react";
-import { setConflictBox } from "../lib/conflict";
+import { ASK_ADMIN, setConflictBox } from "../lib/conflict";
 
 const shown = (v) => (v === "" || v == null ? "(empty)" : v);
 
@@ -39,11 +39,12 @@ export default function ConflictHost() {
           </div>
         </div>
         <BothValues fields={box.fields} />
+        {box.ask_admin && <p className="mt-3 text-sm text-[#7A4B12]" data-testid="conflict-ask-admin">{ASK_ADMIN}</p>}
         <div className="mt-5 flex flex-wrap justify-end gap-3">
           <button type="button" autoFocus onClick={() => answer("theirs")} data-testid="conflict-theirs"
             className="pill-btn px-5 py-2.5 border border-[#D9E6E3] bg-white text-sm">Keep theirs</button>
-          <button type="button" onClick={() => answer("mine")} data-testid="conflict-mine"
-            className="pill-btn px-5 py-2.5 bg-[#0F766E] text-white text-sm">Use mine</button>
+          {!box.ask_admin && <button type="button" onClick={() => answer("mine")} data-testid="conflict-mine"
+            className="pill-btn px-5 py-2.5 bg-[#0F766E] text-white text-sm">Use mine</button>}
         </div>
       </div>
     </div>

@@ -3,6 +3,7 @@ import json
 import sqlite3
 import sys
 import threading
+import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -138,10 +139,11 @@ def test_return_item(shop):
     c.put(url, json={"mrp": "132.5"}, headers=saw(a, mrp=x["mrp"]))
     r = c.put(url, json={"medicine_name": x["medicine_name"], "company": "", "quantity": "4", "mrp": "120"},
               headers=saw(e, medicine_name=x["medicine_name"], company=x["company"], quantity="3", mrp=x["mrp"]))
+    assert r.status_code == 200, r.text
     assert (r.json()["quantity"], r.json()["mrp"]) == ("4", "132.50")
     assert conflict(c.put(url, json={"mrp": "99"}, headers=saw(e, mrp=x["mrp"]))) == {"mrp": ("99.00", "132.50")}
     c.post("/api/returns/status", json={"ids": [x["id"]], "status": "returned"}, headers=a)
-    assert conflict(c.delete(url, headers=saw(e, status="pending", quantity="4"))) == {"status": ("Remove", "returned")}
+    assert conflict(c.delete(url, headers=saw(a, status="pending", quantity="4", mrp="132.50"))) == {"status": ("Remove", "returned")}
 
 
 def test_return_kept_offline_goes_to_its_own_list(shop):
@@ -199,7 +201,7 @@ def test_customer_order_and_refill(shop):
     # Money: an employee can't decide it alone
     assert c.patch(url, json={"advance": "500"}, headers=saw(e, advance="100", _settled={"advance": "100"})).status_code == 403
     assert c.patch(url, json={"advance": "500"}, headers=saw(a, advance="100", _settled={"advance": "100"})).status_code == 200
-    assert conflict(c.delete(url, headers=saw(e, status="waiting"))) == {"status": ("Delete", "given")}
+    assert conflict(c.delete(url, headers=saw(a, status="waiting", advance="500"))) == {"status": ("Delete", "given")}
 
     x = c.post("/api/refills", json={"customer": "Gita", "next_due": "2026-12-01"}, headers=e).json()
     assert c.patch(f"/api/refills/{x['id']}", json={"active": False}, headers=saw(a, active=1)).status_code == 200
@@ -239,9 +241,175 @@ def test_a_repeat_is_refused_where_it_cannot_be_recognised(shop):
 def test_old_keys_are_cleared_only_after_very_long(shop):
     server, c, a, _ = shop
     k = sqlite3.connect(server.DB_PATH)
-    k.executemany("INSERT INTO done_changes VALUES (?, ?)", [("old", "2025-01-01T00:00:00+00:00"), ("new", "2026-06-01T00:00:00+00:00")])
+    k.executemany("INSERT INTO done_changes (key, done_at) VALUES (?, ?)", [("old", "2025-01-01T00:00:00+00:00"), ("new", "2026-06-01T00:00:00+00:00")])
     k.commit()
     with server.open_db() as conn:
         server._clear_old_changes(conn, "2027-01-01T00:00:00+00:00")
     assert [r[0] for r in k.execute("SELECT key FROM done_changes WHERE key IN ('old', 'new')")] == ["new"]
     k.close()
+
+
+# --- Money, keys and old entries (the owner's safeguards before the merge) ---
+
+def ret(c, h, **more):
+    r = c.post("/api/returns", json={"medicine_name": "Azee 500", "quantity": "3", "mrp": "120", **more}, headers=h)
+    assert r.status_code == 200, r.text
+    return r.json(), f"/api/returns/{r.json()['id']}"
+
+
+@pytest.mark.parametrize("field, first, second", [("mrp", "132.50", "99.00"), ("quantity", "5", "9")])
+def test_only_an_admin_settles_a_return_amount(shop, field, first, second):
+    _, c, a, e = shop
+    x, url = ret(c, e)
+    assert c.put(url, json={field: first}, headers=saw(a, **{field: x[field]})).status_code == 200
+    r = c.put(url, json={field: second}, headers=saw(e, **{field: x[field]}))
+    assert conflict(r) == {field: (second, first)} and r.json()["detail"]["ask_admin"] is True
+    # Whatever the app sends along: settled, not settled, or as if the newer value had simply been seen
+    for extra in ({"_settled": {field: first}}, {"_settled": {}}, {}):
+        r = c.put(url, json={field: second}, headers=saw(e, **{field: first}, **extra))
+        assert r.status_code == 403 and "ask your admin" in r.json()["detail"]
+    assert c.put(url, json={field: second}, headers=e).status_code == 409  # and an older app copy
+    now = next(i for i in c.get("/api/returns", headers=e).json() if i["id"] == x["id"])
+    assert now[field] == first
+    assert c.put(url, json={"company": "Alembic"}, headers=saw(e, company=now["company"])).status_code == 200  # the rest goes on
+    r = c.delete(url, headers=saw(e, status="pending", quantity=now["quantity"], mrp=now["mrp"]))
+    assert r.status_code == 403
+    assert "An admin is needed" in actions(c, a)
+    assert c.put(url, json={field: second}, headers=saw(a, **{field: first}, _settled={field: first})).json()[field] == second
+    assert "Settled a conflict" in actions(c, a)
+    other = "4" if field == "quantity" else "140.00"
+    assert c.put(url, json={field: other}, headers=saw(e, **{field: second})).status_code == 200  # decided: normal again
+
+
+def test_an_older_app_copy_fills_in_but_never_changes_an_amount(shop):
+    _, c, a, e = shop
+    x, url = ret(c, e, mrp="")
+    for h in (a, e):
+        assert c.put(url, json={"medicine_name": "Azee 500", "quantity": "3", "mrp": "", "company": "Cipla"}, headers=h).status_code == 200
+    assert c.put(url, json={"mrp": "120"}, headers=e).json()["mrp"] == "120.00"
+    for h in (a, e):
+        for body in ({"mrp": "130"}, {"quantity": "7"}, {"mrp": ""}):
+            r = c.put(url, json=body, headers=h)
+            assert r.status_code == 409 and "out of date" in r.json()["detail"]
+        assert c.delete(url, headers=h).status_code == 409
+    assert c.delete(url, headers=saw(e, status="pending", quantity="3", mrp="120.00")).status_code == 200
+    # Everyday work goes on in it: entries, ticks and notes
+    n = entry(c, e)
+    assert c.put(f"/api/logs/{n['id']}", json={"quantity": "4", "order_qty": "6"}, headers=e).status_code == 200
+    assert c.put(f"/api/logs/{n['id']}", json={"order_qty": "8"}, headers=e).status_code == 200
+    assert c.delete(f"/api/logs/{n['id']}", headers=e).status_code == 200
+    o = c.post("/api/customer-orders", json={"customer": "M", "medicine_name": "X", "advance": "300", "note_on_board": False}, headers=e).json()
+    u = f"/api/customer-orders/{o['id']}"
+    assert c.patch(u, json={"status": "arrived"}, headers=e).status_code == 200
+    assert c.patch(u, json={"advance": "100"}, headers=e).status_code == 409
+    assert c.delete(u, headers=a).status_code == 409
+
+
+def test_unsorted_returns_follow_the_same_rules(shop):
+    _, c, a, e = shop
+    p = c.post("/api/returns/pool", json={"medicine_name": "One", "quantity": "2", "mrp": "50"}, headers=e).json()
+    url = f"/api/returns/pool/{p['id']}"
+    assert c.put(url, json={"quantity": "3"}, headers=saw(a, quantity="2")).status_code == 200
+    r = c.put(url, json={"medicine_name": "One", "quantity": "2", "mrp": "60"}, headers=saw(e, medicine_name="One", quantity="2", mrp="50.00"))
+    assert (r.json()["quantity"], r.json()["mrp"]) == ("3", "60.00")  # combined: the admin's 3 stays
+    assert conflict(c.put(url, json={"quantity": "8"}, headers=saw(e, quantity="2"))) == {"quantity": ("8", "3")}
+    assert c.put(url, json={"quantity": "8"}, headers=saw(e, quantity="3")).status_code == 403
+    gone = lambda h, **v: c.post("/api/returns/pool/delete", json={"ids": [p["id"]], **({"seen": {p["id"]: v}} if v else {})}, headers=h)
+    assert gone(a).status_code == 409 and gone(a, quantity="2", mrp="60.00").status_code == 409
+    assert gone(e, quantity="3", mrp="60.00").status_code == 403
+    assert gone(a, quantity="3", mrp="60.00").json()["deleted"] == 1
+
+
+def test_a_closed_order_with_an_advance(shop):
+    _, c, a, e = shop
+    o = c.post("/api/customer-orders", json={"customer": "M", "medicine_name": "X", "advance": "300", "note_on_board": False}, headers=e).json()
+    u = f"/api/customer-orders/{o['id']}"
+    assert c.patch(u, json={"status": "given"}, headers=saw(a, status="waiting")).status_code == 200
+    # Nothing changed by this person: the newer status stays, also in the log
+    r = c.patch(u, json={"status": "waiting", "customer": "Mohan"}, headers=saw(e, status="waiting", customer="M"))
+    assert r.status_code == 200
+    now = next(x for x in c.get("/api/customer-orders?show=done", headers=a).json() if x["id"] == o["id"])
+    assert (now["status"], now["customer"]) == ("given", "Mohan")
+    assert conflict(c.patch(u, json={"status": "cancelled"}, headers=saw(e, status="waiting")))
+    assert c.patch(u, json={"status": "cancelled"}, headers=saw(e, status="given")).status_code == 403
+
+
+def test_ordered_from_keeps_the_newer_supplier(shop):
+    server, c, a, e = shop
+    s = [c.post("/api/suppliers", json={"name": n}, headers=a).json()["id"] for n in ("ALPHA", "BETA")]
+    x = entry(c, e)
+    u = f"/api/logs/{x['id']}/order"
+    with server.open_db() as conn:  # someone else ordered it from ALPHA meanwhile
+        conn.execute("UPDATE logs SET ordered_supplier_id = ? WHERE id = ?", (s[0], x["id"]))
+        conn.commit()
+    r = c.put(u, json={"supplier_id": None}, headers=saw(a, ordered_supplier_id=None))  # sends what was there before
+    assert r.status_code == 200 and r.json()["ordered_supplier_id"] == s[0]
+    assert conflict(c.put(u, json={"supplier_id": s[1]}, headers=saw(a, ordered_supplier_id=None)))
+    assert c.get("/api/logs", headers=a).json()[0]["ordered_supplier_id"] == s[0]
+
+
+def _cust(c, h, name="Sita"):
+    return c.post("/api/credit/customers", json={"name": name, "amount": 200}, headers=h).json()["id"]
+
+
+def test_a_key_stands_for_one_change_of_one_person(shop):
+    server, c, a, e = shop
+    cid, other = _cust(c, a), _cust(c, a, "Gita")
+    due = lambda: c.get("/api/credit", headers=a).json()["total_due"]
+    pay = {"customer_id": cid, "kind": "got", "amount": 50}
+    k = {"X-Stockbook-Change": "q-" + _b36(time.time() * 1000) + "-abc"}
+    url = "/api/credit/entries"
+    assert c.post(url, json=pay, headers={**e, **k}).status_code == 200 and due() == 350
+    assert c.post(url, json=dict(reversed(pay.items())), headers={**e, **k}).status_code == 200 and due() == 350  # answer lost: once
+    for body, h in (({**pay, "amount": 60}, e), ({**pay, "customer_id": other}, e), (pay, a)):
+        r = c.post(url, json=body, headers={**h, **k})
+        assert r.status_code == 409 and r.headers["X-Stockbook-Other-Change"] == "1" and "NOT saved" in r.json()["detail"]
+    assert c.post("/api/returns", json={"medicine_name": "A", "quantity": "1"}, headers={**e, **k}).status_code == 409
+    c.cookies.clear()
+    assert c.post(url, json=pay, headers=k).status_code == 401  # nobody logged in learns nothing about it
+    assert due() == 350
+    # The same amount again is another payment when the person writes it again
+    assert c.post(url, json=pay, headers={**e, "X-Stockbook-Change": k["X-Stockbook-Change"][:-3] + "abd"}).status_code == 200 and due() == 300
+
+
+def test_keys_from_before_this_version_still_count(shop):
+    server, c, a, e = shop
+    cid = _cust(c, a)
+    with server.open_db() as conn:
+        conn.execute("INSERT INTO done_changes (key, done_at) VALUES ('old1', '2027-01-01T00:00:00+00:00')")
+        conn.commit()
+    assert c.post("/api/credit/entries", json={"customer_id": cid, "kind": "got", "amount": 50}, headers={**e, "X-Stockbook-Change": "old1"}).status_code == 200
+    assert c.get("/api/credit", headers=a).json()["total_due"] == 200
+
+
+def _b36(n):
+    n, out = int(n), ""
+    while n:
+        n, d = divmod(n, 36)
+        out = "0123456789abcdefghijklmnopqrstuvwxyz"[d] + out
+    return out
+
+
+def test_a_very_old_entry_waits_for_a_person(shop):
+    server, c, a, e = shop
+    assert server.CHANGE_MAX_DAYS < server.CHANGE_KEYS_KEEP_DAYS
+    cid = _cust(c, a)
+    key = lambda days: f"q-{_b36((time.time() - days * 86400) * 1000)}-xyz"
+    pay = {"customer_id": cid, "kind": "got", "amount": 10}
+    due = lambda: c.get("/api/credit", headers=a).json()["total_due"]
+    assert c.post("/api/credit/entries", json=pay, headers={**e, "X-Stockbook-Change": key(360)}).status_code == 200 and due() == 190
+    old = {**e, "X-Stockbook-Change": key(401)}
+    r = c.post("/api/credit/entries", json=pay, headers=old)
+    assert r.status_code == 409 and "NOT sent" in r.json()["detail"] and due() == 190
+    for _ in range(2):  # looked at by a person: saved, and still only once
+        assert c.post("/api/credit/entries", json=pay, headers={**old, "X-Stockbook-Checked": "1"}).status_code == 200
+    assert due() == 180
+
+
+def test_return_credit_is_not_marked_twice_with_another_amount(shop):
+    _, c, a, e = shop
+    x, _ = ret(c, e)
+    c.post("/api/returns/status", json={"ids": [x["id"]], "status": "returned"}, headers=a)
+    mark = lambda amount: c.post("/api/returns-credit", json={"ids": [x["id"]], "received": True, "amount": amount}, headers=a)
+    assert mark("300").status_code == 200 and mark("300").status_code == 200
+    assert mark("250").status_code == 409

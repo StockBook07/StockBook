@@ -474,25 +474,77 @@ class AlreadyDone(Exception):
     """This change was done before: only its answer got lost on the way."""
 
 
+TOO_OLD = ("This was written more than a year ago, so Stockbook can't tell whether it was already saved. It was NOT sent. "
+           "Look in the book first: if it is missing, try again; if it is there, remove this entry.")
+OTHER_CHANGE = ("Stockbook already saved something else under this entry's number. This one was NOT saved. "
+                "Check the book, then try again or remove this entry.")
+CHANGE_MAX_DAYS = 365  # shorter than CHANGE_KEYS_KEEP_DAYS, so a key is never forgotten while its change could still come
+_COMPARED = re.compile(r"^/api/(returns|customer-orders|credit|logs|medicines)/")  # compared with what is saved (conflicts.py)
+
+
+def _maker(request: Request) -> str:
+    """Who sends this change, from the login itself ("" = not logged in). Whether the login still counts is checked later."""
+    p = _token_payload(request)
+    return f"{p.get('shop') or shops.MAIN}:{p['sub']}" if p.get("type") == "access" and p.get("sub") else ""
+
+
+def _key_age_days(key: str) -> float:
+    """The app's keys carry the moment they were made: "q-<time>-<random>"."""
+    m = re.match(r"^[a-z]-([0-9a-z]{7,9})-", key)
+    return (time.time() - int(m[1], 36) / 1000) / 86400 if m else 0
+
+
+def _body_hash(request: Request) -> str:
+    """What is in this change, whatever the order of its fields. (The body was read before the dependencies run.)"""
+    raw = getattr(request, "_body", b"") or b""
+    try:
+        raw = json.dumps(json.loads(raw), sort_keys=True, ensure_ascii=False).encode()
+    except ValueError:
+        pass
+    return hashlib.sha256(raw + b"?" + str(request.url.query).encode()).hexdigest()
+
+
+def _same_change(conn: sqlite3.Connection, key: str, this: tuple, bound: bool):
+    """Nothing when the key is new. AlreadyDone when it is this very change again; refused when it is another one."""
+    r = conn.execute(f"SELECT {'user_id, action, body_hash' if bound else 'NULL, NULL, NULL'} FROM done_changes WHERE key = ?", (key,)).fetchone()
+    if not r:
+        return
+    if r[0] is not None and tuple(r) != this:  # (rows from before this check have only the key)
+        raise HTTPException(status_code=409, detail=OTHER_CHANGE, headers={"X-Stockbook-Other-Change": "1"})
+    raise AlreadyDone()
+
+
 def get_db(request: Request):
     """Used with scope="function": the changes are on the disk BEFORE the answer goes out, so "saved" is always true.
     A change from a phone's waiting list carries its own key (offlineQueue.js). The key is saved together with the
     change, so the same change arriving again is recognised and not done twice."""
     key = "" if request.method == "GET" else request.headers.get("X-Stockbook-Change", "").strip()[:80]
+    maker = _maker(request) if key else ""
+    if not maker:
+        key = ""  # nobody is logged in: the login check answers
+    if key and _key_age_days(key) > CHANGE_MAX_DAYS and request.headers.get("X-Stockbook-Checked") != "1":
+        raise HTTPException(status_code=409, detail=TOO_OLD)
     with open_db() as conn:
-        if request.method != "GET" and request.headers.get(conflicts.HEADER):
+        if request.method in ("PUT", "PATCH", "DELETE") and (request.headers.get(conflicts.HEADER) or _COMPARED.match(request.url.path)):
             conn.execute("BEGIN IMMEDIATE")  # comparing with what is saved, and saving, are one step (conflicts.py)
         if key and not migrations.columns(conn, "done_changes"):  # a database that could not be updated: it can't tell
             if request.headers.get("X-Stockbook-Again"):
                 raise HTTPException(status_code=409, detail="This may be saved already. Please check before doing it again.")
             key = ""
-        if key and conn.execute("SELECT 1 FROM done_changes WHERE key = ?", (key,)).fetchone():
-            raise AlreadyDone()
+        this = (maker, f"{request.method} {request.url.path}"[:300], _body_hash(request)) if key else ()
+        bound = bool(key) and "body_hash" in migrations.columns(conn, "done_changes")
+        if key:
+            _same_change(conn, key, this, bound)
         yield conn
         if key and conn.total_changes:
+            at = datetime.now(timezone.utc).isoformat()
             try:
-                conn.execute("INSERT INTO done_changes (key, done_at) VALUES (?, ?)", (key, datetime.now(timezone.utc).isoformat()))
+                if bound:
+                    conn.execute("INSERT INTO done_changes (key, done_at, user_id, action, body_hash) VALUES (?, ?, ?, ?, ?)", (key, at, *this))
+                else:
+                    conn.execute("INSERT INTO done_changes (key, done_at) VALUES (?, ?)", (key, at))
             except sqlite3.IntegrityError:  # sent twice at the same moment: the other one was quicker, this one is undone
+                _same_change(conn, key, this, bound)
                 raise AlreadyDone()
 
 
@@ -4497,7 +4549,8 @@ def _combine_medicine(conn: sqlite3.Connection, admin: dict, saw: dict, medicine
         new["pack"] = _clean_pack(payload.pack)
     if payload.mrp is not None:
         new["mrp"] = _clean_mrp(payload.mrp)
-    ok = conflicts.combine(conn, log_activity, admin, saw, now["name"], now, new, MEDICINE_LABELS, show=_supplier_names(conn))
+    ok = conflicts.combine(conn, log_activity, admin, saw, now["name"], now, new, MEDICINE_LABELS, show=_supplier_names(conn),
+                           money=("mrp",), rec=f"medicine:{medicine_id}")
     left = {f: (None if f in ("other_supplier_ids", "pack", "mrp") else now[f]) for f in new if f not in ok}
     return payload.model_copy(update={"name": name, **left})
 
@@ -4510,7 +4563,7 @@ def update_medicine(medicine_id: str, payload: MedicineIn, admin: dict = Depends
     before = conn.execute("SELECT default_supplier_id, default_manual FROM medicines WHERE id = ?", (medicine_id,)).fetchone()
     if not before:
         raise HTTPException(status_code=404, detail="Not found")
-    if saw:
+    if saw or payload.mrp is not None:
         payload = _combine_medicine(conn, admin, saw, medicine_id, payload, name)
         name = payload.name
     snap = _snapshot(conn, log_ids=_board_logs_of(conn, [medicine_id]), medicine_ids=[medicine_id])
@@ -5723,8 +5776,10 @@ def set_log_ordered(log_id: str, payload: LogOrder, admin: dict = Depends(requir
     log = _get_log(conn, log_id)
     if not log:
         raise HTTPException(status_code=404, detail="Not found")
-    conflicts.combine(conn, log_activity, admin, saw, log["medicine_name"], log, {"ordered_supplier_id": payload.supplier_id},
-                      {"ordered_supplier_id": "Ordered from"}, show=_supplier_names(conn))
+    ok = conflicts.combine(conn, log_activity, admin, saw, log["medicine_name"], log, {"ordered_supplier_id": payload.supplier_id},
+                           {"ordered_supplier_id": "Ordered from"}, show=_supplier_names(conn))
+    if not ok:  # this person changed nothing, someone else did meanwhile: theirs stays
+        return _get_log_decorated(conn, log_id)
     sname = conn.execute("SELECT name FROM suppliers WHERE id = ?", (payload.supplier_id,)).fetchone() if payload.supplier_id else None
     log_activity(conn, admin, "Ordered" if payload.supplier_id else "Not ordered", log["medicine_name"] + (f" → {sname['name']}" if sname else ""))
     if payload.supplier_id is None:
@@ -5801,7 +5856,8 @@ def update_log(log_id: str, payload: LogUpdate, user: dict = Depends(get_current
     if not upd:
         raise HTTPException(status_code=400, detail="Nothing to update")
     upd = conflicts.combine(conn, log_activity, user, saw, before["medicine_name"], before, upd, ENTRY_LABELS,
-                            show=lambda f, v: section_label(v) if f == "category" else v)
+                            show=lambda f, v: section_label(v) if f == "category" else v,
+                            money=("order_qty",), rec=f"entry:{log_id}", need_seen=())  # no amount of money: older copies go on
     if not upd:  # everything in it was changed by someone else, and nothing by this person
         now = _get_log_decorated(conn, log_id)
         return now if is_admin else {k: v for k, v in now.items() if k in before and k not in EMPLOYEE_HIDDEN_LOG_FIELDS}
@@ -5898,7 +5954,7 @@ def delete_log(log_id: str, user: dict = Depends(get_current_user), saw: dict = 
     labels = {**ENTRY_LABELS, **({"ordered_supplier_id": "Ordered from"} if user.get("role") == "admin" else {})}
     show = _supplier_names(conn)
     conflicts.still_same(conn, log_activity, user, saw, found["medicine_name"], dict(found), labels,
-                         show=lambda f, v: section_label(v) if f == "category" else show(f, v))
+                         show=lambda f, v: section_label(v) if f == "category" else show(f, v), money=("order_qty",), rec=f"entry:{log_id}")
     snap = _snapshot(conn, log_ids=[log_id], with_medicines=False)
     _delete_logs(conn, [log_id], user)
     aid = log_activity(conn, user, "Deleted item", found["medicine_name"])
@@ -6210,6 +6266,7 @@ def add_return(payload: ReturnIn, user: dict = Depends(get_current_user), conn: 
 
 
 RETURN_LABELS = {"medicine_name": "Item", "company": "Company", "quantity": "Quantity", "mrp": "MRP"}
+RETURN_MONEY = ("quantity", "mrp")  # together they are what the party owes the shop
 
 
 def _combine_return(conn: sqlite3.Connection, user: dict, saw: dict, r: dict, payload: ReturnUpdate) -> ReturnUpdate:
@@ -6218,7 +6275,7 @@ def _combine_return(conn: sqlite3.Connection, user: dict, saw: dict, r: dict, pa
     if user.get("role") == "admin":
         clean["supplier_name"], labels["supplier_name"] = (lambda v: " ".join(v.split())), "Supplier"
     new = {f: fix(getattr(payload, f)) for f, fix in clean.items() if getattr(payload, f) is not None}
-    ok = conflicts.combine(conn, log_activity, user, saw, r["medicine_name"], r, new, labels)
+    ok = conflicts.combine(conn, log_activity, user, saw, r["medicine_name"], r, new, labels, money=RETURN_MONEY, rec=f"return:{r['id']}")
     return payload.model_copy(update={f: None for f in new if f not in ok})
 
 
@@ -6226,7 +6283,7 @@ def _combine_return(conn: sqlite3.Connection, user: dict, saw: dict, r: dict, pa
 def update_return(rid: str, payload: ReturnUpdate, user: dict = Depends(get_current_user), saw: dict = Depends(conflicts.seen), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     r = _own_return(conn, rid, user)
     upd = {}
-    if saw:
+    if saw or payload.quantity is not None or payload.mrp is not None:
         payload = _combine_return(conn, user, saw, r, payload)
     if payload.medicine_name is not None:
         name = clean_med_name(payload.medicine_name)
@@ -6260,7 +6317,8 @@ def update_return(rid: str, payload: ReturnUpdate, user: dict = Depends(get_curr
 @api_router.delete("/returns/{rid}")
 def delete_return(rid: str, user: dict = Depends(get_current_user), saw: dict = Depends(conflicts.seen), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     r = _own_return(conn, rid, user)
-    conflicts.still_same(conn, log_activity, user, saw, r["medicine_name"], r, {"status": "Status", **RETURN_LABELS}, action="Remove")
+    conflicts.still_same(conn, log_activity, user, saw, r["medicine_name"], r, {"status": "Status", **RETURN_LABELS}, action="Remove",
+                         money=("status", *RETURN_MONEY), rec=f"return:{rid}", need_seen=RETURN_MONEY)
     conn.execute("UPDATE returns SET status = 'deleted' WHERE id = ?", (rid,))
     log_activity(conn, user, "Removed from return list", r["medicine_name"])
     return {"ok": True, "previous": r["status"]}
@@ -6373,6 +6431,11 @@ class PoolIn(BaseModel):
     company: Optional[str] = ""
     quantity: Optional[str] = ""
     mrp: Optional[str] = ""
+
+
+class PoolDelete(BaseModel):
+    ids: List[str]
+    seen: Optional[dict] = None  # {id: {"quantity": ..., "mrp": ...}}: what the person was looking at
 
 
 class PoolUpdate(BaseModel):
@@ -6499,11 +6562,16 @@ def paste_pool(payload: PoolPaste, user: dict = Depends(get_current_user), conn:
 
 
 @api_router.put("/returns/pool/{pid}")
-def update_pool(pid: str, payload: PoolUpdate, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+def update_pool(pid: str, payload: PoolUpdate, user: dict = Depends(get_current_user), saw: dict = Depends(conflicts.seen), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     r = row(conn.execute("SELECT * FROM return_pool WHERE id = ?", (pid,)).fetchone())
     if not r:
         raise HTTPException(status_code=404, detail="Not found")
     upd = {}
+    if saw or payload.quantity is not None or payload.mrp is not None:
+        clean = {"medicine_name": clean_med_name, "company": clean_company, "quantity": lambda v: v.strip()[:40], "mrp": _clean_mrp}
+        new = {f: fix(getattr(payload, f)) for f, fix in clean.items() if getattr(payload, f) is not None}
+        ok = conflicts.combine(conn, log_activity, user, saw, r["medicine_name"], r, new, RETURN_LABELS, money=RETURN_MONEY, rec=f"unsorted:{pid}")
+        payload = payload.model_copy(update={f: None for f in new if f not in ok})
     if payload.medicine_name is not None:
         name = clean_med_name(payload.medicine_name)
         if not name:
@@ -6523,10 +6591,13 @@ def update_pool(pid: str, payload: PoolUpdate, user: dict = Depends(get_current_
 
 
 @api_router.post("/returns/pool/delete")
-def delete_pool(payload: ReturnIds, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+def delete_pool(payload: PoolDelete, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     ids = list(dict.fromkeys(i for i in payload.ids if i))
     found = _pool_rows(conn, ids) if ids else []
     token = None
+    for r in found:
+        conflicts.still_same(conn, log_activity, user, (payload.seen or {}).get(r["id"]) or {}, r["medicine_name"], r, RETURN_LABELS,
+                             action="Remove", money=RETURN_MONEY, rec=f"unsorted:{r['id']}", need_seen=RETURN_MONEY)
     if found:
         _pool_delete(conn, [r["id"] for r in found])
         aid = log_activity(conn, user, "Removed unsorted return items",
