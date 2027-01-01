@@ -5,15 +5,22 @@ import re
 import shlex
 import socket
 import sqlite3
+import ssl
 import subprocess
 import sys
 import threading
 import time
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import httpx as requests
 import pytest
 import uvicorn
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
 from fastapi.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -324,6 +331,42 @@ def test_the_downloaded_file_itself(w, tmp_path):
     assert "DONE. Now choose your company" in p.stdout, p.stdout + p.stderr
     p = subprocess.run(["cmd", "/c", str(bat)], capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL, env=env)
     assert "used before" in p.stdout, p.stdout + p.stderr
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows only")
+@pytest.mark.parametrize("ver", ["5.1.2600", "6.0.6002"])
+def test_a_too_old_windows_is_told_so(w, tmp_path, ver):
+    bat = tmp_path / "Connect-Tally.bat"
+    bat.write_bytes(w.file().content)
+    env = {**os.environ, "SB_DIR": str(tmp_path / "none"), "SB_VER": ver, "SB_NO_PAUSE": "1"}
+    p = subprocess.run(["cmd", "/c", str(bat)], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL, env=env)
+    assert "too old" in p.stdout and "7, 8, 10 or 11" in p.stdout, p.stdout + p.stderr
+    assert not (tmp_path / "none").exists()
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows only")
+def test_no_safe_connection_is_told_so(w, tmp_path):
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+    now = datetime.now(timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key()).serial_number(1)
+            .not_valid_before(now - timedelta(days=1)).not_valid_after(now + timedelta(days=1)).sign(key, hashes.SHA256()))
+    pem = tmp_path / "made-up.pem"
+    pem.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+                    + cert.public_bytes(serialization.Encoding.PEM))
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(pem)
+    web = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
+    web.socket = ctx.wrap_socket(web.socket, server_side=True)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    try:
+        bat = tmp_path / "Connect-Tally.bat"
+        bat.write_bytes(re.sub(rb'server = "[^"]+"', b'server = "https://127.0.0.1:%d"' % web.server_port, w.file().content))
+        env = {**os.environ, "SB_DIR": str(tmp_path / "none"), "SB_NO_PAUSE": "1"}
+        p = subprocess.run(["cmd", "/c", str(bat)], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL, env=env)
+        assert "safe connection" in p.stdout, p.stdout + p.stderr
+    finally:
+        web.shutdown()
 
 
 @pytest.mark.skipif(not WINDOWS, reason="Windows only")
