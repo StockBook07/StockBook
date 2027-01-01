@@ -6,7 +6,7 @@ import FindBox from "../components/FindBox";
 import { noteEntry, tellAboutNote, sendOrKeep, withPendingChanges } from "../lib/offlineQueue";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import { toast } from "sonner";
-import { Download, Copy, CopyPlus, Trash2, PackageOpen, Pencil, LayoutGrid, List, Plus, Check, Camera, MessageCircle, AlertTriangle, Pin, PinOff, Search, X, ImagePlus, Send, Link2, ChevronDown, ChevronUp, Forward, Eye, EyeOff, MoreHorizontal } from "lucide-react";
+import { Download, Copy, CopyPlus, Trash2, PackageOpen, Pencil, LayoutGrid, List, Plus, Check, Camera, MessageCircle, AlertTriangle, Pin, PinOff, Search, X, ImagePlus, Send, Link2, ChevronDown, ChevronUp, Forward, Eye, EyeOff, MoreHorizontal, MoreVertical } from "lucide-react";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
 import QtyInput from "../components/QtyInput";
 import DateField from "../components/DateField";
@@ -38,8 +38,9 @@ import CompanyInput from "../components/CompanyInput";
 import { capFirst } from "../lib/text";
 import { editOnDoubleClick } from "../lib/dblclick";
 import { useFindParam } from "../lib/findParam";
+import { useIsPhone } from "../lib/phone";
+import PhoneBoard, { MenuLine, UNASSIGNED } from "../components/PhoneBoard";
 
-const UNASSIGNED = "unassigned";
 const SEP = "__"; // draggable id = <logId>__<supplierId | unassigned>
 
 const todayLocal = () => {
@@ -177,10 +178,10 @@ function AdminQuickAdd({ onSaved, supplier = null, logs = [], onClose }) {
         </Sheet>
       ) : (
         /* Quick add for admin */
-        <div className="mb-6 md:mb-8 max-w-2xl">
-          <div className="flex items-center gap-2 mb-2">
-            <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B] flex-1">Quick note</div>
-            <PasteListButton onAdded={onSaved} />
+        <div className="mb-3 md:mb-8 max-w-2xl flex flex-col md:block">
+          <div className="order-last md:order-none flex items-center gap-2 mt-2 md:mt-0 md:mb-2">
+            <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B] hidden md:block flex-1">Quick note</div>
+            <PasteListButton onAdded={onSaved} className="max-md:flex-1 max-md:justify-center max-md:min-h-[2.5rem] max-md:!text-sm" />
           </div>
           <div className="flex flex-wrap sm:flex-nowrap gap-2">
             <div className="flex-1 min-w-0" data-main-input>
@@ -383,6 +384,8 @@ export default function AdminHome() {
   const [ratesFor, setRatesFor] = useState(null); // log whose supplier rates are open
   const [addFor, setAddFor] = useState(null); // supplier whose "Add item" window is open
   const closeAddFor = useCallback(() => setAddFor(null), []);
+  const isPhone = useIsPhone();
+  const [openLists, setOpenLists] = useState({ [UNASSIGNED]: true }); // phones: the supplier lists that are open
   const [linkFor, setLinkFor] = useState(null); // supplier whose link sheet is open
   const [catFilter, setCatFilter] = useState(""); // "" = all categories
   // Suppliers whose "Items that are ordered" part is folded away (remembered on this device)
@@ -499,6 +502,10 @@ export default function AdminHome() {
   useFindParam((v) => { setItemQ(v); setFindOpen(true); });
   useFindParam((v) => setDate(v), "date");
   useFindParam((v) => { setView("board"); setBoardQ(v); setFindOpen(true); }, "supplier");
+  // Phones: looking for one supplier opens its list
+  const onlyFound = boardQ.trim() ? columns.filter((c) => c.id !== UNASSIGNED) : [];
+  const onlyFoundId = onlyFound.length === 1 ? onlyFound[0].id : null;
+  useEffect(() => { if (onlyFoundId) setOpenLists((v) => ({ ...v, [onlyFoundId]: true })); }, [onlyFoundId]);
   const foundItems = useMemo(
     () => (itemQ.trim() ? logs.filter((l) => smartMatch(l.medicine_name || "", itemQ) || smartMatch(l.company || "", itemQ)) : []),
     [logs, itemQ]
@@ -506,6 +513,9 @@ export default function AdminHome() {
   const showCard = (l) => {
     setItemQ("");
     setView("board");
+    // Phones: open the item's list (and its "Ordered" part) first
+    const first = l.suppliers?.[0]?.id || UNASSIGNED;
+    setOpenLists((v) => ({ ...v, [first]: true, ...(l.ordered_supplier_id ? { [`done:${first}`]: true } : {}) }));
     setTimeout(() => {
       const el = document.querySelector(`[data-testid^="log-card-${l.id}"]`);
       if (!el) {
@@ -798,6 +808,69 @@ export default function AdminHome() {
   const openEdit = (log) => setEditing({ id: log.id, medicine_name: log.medicine_name, quantity: log.quantity || "", category: log.category || "", order_qty: log.order_qty || "" });
   const iconBtn = "p-2 rounded-full text-[#5B6F6B] hover:text-[#1A2E2C] hover:bg-[#EAF3F1]";
 
+  // The parts of an item that computers and phones both show: best rate, who can bring it, the two supplier pickers
+  const cardExtras = (log, sid, key, pad = sid ? "ml-8" : "") => {
+    const addable = suppliers.filter((s) => !(log.suppliers || []).some((x) => x.id === s.id));
+    return (
+      <>
+        {log.rates && (
+          <div className={`mt-2.5 ${pad}`}>
+            <BestRate rates={log.rates} onOpen={() => setRatesFor(log)} testid={`rates-${key}`} />
+          </div>
+        )}
+        {log.offers?.length > 0 && (
+          <div className={`mt-3 ${pad}`} data-testid={`offers-${key}`}>
+            <div className="text-[0.6875rem] uppercase tracking-wider font-semibold text-[#1F8F4E] mb-1">Can bring (told by the supplier)</div>
+            <div className="flex flex-wrap gap-1.5">
+              {log.offers.map((s) => {
+                const listed = (log.suppliers || []).some((x) => x.id === s.id);
+                return (
+                  <button key={s.id} type="button" disabled={listed} data-testid={`offer-${key}-${s.id}`}
+                    onClick={() => addToSupplier(log, s.id)}
+                    title={listed ? `Already in ${s.name}'s list` : `Put it in ${s.name}'s list too`}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#E3F3E8] border border-[#BFE3CB] text-[0.8125rem] font-medium text-[#1F6B3B] hover:bg-[#1F8F4E] hover:text-white disabled:hover:bg-[#E3F3E8] disabled:hover:text-[#1F6B3B] disabled:cursor-default">
+                    {listed ? <Check size={12} /> : <Plus size={12} />} {s.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+        {log.alt_suppliers?.some((s) => !(log.offers || []).some((o) => o.id === s.id)) && (
+          <div className={`mt-3 ${pad}`} data-testid={`alt-suppliers-${key}`}>
+            <div className="text-[0.6875rem] uppercase tracking-wider text-[#5B6F6B] mb-1">Also available from</div>
+            <div className="flex flex-wrap gap-1.5">
+              {log.alt_suppliers.filter((s) => !(log.offers || []).some((o) => o.id === s.id)).map((s) => (
+                <button
+                  key={s.id}
+                  data-testid={`add-to-${key}-${s.id}`}
+                  onClick={() => addToSupplier(log, s.id)}
+                  title={`Also show this item in ${s.name}'s list`}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[#D9E6E3] bg-[#F5FAF9] text-[0.8125rem] text-[#0F766E] hover:bg-[#0F766E] hover:text-white"
+                >
+                  <Plus size={12} /> {s.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {sendingFor === key && (
+          <div className={`mt-3 ${pad}`} onMouseDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()}>
+            <div className="text-[0.8125rem] text-[#1A2E2C] mb-1">Send to which supplier? It becomes this medicine's usual supplier.</div>
+            <SupplierPicker suppliers={suppliers} exclude={sid} autoFocus value=""
+              onChange={(id) => sendTo(log, sid, id)} onDismiss={() => setSendingFor(null)}
+              testid={`send-select-${key}`} />
+          </div>
+        )}
+        {addingFor === key && (
+          <SupplierMultiPicker suppliers={addable} className={`mt-2 ${pad}`}
+            onDone={(ids) => addToSupplier(log, ids)} onCancel={() => setAddingFor(null)}
+            testid={`add-select-${key}`} />
+        )}
+      </>
+    );
+  };
+
   // One item card. Still to order: big name, Left and Required side by side, readable from a distance.
   // Already ordered: a short, struck-through line (it is in the "Ordered" part of the list).
   const renderCard = (log, sid, index, col = null) => {
@@ -806,7 +879,6 @@ export default function AdminHome() {
     const crossed = !!log.ordered_supplier_id && !orderedHere;
     const done = orderedHere || crossed;
     const otherLists = (log.suppliers || []).filter((s) => s.id !== sid);
-    const addable = suppliers.filter((s) => !(log.suppliers || []).some((x) => x.id === s.id));
     const tick = sid && (
       <label className="pt-1 shrink-0 cursor-pointer" title={orderedHere ? "Ordered to this supplier — click to untick" : crossed ? "Ordered to another supplier" : "Tick when ordered to this supplier"}>
         <input
@@ -887,60 +959,7 @@ export default function AdminHome() {
                   </div>
                   <OrderQty log={log} testid={`order-qty-${key}`} onSave={(v) => saveOrderQty(log, v)} />
                 </div>
-                {log.rates && (
-                  <div className={`mt-2.5 ${sid ? "pl-8" : ""}`}>
-                    <BestRate rates={log.rates} onOpen={() => setRatesFor(log)} testid={`rates-${key}`} />
-                  </div>
-                )}
-                {log.offers?.length > 0 && (
-                  <div className={`mt-3 ${sid ? "pl-8" : ""}`} data-testid={`offers-${key}`}>
-                    <div className="text-[0.6875rem] uppercase tracking-wider font-semibold text-[#1F8F4E] mb-1">Can bring (told by the supplier)</div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {log.offers.map((s) => {
-                        const listed = (log.suppliers || []).some((x) => x.id === s.id);
-                        return (
-                          <button key={s.id} type="button" disabled={listed} data-testid={`offer-${key}-${s.id}`}
-                            onClick={() => addToSupplier(log, s.id)}
-                            title={listed ? `Already in ${s.name}'s list` : `Put it in ${s.name}'s list too`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#E3F3E8] border border-[#BFE3CB] text-[0.8125rem] font-medium text-[#1F6B3B] hover:bg-[#1F8F4E] hover:text-white disabled:hover:bg-[#E3F3E8] disabled:hover:text-[#1F6B3B] disabled:cursor-default">
-                            {listed ? <Check size={12} /> : <Plus size={12} />} {s.name}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-                {log.alt_suppliers?.some((s) => !(log.offers || []).some((o) => o.id === s.id)) && (
-                  <div className={`mt-3 ${sid ? "pl-8" : ""}`} data-testid={`alt-suppliers-${key}`}>
-                    <div className="text-[0.6875rem] uppercase tracking-wider text-[#5B6F6B] mb-1">Also available from</div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {log.alt_suppliers.filter((s) => !(log.offers || []).some((o) => o.id === s.id)).map((s) => (
-                        <button
-                          key={s.id}
-                          data-testid={`add-to-${key}-${s.id}`}
-                          onClick={() => addToSupplier(log, s.id)}
-                          title={`Also show this item in ${s.name}'s list`}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[#D9E6E3] bg-[#F5FAF9] text-[0.8125rem] text-[#0F766E] hover:bg-[#0F766E] hover:text-white"
-                        >
-                          <Plus size={12} /> {s.name}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                {sendingFor === key && (
-                  <div className={`mt-3 ${sid ? "ml-8" : ""}`} onMouseDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()}>
-                    <div className="text-[0.8125rem] text-[#1A2E2C] mb-1">Send to which supplier? It becomes this medicine's usual supplier.</div>
-                    <SupplierPicker suppliers={suppliers} exclude={sid} autoFocus value=""
-                      onChange={(id) => sendTo(log, sid, id)} onDismiss={() => setSendingFor(null)}
-                      testid={`send-select-${key}`} />
-                  </div>
-                )}
-                {addingFor === key && (
-                  <SupplierMultiPicker suppliers={addable} className={`mt-2 ${sid ? "ml-8" : ""}`}
-                    onDone={(ids) => addToSupplier(log, ids)} onCancel={() => setAddingFor(null)}
-                    testid={`add-select-${key}`} />
-                )}
+                {cardExtras(log, sid, key)}
                 <div className={`mt-3 pt-2 border-t border-[#D9E6E3]/70 ${sid ? "pl-8" : ""}`}>
                   <div className="text-[0.8125rem] text-[#5B6F6B] leading-snug">
                     by {log.added_by_name}
@@ -991,6 +1010,15 @@ export default function AdminHome() {
           </div>
           <div className="flex flex-nowrap md:flex-wrap items-center gap-2 sm:gap-3 overflow-x-auto no-scrollbar -mx-3 px-3 sm:mx-0 sm:px-0">
             <DateField value={date} onChange={(v) => v && setDate(v)} testid="date-picker" />
+            {isPhone ? (
+              <>
+                <span className="flex-1" />
+                <button type="button" onClick={() => setFindOpen((v) => !v)} aria-label="Find on the board" aria-pressed={findOpen} data-testid="board-find-toggle"
+                  className={`w-11 h-11 inline-flex items-center justify-center rounded-full ${findOpen || itemQ || boardQ ? "bg-[#1A2E2C] text-white" : "text-[#5B6F6B]"}`}><Search size={19} /></button>
+                <button type="button" onClick={() => setMoreOpen((o) => !o)} aria-label="More" aria-expanded={moreOpen} data-testid="board-more-btn"
+                  className={`w-11 h-11 inline-flex items-center justify-center rounded-full text-[#5B6F6B] ${moreOpen ? "bg-[#EAF3F1]" : ""}`}><MoreVertical size={20} /></button>
+              </>
+            ) : <>
             <button
               data-testid="copy-all-btn"
               onClick={() => copyText()}
@@ -1013,9 +1041,35 @@ export default function AdminHome() {
             >
               <MoreHorizontal size={18} />
             </button>}
+            </>}
           </div>
         </div>
-        {moreOpen && logs.length > 0 && (
+        {isPhone && moreOpen && (
+          <>
+            <div className="fixed inset-0 z-30" onClick={() => setMoreOpen(false)} />
+            <div className="relative z-40 h-0">
+              <div className="absolute right-0 -top-3 w-64 bg-white rounded-2xl border border-[#D9E6E3] shadow-lg p-1.5" data-testid="board-more-menu" onClick={() => setMoreOpen(false)}>
+                <MenuLine icon={Copy} data-testid="copy-all-btn" onClick={() => copyText()}>Copy for WhatsApp</MenuLine>
+                <MenuLine icon={Download} data-testid="download-pdf-btn" onClick={downloadPDF}>Download PDF</MenuLine>
+                {view === "board"
+                  ? <MenuLine icon={List} data-testid="view-tab-list" onClick={() => setView("list")}>Short item list</MenuLine>
+                  : <MenuLine icon={LayoutGrid} data-testid="view-tab-board" onClick={() => setView("board")}>Supplier list</MenuLine>}
+                {view === "board" && suppliers.length > 0 && (
+                  <MenuLine icon={showAllSuppliers ? EyeOff : Eye} data-testid="toggle-all-suppliers" onClick={toggleShowAll}>
+                    {showAllSuppliers ? "Hide empty suppliers" : `Show all suppliers${hiddenSupplierCount > 0 ? ` (+${hiddenSupplierCount})` : ""}`}
+                  </MenuLine>
+                )}
+                {view === "board" && (doneSupplierCount > 0 || hideDoneSuppliers) && (
+                  <MenuLine icon={hideDoneSuppliers ? Eye : EyeOff} data-testid="toggle-done-suppliers" onClick={toggleDoneSuppliers}>
+                    {hideDoneSuppliers ? "Show ordered suppliers" : `Hide ordered suppliers (${doneSupplierCount})`}
+                  </MenuLine>
+                )}
+                {logs.length > 0 && <MenuLine icon={Trash2} danger data-testid="delete-all-btn" onClick={() => bulkDelete()}>Delete whole list ({logs.length})</MenuLine>}
+              </div>
+            </div>
+          </>
+        )}
+        {!isPhone && moreOpen && logs.length > 0 && (
           <>
             <div className="fixed inset-0 z-30" onClick={() => setMoreOpen(false)} />
             <div className="relative z-40 -mt-2 mb-4 md:-mt-6 flex md:justify-end">
@@ -1034,7 +1088,7 @@ export default function AdminHome() {
         {!loading && <SetupChecklist suppliers={suppliers} className="mb-5 md:mb-6" />}
 
         {!loading && <TodayCard logs={logs} pendingSuppliers={pendingSupplierCount} urgentOn={urgentOn}
-          onShowUrgent={() => setView("list")} className="mb-5 md:mb-6" />}
+          onShowUrgent={() => setView("list")} className="mb-3 md:mb-6" compact={isPhone} />}
 
         {/* Section filter: every section (one sideways-scrolling row on phones). In a section only its suppliers show. */}
         {(
@@ -1065,8 +1119,12 @@ export default function AdminHome() {
         )}
 
         {/* View tabs */}
-        <div className="flex flex-wrap gap-2 mb-6" role="tablist">
-          {[
+        <div className={`flex flex-wrap gap-2 ${isPhone ? (findOpen || itemQ || boardQ || view === "list" ? "mb-3" : "hidden") : "mb-6"}`} role={isPhone ? undefined : "tablist"}>
+          {isPhone && view === "list" && (
+            <button type="button" data-testid="back-to-suppliers" onClick={() => setView("board")}
+              className="pill-btn inline-flex items-center gap-2 px-4 py-2 text-sm border border-[#D9E6E3] bg-white text-[#0F766E]"><LayoutGrid size={15} /> Back to supplier list</button>
+          )}
+          {!isPhone && [
             { id: "board", label: "Supplier list", icon: LayoutGrid, count: null },
             { id: "list", label: "Short item list", icon: List, count: shownLogs.length },
           ].map((t) => (
@@ -1084,21 +1142,15 @@ export default function AdminHome() {
               {t.count !== null && <span className="text-xs opacity-70">({t.count})</span>}
             </button>
           ))}
-          {(logs.length > 0 || suppliers.length > 0) && (
-            <button type="button" onClick={() => setFindOpen((v) => !v)} aria-label="Find" aria-pressed={findOpen} data-testid="board-find-toggle"
-              className={`sm:hidden ml-auto pill-btn inline-flex items-center justify-center w-10 h-10 border ${findOpen || itemQ || boardQ ? "bg-[#1A2E2C] text-white border-[#1A2E2C]" : "bg-white border-[#D9E6E3] text-[#1A2E2C]"}`}>
-              <Search size={16} />
-            </button>
-          )}
           {logs.length > 0 && (
             <FindBox value={itemQ} onChange={setItemQ} placeholder="Find item…" testid="board-item-search"
-              className={`w-full sm:w-64 sm:ml-auto order-last sm:order-none ${findOpen || itemQ || boardQ ? "" : "hidden sm:block"}`} />
+              className={`w-full sm:w-64 sm:ml-auto order-last sm:order-none ${findOpen || itemQ || boardQ ? "" : "hidden md:block"}`} />
           )}
           {view === "board" && suppliers.length > 0 && (
             <FindBox value={boardQ} onChange={setBoardQ} placeholder="Find supplier…" testid="board-supplier-search"
-              className={`w-full sm:w-64 order-last sm:order-none ${findOpen || itemQ || boardQ ? "" : "hidden sm:block"}`} />
+              className={`w-full sm:w-64 order-last sm:order-none ${findOpen || itemQ || boardQ ? "" : "hidden md:block"}`} />
           )}
-          {view === "board" && suppliers.length > 0 && !boardQ.trim() && (
+          {!isPhone && view === "board" && suppliers.length > 0 && !boardQ.trim() && (
             <button
               data-testid="toggle-all-suppliers"
               onClick={toggleShowAll}
@@ -1110,7 +1162,7 @@ export default function AdminHome() {
                 : <><span className="sm:hidden">All suppliers{hiddenSupplierCount > 0 ? ` (+${hiddenSupplierCount})` : ""}</span><span className="hidden sm:inline">{`Show all suppliers${hiddenSupplierCount > 0 ? ` (+${hiddenSupplierCount} empty)` : ""}`}</span></>}
             </button>
           )}
-          {view === "board" && !boardQ.trim() && (doneSupplierCount > 0 || hideDoneSuppliers) && (
+          {!isPhone && view === "board" && !boardQ.trim() && (doneSupplierCount > 0 || hideDoneSuppliers) && (
             <button
               data-testid="toggle-done-suppliers"
               onClick={toggleDoneSuppliers}
@@ -1222,6 +1274,18 @@ export default function AdminHome() {
               </tbody>
             </table>
           </div>
+        ) : isPhone ? (
+          <PhoneBoard columns={columns} suppliers={suppliers} pins={pins} urgentOn={urgentOn} hideOrderedItems={hideOrderedItems}
+            canAdd={date === todayLocal()} open={openLists} setOpen={setOpenLists} sendingFor={sendingFor} addingFor={addingFor}
+            extras={(log, sid, key) => cardExtras(log, sid, key, "")}
+            a={{
+              supplierName, toggleOrdered, toggleColumnOrdered, saveOrderQty, changeSection, openEdit, removeFromList, bulkDelete,
+              sendWhatsApp, copyText, sendToTally, togglePin, viewPhoto: setViewing,
+              addItem: (c) => setAddFor({ id: c.id, name: c.name }), openLink: (c) => setLinkFor({ id: c.id, name: c.name }),
+              closePickers: () => { setSendingFor(null); setAddingFor(null); },
+              toggleSend: (key) => { setAddingFor(null); setSendingFor(sendingFor === key ? null : key); },
+              toggleAdd: (key) => { setSendingFor(null); setAddingFor(addingFor === key ? null : key); },
+            }} />
         ) : (
           <DragDropContext
             // While dragging, every column is drawn (off-screen columns are skipped otherwise, see index.css)

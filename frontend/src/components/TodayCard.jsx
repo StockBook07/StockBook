@@ -7,7 +7,7 @@ import { api } from "../lib/api";
  * "Today at a glance": the whole shop in one look — what's left to order, urgent items,
  * suppliers still to call, medicines expiring soon and open customer orders.
  */
-export default function TodayCard({ logs, pendingSuppliers, urgentOn, onShowUrgent, className = "" }) {
+export default function TodayCard({ logs, pendingSuppliers, urgentOn, onShowUrgent, className = "", compact = false }) {
   const [extra, setExtra] = useState({ expiring: null, customers: null });
   useEffect(() => {
     let alive = true;
@@ -33,6 +33,24 @@ export default function TodayCard({ logs, pendingSuppliers, urgentOn, onShowUrge
     amber: "bg-[#FFF6E6] text-[#9A6B1F] border-[#F1DDB5]",
     calm: "bg-white text-[#1A2E2C] border-[#D9E6E3]",
   };
+  // Phones: one quiet line instead of the cards (numbers that are zero stay out of it)
+  if (compact) {
+    const shown = tiles.filter((t) => t.key === "order" || t.n > 0);
+    return (
+      <section aria-label="Today at a glance" data-testid="today-card" className={`flex flex-wrap items-center gap-x-2 text-[0.9375rem] text-[#5B6F6B] ${className}`}>
+        {shown.map((t, i) => {
+          const body = <><b className={t.key === "urgent" ? "text-[#B04A3A]" : "text-[#1A2E2C]"}>{t.n}</b> {t.label}</>;
+          const props = { "data-testid": `today-${t.key}`, className: "py-1 whitespace-nowrap" };
+          return (
+            <React.Fragment key={t.key}>
+              {i > 0 && <span aria-hidden="true">·</span>}
+              {t.to ? <Link to={t.to} {...props}>{body}</Link> : t.onClick ? <button type="button" onClick={t.onClick} {...props}>{body}</button> : <span {...props}>{body}</span>}
+            </React.Fragment>
+          );
+        })}
+      </section>
+    );
+  }
   return (
     <section aria-label="Today at a glance" data-testid="today-card" className={className}>
       <div className="text-[0.6875rem] uppercase tracking-[0.22em] text-[#5B6F6B] mb-2">Today at a glance</div>
