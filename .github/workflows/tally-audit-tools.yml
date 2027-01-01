@@ -30,17 +30,14 @@ jobs:
           $v = powershell -Version ${{ matrix.ps }} -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           Write-Output "version: $v"
           if ("$v" -notlike "${{ matrix.ps }}*") { exit 1 }
-      - name: Probe
-        if: matrix.ps == '2.0'
-        shell: cmd
-        run: |
-          echo . .\tools\tally-audit\tally-audit.ps1 > p.ps1
-          echo try { Read-Companies } catch { $_ ^| Out-String; $_.Exception.ToString(); $_.InvocationInfo.PositionMessage } >> p.ps1
-          powershell -Version 2 -NoProfile -ExecutionPolicy Bypass -File p.ps1 < nul
       - name: Tests
         shell: cmd
         run: |
-          set PWSH=powershell.exe
+          rem Windows 7 has no powershell.exe.config; the one on this server stops the old .NET, so use a copy without it
+          mkdir "%RUNNER_TEMP%\ps"
+          copy C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe "%RUNNER_TEMP%\ps\" >nul
+          set PWSH=%RUNNER_TEMP%\ps\powershell.exe
+          "%PWSH%" -Version ${{ matrix.ps }} -NoProfile -Command "$PSVersionTable.PSVersion.ToString() + ' CLR ' + $PSVersionTable.CLRVersion" < nul
           set PWSH_ARGS=-Version ${{ matrix.ps }}
           python -m pytest -v -s --durations=5 tools/tally-audit/tests
       - name: The two .bat files start
