@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   windows:
-    runs-on: windows-latest
+    runs-on: windows-2022   # still has PowerShell 2.0
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -27,6 +27,18 @@ jobs:
         shell: cmd
         run: |
           set PWSH=powershell.exe
+          python -m pytest -q -s tools/tally-audit/tests
+      - name: The old PowerShell 2.0 of Windows 7 is here
+        shell: powershell
+        run: |
+          $v = powershell -Version 2 -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+          Write-Output "version: $v"
+          if ("$v" -notlike "2.0*") { exit 1 }
+      - name: Tests on PowerShell 2.0
+        shell: cmd
+        run: |
+          set PWSH=powershell.exe
+          set PWSH_ARGS=-Version 2
           python -m pytest -q -s tools/tally-audit/tests
       - name: The two .bat files start
         shell: cmd

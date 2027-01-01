@@ -21,12 +21,13 @@ import fake_tally as ft  # noqa: E402
 import server_audit  # noqa: E402
 
 PS = os.environ.get("PWSH") or shutil.which("powershell") or shutil.which("pwsh")
+PS_ARGS = os.environ.get("PWSH_ARGS", "").split()  # "-Version 2" = the old PowerShell of Windows 7
 KEY = "SUPERSECRETKEY1234567890abcdef"
 need_ps = pytest.mark.skipif(not PS, reason="no PowerShell here")
 
 
 def ps(*args):
-    return subprocess.run([PS, "-NoProfile", "-ExecutionPolicy", "Bypass", *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    return subprocess.run([PS, *PS_ARGS, "-NoProfile", "-ExecutionPolicy", "Bypass", *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True, encoding="utf-8", errors="replace", timeout=240)
 
 
@@ -229,7 +230,7 @@ def test_work_in_tally_meanwhile_does_not_spoil_it(tmp_path, slow):
 def test_part_two_waits_for_the_owner(tmp_path):
     fake = ft.shop()
     s = ft.serve(fake)
-    p = subprocess.Popen([PS, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(TOOL / "tally-audit.ps1"), "-Port", str(s.server_address[1]),
+    p = subprocess.Popen([PS, *PS_ARGS, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(TOOL / "tally-audit.ps1"), "-Port", str(s.server_address[1]),
                           "-OutDir", str(tmp_path), "-PauseSeconds", "0"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     seen = ""
     while "PART 1 IS DONE" not in seen:
@@ -264,14 +265,15 @@ def test_the_read_only_lock_refuses_everything_else(tmp_path):
         (good % ("StockItem", "", "")).replace("<TYPE>Collection</TYPE>", "<TYPE>Data</TYPE><ID>Day Book</ID>"),
         (good % ("StockItem", "", "")).replace("<BODY>", "<BODY><!-- x -->"), "",
     ]
-    (tmp_path / "bad.json").write_text(json.dumps(bad))
+    for i, q in enumerate(bad):
+        (tmp_path / ("bad%d.txt" % i)).write_text(q)
     (tmp_path / "good.txt").write_text(good % ("StockItem", "", ""))
     t = tmp_path / "t.ps1"
     t.write_text("""$tool = '%s'; $dir = '%s'
 . $tool
 $n = 0
-foreach ($q in (Get-Content "$dir/bad.json" -Raw | ConvertFrom-Json)) { try { Assert-ReadOnly $q; Write-Output "LET THROUGH: $q" } catch { if ($_.Exception.Message -like 'BLOCKED*') { $n++ } } }
-Assert-ReadOnly (Get-Content "$dir/good.txt" -Raw)
+foreach ($f in (Get-ChildItem $dir -Filter "bad*.txt")) { $q = [System.IO.File]::ReadAllText($f.FullName); try { Assert-ReadOnly $q; Write-Output "LET THROUGH: $q" } catch { if ($_.Exception.Message -like 'BLOCKED*') { $n++ } } }
+Assert-ReadOnly ([System.IO.File]::ReadAllText("$dir/good.txt"))
 Write-Output "blocked $n"
 """ % (TOOL / "tally-audit.ps1", tmp_path))
     r = ps("-File", str(t))
@@ -283,6 +285,24 @@ def test_tally_part_has_no_other_address():
     assert re.findall(r"https?://[\w.$]+", text) == ["http://127.0.0.1"]
     for word in ("WebClient", "Invoke-WebRequest", "Invoke-RestMethod", "Set-ScheduledTask", "Register-ScheduledTask", "Remove-Item", "Set-Content", "UploadString"):
         assert word not in text
+
+
+def test_tally_part_has_nothing_the_old_powershell_lacks():
+    code = "\n".join(l.split("#")[0] for l in (TOOL / "tally-audit.ps1").read_text(encoding="ascii").splitlines())
+    for word in ("[ordered]", "ConvertTo-Json", "ConvertFrom-Json", "Get-FileHash", "ScheduledTask", "CopyTo", "DtdProcessing", "pscustomobject", " -Raw", "IsNullOrWhiteSpace"):
+        assert word not in code, word
+
+
+@need_ps
+def test_own_json_writer(tmp_path):
+    t = tmp_path / "t.ps1"
+    t.write_text(""". '%s'
+$a = @{ s = 'a"b\\c' + [char]9 + [char]233; n = $null; e = @(); one = @('x'); t = $true; f = $false; i = 5; d = 1.25; neg = -0.5; deep = @(, @('p', 'q')); h = @{ z = 1 } }
+[System.IO.File]::WriteAllText('%s', (To-Json $a))
+""" % (TOOL / "tally-audit.ps1", tmp_path / "o.json"))
+    r = ps("-File", str(t))
+    assert json.loads((tmp_path / "o.json").read_text(encoding="utf-8")) == {
+        "s": 'a"b\\c\t\xe9', "n": None, "e": [], "one": ["x"], "t": True, "f": False, "i": 5, "d": 1.25, "neg": -0.5, "deep": [["p", "q"]], "h": {"z": 1}}, r.stdout
 
 
 # ---------- Step 3: comparing ----------

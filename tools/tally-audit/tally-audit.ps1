@@ -11,7 +11,8 @@
 #   - ask for sales bills, receipts, payments, ledgers with balances, or the Day Book;
 #   - change the Stockbook connector, its settings or its scheduled task. The upload key is never shown or saved.
 #
-# Works with Windows PowerShell 5.1 (the one that comes with Windows).
+# Works with Windows PowerShell 5.1 (Windows 10 and 11) and with the old 2.0 of Windows 7: so no [ordered],
+# ConvertTo-Json, Get-FileHash, Get-ScheduledTask or Stream.CopyTo in this file.
 param(
     [int]$Port = 9000,
     [int]$BatchSample = 40,          # items to try batch stock on (0 = skip)
@@ -23,7 +24,7 @@ param(
     [switch]$NoWait                  # do not ask before the heavy part (for the tests)
 )
 $ErrorActionPreference = "Stop"
-$ToolVersion = "2"
+$ToolVersion = "3"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $OutDir) { $OutDir = Join-Path $Here "results" }
 $TallyUrl = "http://127.0.0.1:$Port/"
@@ -109,7 +110,8 @@ function Invoke-TallyRead([string]$body) {
         $resp = $req.GetResponse()
         $in = $resp.GetResponseStream()
         $ms = New-Object System.IO.MemoryStream
-        $in.CopyTo($ms)
+        $part = New-Object byte[] 65536
+        while (($got = $in.Read($part, 0, $part.Length)) -gt 0) { $ms.Write($part, 0, $got) }
         $resp.Close()
     } catch {
         $we = Find-WebException $_.Exception
@@ -143,7 +145,7 @@ function Read-Elements([string]$xml, [string]$tag, [scriptblock]$do) {
     $set = New-Object System.Xml.XmlReaderSettings
     $set.CheckCharacters = $false
     $set.IgnoreWhitespace = $true
-    $set.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
+    # a DTD is refused by default, in the old and the new .NET
     $set.XmlResolver = $null
     $sr = New-Object System.IO.StringReader($xml)
     $r = [System.Xml.XmlReader]::Create($sr, $set)
@@ -175,8 +177,33 @@ function Name-Of($el) {
     return $n.Trim()
 }
 
+function Json-Text([string]$s) {
+    if ($s -match '[\x00-\x1f"\\]') {
+        $s = $s.Replace('\', '\\').Replace('"', '\"')
+        $s = [regex]::Replace($s, '[\x00-\x1f]', { param($m) '\u{0:x4}' -f [int][char]$m.Value })
+    }
+    return '"' + $s + '"'
+}
+
+function To-Json($v) {
+    if ($v -eq $null) { return "null" }
+    if ($v -is [string]) { return (Json-Text $v) }
+    if ($v -is [bool]) { if ($v) { return "true" } else { return "false" } }
+    if ($v -is [int] -or $v -is [long]) { return [string]$v }
+    if ($v -is [double]) { return $v.ToString("R", [Globalization.CultureInfo]::InvariantCulture) }
+    if ($v -is [System.Collections.IDictionary]) {
+        $l = @(foreach ($k in @($v.Keys)) { (Json-Text ([string]$k)) + ":" + (To-Json $v[$k]) })
+        return "{" + ($l -join ",") + "}"
+    }
+    if ($v -is [System.Collections.IEnumerable]) {
+        $l = @(foreach ($x in $v) { To-Json $x })
+        return "[" + ($l -join ",") + "]"
+    }
+    return (Json-Text ([string]$v))
+}
+
 function Out-Rec($rec) {
-    $script:Writer.WriteLine((ConvertTo-Json -InputObject $rec -Compress -Depth 8))
+    $script:Writer.WriteLine((To-Json $rec))
     $k = [string]$rec["k"]
     $script:Counts[$k] = 1 + [int]$script:Counts[$k]
 }
@@ -197,7 +224,7 @@ function Section([string]$name, [scriptblock]$do) {
         $null = $script:Problems.Add("$name : $why")
         if ($why -eq "TALLY_CLOSED" -or $why -like "BLOCKED*") { throw }
     }
-    Out-Rec ([ordered]@{ k = "section"; co = $script:CoNo; name = $name; ok = $ok; why = $why })
+    Out-Rec (@{ k = "section"; co = $script:CoNo; name = $name; ok = $ok; why = $why })
 }
 
 # Tries the longest list of fields first; an older Tally that refuses one is asked for fewer
@@ -223,7 +250,7 @@ function Read-Companies {
     Read-Elements $a.xml "COMPANY" {
         param($e)
         $n = Name-Of $e
-        if ($n) { $null = $list.Add([ordered]@{ name = $n; guid = Txt $e "GUID"; from = Txt $e "STARTINGFROM"; books = Txt $e "BOOKSFROM"
+        if ($n) { $null = $list.Add(@{ name = $n; guid = Txt $e "GUID"; from = Txt $e "STARTINGFROM"; books = Txt $e "BOOKSFROM"
                     lastv = Txt $e "LASTVOUCHERDATE"; altv = Txt $e "ALTVCHID"; altm = Txt $e "ALTMSTID" }) }
     }
     return , $list
@@ -233,7 +260,7 @@ function Read-Types {
     $a = Invoke-Tiers "VoucherTypes" "VoucherType" @("Name,Parent")
     Read-Elements $a.xml "VOUCHERTYPE" {
         param($e)
-        Out-Rec ([ordered]@{ k = "vtype"; co = $script:CoNo; name = Name-Of $e; parent = Txt $e "PARENT" })
+        Out-Rec (@{ k = "vtype"; co = $script:CoNo; name = Name-Of $e; parent = Txt $e "PARENT" })
     }
 }
 
@@ -253,14 +280,14 @@ function Read-Items {
                 if ($v) { $mrp += , @((Txt $d "FROMDATE"), $v) }
             }
         }
-        $rec = [ordered]@{ k = "item"; co = $script:CoNo; name = Name-Of $e; guid = Txt $e "GUID"; mid = Txt $e "MASTERID"; alter = Txt $e "ALTERID"
+        $rec = @{ k = "item"; co = $script:CoNo; name = Name-Of $e; guid = Txt $e "GUID"; mid = Txt $e "MASTERID"; alter = Txt $e "ALTERID"
             group = Txt $e "PARENT"; cat = Txt $e "CATEGORY"; unit = Txt $e "BASEUNITS"; unit2 = Txt $e "ADDITIONALUNITS"
             conv = Txt $e "CONVERSION"; den = Txt $e "DENOMINATOR"; closing = Txt $e "CLOSINGBALANCE"; descr = Txt $e "DESCRIPTION"
             batchwise = Txt $e "ISBATCHWISEON"; perishable = Txt $e "ISPERISHABLEON"; mrp = $mrp }
         Out-Rec $rec
         $null = $script:Items.Add(@($rec.name, $rec.guid, $rec.closing, $rec.batchwise))
     }
-    Out-Rec ([ordered]@{ k = "tier"; co = $script:CoNo; name = "items"; tier = $a.tier })
+    Out-Rec (@{ k = "tier"; co = $script:CoNo; name = "items"; tier = $a.tier })
 }
 
 # Closing stock again, this time naming today's date: shows whether the connector's way gives another day's stock
@@ -269,7 +296,7 @@ function Read-StockToday {
     $xml = Invoke-TallyRead (New-Request "StockToday" "StockItem" "Name,ClosingBalance" $null "" (Period-Vars $script:Books $d))
     Read-Elements $xml "STOCKITEM" {
         param($e)
-        Out-Rec ([ordered]@{ k = "stock_today"; co = $script:CoNo; name = Name-Of $e; closing = Txt $e "CLOSINGBALANCE" })
+        Out-Rec (@{ k = "stock_today"; co = $script:CoNo; name = Name-Of $e; closing = Txt $e "CLOSINGBALANCE" })
     }
 }
 
@@ -290,7 +317,7 @@ function Get-Heads {
         param($e)
         $g = Txt $e "GUID"
         if (-not $g) { $g = $e.GetAttribute("REMOTEID") }
-        $h[$g] = [ordered]@{ k = "head"; co = $script:CoNo; guid = $g; date = Txt $e "DATE"; type = Txt $e "VOUCHERTYPENAME"; alter = Txt $e "ALTERID"
+        $h[$g] = @{ k = "head"; co = $script:CoNo; guid = $g; date = Txt $e "DATE"; type = Txt $e "VOUCHERTYPENAME"; alter = Txt $e "ALTERID"
             cancelled = Txt $e "ISCANCELLED"; optional = Txt $e "ISOPTIONAL"; deleted = Txt $e "ISDELETED" }
     }
     return $h
@@ -299,9 +326,9 @@ function Get-Heads {
 function Line-Of($e) {
     $b = @()
     foreach ($x in (Kids $e "BATCHALLOCATIONS.LIST")) {
-        $b += , ([ordered]@{ batch = Txt $x "BATCHNAME"; expiry = Txt $x "EXPIRYPERIOD"; actual = Txt $x "ACTUALQTY"; billed = Txt $x "BILLEDQTY"; amount = Txt $x "AMOUNT" })
+        $b += , (@{ batch = Txt $x "BATCHNAME"; expiry = Txt $x "EXPIRYPERIOD"; actual = Txt $x "ACTUALQTY"; billed = Txt $x "BILLEDQTY"; amount = Txt $x "AMOUNT" })
     }
-    return [ordered]@{ item = Txt $e "STOCKITEMNAME"; actual = Txt $e "ACTUALQTY"; billed = Txt $e "BILLEDQTY"; rate = Txt $e "RATE"
+    return @{ item = Txt $e "STOCKITEMNAME"; actual = Txt $e "ACTUALQTY"; billed = Txt $e "BILLEDQTY"; rate = Txt $e "RATE"
         discount = Txt $e "DISCOUNT"; amount = Txt $e "AMOUNT"; mrp = Txt $e "MRPRATE"; batches = $b }
 }
 
@@ -342,7 +369,7 @@ function Save-Voucher($e, [string]$kind, $seen) {
     # Tally may give the same lines under two names: the connector reads both, so remember if both came
     $lines = $all
     if (-not $all.Count) { $lines = $plain }
-    $rec = [ordered]@{ k = $kind; co = $script:CoNo; guid = $g; date = Txt $e "DATE"; type = Txt $e "VOUCHERTYPENAME"; alter = Txt $e "ALTERID"
+    $rec = @{ k = $kind; co = $script:CoNo; guid = $g; date = Txt $e "DATE"; type = Txt $e "VOUCHERTYPENAME"; alter = Txt $e "ALTERID"
         cancelled = Txt $e "ISCANCELLED"; optional = Txt $e "ISOPTIONAL"; both = [bool]($all.Count -and $plain.Count); lines = $lines }
     if ($kind -eq "bill") {
         $rec["no"] = Txt $e "VOUCHERNUMBER"
@@ -440,7 +467,7 @@ function Read-Bills($bills) {
     # A bill deleted in Tally since the first part is not in the last list: it is not written
     foreach ($g in $heads.Keys) { if ($bills.ContainsKey($g)) { Out-Rec $bills[$g] } }
     # "complete" = the last list agrees with the one before it, and every bill on it was read as it is now
-    Out-Rec ([ordered]@{ k = "bills_check"; co = $script:CoNo; listed = $heads.Count; read = $heads.Count - $missing; missing = $missing; changed_during = $first
+    Out-Rec (@{ k = "bills_check"; co = $script:CoNo; listed = $heads.Count; read = $heads.Count - $missing; missing = $missing; changed_during = $first
             complete = [bool]($heads.Count -gt 0 -and $same -and -not $need.Count) })
 }
 
@@ -466,10 +493,10 @@ function Read-Batches {
             Read-Elements $xml $tag {
                 param($e)
                 $n = Name-Of $e
-                if ($n -or (Txt $e "CLOSINGBALANCE")) { $null = $rows.Add([ordered]@{ batch = $n; closing = Txt $e "CLOSINGBALANCE"; expiry = Txt $e "EXPIRYPERIOD" }) }
+                if ($n -or (Txt $e "CLOSINGBALANCE")) { $null = $rows.Add(@{ batch = $n; closing = Txt $e "CLOSINGBALANCE"; expiry = Txt $e "EXPIRYPERIOD" }) }
             }
         }
-        Out-Rec ([ordered]@{ k = "batches"; co = $script:CoNo; item = $it[0]; closing = $it[2]; rows = @($rows) })
+        Out-Rec (@{ k = "batches"; co = $script:CoNo; item = $it[0]; closing = $it[2]; rows = @($rows) })
     }
 }
 
@@ -485,7 +512,7 @@ function Read-FieldNames {
             foreach ($c in $e.ChildNodes) { if ($c.InnerText.Trim()) { $tags[$c.Name] = 1 } }
         }
     }
-    Out-Rec ([ordered]@{ k = "fields"; co = $script:CoNo; names = @($tags.Keys | Sort-Object) })
+    Out-Rec (@{ k = "fields"; co = $script:CoNo; names = @($tags.Keys | Sort-Object) })
 }
 
 # ---------- The connector on this computer (looked at, never touched) ----------
@@ -498,11 +525,18 @@ function Hide-Private([string]$s) {
     return [regex]::Replace($s, "[A-Za-z0-9_\-]{24,}", "[hidden]")
 }
 
+# The connector's Windows task, only looked at
+function Get-UploadTask {
+    $svc = New-Object -ComObject Schedule.Service
+    $svc.Connect()
+    return $svc.GetFolder("\Stockbook").GetTask("Tally upload")
+}
+
 function Find-Connector {
     if ($ConnectorDir) { return $ConnectorDir }
     try {
-        $t = Get-ScheduledTask -TaskPath "\Stockbook\" -TaskName "Tally upload" -ErrorAction Stop
-        $m = [regex]::Match([string]$t.Actions[0].Arguments, '([A-Za-z]:\\[^"]*?)\\run-hidden\.vbs')
+        $t = Get-UploadTask
+        $m = [regex]::Match([string]$t.Definition.Actions.Item(1).Arguments, '([A-Za-z]:\\[^"]*?)\\run-hidden\.vbs')
         if ($m.Success) { return $m.Groups[1].Value }
     } catch {}
     foreach ($p in @("C:\Stockbook-Tally", "D:\Stockbook-Tally", "C:\Tally-Export", "D:\Tally-Export", "$Here\..")) {
@@ -512,17 +546,16 @@ function Find-Connector {
 }
 
 function Read-Connector {
-    $r = [ordered]@{ k = "connector"; found = $false; now = "{0:yyyy-MM-dd HH:mm:ss}" -f (Get-Date); ps = [string]$PSVersionTable.PSVersion }
+    $r = @{ k = "connector"; found = $false; now = "{0:yyyy-MM-dd HH:mm:ss}" -f (Get-Date); ps = [string]$PSVersionTable.PSVersion; windows = [string][Environment]::OSVersion.Version }
     try {
-        $t = Get-ScheduledTask -TaskPath "\Stockbook\" -TaskName "Tally upload" -ErrorAction Stop
-        $i = $t | Get-ScheduledTaskInfo
-        $r["task"] = [string]$t.State
-        $r["task_last_run"] = "{0:yyyy-MM-dd HH:mm:ss}" -f $i.LastRunTime
-        $r["task_result"] = [string]$i.LastTaskResult
-        $r["task_next_run"] = "{0:yyyy-MM-dd HH:mm:ss}" -f $i.NextRunTime
-        $r["task_missed"] = [string]$i.NumberOfMissedRuns
-        $r["task_logon"] = [string]$t.Principal.LogonType
-        $r["task_on_battery"] = [string](-not $t.Settings.DisallowStartIfOnBatteries)
+        $t = Get-UploadTask
+        $r["task"] = @("Unknown", "Disabled", "Queued", "Ready", "Running")[[int]$t.State]
+        $r["task_last_run"] = "{0:yyyy-MM-dd HH:mm:ss}" -f $t.LastRunTime
+        $r["task_result"] = [string]$t.LastTaskResult
+        $r["task_next_run"] = "{0:yyyy-MM-dd HH:mm:ss}" -f $t.NextRunTime
+        $r["task_missed"] = [string]$t.NumberOfMissedRuns
+        $r["task_logon"] = [string]$t.Definition.Principal.LogonType
+        $r["task_on_battery"] = [string](-not $t.Definition.Settings.DisallowStartIfOnBatteries)
     } catch { $r["task"] = "not found or not visible to this Windows user" }
     $dir = Find-Connector
     if ($dir -and (Test-Path (Join-Path $dir "upload-to-stockbook.ps1"))) {
@@ -531,9 +564,9 @@ function Read-Connector {
         $code = [System.IO.File]::ReadAllText($src)
         $m = [regex]::Match($code, '(?:\$AgentVersion|version)\s*=\s*"(\d+)"')
         $r["version"] = $m.Groups[1].Value
-        $r["sha256"] = (Get-FileHash -Algorithm SHA256 -Path $src).Hash.ToLower()
         # the same file with Unix line ends, to compare with the versions in Git
         $h = [System.Security.Cryptography.SHA256]::Create()
+        $r["sha256"] = -join ($h.ComputeHash([System.IO.File]::ReadAllBytes($src)) | ForEach-Object { $_.ToString("x2") })
         $plain = [System.Text.Encoding]::UTF8.GetBytes($code.TrimStart([char]0xFEFF).Replace("`r`n", "`n"))
         $r["sha256_lf"] = -join ($h.ComputeHash($plain) | ForEach-Object { $_.ToString("x2") })
         $set = Join-Path $dir "upload-settings.txt"
@@ -573,9 +606,9 @@ function Read-Connector {
         $p = Join-Path $dir "upload-log.txt"
         if (Test-Path $p) {
             $lines = @([System.IO.File]::ReadAllLines($p))
-            Out-Rec ([ordered]@{ k = "log_file"; lines = $lines.Count; first = $(if ($lines.Count) { $lines[0].Substring(0, [math]::Min(16, $lines[0].Length)) } else { "" })
+            Out-Rec (@{ k = "log_file"; lines = $lines.Count; first = $(if ($lines.Count) { $lines[0].Substring(0, [math]::Min(16, $lines[0].Length)) } else { "" })
                     last = $(if ($lines.Count) { $lines[-1].Substring(0, [math]::Min(16, $lines[-1].Length)) } else { "" }) })
-            foreach ($l in ($lines | Select-Object -Last 1500)) { Out-Rec ([ordered]@{ k = "clog"; t = (Hide-Private $l) }) }
+            foreach ($l in ($lines | Select-Object -Last 1500)) { Out-Rec (@{ k = "clog"; t = (Hide-Private $l) }) }
         }
     }
 }
@@ -617,7 +650,7 @@ function Main {
     $closed = $false
     $connectorDone = $false
     try {
-        Out-Rec ([ordered]@{ k = "meta"; tool = $ToolVersion; started = "{0:yyyy-MM-ddTHH:mm:sszzz}" -f (Get-Date) })
+        Out-Rec (@{ k = "meta"; tool = $ToolVersion; started = "{0:yyyy-MM-ddTHH:mm:sszzz}" -f (Get-Date) })
         try {
             $cos = Read-Companies
             $script:Names = @($cos | ForEach-Object { $_.name })
@@ -660,7 +693,7 @@ function Main {
         }
         $script:Company = $null; $script:CoNo = 0
         if (-not $connectorDone) { Section "connector on this computer" { Read-Connector } }
-        Out-Rec ([ordered]@{ k = "end"; requests = $script:Requests; ended = "{0:yyyy-MM-ddTHH:mm:sszzz}" -f (Get-Date); problems = @($script:Problems) })
+        Out-Rec (@{ k = "end"; requests = $script:Requests; ended = "{0:yyyy-MM-ddTHH:mm:sszzz}" -f (Get-Date); problems = @($script:Problems) })
         $finished = $true
     } finally { $script:Writer.Close() }
     if ($finished) { Move-Item -Force "$file.part" $file }
