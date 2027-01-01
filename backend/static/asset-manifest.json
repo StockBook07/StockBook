@@ -1,14 +1,14 @@
 {
   "files": {
-    "main.css": "/static/css/main.50a9862e.css",
-    "main.js": "/static/js/main.0d10e797.js",
+    "main.css": "/static/css/main.8ce21a5e.css",
+    "main.js": "/static/js/main.1cebaa54.js",
     "static/js/682.873ab1f6.chunk.js": "/static/js/682.873ab1f6.chunk.js",
     "static/js/874.c7c99848.chunk.js": "/static/js/874.c7c99848.chunk.js",
     "static/js/736.089e27ac.chunk.js": "/static/js/736.089e27ac.chunk.js",
     "static/js/988.cdb4c8e2.chunk.js": "/static/js/988.cdb4c8e2.chunk.js",
     "static/js/716.9cdc78a5.chunk.js": "/static/js/716.9cdc78a5.chunk.js",
     "static/js/658.fff77ab9.chunk.js": "/static/js/658.fff77ab9.chunk.js",
-    "static/js/378.36ed36f0.chunk.js": "/static/js/378.36ed36f0.chunk.js",
+    "static/js/187.ec671f58.chunk.js": "/static/js/187.ec671f58.chunk.js",
     "static/js/800.651196d9.chunk.js": "/static/js/800.651196d9.chunk.js",
     "static/js/721.ed12c6dc.chunk.js": "/static/js/721.ed12c6dc.chunk.js",
     "static/js/984.3c5ca848.chunk.js": "/static/js/984.3c5ca848.chunk.js",
@@ -116,7 +116,7 @@
     "static/media/plus-jakarta-sans-cyrillic-ext-700-normal.woff2": "/static/media/plus-jakarta-sans-cyrillic-ext-700-normal.a0e96d83baf4846fa06c.woff2"
   },
   "entrypoints": [
-    "static/css/main.50a9862e.css",
-    "static/js/main.0d10e797.js"
+    "static/css/main.8ce21a5e.css",
+    "static/js/main.1cebaa54.js"
   ]
 }

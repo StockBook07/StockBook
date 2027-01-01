@@ -22,7 +22,8 @@ OPEN = {
     "/api/daily", "/api/health", "/api/master/forgot/start", "/api/master/forgot/verify", "/api/master/login",
     "/api/master/login/code", "/api/master/phone/login", "/api/master/phone/login/start", "/api/master/setup", "/api/system/new-version",
 }
-KEYED = {"/api/tally/agent", "/api/tally/agent-script", "/api/tally/push", "/api/tally/push-state"}
+KEYED = {"/api/tally/agent", "/api/tally/agent-script", "/api/tally/push", "/api/tally/push-state",
+         "/api/tally/bill-list", "/api/tally/connector-script", "/api/tally/pair"}
 SECRET = "ZQXSECRETMEDONE"
 
 
