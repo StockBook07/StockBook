@@ -7,6 +7,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from datetime import date, datetime
 from pathlib import Path
@@ -232,6 +233,8 @@ def test_part_two_waits_for_the_owner(tmp_path):
     s = ft.serve(fake)
     p = subprocess.Popen([PS, *PS_ARGS, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(TOOL / "tally-audit.ps1"), "-Port", str(s.server_address[1]),
                           "-OutDir", str(tmp_path), "-PauseSeconds", "0"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    alarm = threading.Timer(60, p.kill)
+    alarm.start()
     seen = ""
     while "PART 1 IS DONE" not in seen:
         line = p.stdout.readline()
@@ -242,7 +245,8 @@ def test_part_two_waits_for_the_owner(tmp_path):
     p.stdin.flush()
     time.sleep(2)
     assert len(fake.asked) == asked and not list(tmp_path.glob("*.jsonl"))
-    out, _ = p.communicate("go\n", timeout=120)
+    out, _ = p.communicate("go\n", timeout=60)
+    alarm.cancel()
     s.shutdown()
     assert p.returncode == 0 and "DONE" in out and len(list(tmp_path.glob("*.jsonl"))) == 1
 

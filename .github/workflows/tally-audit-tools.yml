@@ -11,8 +11,12 @@ permissions:
 
 jobs:
   windows:
-    runs-on: windows-2022   # still has PowerShell 2.0
-    timeout-minutes: 20
+    runs-on: windows-2022   # still has the PowerShell 2.0 of Windows 7
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        ps: ["5.1", "2.0"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -20,26 +24,18 @@ jobs:
           python-version: "3.12"
       - name: Install what the tests need
         run: python -m pip install -q -r backend/requirements.txt pytest httpx
-      - name: PowerShell version
-        shell: powershell
-        run: $PSVersionTable.PSVersion.ToString(); if ($PSVersionTable.PSVersion.Major -ne 5) { exit 1 }
-      - name: Tests on Windows PowerShell 5.1
-        shell: cmd
-        run: |
-          set PWSH=powershell.exe
-          python -m pytest -q -s tools/tally-audit/tests
-      - name: The old PowerShell 2.0 of Windows 7 is here
+      - name: This PowerShell is here
         shell: powershell
         run: |
-          $v = powershell -Version 2 -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+          $v = powershell -Version ${{ matrix.ps }} -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           Write-Output "version: $v"
-          if ("$v" -notlike "2.0*") { exit 1 }
-      - name: Tests on PowerShell 2.0
+          if ("$v" -notlike "${{ matrix.ps }}*") { exit 1 }
+      - name: Tests
         shell: cmd
         run: |
           set PWSH=powershell.exe
-          set PWSH_ARGS=-Version 2
-          python -m pytest -v --durations=5 tools/tally-audit/tests
+          set PWSH_ARGS=-Version ${{ matrix.ps }}
+          python -m pytest -v -s --durations=5 tools/tally-audit/tests
       - name: The two .bat files start
         shell: cmd
         run: |
