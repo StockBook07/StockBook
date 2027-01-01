@@ -40,7 +40,6 @@ jobs:
           "%PWSH%" -Version ${{ matrix.ps }} -NoProfile -Command "$PSVersionTable.PSVersion.ToString() + ' CLR ' + $PSVersionTable.CLRVersion" < nul
           set PWSH_ARGS=-Version ${{ matrix.ps }}
           set TRY_HTTPS=https://github.com/robots.txt
-          "%PWSH%" %PWSH_ARGS% -NoProfile -ExecutionPolicy Bypass -File tools\tally-audit\tests\probe.ps1 < nul
           python -m pytest -v -s --durations=5 tools/tally-audit/tests
       - name: The two .bat files start
         shell: cmd
