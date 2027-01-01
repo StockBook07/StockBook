@@ -386,7 +386,7 @@ export default function AdminHome() {
   const [addFor, setAddFor] = useState(null); // supplier whose "Add item" window is open
   const closeAddFor = useCallback(() => setAddFor(null), []);
   const isPhone = useIsPhone();
-  const [openLists, setOpenLists] = useState({ [UNASSIGNED]: true }); // phones: the supplier lists that are open
+  const [openLists, setOpenLists] = useState({ [UNASSIGNED]: true }); // phones: the one list that is open (and "done:<id>", its ordered part)
   const [linkFor, setLinkFor] = useState(null); // supplier whose link sheet is open
   const [catFilter, setCatFilter] = useState(""); // "" = all categories
   // Suppliers whose "Items that are ordered" part is folded away (remembered on this device)
@@ -506,7 +506,7 @@ export default function AdminHome() {
   // Phones: looking for one supplier opens its list
   const onlyFound = boardQ.trim() ? columns.filter((c) => c.id !== UNASSIGNED) : [];
   const onlyFoundId = onlyFound.length === 1 ? onlyFound[0].id : null;
-  useEffect(() => { if (onlyFoundId) setOpenLists((v) => ({ ...v, [onlyFoundId]: true })); }, [onlyFoundId]);
+  useEffect(() => { if (onlyFoundId) setOpenLists({ [onlyFoundId]: true }); }, [onlyFoundId]);
   const foundItems = useMemo(
     () => (itemQ.trim() ? logs.filter((l) => smartMatch(l.medicine_name || "", itemQ) || smartMatch(l.company || "", itemQ)) : []),
     [logs, itemQ]
@@ -516,7 +516,7 @@ export default function AdminHome() {
     setView("board");
     // Phones: open the item's list (and its "Ordered" part) first
     const first = l.suppliers?.[0]?.id || UNASSIGNED;
-    setOpenLists((v) => ({ ...v, [first]: true, ...(l.ordered_supplier_id ? { [`done:${first}`]: true } : {}) }));
+    setOpenLists({ [first]: true, ...(l.ordered_supplier_id ? { [`done:${first}`]: true } : {}) });
     setTimeout(() => {
       const el = document.querySelector(`[data-testid^="log-card-${l.id}"]`);
       if (!el) {
