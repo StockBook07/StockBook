@@ -83,8 +83,8 @@ A shop with 50,000 entries, 17,000 medicines and 20,000 returns, on a developmen
 
 This does not measure a real recovery: getting a new server, its settings and the backup file takes far longer.
 
-## Going back from step 5 (two people, one record)
-Step 5 only adds columns to `done_changes` and the table `money_conflicts`, so the version before it runs on the same
+## Going back from step 6 (two people, one record)
+Step 6 only adds columns to `done_changes` and the table `money_conflicts`, so the version before it runs on the same
 database. Rehearsed on made-up data on 1 Jan 2027: payments, returns and customer orders still waiting on a phone were
 sent once by the earlier app, and once after coming forward again. The earlier version has no conflict check: an offline
 *edit* of an existing record that arrives there can replace a newer value. Before going back, let the phones send what waits.

@@ -22,6 +22,8 @@ import { reloadToNewest } from "../lib/reload";
 import { useFeatures, setFeatures } from "../lib/features";
 import TallySendCard from "../components/TallySendCard";
 import { TallyHealth } from "../components/TallyNotice";
+import TallyCompanies from "../components/TallyCompanies";
+import ConnectTally from "../components/ConnectTally";
 import DeskCard from "../components/DeskCard";
 import ShopNameCard from "../components/ShopNameCard";
 import ShopOwnerCard from "../components/ShopOwnerCard";
@@ -696,6 +698,8 @@ export default function Settings() {
             desc={<>Brings new items and purchase bills from Tally Prime, so new medicines and their suppliers appear here automatically.</>}>
 
             {!syncing && <TallyHealth health={tally.tally_health} />}
+            <ConnectTally connected={!!tally.tally_connector} onChange={loadTally} />
+            <TallyCompanies refresh={`${tally.tally_agent_seen}|${tally.tally_last_run}|${agentBusy}`} onChange={loadTally} />
             {agentMode ? (
               <>
                 <div className={`mt-4 rounded-2xl border p-4 text-sm ${agentOnline ? "bg-[#E9F4F2] border-[#C2DDD7]" : "bg-[#FBEFEC] border-[#EBCFC7]"}`} data-testid="tally-agent-state">
@@ -775,17 +779,7 @@ export default function Settings() {
                   all night; if something goes wrong it goes on by itself. Bills already here are skipped.
                 </p>
               </>
-            ) : (
-              <div className="mt-4 rounded-2xl bg-[#F5FAF9] border border-[#D9E6E3] p-4 text-sm text-[#3E4F4C]" data-testid="tally-agent-setup">
-                <div className="font-medium text-[#1A2E2C] mb-1">Connect the shop computer (where Tally is)</div>
-                <ol className="list-decimal pl-5 space-y-0.5">
-                  <li>Copy the <b>Tally-Export</b> folder to that computer, e.g. C:\Stockbook-Tally</li>
-                  <li>In Tally: <b>F1</b> → Settings → Connectivity → TallyPrime acts as <b>Both</b>, port <b>9000</b></li>
-                  <li>Double-click <b>Setup-Auto-Upload.bat</b> and enter this server's address and the Tally upload key (below)</li>
-                </ol>
-                <div className="text-xs text-[#5B6F6B] mt-2">Then Sync now works here from any phone or computer.</div>
-              </div>
-            )}
+            ) : null}
 
             <details className="mt-5" open={!agentMode}>
               <summary className="cursor-pointer text-sm text-[#5B6F6B]">Tally on this same computer as Stockbook (advanced)</summary>
@@ -804,8 +798,7 @@ export default function Settings() {
                   className="w-full px-3 py-2 rounded-lg border border-[#D9E6E3]" />
                 <span className="block text-xs text-[#5B6F6B] mt-1">
                   Use this only when Tally runs on the same computer as Stockbook: http://localhost:9000.
-                  Stockbook on your own server and Tally at home? On the Tally computer run
-                  <b>Tally-Export\Setup-Auto-Upload.bat</b> — it sends new items and bills here every 30 minutes.
+                  Stockbook on your own server and Tally at home? Use <b>Connect Tally</b> above.
                   Without internet: pen drive with <b>Tally-Export\Export-From-Tally.bat</b>, then
                   <b>Medicine Database → Import from Tally</b>.
                 </span>

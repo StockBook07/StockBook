@@ -1,0 +1,38 @@
+name: Tally connector
+
+# The connector on real Windows, with the PowerShell 2.0 of Windows 7 and with 5.1, a made-up Tally and made-up data.
+# It publishes and deploys nothing.
+on:
+  pull_request:
+    paths: ["Tally-Connector/**", "backend/tally_*.py", "backend/server.py", ".github/workflows/tally-connector.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows PowerShell ${{ matrix.ps }}
+    runs-on: windows-2022   # still has PowerShell 2.0
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        ps: ["5.1", "2.0"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install what the tests need
+        run: python -m pip install -q -r backend/requirements.txt pytest httpx
+      - name: Tests
+        shell: cmd
+        run: |
+          rem Windows 7 has no powershell.exe.config; the one on this server stops the old .NET, so use a copy without it
+          mkdir "%RUNNER_TEMP%\ps"
+          copy C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe "%RUNNER_TEMP%\ps\" >nul
+          set PWSH=%RUNNER_TEMP:\=/%/ps/powershell.exe
+          "%PWSH%" -Version ${{ matrix.ps }} -NoProfile -Command "$v = $PSVersionTable.PSVersion.ToString(); Write-Output ('version ' + $v); if (-not $v.StartsWith('${{ matrix.ps }}')) { exit 1 }" < nul || exit /b 1
+          set PWSH_ARGS=-Version ${{ matrix.ps }}
+          set STOCKBOOK_NO_BACKGROUND=1
+          python -m pytest -v --tb=short -W ignore --durations=5 Tally-Connector/tests

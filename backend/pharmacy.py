@@ -17,6 +17,7 @@ import entry_times
 import json
 import re
 import sqlite3
+import tally_choice
 from datetime import date, datetime, timedelta, timezone
 from typing import List, Optional
 from xml.sax.saxutils import escape
@@ -217,15 +218,17 @@ def note_company(conn: sqlite3.Connection, company: str, last_bill: str = ""):
 
 def current_company(conn: sqlite3.Connection) -> str:
     """The Tally company of this year: the one with the newest purchase bill (then the newest upload)."""
-    x = conn.execute("SELECT company FROM tally_companies ORDER BY last_bill DESC, updated_at DESC LIMIT 1").fetchone()
-    return x["company"] if x else ""
+    names = tally_choice.approved(conn)  # only the companies chosen in Settings, once one is on
+    only = f" WHERE company IN ({','.join('?' * len(names))})" if names else ""
+    x = conn.execute(f"SELECT company FROM tally_companies{only} ORDER BY last_bill DESC, updated_at DESC LIMIT 1", names).fetchone()
+    return x["company"] if x else names[0] if names else ""
 
 
 def stock_map(conn: sqlite3.Connection) -> dict:
     """{item key: (closing qty, unit)} from the current Tally company ({} if Tally never sent stock)."""
     co = current_company(conn)
     rows = conn.execute("SELECT item_key, qty, unit FROM stock_levels WHERE company = ?", (co,)).fetchall()
-    if not rows:  # stock came without a company name
+    if not rows and not tally_choice.approved(conn):  # stock came without a company name
         rows = conn.execute("SELECT item_key, qty, unit FROM stock_levels WHERE company = ''").fetchall()
     return {r["item_key"]: (r["qty"], r["unit"]) for r in rows}
 
@@ -262,7 +265,7 @@ def save_dues(conn: sqlite3.Connection, dues: list, key_fn, company: str = ""):
 def dues_map(conn: sqlite3.Connection) -> dict:
     co = current_company(conn)
     rows = conn.execute("SELECT * FROM supplier_dues WHERE company = ?", (co,)).fetchall()
-    if not rows:
+    if not rows and not tally_choice.approved(conn):
         rows = conn.execute("SELECT * FROM supplier_dues WHERE company = ''").fetchall()
     return {r["name_key"]: dict(r) for r in rows}
 
@@ -288,13 +291,14 @@ def expiry_list(conn: sqlite3.Connection, months: int, find_supplier) -> dict:
     stock = stock_map(conn)
     have_stock = bool(stock)
     out = []
+    ours, names_ = tally_choice.only_ours(conn)
     near_keys = {r["item_key"] for r in conn.execute(
-        "SELECT DISTINCT item_key FROM purchase_lines WHERE expiry != '' AND expiry <= ?", (limit,))}
+        f"SELECT DISTINCT item_key FROM purchase_lines WHERE expiry != '' AND expiry <= ?{ours}", (limit, *names_))}
     for k in near_keys:
         left = stock.get(k, (0, ""))[0] if have_stock else None
         if have_stock and left <= 0:
             continue
-        lines = conn.execute("SELECT * FROM purchase_lines WHERE item_key = ? ORDER BY date DESC, bill_key DESC, line", (k,)).fetchall()
+        lines = conn.execute(f"SELECT * FROM purchase_lines WHERE item_key = ?{ours} ORDER BY date DESC, bill_key DESC, line", (k, *names_)).fetchall()
         for ln in lines:
             if have_stock:
                 if left <= 0:
@@ -330,7 +334,7 @@ def expiry_list(conn: sqlite3.Connection, months: int, find_supplier) -> dict:
         x["expired"] = x["expiry"] < _today()
     out.sort(key=lambda x: (x["expiry"], x["item"]))
     return {"items": out, "have_stock": have_stock, "have_batches": conn.execute(
-        "SELECT 1 FROM purchase_lines WHERE expiry != '' LIMIT 1").fetchone() is not None}
+        f"SELECT 1 FROM purchase_lines WHERE expiry != ''{ours} LIMIT 1", names_).fetchone() is not None}
 
 
 # ---------- Two-way Tally: what is sent ----------

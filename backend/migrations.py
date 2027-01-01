@@ -24,6 +24,8 @@ import time
 from datetime import datetime, timezone
 from typing import Callable, List, NamedTuple, Optional
 
+import tally_choice
+
 logger = logging.getLogger("stockbook.migrations")
 
 
@@ -94,6 +96,14 @@ def _bill_discount(conn: sqlite3.Connection):
     add_column(conn, "purchase_lines", "bill_discount", "REAL NOT NULL DEFAULT 0")
 
 
+def _tally_choice(conn: sqlite3.Connection):
+    """Which Tally companies were chosen, and each bill's company. Bills already here keep '' (from before)."""
+    for sql in tally_choice.TABLES:
+        conn.execute(sql)
+    add_column(conn, "tally_bills", "company", "TEXT NOT NULL DEFAULT ''")
+    add_column(conn, "tally_bills", "gone_at", "TEXT NOT NULL DEFAULT ''")
+
+
 def _change_details(conn: sqlite3.Connection):
     """Whose change each key was, and which one exactly, so a key never stands for anything else (see server.get_db).
     money_conflicts: values two people disagree about that only an admin may decide (see conflicts.py)."""
@@ -108,7 +118,8 @@ STEPS: List[Step] = [
     Step(2, "entry_times", _entry_times, tuple(("logs", c) for c, _ in LOG_TIME_COLUMNS)),
     Step(3, "done_changes", _done_changes, (("done_changes", "key"),)),
     Step(4, "bill_discount", _bill_discount, (("purchase_lines", "bill_discount"),)),
-    Step(5, "change_details", _change_details, (("done_changes", "user_id"), ("done_changes", "action"),
+    Step(5, "tally_choice", _tally_choice, (("tally_bills", "company"), ("tally_bills", "gone_at"), ("tally_choice", "state"), ("tally_counted", "key"))),
+    Step(6, "change_details", _change_details, (("done_changes", "user_id"), ("done_changes", "action"),
                                                 ("done_changes", "body_hash"), ("money_conflicts", "record"))),
 ]
 LATEST = STEPS[-1].version
