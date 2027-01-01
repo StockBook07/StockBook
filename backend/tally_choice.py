@@ -11,7 +11,8 @@ From the first choice on the shop is "locked": data of any other company, of a c
 an older connector that doesn't say the ID, is refused. A shop that never chose a company works as before.
 
 Every bill saved this way carries its company's name (tally_bills.company). Bills from before have '': once a company
-is on, they are kept but no longer used for rates, stock and expiry.
+is on, they are kept but no longer used for rates, stock and expiry. The same goes for bills that were cancelled or
+deleted in Tally later (tally_bills.gone_at).
 """
 import json
 import sqlite3
@@ -57,7 +58,7 @@ def only_ours(conn: sqlite3.Connection, column: str = "bill_key"):
     names = approved(conn)
     if not names:
         return "", []
-    return f" AND {column} IN (SELECT key FROM tally_bills WHERE company IN ({','.join('?' * len(names))}))", names
+    return f" AND {column} IN (SELECT key FROM tally_bills WHERE gone_at = '' AND company IN ({','.join('?' * len(names))}))", names
 
 
 def _clean(company) -> tuple:
@@ -127,6 +128,15 @@ def count_done(conn: sqlite3.Connection, companies: list):
                          (_now(), " ".join(str(name).split())))
 
 
+def count_mark(conn: sqlite3.Connection, company: str, reached: int = 0) -> int:
+    """How far (Tally's change number) the count has come, so a broken-off count goes on from there."""
+    r = conn.execute("SELECT info FROM tally_counted WHERE company = ? AND kind = 'mark'", (company,)).fetchone()
+    known = int(r["info"]) if r else 0
+    if reached > known:
+        add_count(conn, company, "mark", [("alter", str(reached))])
+    return max(known, reached)
+
+
 def _count_of(conn: sqlite3.Connection, name: str) -> dict:
     n = {(r["kind"], r["info"]): r["n"] for r in conn.execute(
         "SELECT kind, CASE WHEN kind = 'bill' THEN '' ELSE info END AS info, COUNT(*) AS n FROM tally_counted WHERE company = ?"
@@ -148,7 +158,7 @@ def listing(conn: sqlite3.Connection) -> dict:
     for r in conn.execute("SELECT * FROM tally_choice ORDER BY state = 'seen', name"):
         out.append({"name": r["name"], "state": r["state"], "seen_at": r["seen_at"], "approved_at": r["approved_at"],
                     "counted_at": r["counted_at"], "count": _count_of(conn, r["name"]) if r["state"] == "count" and r["counted_at"] else None,
-                    "bills": conn.execute("SELECT COUNT(*) FROM tally_bills WHERE company = ?", (r["name"],)).fetchone()[0]})
+                    "bills": conn.execute("SELECT COUNT(*) FROM tally_bills WHERE gone_at = '' AND company = ?", (r["name"],)).fetchone()[0]})
     return {"companies": out, "old_bills": conn.execute("SELECT COUNT(*) FROM tally_bills WHERE company = ''").fetchone()[0]}
 
 
@@ -183,6 +193,28 @@ def switch_off(conn: sqlite3.Connection, name: str):
     if ready(conn):
         conn.execute("DELETE FROM tally_counted WHERE company = ?", (name,))
         conn.execute("UPDATE tally_choice SET state = 'off', counted_at = '' WHERE name = ? AND state IN ('count', 'on')", (name,))
+
+
+def check_list(conn: sqlite3.Connection, company: str, bills: list) -> dict:
+    """bills: [[Tally ID, 1 if cancelled]] of every purchase bill of the company now. Bills that were cancelled or
+    deleted in Tally are no longer used here (kept, and used again if they come back). Only bills inside the days the
+    list covers are judged, and nothing is changed when too many would go: then the list is probably not whole."""
+    listed = {str(b[0]): bool(b[1]) for b in bills if isinstance(b, (list, tuple)) and len(b) > 1 and b[0]}
+    suffix = f"@{company}"
+    have = {}
+    for r in conn.execute("SELECT b.key, b.gone_at, (SELECT MAX(date) FROM purchase_lines WHERE bill_key = b.key) AS day"
+                          " FROM tally_bills b WHERE b.company = ?", (company,)):
+        have[r["key"][:-len(suffix)] if r["key"].endswith(suffix) else r["key"]] = r
+    days = [r["day"] for g, r in have.items() if g in listed and r["day"]]
+    first, last = (min(days), max(days)) if days else ("9", "")
+    gone = [r["key"] for g, r in have.items() if not r["gone_at"] and
+            (listed[g] if g in listed else bool(r["day"]) and first <= r["day"] <= last)]
+    back = [r["key"] for g, r in have.items() if r["gone_at"] and listed.get(g) is False]
+    missing = [g for g, off in listed.items() if not off and g not in have]
+    if len(gone) > max(5, len(have) // 20):
+        return {"gone": 0, "held": len(gone), "missing": missing}
+    conn.executemany("UPDATE tally_bills SET gone_at = ? WHERE key = ?", [(_now(), k) for k in gone] + [("", k) for k in back])
+    return {"gone": len(gone), "held": 0, "missing": missing}
 
 
 def note_refused(conn: sqlite3.Connection, put, why: str):
