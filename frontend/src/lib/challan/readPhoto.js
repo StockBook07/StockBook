@@ -43,10 +43,18 @@ function strip(photo, it) {
   return c.toDataURL("image/jpeg", 0.8);
 }
 
+/** A small picture of the photo for the Pending list. */
+function thumbOf(photo) {
+  const k = 120 / photo.width, c = document.createElement("canvas");
+  c.width = 120; c.height = Math.max(1, Math.round(Math.min(photo.height * k, 160)));
+  c.getContext("2d").drawImage(photo, 0, 0, 120, Math.round(photo.height * k));
+  return c.toDataURL("image/jpeg", 0.7);
+}
+
 let worker = null, resting = null;
 
 /** Reads a challan photo on this phone. onStep({ step: "ready" | "read", part: 0-1 }).
- *  -> { supplier, items (each with `strip`, a small picture of its line), found, photo: picture address } */
+ *  -> { supplier, items (each with `strip`, a small picture of its line), found, photo: picture address, thumb: a small one } */
 export async function readChallanPhoto(file, onStep, base = "/static/ocr/") {
   const canvas = await openPhoto(file);
   const { data, width, height } = canvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height);
@@ -66,11 +74,11 @@ export async function readChallanPhoto(file, onStep, base = "/static/ocr/") {
   resting = setTimeout(stopReading, 60000); // gives the phone its memory back
   const photo = turnCanvas(canvas, out.turned);
   const parsed = parseChallan(out.words);
-  return { ...parsed, items: parsed.items.map((it) => ({ ...it, strip: strip(photo, it) })), photo: photo.toDataURL("image/jpeg", 0.75) };
+  return { ...parsed, items: parsed.items.map((it) => ({ ...it, strip: strip(photo, it) })), photo: photo.toDataURL("image/jpeg", 0.75), thumb: thumbOf(photo) };
 }
 
 let stopNow = null;
-/** Stop reading (the window was closed). */
+/** Stop reading (the challan was removed, or someone else logged in). */
 export function stopReading() {
   clearTimeout(resting);
   worker?.terminate(); worker = null;
