@@ -1374,6 +1374,8 @@ class LogCreate(BaseModel):
     barcode: Optional[str] = None  # scanned pack: remember which medicine it is
     company: Optional[str] = None  # company name typed with the item (remembered for the medicine if it has none)
     order_qty: Optional[str] = None  # quantity required (how much to order) — shows in the admin's Order box
+    # "Add item" on a supplier's card (admin only): it goes in this list, and this supplier becomes the medicine's default
+    supplier_id: Optional[str] = None
     # When it was written, for entries that arrive later than that (see entry_times.py)
     noted_at: Optional[str] = None
     sent_at: Optional[str] = None
@@ -5340,6 +5342,11 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
             known = _supplier_links(conn, [medicine_id]).get(medicine_id, [])
             supplier_id = known[0]["id"] if known else None
         supplier_ids = [supplier_id] if supplier_id else []
+    chosen = payload.supplier_id if user.get("role") == "admin" else None  # employees never choose a supplier
+    if chosen:
+        if not conn.execute("SELECT 1 FROM suppliers WHERE id = ?", (chosen,)).fetchone():
+            raise HTTPException(status_code=400, detail="Supplier not found")
+        supplier_id, supplier_ids = chosen, [chosen]
 
     now = datetime.now(timezone.utc)
     when = entry_times.work_out(now, payload.noted_at, payload.sent_at, payload.seen_server, payload.seen_phone)
@@ -5370,6 +5377,9 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
         # The same entry sent twice at the same moment: the other one was quicker, and it is asked for again
         raise HTTPException(status_code=503, detail="This entry is being saved already. Please try again.")
     doc["photo"] = None
+    learned = False
+    if chosen:
+        medicine_id, learned = _make_default_supplier(conn, doc, chosen)
     _set_log_suppliers(conn, doc["id"], supplier_ids)
     doc["category"] = conn.execute("SELECT category FROM logs WHERE id = ?", (doc["id"],)).fetchone()["category"]
     code = barcode_key(payload.barcode or "")
@@ -5377,11 +5387,15 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
         conn.execute("INSERT OR REPLACE INTO barcodes (code, medicine_id, medicine_name, created_at) VALUES (?, ?, ?, ?)",
                      (code, medicine_id, name, doc["created_at"]))
     log_activity(conn, user, "Noted item" + (" (URGENT)" if payload.urgent else ""),
-                 f"{name} — qty {doc['quantity']}" + (f", required {doc['order_qty']}" if doc["order_qty"] else ""))
+                 f"{name} — qty {doc['quantity']}" + (f", required {doc['order_qty']}" if doc["order_qty"] else "")
+                 + (" (supplier saved as default)" if learned else ""))
     if user.get("role") != "admin":
         # Employees never see supplier info
         return {k: v for k, v in doc.items() if k not in EMPLOYEE_HIDDEN_LOG_FIELDS}
-    return _get_log_decorated(conn, doc["id"])
+    out = _get_log_decorated(conn, doc["id"])
+    if chosen:
+        out["learned"] = learned
+    return out
 
 
 @api_router.get("/logs")
@@ -5490,6 +5504,18 @@ def _learn_supplier(conn: sqlite3.Connection, log: dict, supplier_id: str) -> tu
     return medicine_id, became_default
 
 
+def _make_default_supplier(conn: sqlite3.Connection, log: dict, supplier_id: str) -> tuple:
+    """The admin chose this supplier for the medicine: it becomes the default, whatever the default was.
+    The old default stays as "Also from". Returns (medicine_id, default_changed)."""
+    medicine_id, changed = _learn_supplier(conn, log, supplier_id)
+    if medicine_id and not changed:
+        old = conn.execute("SELECT default_supplier_id FROM medicines WHERE id = ?", (medicine_id,)).fetchone()[0]
+        _link_supplier(conn, medicine_id, old)
+        conn.execute("UPDATE medicines SET default_supplier_id = ?, default_manual = 1 WHERE id = ?", (supplier_id, medicine_id))
+        changed = old != supplier_id
+    return medicine_id, changed
+
+
 @api_router.put("/logs/{log_id}/assign")
 def assign_log_supplier(log_id: str, payload: LogAssignSupplier, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     log = _get_log(conn, log_id)
@@ -5503,18 +5529,7 @@ def assign_log_supplier(log_id: str, payload: LogAssignSupplier, admin: dict = D
     if payload.supplier_id and not payload.remember:
         medicine_id, learned = _learn_supplier(conn, log, payload.supplier_id)
     elif payload.remember and payload.supplier_id:
-        if medicine_id and conn.execute("SELECT 1 FROM medicines WHERE id = ?", (medicine_id,)).fetchone():
-            conn.execute("UPDATE medicines SET default_supplier_id = ?, default_manual = 1 WHERE id = ?", (payload.supplier_id, medicine_id))
-        elif (twin := same_key_medicine(conn, log["medicine_name"])):
-            medicine_id = twin["id"]
-            conn.execute("UPDATE medicines SET default_supplier_id = ?, default_manual = 1 WHERE id = ?", (payload.supplier_id, medicine_id))
-        else:
-            medicine_id = new_id()
-            conn.execute(
-                "INSERT INTO medicines (id, name, company, default_supplier_id, default_manual) VALUES (?, ?, ?, ?, 1)",
-                (medicine_id, log["medicine_name"], log["company"] or "", payload.supplier_id),
-            )
-        _link_supplier(conn, medicine_id, payload.supplier_id)
+        medicine_id, _ = _make_default_supplier(conn, log, payload.supplier_id)
         if payload.forget_from and payload.from_supplier_id and payload.from_supplier_id != payload.supplier_id and medicine_id:
             conn.execute("DELETE FROM medicine_suppliers WHERE medicine_id = ? AND supplier_id = ?", (medicine_id, payload.from_supplier_id))
     conn.execute("UPDATE logs SET medicine_id = ? WHERE id = ?", (medicine_id, log_id))

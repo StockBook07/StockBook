@@ -13,6 +13,7 @@ import DateField from "../components/DateField";
 import { useLiveRefresh } from "../lib/live";
 import { useFeatures } from "../lib/features";
 import PhotoViewer from "../components/PhotoViewer";
+import Sheet from "../components/Sheet";
 import { useQuickAdd } from "../lib/quickAdd";
 import TodayCard from "../components/TodayCard";
 import SetupChecklist from "../components/SetupChecklist";
@@ -73,9 +74,13 @@ function OrderQty({ log, onSave, testid }) {
 /**
  * Quick note for the admin (item box + Quantity / Company dialog). Kept in its own component so typing
  * here only redraws this part, not the whole board (much smoother on phones).
+ * With `supplier` it is the "Add item" window of that supplier's card: every item goes in that list, and the
+ * supplier becomes the medicine's default. The window stays open for the next item.
  */
-function AdminQuickAdd({ onSaved }) {
-  useQuickAdd();
+function AdminQuickAdd({ onSaved, supplier = null, logs = [], onClose }) {
+  useQuickAdd(supplier ? () => {} : undefined);
+  const inputId = supplier ? "card-medicine-input" : "admin-medicine-input";
+  const focusItem = () => setTimeout(() => focusField(document.querySelector(`[data-testid="${inputId}"]`)), 60);
   const { urgent: urgentOn } = useFeatures();
   // Admin quick add
   const [name, setName] = useState("");
@@ -106,29 +111,33 @@ function AdminQuickAdd({ onSaved }) {
   const handleSelect = (m) => { setSelected(m); setName(m.name); setQuantity(takeSpokenQty()); setCompany(m.company || ""); setShowQty(true); };
   // Typed a medicine that isn't in the database yet: note it as typed
   // Esc / Backspace from the Quantity box: back to the item box (its name is still there) to change it
-  const backToItem = () => { closeQty(); setTimeout(() => focusField(document.querySelector('[data-testid="admin-medicine-input"]')), 60); };
+  const backToItem = () => { closeQty(); focusItem(); };
   const addTyped = () => { if (!name.trim()) return; setSelected(null); setQuantity(takeSpokenQty()); setCompany(""); setShowQty(true); };
+  const clearItem = () => { setName(""); setSelected(null); setQuantity(""); closeQty(); if (supplier) focusItem(); };
   const submitAdd = async () => {
     if (saving) return;
     setSaving(true);
     try {
-      const verdict = await checkAlreadyNoted({ medicineId: selected?.id, name: selected?.name || name.trim(), quantity, isAdmin: true });
+      const verdict = await checkAlreadyNoted({ medicineId: selected?.id, name: selected?.name || name.trim(), quantity, isAdmin: true, supplier, logs });
       if (verdict === "cancel") return;
       if (verdict === "updated") {
-        toast.success("Quantity changed");
-        setName(""); setSelected(null); setQuantity(""); closeQty(); onSaved();
+        toast.success(supplier ? `Now in ${supplier.name}'s list, and saved as its default supplier` : "Quantity changed");
+        clearItem(); onSaved();
         return;
       }
       const body = {
         medicine_id: selected?.id || null, medicine_name: selected?.name || name.trim(),
         quantity: quantity.trim(), category: quickCategory || null, urgent: urgentOn && urgent, company: company.trim() || null,
+        ...(supplier ? { supplier_id: supplier.id } : {}),
       };
       // Written on this phone first, then sent: no internet, a restart or a closed app loses nothing
       const result = await noteEntry(body, photo ? shrinkPhoto(photo) : null);
-      if (result.status === "sent") toast.success(urgentOn && urgent ? "Added as urgent" : "Added");
+      if (result.status === "sent") {
+        toast.success(!supplier ? (urgentOn && urgent ? "Added as urgent" : "Added")
+          : result.data?.learned ? `Added to ${supplier.name}, now its default supplier` : `Added to ${supplier.name}`);
+      }
       tellAboutNote(result);
-      setName(""); setSelected(null); setQuantity("");
-      closeQty();
+      clearItem();
       if (result.status === "sent") onSaved();
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail), { duration: err.notSaved ? 12000 : undefined });
@@ -136,9 +145,38 @@ function AdminQuickAdd({ onSaved }) {
     finally { setSaving(false); }
   };
 
+  const addTypedButton = name.trim() && !showQty && (
+    <button
+      data-testid={supplier ? "card-add-new-medicine" : "admin-add-new-medicine"}
+      onClick={addTyped}
+      className="mt-2 w-full pill-btn px-4 py-2 bg-[#0F766E] text-white text-sm hover:bg-[#115E59]"
+    >
+      Not in the list? Add "{name.trim()}"
+    </button>
+  );
+
   return (
     <>
-        {/* Quick add for admin */}
+      {supplier ? (
+        <Sheet open={!showQty} onClose={onClose} title={`Add item to ${supplier.name}`} testid="card-add-sheet">
+          {/* Tall enough for the suggestions to open inside the window */}
+          <div className="min-h-[26rem]">
+            <div className="flex gap-2">
+              <div className="flex-1 min-w-0">
+                <MedicineAutocomplete value={name} onChange={(v) => { setName(v); setSelected(null); }} onSelect={handleSelect} onEnter={() => addTyped()} testid={inputId} autoFocus />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <ScanVoice onText={setName} onCode={onAdminScan} testid="-card" />
+              </div>
+            </div>
+            {addTypedButton}
+            <p className="mt-3 text-sm text-[#5B6F6B]">
+              This supplier becomes the medicine's default. If it had another one, that stays as "Also from".
+            </p>
+          </div>
+        </Sheet>
+      ) : (
+        /* Quick add for admin */
         <div className="mb-6 md:mb-8 max-w-2xl">
           <div className="flex items-center gap-2 mb-2">
             <div className="text-xs uppercase tracking-[0.25em] text-[#5B6F6B] flex-1">Quick note</div>
@@ -162,16 +200,9 @@ function AdminQuickAdd({ onSaved }) {
               {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
             </select>
           </div>
-          {name.trim() && !showQty && (
-            <button
-              data-testid="admin-add-new-medicine"
-              onClick={addTyped}
-              className="mt-2 w-full pill-btn px-4 py-2 bg-[#0F766E] text-white text-sm hover:bg-[#115E59]"
-            >
-              Not in the list? Add "{name.trim()}"
-            </button>
-          )}
+          {addTypedButton}
         </div>
+      )}
 
       {showQty && (
         <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#1A2E2C]/50 px-0 sm:px-4" data-testid="admin-quantity-dialog">
@@ -189,6 +220,7 @@ function AdminQuickAdd({ onSaved }) {
             </div>
             <h3 className="font-serif text-3xl mt-2 text-[#1A2E2C] [overflow-wrap:anywhere]">{selected?.name || name}</h3>
             {selected?.company && <div className="text-sm text-[#5B6F6B] mt-1">{selected.company}</div>}
+            {supplier && <div className="text-sm font-semibold text-[#0F766E] mt-1 [overflow-wrap:anywhere]" data-testid="card-add-for">For {supplier.name}</div>}
             {!selected && <div className="text-xs text-[#B04A3A] mt-1">New medicine — not in the medicine database yet.</div>}
 
             {/* Quantity left | Company name (side by side); Tally keys: Enter on, Esc/Backspace back */}
@@ -252,7 +284,7 @@ function AdminQuickAdd({ onSaved }) {
             )}
 
             <div className="mt-6 flex justify-end gap-3">
-              <button onClick={closeQty} data-esc-close className="pill-btn px-5 py-2.5 border border-[#D9E6E3]">Cancel</button>
+              <button onClick={supplier ? backToItem : closeQty} data-esc-close className="pill-btn px-5 py-2.5 border border-[#D9E6E3]">Cancel</button>
               <button data-testid="admin-submit-quantity" data-save-shortcut onClick={submitAdd} disabled={saving}
                 className="pill-btn inline-flex items-center gap-2 px-6 py-2.5 bg-[#0F766E] text-white disabled:opacity-60">
                 <Check size={16} /> {saving ? "Saving…" : "Save"}
@@ -349,6 +381,8 @@ export default function AdminHome() {
   const [sendingFor, setSendingFor] = useState(null);
   const [viewing, setViewing] = useState(null); // log whose photo is open
   const [ratesFor, setRatesFor] = useState(null); // log whose supplier rates are open
+  const [addFor, setAddFor] = useState(null); // supplier whose "Add item" window is open
+  const closeAddFor = useCallback(() => setAddFor(null), []);
   const [linkFor, setLinkFor] = useState(null); // supplier whose link sheet is open
   const [catFilter, setCatFilter] = useState(""); // "" = all categories
   // Suppliers whose "Items that are ordered" part is folded away (remembered on this device)
@@ -1282,6 +1316,14 @@ export default function AdminHome() {
                                   <Trash2 size={17} />
                                 </button>
                               </div>
+                              {/* Notes always go on today's board, so an older day has no button */}
+                              {isSup && date === todayLocal() && (
+                                <button type="button" data-testid={`add-item-${col.id}`} onClick={() => setAddFor({ id: col.id, name: col.name })}
+                                  className="mt-2 w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-dashed border-[#B7CBC7] bg-white text-sm font-semibold text-[#0F766E] hover:bg-[#F5FAF9]"
+                                  title={`Add an item to ${col.name}`}>
+                                  <Plus size={16} /> Add item
+                                </button>
+                              )}
                             </div>
                             <div className="p-3 space-y-2.5 overflow-y-auto flex-1 min-h-[100px]">
                               {col.items.length === 0 && (
@@ -1325,6 +1367,7 @@ export default function AdminHome() {
       <RatesSheet item={ratesFor} suppliers={suppliers} listed={(ratesFor?.suppliers || []).map((x) => x.id)}
         onClose={() => setRatesFor(null)} onChanged={() => load(true)}
         onAddToList={async (sid) => { await addToSupplier(ratesFor, sid); setRatesFor((l) => l && { ...l, suppliers: [...(l.suppliers || []), { id: sid }] }); }} />
+      {addFor && <AdminQuickAdd key={addFor.id} supplier={addFor} logs={logs} onSaved={() => load(true)} onClose={closeAddFor} />}
       <SupplierLinkSheet supplier={linkFor} phone={suppliers.find((x) => x.id === linkFor?.id)?.phone} onClose={() => setLinkFor(null)} />
       {viewing && <PhotoViewer log={viewing} onClose={() => setViewing(null)} canDelete onDeleted={() => load(true)} />}
       {editing && <EditLogDialog initial={editing} onSave={saveEdit} onCancel={() => setEditing(null)}
