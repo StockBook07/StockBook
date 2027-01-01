@@ -24,6 +24,8 @@ import time
 from datetime import datetime, timezone
 from typing import Callable, List, NamedTuple, Optional
 
+import tally_choice
+
 logger = logging.getLogger("stockbook.migrations")
 
 
@@ -94,11 +96,19 @@ def _bill_discount(conn: sqlite3.Connection):
     add_column(conn, "purchase_lines", "bill_discount", "REAL NOT NULL DEFAULT 0")
 
 
+def _tally_choice(conn: sqlite3.Connection):
+    """Which Tally companies were chosen, and each bill's company. Bills already here keep '' (from before)."""
+    for sql in tally_choice.TABLES:
+        conn.execute(sql)
+    add_column(conn, "tally_bills", "company", "TEXT NOT NULL DEFAULT ''")
+
+
 STEPS: List[Step] = [
     Step(1, "baseline", _baseline),
     Step(2, "entry_times", _entry_times, tuple(("logs", c) for c, _ in LOG_TIME_COLUMNS)),
     Step(3, "done_changes", _done_changes, (("done_changes", "key"),)),
     Step(4, "bill_discount", _bill_discount, (("purchase_lines", "bill_discount"),)),
+    Step(5, "tally_choice", _tally_choice, (("tally_bills", "company"), ("tally_choice", "state"), ("tally_counted", "key"))),
 ]
 LATEST = STEPS[-1].version
 

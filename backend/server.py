@@ -78,6 +78,7 @@ import secretbox
 import backup_lock
 import migrations
 import entry_times
+import tally_choice
 import master_auth
 import master_phone
 from collections import OrderedDict, deque
@@ -4740,11 +4741,15 @@ def import_tally(
     only set for items that don't have one yet, unless update_defaults is on;
     then it becomes the party with the most bills.
     """
+    if tally_choice.locked(conn):
+        raise HTTPException(status_code=409, detail="Your Tally companies are chosen in Settings, and this file does not say which company it is from. "
+                                                    "New bills come in by themselves through the Tally connection.")
     return _import_tally_bytes(conn, file.file.read(), update_defaults)
 
 
 def _import_tally_bytes(conn: sqlite3.Connection, raw: bytes, update_defaults: bool = False, allow_empty: bool = False,
-                        gentle: bool = False, company: str = "") -> dict:
+                        gentle: bool = False, company: str = "", count_only: bool = False) -> dict:
+    """company: the Tally company these are from. count_only: save nothing of it, only count (see tally_choice.py)."""
     from tally_import import parse_tally_stream, TooLarge
     limit = 500 * 1024 * 1024
     # Read a piece at a time: one Tally answer can be ~200 MB and the server may have only 1 GB.
@@ -4783,13 +4788,15 @@ def _import_tally_bytes(conn: sqlite3.Connection, raw: bytes, update_defaults: b
             zf.close()
     if not bills and not items and not extra and not allow_empty:
         raise HTTPException(status_code=400, detail="No purchase bills or stock items were found in this file.")
+    if count_only:
+        return _count_tally(conn, bills, items, company)
     # Two-way Tally: closing stock, supplier balances, which items Tally has
     pharmacy.save_stock_levels(conn, extra.get("stock"), search_key, company)
     pharmacy.save_dues(conn, extra.get("dues"), search_key, company)
 
     new_items = _add_stock_items(conn, items, gentle)
     pharmacy.mark_in_tally(conn, items, search_key)
-    result = _apply_tally_bills(conn, bills, update_defaults, gentle)
+    result = _apply_tally_bills(conn, bills, update_defaults, gentle, company)
     result["new_medicines"] += new_items
     result["stock_items_found"] = len(items)
     dates = [b.date for b in bills if b.date]
@@ -4803,23 +4810,41 @@ def _import_tally_bytes(conn: sqlite3.Connection, raw: bytes, update_defaults: b
     return result
 
 
+def _count_tally(conn: sqlite3.Connection, bills: list, items: list, company: str) -> dict:
+    """The first look at a company: what would come in. No medicine, supplier, bill or stock is saved."""
+    keys = MedicineKeys(conn)
+    names = {clean_med_name(n) for n, _ in items} | {clean_med_name(n) for b in bills for n in b.items}
+    tally_choice.add_count(conn, company, "item", [
+        (search_key(n), "" if keys.get(n) else "deleted" if _is_deleted_name(conn, n) else "new") for n in sorted(names) if n])
+    tally_choice.add_count(conn, company, "bill", [(b.key, b.date) for b in bills])
+    tally_choice.add_count(conn, company, "supplier", [
+        (search_key(p), "" if _find_supplier(conn, p) else "new") for p in sorted({b.party for b in bills})])
+    return {**_new_tally_result(), "bills_found": len(bills), "stock_items_found": len(items), "counted_only": True, "max_alter_id": 0}
+
+
 def _new_tally_result() -> dict:
     return {"bills_found": 0, "bills_new": 0, "bills_already_imported": 0,
             "new_medicines": 0, "new_suppliers": 0, "links": 0, "defaults_set": 0}
 
 
-def _record_tally_bills(conn: sqlite3.Connection, bills: list, result: dict, touched: set):
-    """Record which party each billed item came from. Bills seen before are skipped."""
+def _record_tally_bills(conn: sqlite3.Connection, bills: list, result: dict, touched: set, company: str = ""):
+    """Record which party each billed item came from. Bills seen before are skipped.
+    company: only for companies chosen in Settings (tally_choice.py); otherwise bills are kept without one."""
     result["bills_found"] += len(bills)
     known_suppliers = {r["name"].lower() for r in conn.execute("SELECT name FROM suppliers")}
     now = datetime.now(timezone.utc).isoformat()
     keys = MedicineKeys(conn)
     for bill in bills:
+        if company and tally_choice.same_old_bill(conn, bill):
+            conn.execute("UPDATE tally_bills SET company = ? WHERE key = ?", (company, bill.key))  # it was here already
+        bill.key = tally_choice.bill_key(conn, bill.key, company)
         pharmacy.save_purchase_lines(conn, bill, search_key)  # batches, expiry, free qty (also for bills seen before)
         if conn.execute("SELECT 1 FROM tally_bills WHERE key = ?", (bill.key,)).fetchone():
             result["bills_already_imported"] += 1
             continue
         conn.execute("INSERT INTO tally_bills (key, imported_at) VALUES (?, ?)", (bill.key, now))
+        if company:
+            conn.execute("UPDATE tally_bills SET company = ? WHERE key = ?", (company, bill.key))
         result["bills_new"] += 1
         if bill.party.lower() not in known_suppliers:
             known_suppliers.add(bill.party.lower())
@@ -4888,12 +4913,14 @@ def _rest(conn: sqlite3.Connection):
     time.sleep(GENTLE_PAUSE_SECONDS)
 
 
-def _apply_tally_bills(conn: sqlite3.Connection, bills: list, update_defaults: bool = False, gentle: bool = False) -> dict:
+def _apply_tally_bills(conn: sqlite3.Connection, bills: list, update_defaults: bool = False, gentle: bool = False,
+                       company: str = "") -> dict:
     result = _new_tally_result()
+    company = company if company in tally_choice.approved(conn) else ""
     step = GENTLE_BATCH_BILLS if gentle else max(len(bills), 1)
     for i in range(0, len(bills), step):
         touched = set()
-        _record_tally_bills(conn, bills[i:i + step], result, touched)
+        _record_tally_bills(conn, bills[i:i + step], result, touched, company)
         _choose_defaults(conn, touched, update_defaults, result)
         if gentle:
             _rest(conn)
@@ -4969,7 +4996,13 @@ def _tally_health(conn: sqlite3.Connection, agent: dict) -> Optional[dict]:
     by_agent = bool(agent["tally_agent_seen"])
     auto = agent["tally_agent_auto"] if by_agent else int(st["tally_auto_minutes"] or 0) > 0
     old = not good or _older_than(good, TALLY_STALE_HOURS)
-    if st["tally_agent_running"] == "1":  # began, then nothing more was heard
+    try:
+        refused = json.loads(_get_settings(conn, ["tally_refused"])["tally_refused"] or "{}")
+    except ValueError:
+        refused = {}
+    if refused.get("at", "") > good and tally_choice.locked(conn):
+        code, text = "refused", refused.get("text", "")
+    elif st["tally_agent_running"] == "1":  # began, then nothing more was heard
         code, text = "stopped", "The last sync stopped before it finished. New bills may be missing."
     elif st["tally_last_ok"] == "0":
         code, text = "failed", "The last sync did not finish: " + (st["tally_last_status"] or "no reason was given")
@@ -5018,6 +5051,9 @@ def run_tally_sync() -> dict:
     The first sync reads the chosen history (up to 10 years); if it's interrupted (Tally closed),
     the next sync continues from where it stopped. Later syncs re-read only the last 7 days."""
     import tally_sync
+    with open_db() as conn:
+        if tally_choice.locked(conn):  # this way of reading can't tell a company's Tally ID
+            raise HTTPException(status_code=409, detail="Your Tally companies are chosen in Settings: they sync through the connector on the shop computer.")
     if not _tally_lock.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="A Tally sync is already running")
     result, touched = _new_tally_result(), set()
@@ -5160,6 +5196,8 @@ def _tally_auto_shop():
     try:
         with open_db() as conn:
             s = _get_settings(conn, ["tally_auto_minutes", "tally_last_run"])
+            if tally_choice.locked(conn):
+                return
         minutes = int(s["tally_auto_minutes"] or 0)
         if minutes <= 0 or _tally_lock.locked():
             return
@@ -7472,7 +7510,17 @@ def _save_alter(conn: sqlite3.Connection, company: str, value: int):
         _put_settings(conn, {key: str(value)})
 
 
-def _tally_push_sync(raw: bytes, key: Optional[str], company: str = "", no_alter: bool = False) -> dict:
+def _refuse_tally(conn: sqlite3.Connection, company: str, guid: str) -> str:
+    """"" / "count" / "on" (tally_choice.state_for); a refusal is remembered, so the app can tell the owner."""
+    try:
+        return tally_choice.state_for(conn, company, guid)
+    except HTTPException as e:
+        tally_choice.note_refused(conn, _put_settings, e.detail)
+        conn.commit()
+        raise
+
+
+def _tally_push_sync(raw: bytes, key: Optional[str], company: str = "", no_alter: bool = False, guid: str = "") -> dict:
     with open_db() as conn:
         if not _key_matches(conn, "tally_push_key", key):
             raise HTTPException(status_code=401, detail="Wrong or missing Tally upload key")
@@ -7480,7 +7528,12 @@ def _tally_push_sync(raw: bytes, key: Optional[str], company: str = "", no_alter
             raise HTTPException(status_code=400, detail="Empty upload")
         if len(raw) > 200 * 1024 * 1024:
             raise HTTPException(status_code=400, detail="Upload too large")
-        result = _import_tally_bytes(conn, raw, allow_empty=True, gentle=True, company=company)
+        state = _refuse_tally(conn, company, guid)
+        if state:
+            company = " ".join(company.split())
+        result = _import_tally_bytes(conn, raw, allow_empty=True, gentle=True, company=company, count_only=state == "count")
+        if state == "count":
+            return result
         # During a full read (month by month) the change number is saved only at the end,
         # otherwise an interrupted read would skip the months it hadn't reached.
         if not no_alter:
@@ -7888,7 +7941,7 @@ def system_update(request: Request, conn: sqlite3.Connection = Depends(get_db, s
 
 
 @api_router.get("/tally/push-state")
-def tally_push_state(request: Request, company: str = "", single: bool = False, conn: sqlite3.Connection = Depends(get_db, scope="function")):
+def tally_push_state(request: Request, company: str = "", single: bool = False, guid: str = "", conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """For the Tally computer: the highest Tally AlterID of purchase bills received so far (for this
     company), so the next upload only asks Tally for bills made or changed after that.
     0 = read this company's bills in full. single=true: it is the only company open in Tally, so the
@@ -7896,6 +7949,12 @@ def tally_push_state(request: Request, company: str = "", single: bool = False, 
     if not _key_matches(conn, "tally_push_key", request.headers.get("X-Stockbook-Key")):
         raise HTTPException(status_code=401, detail="Wrong or missing Tally upload key")
     company = company.strip()
+    state = _refuse_tally(conn, company, guid)
+    if state:  # no value from before companies were chosen is used here
+        company = " ".join(company.split())
+        single = False
+    if state == "count":
+        return {"max_alter_id": 0}
     value = _get_settings(conn, [_alter_key(company)]).get(_alter_key(company)) or ""
     if company and not value and single:
         value = _get_settings(conn, [_alter_key("")]).get(_alter_key("")) or ""
@@ -7933,6 +7992,10 @@ class TallyAgentEvent(BaseModel):
     companies: list = []            # tally: companies open in Tally
     alters: dict = {}               # done: {company: highest AlterID read in full}
     version: str = ""
+    protocol: int = 0               # 6 and newer: also says each company's Tally ID (tally_choice.py)
+    open: list = []                 # check | tally: [{name, guid}] of the companies open in Tally
+    counted: list = []              # done: companies that were read in full, only to be counted
+    read: list = []                 # done: companies whose new bills were read
 
 
 class TallySyncRequest(BaseModel):
@@ -7966,6 +8029,15 @@ def tally_agent(payload: TallyAgentEvent, request: Request, conn: sqlite3.Connec
     now = datetime.now(timezone.utc).isoformat()
     values = {"tally_agent_seen": now}
     out = {"ok": True}
+    chosen = tally_choice.jobs_for(conn)
+    if payload.protocol >= tally_choice.PROTOCOL:
+        tally_choice.seen(conn, payload.open)
+        if chosen is not None:
+            out["companies"] = chosen
+    elif chosen is not None:
+        # An older connector (maybe on another computer) can't say which company it reads: it gets no work,
+        # and can't take over or change what the new one is doing.
+        return {"ok": True, "request": None, "auto": False, "jobs": 0, "script_version": "", "stop": True}
     st = _get_settings(conn, ["tally_agent_request", "tally_agent_auto", "tally_agent_asked", "tally_agent_skip"])
     auto = st["tally_agent_auto"] != "0"
     if payload.event == "check":
@@ -8001,13 +8073,19 @@ def tally_agent(payload: TallyAgentEvent, request: Request, conn: sqlite3.Connec
     elif payload.event == "tally":  # answer to "Connect to Tally": nothing is synced
         values["tally_agent_tally"] = json.dumps({
             "open": bool(payload.tally_open), "at": now, "text": payload.text[:300],
-            "companies": [str(c)[:200] for c in (payload.companies or [])[:20]]})
+            "companies": [str(c)[:200] for c in (payload.companies or [o.get("name", "") for o in payload.open if isinstance(o, dict)])[:20]]})
     elif payload.event in ("done", "error"):
         ok = payload.event == "done"
         status = payload.text[:500] or ("Done" if ok else "Failed")
-        gap = _sync_gap(conn, payload.text) if ok else ""
-        values.update({"tally_agent_running": "", "tally_agent_progress": "",
-                       **_tally_result(conn, ok and not gap, gap or status)})
+        gap = _sync_gap(conn, payload.text) if ok and chosen is None else ""
+        on = [c["name"] for c in chosen or [] if c["mode"] == "on"]
+        if ok and chosen is not None:
+            tally_choice.count_done(conn, payload.counted)
+            missed = [n for n in on if n not in payload.read]
+            gap = f"{', '.join(missed)} was not read. Open it in Tally on the shop computer." if missed else ""
+        values.update({"tally_agent_running": "", "tally_agent_progress": ""})
+        if on or chosen is None or not ok:  # a count alone is not a sync
+            values.update(_tally_result(conn, ok and not gap, gap or status))
     else:
         raise HTTPException(status_code=400, detail="Unknown event")
     # A company read in full: from now on only its new bills are asked for
@@ -8019,6 +8097,8 @@ def tally_agent(payload: TallyAgentEvent, request: Request, conn: sqlite3.Connec
             co = "".join(groups).strip()
             if co and not (_get_settings(conn, [_alter_key(co)]).get(_alter_key(co)) or "").isdigit():
                 alters.setdefault(co, 1)
+    if chosen is not None:
+        alters = {c: v for c, v in alters.items() if c in on} if payload.event == "done" else {}
     for company, value in alters.items():
         try:
             _save_alter(conn, str(company).strip(), int(value))
@@ -8026,6 +8106,44 @@ def tally_agent(payload: TallyAgentEvent, request: Request, conn: sqlite3.Connec
             pass
     _put_settings(conn, values)
     return out
+
+
+class TallyCompanyIn(BaseModel):
+    name: str
+    action: str                     # choose | approve | off
+
+
+@api_router.get("/tally/companies")
+def get_tally_companies(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    """The companies seen in Tally, which ones are chosen, and what was counted in them."""
+    return tally_choice.listing(conn)
+
+
+@api_router.put("/tally/companies")
+def put_tally_company(p: TallyCompanyIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    """Choose a company (it is only counted at first), say yes to its count, or switch it off (its bills stay)."""
+    if p.action == "choose":
+        state = tally_choice.choose(conn, p.name)
+        text = "Chose a Tally company" + (" (only counted so far)" if state == "count" else "")
+    elif p.action == "approve":
+        try:
+            _backup_shop()  # the way back: a backup from right before the first bill of this company
+        except Exception:
+            logger.exception("Backup before the first Tally sync failed")
+            raise HTTPException(status_code=503, detail="The safety backup could not be made, so nothing was switched on. Please try again.")
+        tally_choice.approve(conn, p.name, admin["name"])
+        _put_settings(conn, {_alter_key(p.name): ""})  # read from its first bill
+        text = "Switched on sync for a Tally company"
+    elif p.action == "off":
+        tally_choice.switch_off(conn, p.name)
+        text = "Switched off a Tally company"
+    else:
+        raise HTTPException(status_code=400, detail="Unknown action")
+    if p.action != "off":
+        _put_settings(conn, {"tally_agent_request": "new", "tally_agent_requested_at": datetime.now(timezone.utc).isoformat()})
+    _put_settings(conn, {"tally_refused": ""})
+    log_activity(conn, admin, text, p.name)
+    return tally_choice.listing(conn)
 
 
 class TallyAutoIn(BaseModel):
@@ -8100,8 +8218,9 @@ async def tally_push(request: Request):
     from urllib.parse import unquote
     company = unquote(request.headers.get("X-Stockbook-Company", "")).strip()
     no_alter = request.headers.get("X-Stockbook-No-Alter") == "1"
+    guid = request.headers.get("X-Stockbook-Company-Id", "").strip()
     return await asyncio.get_running_loop().run_in_executor(
-        _tally_push_pool, _tally_push_sync, raw, request.headers.get("X-Stockbook-Key"), company, no_alter)
+        _tally_push_pool, _tally_push_sync, raw, request.headers.get("X-Stockbook-Key"), company, no_alter, guid)
 
 
 def _full_backup_zip(photos: bool = True, shop_id: Optional[int] = None) -> bytes:
