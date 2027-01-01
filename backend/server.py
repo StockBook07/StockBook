@@ -5270,8 +5270,10 @@ def get_tally_settings(_: dict = Depends(require_admin), conn: sqlite3.Connectio
 
 @api_router.get("/tally/health")
 def get_tally_health(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
-    """For the home screen: only whether what came from Tally is up to date."""
-    return {"health": _tally_health(conn, _agent_state(conn))}
+    """For the home screen: is what came from Tally up to date, and was Tally ever connected (set_up)?"""
+    agent = _agent_state(conn)
+    return {"health": _tally_health(conn, agent),
+            "set_up": bool(agent["tally_agent_seen"] or _get_settings(conn, ["tally_last_run"])["tally_last_run"])}
 
 
 @api_router.put("/tally/settings")

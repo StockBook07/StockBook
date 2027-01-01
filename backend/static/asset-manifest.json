@@ -1,14 +1,14 @@
 {
   "files": {
-    "main.css": "/static/css/main.a87b165c.css",
-    "main.js": "/static/js/main.5dc5addb.js",
+    "main.css": "/static/css/main.574f231f.css",
+    "main.js": "/static/js/main.e366bacb.js",
     "static/js/682.3adbd824.chunk.js": "/static/js/682.3adbd824.chunk.js",
     "static/js/874.09dfb4c3.chunk.js": "/static/js/874.09dfb4c3.chunk.js",
-    "static/js/736.96acca3f.chunk.js": "/static/js/736.96acca3f.chunk.js",
+    "static/js/736.1326e5b9.chunk.js": "/static/js/736.1326e5b9.chunk.js",
     "static/js/988.7bc701f6.chunk.js": "/static/js/988.7bc701f6.chunk.js",
     "static/js/716.9cdc78a5.chunk.js": "/static/js/716.9cdc78a5.chunk.js",
     "static/js/658.35fb1075.chunk.js": "/static/js/658.35fb1075.chunk.js",
-    "static/js/187.209d22fe.chunk.js": "/static/js/187.209d22fe.chunk.js",
+    "static/js/187.fadfb519.chunk.js": "/static/js/187.fadfb519.chunk.js",
     "static/js/800.651196d9.chunk.js": "/static/js/800.651196d9.chunk.js",
     "static/js/721.ed12c6dc.chunk.js": "/static/js/721.ed12c6dc.chunk.js",
     "static/js/984.2cde71b0.chunk.js": "/static/js/984.2cde71b0.chunk.js",
@@ -20,9 +20,9 @@
     "static/js/451.95b3bf53.chunk.js": "/static/js/451.95b3bf53.chunk.js",
     "static/js/465.9d3c7856.chunk.js": "/static/js/465.9d3c7856.chunk.js",
     "static/js/261.17019be2.chunk.js": "/static/js/261.17019be2.chunk.js",
-    "static/js/168.28e49ea4.chunk.js": "/static/js/168.28e49ea4.chunk.js",
+    "static/js/168.8f66346a.chunk.js": "/static/js/168.8f66346a.chunk.js",
     "static/js/525.c94b3be7.chunk.js": "/static/js/525.c94b3be7.chunk.js",
-    "static/js/901.ea9d6b77.chunk.js": "/static/js/901.ea9d6b77.chunk.js",
+    "static/js/901.6ed9729a.chunk.js": "/static/js/901.6ed9729a.chunk.js",
     "static/js/203.ab33d2bb.chunk.js": "/static/js/203.ab33d2bb.chunk.js",
     "static/js/345.e890cf3b.chunk.js": "/static/js/345.e890cf3b.chunk.js",
     "static/js/961.a126e331.chunk.js": "/static/js/961.a126e331.chunk.js",
@@ -116,7 +116,7 @@
     "static/media/plus-jakarta-sans-cyrillic-ext-700-normal.woff2": "/static/media/plus-jakarta-sans-cyrillic-ext-700-normal.a0e96d83baf4846fa06c.woff2"
   },
   "entrypoints": [
-    "static/css/main.a87b165c.css",
-    "static/js/main.5dc5addb.js"
+    "static/css/main.574f231f.css",
+    "static/js/main.e366bacb.js"
   ]
 }
