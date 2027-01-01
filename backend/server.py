@@ -79,6 +79,7 @@ import backup_lock
 import migrations
 import entry_times
 import master_auth
+import master_phone
 from collections import OrderedDict, deque
 
 JWT_ALGORITHM = "HS256"
@@ -111,6 +112,7 @@ PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
 shops.configure(DATA_DIR)  # many shops on one server: see shops.py (the first shop keeps the files above)
 devices.configure()  # which phones / computers each person is logged in on
 master_auth.configure()  # Master's 2-step login (authenticator app) and recovery codes
+master_phone.configure()  # Master's phone app opened with the phone's fingerprint or face
 
 
 def shop_dir() -> Path:
@@ -2064,12 +2066,15 @@ class MasterPasswordIn(BaseModel):
     new_password: str
 
 
-def _master_reply(m: dict, request: Request, how: str = "") -> dict:
+def _master_reply(m: dict, request: Request, how: str = "", full: bool = True) -> dict:
     """Logs Master in on this device: a new session (listed in Master → Account → Logged-in devices)."""
     sid = devices.start(MASTER_SHOP_ID, _master_uid(m["id"]), m.get("token_version") or 0,
                         devices.clean_id(request.headers.get("X-Device-Id")), _device_label(request), _client_address(request))
     devices.login_event(MASTER_SHOP_ID, _master_uid(m["id"]), True, how, _device_label(request), _client_address(request))
-    return {"token": create_master_token(m, sid), "username": m["username"], "name": m["name"] or "Stockbook Master"}
+    out = {"token": create_master_token(m, sid), "username": m["username"], "name": m["name"] or "Stockbook Master"}
+    if full:  # a full login just now: the phone app may turn on its fingerprint without asking for everything again
+        out["phone_ticket"] = _phone_question("ticket", m, MASTER_PHONE_TICKET_MINUTES * 60, sid=sid)
+    return out
 
 
 def _master_2step_ticket(m: dict) -> dict:
@@ -2174,6 +2179,131 @@ def master_login_code(p: MasterCodeIn, request: Request):
         raise HTTPException(status_code=401, detail="Please log in again")
     how = _two_step_check(request, m["id"], p.code)
     return _master_reply(m, request, "password + " + ("recovery code" if how == "recovery" else "app code"))
+
+
+# ---------- Master's phone app: fingerprint / face instead of the password (after one full login) ----------
+MASTER_PHONE_TICKET_MINUTES = 10  # after a full login, this long to say yes to "Use your fingerprint next time?"
+
+
+def _phone_question(purpose: str, m: dict, seconds: int = master_phone.SECONDS, **about) -> str:
+    """What the phone signs: good for one purpose, a short time, and once."""
+    return jwt.encode({"type": "master-phone-" + purpose, "sub": str(m["id"]), "tv": m.get("token_version") or 0,
+                       "jti": secrets.token_urlsafe(12), "exp": int(time.time()) + seconds, **about},
+                      JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+
+def _phone_read(text: str, purpose: str) -> dict:
+    """Our own question, still good; "master" is added. Otherwise 400."""
+    try:
+        t = jwt.decode(text or "", JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        m = shops.get_master(int(t["sub"])) if t.get("type") == "master-phone-" + purpose else None
+    except (jwt.InvalidTokenError, KeyError, TypeError, ValueError):
+        m = None
+    if not m or t.get("tv") != (m.get("token_version") or 0):
+        raise HTTPException(status_code=400, detail="That took too long. Please try again.")
+    return {**t, "master": m}
+
+
+class PhoneStartIn(BaseModel):
+    ticket: str = ""    # from a full login a moment ago, or ...
+    password: str = ""  # ... the Master password and 2-step code again
+    code: str = ""
+
+
+class PhoneFinishIn(BaseModel):
+    challenge: str
+    signature: str
+    public_key: str
+
+
+class PhoneIdIn(BaseModel):
+    phone_id: str
+
+
+class PhoneProofIn(BaseModel):
+    challenge: str
+    signature: str
+
+
+class PhoneApproveIn(BaseModel):
+    phone_id: str
+    commit: str
+
+
+def _phone_proof(request: Request, p: PhoneProofIn, purpose: str) -> tuple:
+    """The phone's signed answer: (the question, the phone). Wrong answers count like wrong passwords."""
+    t = _phone_read(p.challenge, purpose)
+    address, key = _client_address(request), f"phone:{t['master']['id']}"
+    _login_check(address, key)
+    phone = master_phone.get(t.get("phone"))
+    if not phone or phone["master_id"] != t["master"]["id"]:
+        raise HTTPException(status_code=403, detail="This phone needs a full login again")
+    if not master_phone.signed(phone["public_key"], p.challenge, p.signature) or not master_phone.use_once(t["jti"], t["exp"]):
+        _login_failed(address, key)
+        devices.login_event(MASTER_SHOP_ID, _master_uid(phone["master_id"]), False, "wrong phone key", _device_label(request), address)
+        raise HTTPException(status_code=400, detail="The fingerprint check didn't work. Try again or use the password.")
+    _login_ok(address, key)
+    return t, phone
+
+
+@api_router.post("/master/phone/start")
+def master_phone_start(p: PhoneStartIn, request: Request, m: dict = Depends(require_master)):
+    """Turning it on, step 1. A login made with the fingerprint can't add a phone by itself."""
+    if p.ticket:
+        if _phone_read(p.ticket, "ticket").get("sid") != m["sid"]:
+            raise HTTPException(status_code=400, detail="Please log in again")
+    else:
+        _master_big_step(request, m, p.password, p.code)
+    return {"challenge": _phone_question("add", shops.get_master(_mid(m)), sid=m["sid"])}
+
+
+@api_router.post("/master/phone/finish")
+def master_phone_finish(p: PhoneFinishIn, request: Request, m: dict = Depends(require_master)):
+    """Step 2: the phone's new public key, and proof that the fingerprint works with it."""
+    t = _phone_read(p.challenge, "add")
+    if t.get("sid") != m["sid"]:
+        raise HTTPException(status_code=400, detail="Please log in again")
+    if not master_phone.signed(p.public_key, p.challenge, p.signature) or not master_phone.use_once(t["jti"], t["exp"]):
+        raise HTTPException(status_code=400, detail="The fingerprint check didn't work. Please try again.")
+    label = _device_label(request)
+    pid = master_phone.add(t["master"], devices.get(m["sid"]), label, p.public_key)
+    master_log(m, "Turned on fingerprint unlock on a phone", label)
+    return {"phone_id": pid}
+
+
+@api_router.post("/master/phone/login/start")
+def master_phone_login_start(p: PhoneIdIn):
+    phone = master_phone.get(p.phone_id)
+    if not phone:
+        raise HTTPException(status_code=403, detail="This phone needs a full login again")
+    return {"challenge": _phone_question("login", shops.get_master(phone["master_id"]), phone=phone["id"])}
+
+
+@api_router.post("/master/phone/login")
+def master_phone_login(p: PhoneProofIn, request: Request):
+    t, phone = _phone_proof(request, p, "login")
+    out = _master_reply(t["master"], request, "phone fingerprint or face", full=False)
+    master_phone.used(phone["id"], jwt.decode(out["token"], JWT_SECRET, algorithms=[JWT_ALGORITHM])["sid"])
+    return out
+
+
+@api_router.post("/master/phone/approve/start")
+def master_phone_approve_start(p: PhoneApproveIn, m: dict = Depends(require_master)):
+    """Approving an update with the fingerprint: the question names the exact version and this login."""
+    phone = master_phone.get(p.phone_id)
+    if not phone or phone["master_id"] != _mid(m):
+        raise HTTPException(status_code=403, detail="This phone needs a full login again")
+    return {"challenge": _phone_question("approve", shops.get_master(_mid(m)), phone=phone["id"], sid=m["sid"],
+                                         commit=p.commit.strip().lower())}
+
+
+@api_router.post("/master/phone/{pid}/remove")
+def master_phone_remove(pid: str, m: dict = Depends(require_master)):
+    phone = master_phone.get(pid)
+    if not phone or not master_phone.end(pid, _mid(m)):
+        raise HTTPException(status_code=404, detail="Not found")
+    master_log(m, "Turned off fingerprint unlock on a phone", phone["label"])
+    return {"ok": True}
 
 
 @api_router.get("/master/me")
@@ -2333,7 +2463,10 @@ def master_security(m: dict = Depends(require_master)):
              "last_seen": r["last_seen"], "this": r["id"] == m["sid"]}
             for r in rows if _master_session_ok(r["id"], mid)]
     logins = devices.login_history(MASTER_SHOP_ID, uid, 30)
-    return {"two_step": master_auth.status(mid), "devices": devs, "logins": logins,
+    here = devices.get(m["sid"])
+    phones = [{"id": x["id"], "label": x["label"] or "Phone", "since": x["created_at"], "last_used": x["last_used"],
+               "this": master_phone.belongs(x, here)} for x in master_phone.of_master(mid)]
+    return {"two_step": master_auth.status(mid), "devices": devs, "phones": phones, "logins": logins,
             "failed_24h": sum(1 for x in logins if not x.get("ok") and time.time() - devices._ts(x.get("at")) < 86400),
             "rules": {"hours": MASTER_HOURS, "idle_minutes": MASTER_IDLE_MINUTES},
             "steps": shops.master_log_list(10),
@@ -2362,6 +2495,7 @@ def master_2step_confirm(p: MasterCodeOnlyIn, request: Request, m: dict = Depend
         raise HTTPException(status_code=400, detail="That code is not right. Check the phone's time and type the newest code.")
     # Logins made before with the password alone end now: from here on every login needs the code too
     devices.end_user(MASTER_SHOP_ID, _master_uid(_mid(m)), keep=m["sid"])
+    master_phone.end_all(_mid(m), keep=devices.get(m["sid"]))
     master_log(m, "Turned on 2-step login", "other devices logged out")
     return {"recovery_codes": codes, "status": master_auth.status(_mid(m))}
 
@@ -2391,6 +2525,7 @@ def master_device_logout(sid: str, m: dict = Depends(require_master)):
                       (sid, MASTER_SHOP_ID, _master_uid(_mid(m)))).fetchone()
     if not r:
         raise HTTPException(status_code=404, detail="Not found")
+    master_phone.end_session(_mid(m), devices.get(sid))
     devices.end(sid, MASTER_SHOP_ID)
     master_log(m, "Logged Master out on a device", r["label"] or "")
     return {"ok": True}
@@ -2405,6 +2540,7 @@ def master_activity(_: dict = Depends(require_master)):
 @api_router.post("/master/devices/logout-others")
 def master_logout_others(m: dict = Depends(require_master)):
     devices.end_user(MASTER_SHOP_ID, _master_uid(_mid(m)), keep=m["sid"])
+    master_phone.end_all(_mid(m), keep=devices.get(m["sid"]))
     master_log(m, "Logged Master out on all other devices")
     return {"ok": True}
 
@@ -2413,12 +2549,14 @@ def master_logout_others(m: dict = Depends(require_master)):
 def master_logout_everywhere(m: dict = Depends(require_master)):
     """Emergency: end every Master login, this one too (someone else may have the password)."""
     devices.end_user(MASTER_SHOP_ID, _master_uid(_mid(m)))
+    master_phone.end_all(_mid(m))
     master_log(m, "Emergency: logged Master out everywhere")
     return {"ok": True}
 
 
 @api_router.post("/master/logout")
 def master_logout(m: dict = Depends(require_master)):
+    master_phone.end_session(_mid(m), devices.get(m["sid"]))  # logged out by hand: a full login next time
     devices.end(m["sid"], MASTER_SHOP_ID)
     return {"ok": True}
 
@@ -2438,6 +2576,7 @@ def master_password(p: MasterPasswordIn, request: Request, m: dict = Depends(req
     shops.set_master_password(mid, hash_password(p.new_password))
     devices.end_user(MASTER_SHOP_ID, _master_uid(mid), keep=m["sid"])
     devices.set_tv(m["sid"], shops.get_master(mid)["token_version"])
+    master_phone.keep_after_password(mid, row_.get("token_version") or 0, shops.get_master(mid)["token_version"], devices.get(m["sid"]))
     master_log(m, "Changed the Master password")
     new = shops.get_master(mid)  # this device stays logged in; others are signed out
     return {"token": create_master_token(new, m["sid"]), "username": new["username"], "name": new["name"] or "Stockbook Master"}
@@ -2486,6 +2625,7 @@ def master_forgot_verify(p: MasterForgotIn, request: Request):
         r = c.execute("SELECT id FROM masters ORDER BY id LIMIT 1").fetchone()
     shops.set_master_password(r["id"], hash_password(p.password))
     devices.end_user(MASTER_SHOP_ID, _master_uid(r["id"]))
+    master_phone.end_all(r["id"])
     master_log({"username": shops.get_master(r["id"])["username"]}, "Set a new Master password with an email code")
     # A new password never skips the 2-step code: with 2-step on, the code is still asked
     return _master_password_ok(shops.get_master(r["id"]), request, "email code")
@@ -7539,15 +7679,16 @@ def _waits_for_approval(latest: str) -> bool:
 
 class ReleasePinIn(BaseModel):
     commit: str = ""  # full 40-letter commit id; empty = turn controlled release off
-    password: str
+    password: str = ""
     code: str = ""
+    phone: Optional[PhoneProofIn] = None  # the phone app's fingerprint instead of the password (only to approve)
     update: bool = False  # "Approve and update": put it in right away
 
 
 @api_router.put("/master/release-pin")
 def master_release_pin(p: ReleasePinIn, request: Request, m: dict = Depends(require_master)):
     """Stockbook Master approves the exact version the server may update to: the Master password is enough
-    (owner's choice, 31 Dec 2026). Turning controlled release off also needs a 2-step code."""
+    (owner's choice, 31 Dec 2026), or the fingerprint in the phone app (1 Jan 2027). Turning controlled release off also needs a 2-step code."""
     sha = p.commit.strip().lower()
     if sha and not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise HTTPException(status_code=400, detail="Give the full 40-letter commit id of the approved version")
@@ -7563,7 +7704,11 @@ def master_release_pin(p: ReleasePinIn, request: Request, m: dict = Depends(requ
             raise HTTPException(status_code=400, detail="Couldn't reach GitHub right now. Nothing was approved. Try again in a minute.")
         if not sha.startswith(latest.lower()):
             raise HTTPException(status_code=409, detail="A newer version has come out meanwhile. Nothing was approved. Look at the new one and approve again.")
-    if sha:
+    if sha and p.phone:
+        t, _ = _phone_proof(request, p.phone, "approve")
+        if t.get("commit") != sha or t.get("sid") != m["sid"]:
+            raise HTTPException(status_code=400, detail="The fingerprint was for something else. Nothing was approved. Please try again.")
+    elif sha:
         _master_check_password(request, m, p.password)
     else:
         _master_big_step(request, m, p.password, p.code)
@@ -9098,7 +9243,7 @@ async def _count_changes(request: Request, call_next):
     return response
 
 
-_NO_STORE = re.compile(r"^/api/(auth/|keys|users|gmail-account|master/(login|2step|security|activity|setup|forgot|me|password|shops/[^/]+/users))")
+_NO_STORE = re.compile(r"^/api/(auth/|keys|users|gmail-account|master/(login|2step|phone|security|activity|setup|forgot|me|password|shops/[^/]+/users))")
 
 
 @api_router.get("/changes")

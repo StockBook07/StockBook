@@ -1,15 +1,16 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import { toast } from "sonner";
-import { Sparkles, KeyRound, Copy, RefreshCw } from "lucide-react";
+import { Sparkles, KeyRound, Fingerprint, Copy, RefreshCw } from "lucide-react";
 import SettingsSection from "./SettingsSection";
 import { api, formatApiError } from "../lib/api";
 import { openExternal } from "../lib/device";
 import { reloadToNewest } from "../lib/reload";
 import { useMasterTwoStep } from "../lib/master";
+import { quickApprove, quickUnlockOn } from "../lib/quickUnlock";
 
 /** Controlled release (Stockbook Master): the server only puts in the one version approved here.
  *  newest: the newest version on GitHub {commit, date, title}; waits: it still needs the owner's yes.
- *  Approving needs only the Master password; turning this off also needs the 2-step code. */
+ *  Approving needs only the Master password, or the fingerprint in the phone app; turning this off also needs the 2-step code. */
 function ReleasePin({ pin, newest, waits, isNewer, busyUpdating, onSaved, onStarted, onMoved }) {
   const twoStep = useMasterTwoStep(api);
   const [password, setPassword] = useState("");
@@ -17,19 +18,22 @@ function ReleasePin({ pin, newest, waits, isNewer, busyUpdating, onSaved, onStar
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false); // "Turn off…" (or "Turn on…") was pressed
   const canApprove = !!newest?.commit && (waits || !pin);
-  const save = async (commit, update) => {
+  const [touch, setTouch] = useState(quickUnlockOn); // this phone can approve with its fingerprint or face
+  const save = async (commit, update, byTouch) => {
     setBusy(true);
     try {
-      const { data } = await api.put("/master/release-pin", { commit, password, code, update });
+      const how = byTouch ? { phone: await quickApprove(api, commit) } : { password, code };
+      const { data } = await api.put("/master/release-pin", { commit, ...how, update });
       setPassword(""); setCode(""); setOpen(false);
       toast.success(!data.release_pin ? "Controlled release off: the newest version is used"
         : data.started ? "Approved. The update has started." : "Controlled release is on");
       onSaved(data.release_pin, data.started);
       if (data.started) onStarted();
     } catch (err) {
-      toast.error(formatApiError(err.response?.data?.detail), { duration: 8000 });
+      if (err.kind) { if (err.message) toast.error(err.message, { duration: 8000 }); }
+      else toast.error(formatApiError(err.response?.data?.detail), { duration: 8000 });
       if (err.response?.status === 409) onMoved();
-    } finally { setBusy(false); }
+    } finally { setBusy(false); setTouch(quickUnlockOn()); }
   };
   const approve = (e) => { e.preventDefault(); if (approving && password && !busy) save(newest.commit, isNewer); };
   const input = "w-full px-3 py-2 rounded-xl bg-white border border-[#D9E6E3] text-sm";
@@ -49,6 +53,14 @@ function ReleasePin({ pin, newest, waits, isNewer, busyUpdating, onSaved, onStar
           {pin ? <>On. Only the version you approved (<b>{pin.slice(0, 7)}</b>) is put in. Anything newer waits here for your approval.</>
             : "Off. The newest version is put in without asking you."}
         </p>
+      )}
+      {showForm && approving && touch && (
+        <div className="mt-3">
+          <button type="button" disabled={busy} onClick={() => save(newest.commit, isNewer, true)} data-testid="release-touch"
+            className="pill-btn inline-flex items-center gap-2 px-4 py-2 bg-[#0F766E] text-white text-sm disabled:opacity-50">
+            <Fingerprint size={16} /> {isNewer ? "Approve with fingerprint" : "Turn on with fingerprint"}</button>
+          <div className="mt-3 text-xs text-[#5B6F6B]">Or use your password:</div>
+        </div>
       )}
       {showForm && (
         <div className="mt-3 grid gap-2 sm:grid-cols-2">
