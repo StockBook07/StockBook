@@ -207,7 +207,7 @@ Include:
 - Duplicate prevention.
 - Correct monetary calculations.
 - Appropriate date, time and timezone handling.
-- Unicode and multilingual support.
+- Unicode support (Hindi and Punjabi text is kept and shown correctly). Multilingual search: deferred, see the owner's decision below.
 - Efficient indexing and queries.
 - Transaction safety.
 - Concurrency handling.
@@ -234,6 +234,13 @@ Prepare scalable architecture for 100, 1,000 and 10,000 pharmacies, expanding fu
 Do not claim capacity without measured load testing.
 
 Do not migrate to expensive infrastructure or unnecessarily complex architecture prematurely.
+
+#### Owner's decision (1 January 2027): multilingual search deferred
+
+Search in Hindi and Punjabi is taken out of Batch 4.5 and out of Prompt 4 until customers really ask for it. English medicine
+search, fuzzy matching and spelling tolerance stay as they are. The code stays easy to extend: names are compared in one place
+on the server (`search_key`, `smart_match`) and one in the app (`lib/search.js`). Language items in later prompts are not
+removed; they are taken up when there is genuine demand. All 15 prompts stay.
 
 ### PROMPT 5 — LEGAL PROTECTION, PRIVACY AND DATA GOVERNANCE
 
