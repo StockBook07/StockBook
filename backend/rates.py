@@ -9,6 +9,7 @@ import entry_times
 import pharmacy
 import re
 import sqlite3
+import tally_choice
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
@@ -113,9 +114,10 @@ def rates_for(conn: sqlite3.Connection, keys: List[str], med_ids: List[str], fin
         # All lines of one medicine in one bill belong together (same name and unit)
         bills: Dict[tuple, list] = {}
         off = "bill_discount" if pharmacy.keeps_bill_discount(conn) else "0 AS bill_discount"
+        ours, names_ = tally_choice.only_ours(conn)
         for ln in conn.execute(
                 f"SELECT bill_key, item_key, item, unit, party, date, qty, free_qty, rate, amount, {off} FROM purchase_lines "
-                f"WHERE item_key IN ({marks}) AND date >= ? ORDER BY date, bill_key, line", (*chunk, since)):
+                f"WHERE item_key IN ({marks}) AND date >= ?{ours} ORDER BY date, bill_key, line", (*chunk, since, *names_)):
             bills.setdefault((ln["bill_key"], ln["item_key"], ln["item"], ln["unit"]), []).append(ln)
         for lines in bills.values():
             ln, cost = lines[0], bill_cost(lines)

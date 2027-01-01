@@ -22,6 +22,7 @@ import { reloadToNewest } from "../lib/reload";
 import { useFeatures, setFeatures } from "../lib/features";
 import TallySendCard from "../components/TallySendCard";
 import { TallyHealth } from "../components/TallyNotice";
+import TallyCompanies from "../components/TallyCompanies";
 import DeskCard from "../components/DeskCard";
 import ShopNameCard from "../components/ShopNameCard";
 import ShopOwnerCard from "../components/ShopOwnerCard";
@@ -696,6 +697,7 @@ export default function Settings() {
             desc={<>Brings new items and purchase bills from Tally Prime, so new medicines and their suppliers appear here automatically.</>}>
 
             {!syncing && <TallyHealth health={tally.tally_health} />}
+            <TallyCompanies refresh={`${tally.tally_agent_seen}|${tally.tally_last_run}|${agentBusy}`} onChange={loadTally} />
             {agentMode ? (
               <>
                 <div className={`mt-4 rounded-2xl border p-4 text-sm ${agentOnline ? "bg-[#E9F4F2] border-[#C2DDD7]" : "bg-[#FBEFEC] border-[#EBCFC7]"}`} data-testid="tally-agent-state">
