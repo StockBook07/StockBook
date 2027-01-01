@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, Plus, ReceiptText, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, formatApiError } from "../lib/api";
+import { companyAndPack } from "../lib/challan/challanParse";
 import { keepDraft, removeChallan, stillPending } from "../lib/challan/pending";
 import { quickUndoToast } from "../lib/undo";
 import SupplierPicker from "./SupplierPicker";
@@ -16,6 +17,12 @@ const badMrp = (r) => !!String(r.mrp).trim() && !/^\d{1,6}(\.\d{1,2})?$/.test(St
 
 const asked = (list, extra = {}) => api.post("/medicines/challan/look", { names: list.map((r) => r.name), companies: list.map((r) => r.company), ...extra }).then((r) => r.data);
 const looked = (r, hit) => ({ ...r, match: hit.match, near: hit.near, twin: hit.twin, looked: r.name });
+
+/** Challans read before companyAndPack() was there wait in Pending with the company in the packing box. */
+function mend(r) {
+  const both = !r.company && companyAndPack(r.pack);
+  return both ? { ...r, ...both, check: r.check.filter((c) => c !== "pack"), mended: true } : r;
+}
 
 /** A list the admin left half done: their choices stay, what the medicine list says about each is fetched again. */
 function freshen(r, hit) {
@@ -47,11 +54,12 @@ export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, 
       const old = work.draft;
       let list = old ? old.rows.map((r) => ({ ...emptyRow(), ...r, key: nextKey++, strip: out.items[r.line]?.strip || "" }))
         : out.items.map((it, line) => ({ ...emptyRow(), ...it, line }));
+      list = list.map(mend);
       let sid = "", near = [], printed = out.supplier;
       try {
         if (!old || list.length) {
           const data = await asked(list, { supplier: out.supplier, other_names: out.otherNames || [] });
-          list = list.map((r, i) => (old ? freshen(r, data.items[i]) : looked({ ...r, company: data.companies[i] }, data.items[i])));
+          list = list.map((r, i) => (old ? freshen(r.mended ? { ...r, company: data.companies[i] } : r, data.items[i]) : looked({ ...r, company: data.companies[i] }, data.items[i])));
           sid = data.supplier_id || ""; near = data.supplier_near || []; printed = data.supplier_read || printed;
         }
       } catch (err) {
