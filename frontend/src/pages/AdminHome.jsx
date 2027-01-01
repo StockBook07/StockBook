@@ -1069,7 +1069,7 @@ export default function AdminHome() {
                     {hideDoneSuppliers ? "Show ordered suppliers" : `Hide ordered suppliers (${doneSupplierCount})`}
                   </MenuLine>
                 )}
-                {logs.length > 0 && <MenuLine icon={Trash2} danger data-testid="delete-all-btn" onClick={() => bulkDelete()}>Delete whole list ({logs.length})</MenuLine>}
+                <MenuLine icon={Trash2} danger disabled={!logs.length} data-testid="delete-all-btn" onClick={() => bulkDelete()}>{date === todayLocal() ? "Clear today's list" : "Clear this day's list"}{logs.length > 0 && ` (${logs.length})`}</MenuLine>
               </div>
             </div>
           </>

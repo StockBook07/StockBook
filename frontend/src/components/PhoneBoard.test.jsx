@@ -23,7 +23,7 @@ function Board() {
   return <PhoneBoard columns={columns} suppliers={[sup]} pins={[]} urgentOn canAdd open={open} setOpen={setOpen} a={a} extras={() => null} />;
 }
 beforeEach(async () => {
-  a = Object.fromEntries(["toggleOrdered", "closePickers", "toggleSend", "toggleAdd", "openEdit", "removeFromList", "addItem"].map((k) => [k, jest.fn()]));
+  a = Object.fromEntries(["toggleOrdered", "closePickers", "toggleSend", "toggleAdd", "openEdit", "removeFromList", "addItem", "toggleColumnOrdered"].map((k) => [k, jest.fn()]));
   box = document.body.appendChild(document.createElement("div"));
   root = createRoot(box);
   await act(async () => { root.render(<Board />); });
@@ -61,4 +61,12 @@ test("opening one list closes the one that was open", async () => {
   expect($("log-card-c__unassigned")).toBeNull();
   await tap("open-column-s1");
   expect($("log-card-a__s1")).toBeNull();
+});
+
+test("the box beside Add item ticks the whole list; half done shows as half", async () => {
+  await tap("open-column-s1");
+  expect($("select-all-s1").checked).toBe(false);
+  expect($("select-all-s1").indeterminate).toBe(true);
+  await tap("select-all-s1");
+  expect(a.toggleColumnOrdered).toHaveBeenCalledWith(columns[1]);
 });
