@@ -231,6 +231,7 @@ const HI = {
   "Paste from clipboard": "क्लिपबोर्ड से पेस्ट करें",
   "Next: check items": "आगे: आइटम जाँचें",
   "Paste the list here, or speak it…": "सूची यहाँ पेस्ट करें, या बोलें…",
+  "Add item": "आइटम जोड़ें",
   "Add items": "आइटम जोड़ें",
   "Add medicine": "दवाई जोड़ें",
   "Add this item": "यह आइटम जोड़ें",
