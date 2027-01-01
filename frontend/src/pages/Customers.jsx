@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useState } from "react";
 import AppShell from "../components/AppShell";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
+import { seenOf } from "../lib/conflict";
+import { sendOrKeep } from "../lib/offlineQueue";
+import WaitingHere from "../components/WaitingHere";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
 import { MessageCircle, Check, PackageCheck, X, Trash2, Pause, Play, Plus, ShoppingBag, CalendarHeart } from "lucide-react";
@@ -27,8 +30,8 @@ function OrderForm({ onSaved }) {
     if (!f.customer.trim() || !f.medicine_name.trim()) { toast.error("Type the customer's name and the medicine"); return; }
     setBusy(true);
     try {
-      await api.post("/customer-orders", f);
-      toast.success(f.note_on_board ? "Saved — and put on today's list" : "Saved");
+      const data = await sendOrKeep("post", "/customer-orders", f, undefined, { first: true });
+      if (data) toast.success(f.note_on_board ? "Saved — and put on today's list" : "Saved");
       setF(blank);
       onSaved();
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
@@ -71,7 +74,12 @@ function Orders() {
   useEffect(() => { load(); }, [load]);
   useLiveRefresh(load);
   const change = async (o, body, msg) => {
-    try { await api.patch(`/customer-orders/${o.id}`, body); if (msg) toast.success(msg); load(); }
+    try {
+      const data = await sendOrKeep("patch", `/customer-orders/${o.id}`, body, undefined, { seen: seenOf(o, "status"), about: `${o.medicine_name} for ${o.customer}`, first: true });
+      if (!data) { setItems((p) => p.map((x) => (x.id === o.id ? { ...x, ...(body.status ? { status: body.status } : {}) } : x))); return; }
+      if (msg) toast.success(msg);
+      load();
+    }
     catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
   const tell = (o) => {
@@ -80,7 +88,7 @@ function Orders() {
     change(o, { told: true });
   };
   const remove = async (o) => {
-    try { const { data } = await api.delete(`/customer-orders/${o.id}`); load(); quickUndoToast("Order deleted", data.quick_undo, load); } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    try { const { data } = await api.delete(`/customer-orders/${o.id}`, { seen: seenOf(o, "status", "customer", "phone", "medicine_name", "quantity", "note", "advance") }); load(); quickUndoToast("Order deleted", data.quick_undo, load); } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
   return (
     <>
@@ -98,6 +106,7 @@ function Orders() {
         ? <EmptyState icon={ShoppingBag} title="No waiting orders" text="When a customer asks for a medicine you don't have, note it here. You can tell them on WhatsApp when it arrives."
             action="Note a customer order" onAction={() => setAdding(true)} testid="orders-empty" />
         : <p className="text-sm text-[#5B6F6B]">Nothing finished yet.</p>)}
+      <WaitingHere match={/^\/customer-orders/} />
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3" data-testid="orders-list">
         {(items || []).map((o) => (
           <Card key={o.id} className={o.status === "arrived" ? "border-[#0F766E]" : ""} data-testid="order-row">
@@ -179,7 +188,7 @@ function Refills() {
     catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
   const patch = async (x, body) => {
-    try { await api.patch(`/refills/${x.id}`, body); load(); } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
+    try { await api.patch(`/refills/${x.id}`, body, { seen: seenOf(x, "active") }); load(); } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
   const remind = (x) => {
     const text = `Hello ${x.customer}, your monthly medicines${x.medicines ? ` (${x.medicines})` : ""} are due. Shall we keep them ready for you?`;

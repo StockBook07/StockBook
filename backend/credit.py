@@ -5,6 +5,7 @@
   entry, within 15 minutes) can delete one. Every change can be undone from Activity.
 - "Remind on WhatsApp" opens a polite message with the amount due.
 """
+import conflicts
 import entry_times
 import re
 import sqlite3
@@ -74,6 +75,8 @@ class CustomerIn(BaseModel):
     name: str
     phone: str = ""
     note: str = ""
+    amount: Optional[float] = None  # what they already owe: saved together with the customer, or not at all
+    date: Optional[str] = None
 
 
 class CustomerPatch(BaseModel):
@@ -135,6 +138,20 @@ def make_router(d) -> APIRouter:
         except ValueError:
             raise HTTPException(status_code=400, detail="Date must look like 2026-12-31")
 
+    def _new_entry(conn, user: dict, c, kind: str, amount: Optional[float], note: str, date: Optional[str]):
+        if kind not in ("gave", "got"):
+            raise HTTPException(status_code=400, detail="Choose Gave on credit or Got payment")
+        amount = round(amount or 0, 2)
+        if not (0 < amount <= MAX_AMOUNT):
+            raise HTTPException(status_code=400, detail="Type the amount, e.g. 450")
+        day = _day(date)
+        conn.execute("INSERT INTO credit_entries (id, customer_id, kind, amount, note, date, created_at, by_id, by_name)"
+                     " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     (new_id(), c["id"], kind, amount, (note or "").strip()[:200], day, _now(), user["id"], user["name"]))
+        what = "gave on credit" if kind == "gave" else "got payment"
+        late = "" if day == _day(None) else f" (dated {day})"  # e.g. written without internet and sent the next day
+        log(conn, user, f"Credit book: {what}", f"₹{money(amount)} — {c['name']}{late}")
+
     @r.get("/credit")
     def list_credit(_: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         """Every customer with their balance: who owes the most first, then settled ones."""
@@ -160,10 +177,12 @@ def make_router(d) -> APIRouter:
         conn.execute("INSERT INTO credit_customers (id, name, phone, note, created_at, added_by_name) VALUES (?, ?, ?, ?, ?, ?)",
                      (cid, name, phone, (p.note or "").strip()[:200], _now(), user["name"]))
         log(conn, user, "Credit book: new customer", name)
+        if p.amount:
+            _new_entry(conn, user, {"id": cid, "name": name}, "gave", p.amount, "", p.date)
         return _detail(conn, cid)
 
     @r.patch("/credit/customers/{cid}")
-    def change_customer(cid: str, p: CustomerPatch, user: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def change_customer(cid: str, p: CustomerPatch, user: dict = Depends(staff_dep), saw: dict = Depends(conflicts.seen), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         c = _customer(conn, cid)
         sets = {}
         if p.name is not None:
@@ -175,17 +194,22 @@ def make_router(d) -> APIRouter:
             sets["phone"] = clean_phone(p.phone)
         if p.note is not None:
             sets["note"] = p.note.strip()[:200]
+        sets = conflicts.combine(conn, log, user, saw, c["name"], c, sets, {"name": "Name", "phone": "Phone", "note": "Note"})
         if sets:
             conn.execute(f"UPDATE credit_customers SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?", (*sets.values(), cid))
             log(conn, user, "Credit book: changed customer", sets.get("name", c["name"]))
         return _detail(conn, cid)
 
     @r.delete("/credit/customers/{cid}")
-    def delete_customer(cid: str, user: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def delete_customer(cid: str, user: dict = Depends(staff_dep), saw: dict = Depends(conflicts.seen), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         if user.get("role") != "admin":
             raise HTTPException(status_code=403, detail="Only an admin can remove a customer")
         c = _customer(conn, cid)
-        bal = _out(_balances(conn, cid))["balance"]
+        now = _out(_balances(conn, cid))
+        bal = now["balance"]
+        conflicts.still_same(conn, log, user, saw, c["name"], now, {"balance": "Balance", "entries": "Entries"}, action="Remove",
+                             show=lambda f, v: f"₹{money(v or 0)}" if f == "balance" and isinstance(v, (int, float)) else v, money=("balance", "entries"),
+                             rec=f"credit:{cid}", need_seen=("balance", "entries"))
         conn.execute("DELETE FROM credit_entries WHERE customer_id = ?", (cid,))
         conn.execute("DELETE FROM credit_customers WHERE id = ?", (cid,))
         aid = log(conn, user, "Credit book: removed customer", f"{c['name']}" + (f" (₹{money(bal)} was due)" if bal else ""))
@@ -194,16 +218,7 @@ def make_router(d) -> APIRouter:
     @r.post("/credit/entries")
     def add_entry(p: EntryIn, user: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         c = _customer(conn, p.customer_id)
-        if p.kind not in ("gave", "got"):
-            raise HTTPException(status_code=400, detail="Choose Gave on credit or Got payment")
-        amount = round(p.amount or 0, 2)
-        if not (0 < amount <= MAX_AMOUNT):
-            raise HTTPException(status_code=400, detail="Type the amount, e.g. 450")
-        conn.execute("INSERT INTO credit_entries (id, customer_id, kind, amount, note, date, created_at, by_id, by_name)"
-                     " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                     (new_id(), c["id"], p.kind, amount, (p.note or "").strip()[:200], _day(p.date), _now(), user["id"], user["name"]))
-        what = "gave on credit" if p.kind == "gave" else "got payment"
-        log(conn, user, f"Credit book: {what}", f"₹{money(amount)} — {c['name']}")
+        _new_entry(conn, user, c, p.kind, p.amount, p.note, p.date)
         return _detail(conn, c["id"])
 
     @r.delete("/credit/entries/{eid}")

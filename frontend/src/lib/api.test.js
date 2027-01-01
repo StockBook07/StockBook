@@ -46,7 +46,8 @@ test("a late answer about the earlier login never brings its key back", async ()
   expect(localStorage.getItem("access_token")).toBeNull();
 });
 
-describe("a change is never sent twice by itself", () => {
+// Changes with their own key may go again (see conflict.test.js); these are about all the others, e.g. a backup
+describe("a change without its own key is never sent twice by itself", () => {
   const answer = (config, status, headers = {}, data = "") => Promise.reject(Object.assign(new Error(String(status)), { config, response: { status, headers, data, config } }));
   const ok = (config) => ({ data: { ok: true }, status: 200, statusText: "OK", headers: {}, config });
   const count = (reply) => {
@@ -60,7 +61,7 @@ describe("a change is never sent twice by itself", () => {
     const { NOT_SURE } = require("./api");
     for (const method of ["post", "put", "delete", "patch"]) {
       const { api, sent } = count((config) => answer(config, status));
-      const err = await api.request({ method, url: "/returns" }).catch((e) => e);
+      const err = await api.request({ method, url: "/rates" }).catch((e) => e);
       expect(sent()).toBe(1);
       expect(err.response.data.detail).toBe(NOT_SURE);
       expect(err.response.status).toBe(status);
@@ -70,7 +71,7 @@ describe("a change is never sent twice by itself", () => {
   test("no answer at all: sent once, and the person is told to check", async () => {
     const { NOT_SURE } = require("./api");
     const { api, sent } = count((config) => Promise.reject(Object.assign(new Error("Network Error"), { config, code: "ERR_NETWORK" })));
-    const err = await api.post("/returns", {}).catch((e) => e);
+    const err = await api.post("/rates", {}).catch((e) => e);
     expect(sent()).toBe(1);
     expect(err.response.data.detail).toBe(NOT_SURE);
   });

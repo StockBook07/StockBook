@@ -28,7 +28,7 @@ def test_undo_right_after_a_delete(tmp_path, monkeypatch):
         assert c.post(f"/api/undo/quick/{token}", headers=e).status_code == 404  # only once
 
         pid = c.post("/api/returns/pool", json={"medicine_name": "LIV 52", "quantity": "1"}, headers=e).json()["id"]
-        r = c.post("/api/returns/pool/delete", json={"ids": [pid]}, headers=e).json()
+        r = c.post("/api/returns/pool/delete", json={"ids": [pid], "seen": {pid: {"quantity": "1", "mrp": ""}}}, headers=e).json()
         assert r["deleted"] == 1 and r["quick_undo"]
         assert c.post(f"/api/undo/quick/{r['quick_undo']}", headers=e).status_code == 200
         assert any(x["id"] == pid for x in c.get("/api/returns/pool", headers=a).json())

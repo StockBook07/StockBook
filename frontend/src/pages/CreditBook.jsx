@@ -1,4 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { seenOf } from "../lib/conflict";
+import { sendOrKeep } from "../lib/offlineQueue";
+import { shopDay } from "../lib/phoneClock";
+import WaitingHere from "../components/WaitingHere";
 import { toast } from "sonner";
 import { MessageCircle, Plus, Search, Trash2, Wallet, X, Pencil, ArrowDownLeft, ArrowUpRight } from "lucide-react";
 import AppShell from "../components/AppShell";
@@ -33,9 +37,10 @@ function NewCustomer({ open, onClose, onSaved }) {
     e.preventDefault();
     setBusy(true);
     try {
-      let { data } = await api.post("/credit/customers", { name: f.name, phone: f.phone, note: f.note });
       const amt = parseFloat(f.amount);
-      if (amt > 0) data = (await api.post("/credit/entries", { customer_id: data.id, kind: "gave", amount: amt })).data;
+      const data = await sendOrKeep("post", "/credit/customers", { name: f.name, phone: f.phone, note: f.note, ...(amt > 0 ? { amount: amt, date: shopDay() } : {}) },
+        undefined, { about: f.name, first: true });
+      if (!data) { onSaved(null); return; } // no internet: kept on this phone
       toast.success(`${data.name} added`);
       onSaved(data);
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
@@ -74,8 +79,9 @@ function CustomerSheet({ id, onClose, onChanged }) {
     e.preventDefault();
     setBusy(true);
     try {
-      const { data } = await api.post("/credit/entries", { customer_id: id, kind, amount: parseFloat(amount), note });
-      done(data, kind === "gave" ? `₹${rupees(amount)} added to ${data.name}'s credit` : `Payment of ₹${rupees(amount)} saved`);
+      const data = await sendOrKeep("post", "/credit/entries", { customer_id: id, kind, amount: parseFloat(amount), note, date: shopDay() },
+        undefined, { about: c.name, first: true });
+      if (data) done(data, kind === "gave" ? `₹${rupees(amount)} added to ${data.name}'s credit` : `Payment of ₹${rupees(amount)} saved`);
       setKind(""); setAmount(""); setNote("");
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
     finally { setBusy(false); }
@@ -97,14 +103,14 @@ function CustomerSheet({ id, onClose, onChanged }) {
   };
   const saveEdit = async (e) => {
     e.preventDefault();
-    try { done((await api.patch(`/credit/customers/${id}`, editing)).data, "Saved"); setEditing(null); }
+    try { done((await api.patch(`/credit/customers/${id}`, { name: editing.name, phone: editing.phone, note: editing.note }, { seen: editing.seen })).data, "Saved"); setEditing(null); }
     catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
   const removeCustomer = async () => {
     const owes = c.balance > 0 ? ` They still owe ₹${rupees(c.balance)}.` : "";
     // Ask only when money is still due; otherwise Undo is enough
     if (owes && !(await askConfirm(`Remove ${c.name} and all their entries?${owes}`, { yes: "Remove" }))) return;
-    try { const { data } = await api.delete(`/credit/customers/${id}`); quickUndoToast(`${c.name} removed`, data.quick_undo, onChanged); onChanged(); onClose(); }
+    try { const { data } = await api.delete(`/credit/customers/${id}`, { seen: { balance: c.balance, entries: c.entries } }); quickUndoToast(`${c.name} removed`, data.quick_undo, onChanged); onChanged(); onClose(); }
     catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
   const canDelete = (en) => isAdmin || (en.by_id === user?.id && Date.now() - new Date(en.created_at).getTime() < 15 * 60 * 1000);
@@ -123,7 +129,7 @@ function CustomerSheet({ id, onClose, onChanged }) {
           ) : (
             <div className="-mt-2 mb-4 flex items-start gap-2 text-sm text-[#5B6F6B]">
               <span className="flex-1">{[c.phone, c.note].filter(Boolean).join(" · ") || "No phone number"}</span>
-              <button type="button" onClick={() => setEditing({ name: c.name, phone: c.phone, note: c.note })} className="inline-flex items-center gap-1 text-[#0F766E]" data-testid="credit-edit"><Pencil size={13} /> Edit</button>
+              <button type="button" onClick={() => setEditing({ seen: seenOf(c, "name", "phone", "note"), name: c.name, phone: c.phone, note: c.note })} className="inline-flex items-center gap-1 text-[#0F766E]" data-testid="credit-edit"><Pencil size={13} /> Edit</button>
             </div>
           )}
           <div className="rounded-2xl border border-[#D9E6E3] p-4 text-center" data-testid="credit-balance">
@@ -131,6 +137,7 @@ function CustomerSheet({ id, onClose, onChanged }) {
             <Balance value={c.balance} big />
             {c.reminded_at && <div className="mt-1 text-xs text-[#5B6F6B]">Reminded {shortDate(c.reminded_at)}</div>}
           </div>
+          <WaitingHere match={/^\/credit\//} note="Not counted in the amounts shown here yet. They are added when the internet is back." />
           <div className="mt-3 grid grid-cols-2 gap-2">
             <button type="button" onClick={() => setKind("gave")} data-testid="credit-gave"
               className={`pill-btn inline-flex items-center justify-center gap-1.5 py-3 text-sm border ${kind === "gave" ? "bg-[#B04A3A] text-white border-[#B04A3A]" : "border-[#E9C9C1] text-[#B04A3A]"}`}>
@@ -223,6 +230,8 @@ export default function CreditBook() {
           </div>
         )}
 
+        <WaitingHere match={/^\/credit\//} note="Not counted in the amounts shown here yet. They are added when the internet is back." />
+
         <div className="mt-5 flex items-center gap-2">
           <label className="flex-1 min-w-0 flex items-center gap-2 px-4 py-2.5 rounded-full border border-[#D9E6E3] bg-white">
             <Search size={16} className="text-[#5B6F6B] shrink-0" />
@@ -258,7 +267,7 @@ export default function CreditBook() {
           )}
         </div>
       </div>
-      <NewCustomer open={adding} onClose={() => setAdding(false)} onSaved={(c) => { setAdding(false); load(); setOpenId(c.id); }} />
+      <NewCustomer open={adding} onClose={() => setAdding(false)} onSaved={(c) => { setAdding(false); if (c) { load(); setOpenId(c.id); } }} />
       <CustomerSheet id={openId} onClose={() => setOpenId(null)} onChanged={load} />
     </AppShell>
   );
