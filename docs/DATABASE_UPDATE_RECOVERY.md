@@ -87,4 +87,12 @@ This does not measure a real recovery: getting a new server, its settings and th
 Step 6 only adds columns to `done_changes` and the table `money_conflicts`, so the version before it runs on the same
 database. Rehearsed on made-up data on 1 Jan 2027: payments, returns and customer orders still waiting on a phone were
 sent once by the earlier app, and once after coming forward again. The earlier version has no conflict check: an offline
-*edit* of an existing record that arrives there can replace a newer value. Before going back, let the phones send what waits.
+*edit* of an existing record that arrives there could replace a newer value.
+
+So never use a plain revert. Use branch `revert/batch4.4`: the earlier server, the phone part of 4.4, and a guard on the
+server. An edit or delete that waited on a phone is not saved (409): it stays on that phone under "couldn't be sent", and
+goes only after a person looked and pressed Try again. The guard looks at what the request says, not at clocks or lists
+of phones, so a phone that was away for weeks is covered too. New payments, returns, orders and notes still go by
+themselves, once. A phone that hasn't loaded this app yet has its edits refused until it is opened again.
+Kept from 4.4 as well: a new customer's first amount, and the list a return item belongs to.
+Also take back later merges that build on 4.4, take in `main`, rebuild, retest, then the two usual approvals.

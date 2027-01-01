@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_categories_photos_sync import make_app, logins, seen  # noqa: E402
+from test_categories_photos_sync import make_app, logins  # noqa: E402
 
 
 def _act(c, a, action):
@@ -142,9 +142,7 @@ def test_credit_book(tmp_path, monkeypatch):
 
         # Only the admin removes a customer (with their entries)
         assert c.delete(f"/api/credit/customers/{rk['id']}", headers=e).status_code == 403
-        assert c.delete(f"/api/credit/customers/{rk['id']}", headers=a).status_code == 409  # an older app copy doesn't show what goes
-        now = c.get(f"/api/credit/customers/{rk['id']}", headers=a).json()
-        assert c.delete(f"/api/credit/customers/{rk['id']}", headers={**a, **seen(balance=now["balance"], entries=now["entries"])}).json()["ok"]
+        assert c.delete(f"/api/credit/customers/{rk['id']}", headers=a).json()["ok"]
         assert c.get("/api/credit", headers=a).json()["total_due"] == 1000
         assert "₹300 was due" in _act(c, a, "Credit book: removed customer")["details"]
 

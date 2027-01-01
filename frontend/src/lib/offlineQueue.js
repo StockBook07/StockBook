@@ -483,7 +483,7 @@ async function sendOrKeepOnce(method, url, data, params, { seen, about: said, fi
   }
   const early = first && (await writeDown([{ key, owner: who.tag, n: nextNumber(), action, about, saved_at: new Date().toISOString(), hold: Date.now() }])).stored;
   try {
-    const res = await api.request({ method, url, data, params, seen, noRetry: true, asLogin: asLoginOf(who), changeKey: key, ...(first ? { timeout: FORM_WAIT_MS } : {}) });
+    const res = await api.request({ method, url, data, params, seen, noRetry: true, asLogin: asLoginOf(who), changeKey: key, live: true, ...(first ? { timeout: FORM_WAIT_MS } : {}) });
     if (early) await forget(key);
     return res.data;
   } catch (err) {

@@ -41,6 +41,7 @@ api.interceptors.request.use((config) => {
   giveKey(config);
   // The change's own key: sent again after a lost answer, the server knows it and doesn't do it twice
   if (config.changeKey) config.headers["X-Stockbook-Change"] = config.changeKey;
+  if (config.live) config.headers["X-Stockbook-Live"] = "1"; // made on the screen just now, it did not wait on the phone
   if (config.checked) config.headers["X-Stockbook-Checked"] = "1"; // very old: a person looked and wants it sent
   if (config._again) config.headers["X-Stockbook-Again"] = "1"; // may be saved already: only for a server that can tell
   const device = deviceId();

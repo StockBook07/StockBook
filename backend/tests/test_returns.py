@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from test_categories_photos_sync import make_app, logins, seen  # noqa: E402
+from test_categories_photos_sync import make_app, logins  # noqa: E402
 
 
 def test_return_list(tmp_path, monkeypatch):
@@ -30,14 +30,14 @@ def test_return_list(tmp_path, monkeypatch):
         assert r3["supplier_id"] and r3["supplier_name"] == "NEW PARTY"
         # Employee typing a party is ignored (no supplier for X)
         r4 = c.post("/api/returns", json={"supplier_name": "HIND PHARMACEUTICAL TRADERS", "medicine_name": "Y"}, headers=e).json()
-        assert c.delete(f"/api/returns/{r4['id']}", headers={**a, **seen(quantity=r4["quantity"], mrp=r4["mrp"])}).json()["ok"]
+        assert c.delete(f"/api/returns/{r4['id']}", headers=a).json()["ok"]
         emp_list = c.get("/api/returns", headers=m).json()
         assert len(emp_list) == 3 and all("supplier_name" not in x for x in emp_list)  # everyone sees the items, not the parties
 
         # Edit / delete: anyone in the team, also items someone else added
-        assert c.put(f"/api/returns/{r1['id']}", json={"mrp": "121"}, headers={**m, **seen(mrp=r1["mrp"])}).json()["mrp"] == "121.00"
-        assert c.put(f"/api/returns/{r1['id']}", json={"quantity": "3*15"}, headers={**e, **seen(quantity=r1["quantity"])}).json()["quantity"] == "3*15"
-        assert c.delete(f"/api/returns/{r3['id']}", headers={**a, **seen(quantity=r3["quantity"], mrp=r3["mrp"])}).json()["ok"]
+        assert c.put(f"/api/returns/{r1['id']}", json={"mrp": "121"}, headers=m).json()["mrp"] == "121.00"
+        assert c.put(f"/api/returns/{r1['id']}", json={"quantity": "3*15"}, headers=e).json()["quantity"] == "3*15"
+        assert c.delete(f"/api/returns/{r3['id']}", headers=a).json()["ok"]
         assert len(c.get("/api/returns", headers=a).json()) == 2
         c.post("/api/returns/status", json={"ids": [r3["id"]], "status": "pending"}, headers=e)  # undo delete
         assert len(c.get("/api/returns", headers=a).json()) == 3
@@ -105,7 +105,7 @@ def test_return_details_follow_the_medicine_database(tmp_path, monkeypatch):
         assert details() == {}
         c.post("/api/returns", json={"medicine_name": "PROPYDERM NF CREAM", "quantity": "2×10", "mrp": "150"}, headers=e)
         assert details() == {"last_mrp": "150.00", "pack": "10"}
-        r = c.put(f"/api/medicines/{mid}", json={"name": "PROPYDERM NF CREAM", "company": "H&H", "pack": "10GM", "mrp": "199"}, headers={**a, **seen(mrp="150.00")})
+        r = c.put(f"/api/medicines/{mid}", json={"name": "PROPYDERM NF CREAM", "company": "H&H", "pack": "10GM", "mrp": "199"}, headers=a)
         assert r.status_code == 200
         assert details() == details(a) == {"last_mrp": "199.00", "pack": "10GM"}  # no supplier for employees
         assert c.get("/api/medicines/nope/return-details", headers=e).json() == {}
@@ -245,7 +245,7 @@ def test_admin_supplier_is_remembered_with_mrp_and_packing(tmp_path, monkeypatch
         s = c.get("/api/medicines/suggest", params={"q": "arip", "returns": True}, headers=a).json()[0]
         assert (s["last_mrp"], s["pack"]) == ("268.12", "15")
         # A year later the MRP goes up: the new one is current, the old one is kept
-        up = c.put(f"/api/medicines/{med['id']}", json={"name": "ARIP MT 2", "default_supplier_id": hind, "mrp": "289.50", "pack": "10"}, headers={**a, **seen(mrp="268.12")}).json()
+        up = c.put(f"/api/medicines/{med['id']}", json={"name": "ARIP MT 2", "default_supplier_id": hind, "mrp": "289.50", "pack": "10"}, headers=a).json()
         assert (up["mrp"], up["pack"], up["mrp_count"]) == ("289.50", "10", 2)
         hist = c.get(f"/api/medicines/{med['id']}/mrps", headers=a).json()
         assert [h["mrp"] for h in hist] == ["289.50", "268.12"] and hist[1]["source"] == "Return list"

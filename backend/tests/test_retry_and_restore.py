@@ -106,7 +106,7 @@ def test_a_change_sent_again_is_done_once(tmp_path, monkeypatch):
     with TestClient(server.app) as c:
         a = _login(c)
         lid = _add(c, a, "one")
-        mine = dict(a, **{"X-Stockbook-Change": "q-1"})
+        mine = dict(a, **{"X-Stockbook-Change": "q-1", "X-Stockbook-Live": "1"})
         assert c.put(f"/api/logs/{lid}/urgent", json={"urgent": True}, headers=mine).status_code == 200
         assert c.put(f"/api/logs/{lid}/urgent", json={"urgent": False}, headers=a).status_code == 200
         r = c.put(f"/api/logs/{lid}/urgent", json={"urgent": True}, headers=mine)
@@ -114,11 +114,11 @@ def test_a_change_sent_again_is_done_once(tmp_path, monkeypatch):
         with server.open_db() as conn:
             assert conn.execute("SELECT urgent FROM logs").fetchone()[0] == 0
         # Refused changes are not remembered as done
-        gone = dict(a, **{"X-Stockbook-Change": "q-2"})
+        gone = dict(a, **{"X-Stockbook-Change": "q-2", "X-Stockbook-Live": "1"})
         for _ in range(2):
             assert c.put("/api/logs/nope/urgent", json={"urgent": True}, headers=gone).status_code == 404
         # A delete whose answer got lost
-        d = dict(a, **{"X-Stockbook-Change": "q-3"})
+        d = dict(a, **{"X-Stockbook-Change": "q-3", "X-Stockbook-Live": "1"})
         assert c.delete(f"/api/logs/{lid}", headers=d).status_code == 200
         assert c.delete(f"/api/logs/{lid}", headers=d).json()["already_done"] is True
 
@@ -128,7 +128,7 @@ def test_the_same_change_twice_at_the_same_moment(tmp_path, monkeypatch):
     with TestClient(server.app) as c:
         a = _login(c)
         lid = _add(c, a, "one")
-        h, out = dict(a, **{"X-Stockbook-Change": "q-9"}), []
+        h, out = dict(a, **{"X-Stockbook-Change": "q-9", "X-Stockbook-Live": "1"}), []
         go = threading.Barrier(6)
 
         def send():
@@ -442,6 +442,6 @@ def test_the_new_step_adds_only_a_table(tmp_path, monkeypatch):
     server, _ = setup(tmp_path, monkeypatch)
     with TestClient(server.app):
         with server.open_db() as conn:
-            assert conn.execute("PRAGMA user_version").fetchone()[0] == migrations.STEPS[-1].version == 6
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == migrations.STEPS[-1].version == 5
             assert conn.execute("SELECT COUNT(*) FROM done_changes").fetchone()[0] == 0
             assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 0  # not enforced until old links are checked
