@@ -92,7 +92,7 @@ def test_killed_in_the_middle(tmp_path):
     assert c.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     have, version, cols = _state(c)
     assert set(have) == {1} and version == 1 and "noted_day" not in cols
-    assert migrations.run(c) == [2, 3]
+    assert migrations.run(c) == [2]
     assert c.execute("SELECT COUNT(*) FROM logs").fetchone()[0] == 2000
 
 

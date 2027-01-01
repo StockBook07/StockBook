@@ -167,7 +167,7 @@ def make_router(d) -> APIRouter:
                 "items": len(json.loads(x["item_ids"]))}
 
     @r.post("/returns/links")
-    def links_of_list(payload: LinksOf, _: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def links_of_list(payload: LinksOf, _: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
         """The QR codes made from this list (or all of them), also ended ones, newest first."""
         ids = None if payload.ids is None else set(payload.ids)
         return [_for_admin(x) for x in conn.execute(
@@ -181,11 +181,11 @@ def make_router(d) -> APIRouter:
         return x
 
     @r.get("/returns/qr-lists")
-    def lists_with_qr(_: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def lists_with_qr(_: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
         return [x["list_id"] for x in conn.execute("SELECT list_id FROM return_qr_lists")]
 
     @r.put("/returns/qr-lists/{list_id}")
-    def switch_qr(list_id: str, payload: Switch, _: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def switch_qr(list_id: str, payload: Switch, _: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
         """QR code on / off for the next print or export of this list. Codes already given out go on until they end."""
         if not payload.on:
             conn.execute("DELETE FROM return_qr_lists WHERE list_id = ?", (list_id,))
@@ -196,7 +196,7 @@ def make_router(d) -> APIRouter:
         return {"on": payload.on}
 
     @r.post("/returns/links/{token}/extend")
-    def extend_link(token: str, payload: Extend, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def extend_link(token: str, payload: Extend, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
         """More time for a QR code. One that ended or was stopped works again, from now."""
         if payload.days not in EXTEND_DAYS:
             raise HTTPException(status_code=400, detail="Choose 1 week or 1 month")
@@ -208,14 +208,14 @@ def make_router(d) -> APIRouter:
         return _for_admin(_found(conn, token))
 
     @r.get("/returns/links/{token}/{kind}")
-    def open_for_shop(token: str, kind: str, _: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def open_for_shop(token: str, kind: str, _: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
         """The shop's own way in: any QR code's list, for as long as the shop likes."""
         if kind not in ("pdf", "docx", "xlsx"):
             raise HTTPException(status_code=404, detail="Not found")
         return _file(json.loads(_found(conn, token)["copy"]), kind)
 
     @r.delete("/returns/links/{token}")
-    def stop_link(token: str, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def stop_link(token: str, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
         x = _found(conn, token)
         if not x["stopped_at"]:
             conn.execute("UPDATE return_links SET stopped_at = ? WHERE token = ?", (_now().isoformat(), token))
@@ -250,7 +250,7 @@ def make_router(d) -> APIRouter:
         return Response(body, media_type=media, headers={**SAFE, "Content-Disposition": f'attachment; filename="{copy["name"]}.{kind}"'})
 
     @r.get("/list/{token}", include_in_schema=False)
-    def open_list(token: str, request: Request, conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def open_list(token: str, request: Request, conn: sqlite3.Connection = Depends(get_db)):
         """What a scan does: the PDF / Word file is downloaded; a printed list gives a plain page to choose the file."""
         found = _open(conn, token, request)
         if not found:
@@ -264,7 +264,7 @@ def make_router(d) -> APIRouter:
                      f'<a class="xlsx" href="{base}/xlsx">Download Excel</a>')
 
     @r.get("/list/{token}/{kind}", include_in_schema=False)
-    def open_list_as(token: str, kind: str, request: Request, conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def open_list_as(token: str, kind: str, request: Request, conn: sqlite3.Connection = Depends(get_db)):
         if kind not in ("pdf", "docx", "xlsx"):
             raise HTTPException(status_code=404, detail="Not found")
         found = _open(conn, token, request)

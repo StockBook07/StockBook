@@ -6,8 +6,6 @@
     python manage.py set-backup-dir E   keep an extra copy of every backup on another drive, e.g. E:
     python manage.py restore FILE    replace all data with a backup (stop the app first)
     python manage.py open-backup FILE   open a locked backup (.sblock) with its backup password
-    python manage.py check-data      report on the health of the data: versions, damage, broken links (changes nothing)
-    python manage.py check-data FILE    the same for one database file, e.g. from an opened backup
     python manage.py master-2step-off   lost phone AND recovery codes: turn off Master's 2-step login
     python manage.py master-logout-all  log Stockbook Master out on every phone and computer
 """
@@ -177,47 +175,21 @@ def cmd_restore(path: str):
     if not src.is_file():
         print(f"File not found: {src}")
         return 1
-    # A private copy next to the data, with what is still in the backup's own -wal file. Only this copy is checked and used.
-    fresh = server.DB_PATH.with_name("stockbook-to-restore.db")
+    # Sanity check that it is a Stockbook database
     try:
-        try:
-            fresh.unlink(missing_ok=True)  # left over from a restore that was stopped
-            backup.copy_db(src, fresh)
-            c = sqlite3.connect(str(fresh))
-            try:
-                c.execute("SELECT count(*) FROM logs").fetchone()
-                problem = server.migrations.damage(c)
-            finally:
-                c.close()
-        except sqlite3.Error:
-            print("That file is not a Stockbook backup. Nothing was changed.")
-            return 1
-        except OSError as e:
-            print(f"The backup could not be copied ({e}). Nothing was changed.")
-            return 1
-        if problem:
-            print("That backup is damaged, so nothing was changed. Choose an older backup.")
-            return 1
-        list_no = 0  # the number of the medicine list phones have seen: it must never be used again for another list
-        try:
-            with server.open_db() as now:
-                list_no = now.execute("SELECT n FROM med_version WHERE k = 1").fetchone()[0]
-        except Exception:
-            pass  # the data being replaced may be the damaged one
-        try:
-            kept = backup.replace_data(server.DB_PATH, fresh, lambda: backup.keep_current(
-                server.DB_PATH, server.PHOTOS_DIR, server.DATA_DIR))
-        except backup.NotKept as e:
-            print(f"The current data could not be saved safely first ({e}). Nothing was changed.")
-            return 1
-    finally:
-        for suffix in ("", "-journal", "-wal", "-shm"):
-            Path(str(fresh) + suffix).unlink(missing_ok=True)
-    if kept:
-        print(f"The data from before is kept: {kept}")
-    server.init_db()  # an older backup gets the newer columns
-    with server.open_db() as conn:
-        conn.execute("UPDATE med_version SET n = max(n, ?) + 1000 WHERE k = 1", (list_no,))
+        c = sqlite3.connect(str(src))
+        c.execute("SELECT count(*) FROM logs").fetchone()
+        c.close()
+    except sqlite3.Error:
+        print("That file is not a Stockbook backup.")
+        return 1
+    if server.DB_PATH.exists():
+        cmd_backup()  # keep a copy of the current data, just in case
+    for suffix in ("-wal", "-shm"):
+        p = Path(str(server.DB_PATH) + suffix)
+        if p.exists():
+            p.unlink()
+    shutil.copyfile(str(src), str(server.DB_PATH))
     # Bring back any photos that are missing (backups keep every photo in backups/photos)
     photos_bak = src.parent / "photos"
     if photos_bak.is_dir():
@@ -278,9 +250,6 @@ def main(argv):
         return cmd_master_logout_all()
     if cmd == "backup":
         return cmd_backup()
-    if cmd == "check-data" and len(argv) <= 2:
-        import data_check
-        return data_check.main(server.DATA_DIR, argv[1] if len(argv) == 2 else None)
     if cmd == "open-backup" and len(argv) == 2:
         return cmd_open_backup(argv[1])
     if cmd == "set-backup-dir" and len(argv) == 2:

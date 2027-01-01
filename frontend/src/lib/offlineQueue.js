@@ -379,7 +379,7 @@ export async function noteEntry(body, photo = null) {
   // The note is in; from here on only the photo is left to send, also after a restart
   patch(key, { log_id: data.id, hold: Date.now() });
   try {
-    await sendPhoto(data.id, photoBlob, PHOTO_WAIT_MS, who, key);
+    await sendPhoto(data.id, photoBlob, PHOTO_WAIT_MS, who);
     await forget(key);
     return { status: "sent", data, photo: "sent" };
   } catch (err) {
@@ -454,9 +454,8 @@ export async function sendOrKeep(method, url, data, params) {
   const who = startWork();
   if (!who) return (await api.request({ method, url, data, params, noRetry: true })).data; // nobody to keep it for
   const about = aboutOf(action);
-  const key = newKey(); // also sent along the first time: if only the answer gets lost, the server knows the change again
   const keepIt = async () => {
-    const entry = { key, owner: who.tag, n: nextNumber(), action, about, saved_at: new Date().toISOString() };
+    const entry = { key: newKey(), owner: who.tag, n: nextNumber(), action, about, saved_at: new Date().toISOString() };
     const { stored, safe } = await writeDown([entry]);
     if (!stored) { await forget(entry.key); throw notSaved(); }
     return safe;
@@ -471,7 +470,7 @@ export async function sendOrKeep(method, url, data, params) {
     return null;
   }
   try {
-    const res = await api.request({ method, url, data, params, noRetry: true, asLogin: asLoginOf(who), changeKey: key });
+    const res = await api.request({ method, url, data, params, noRetry: true, asLogin: asLoginOf(who) });
     return res.data;
   } catch (err) {
     if (loginOf(who) && !isNetworkError(err) && !RESTARTING.includes(err.response?.status)) throw err;
@@ -627,17 +626,17 @@ function outcomeOf(err, item) {
   return "failed";
 }
 
-async function sendPhoto(logId, blob, timeout, who, key) {
+async function sendPhoto(logId, blob, timeout, who) {
   const asLogin = asLoginOf(who);
   const fd = new FormData();
   fd.append("file", blob, "photo.jpg");
-  await api.post(`/logs/${logId}/photo`, fd, { headers: { "Content-Type": "multipart/form-data" }, noRetry: true, timeout, asLogin, changeKey: `${key}-photo` });
+  await api.post(`/logs/${logId}/photo`, fd, { headers: { "Content-Type": "multipart/form-data" }, noRetry: true, timeout, asLogin });
 }
 
 /** Sends one waiting entry, only as the person who started the sending. Returns a remark for the person, if there is one. */
 async function send(item, who) {
   if (item.action) {
-    await api.request({ ...item.action, data: item.action.data ?? undefined, params: item.action.params ?? undefined, noRetry: true, timeout: HOLD_MS, asLogin: asLoginOf(who), changeKey: item.key });
+    await api.request({ ...item.action, data: item.action.data ?? undefined, params: item.action.params ?? undefined, noRetry: true, timeout: HOLD_MS, asLogin: asLoginOf(who) });
     return null;
   }
   const hasPhoto = !!(item.photo || item.photo_kept);
@@ -655,7 +654,7 @@ async function send(item, who) {
     throw Object.assign(new Error("photo"), { response: { status: 503, data: {} }, why: "This phone couldn't read the photo. Close the app fully, open it and try again." });
   }
   if (!blob) return "without its photo (the phone no longer has it)";
-  await sendPhoto(logId, blob, 2 * HOLD_MS, who, item.key);
+  await sendPhoto(logId, blob, 2 * HOLD_MS, who);
   return null;
 }
 

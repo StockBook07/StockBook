@@ -95,14 +95,14 @@ def make_router(d) -> APIRouter:
 
     # ----- Admin: the visiting suppliers shown first on the Desk -----
     @r.get("/desk/setup")
-    def desk_setup(_: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def desk_setup(_: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
         return {"suppliers": _visiting(conn)}
 
     class VisitingIn(BaseModel):
         supplier_id: str
 
     @r.post("/desk/visiting")
-    def add_visiting(payload: VisitingIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def add_visiting(payload: VisitingIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
         s = _supplier(conn, payload.supplier_id)
         if not conn.execute("SELECT 1 FROM desk_suppliers WHERE supplier_id = ?", (s["id"],)).fetchone():
             conn.execute("INSERT INTO desk_suppliers (supplier_id, created_at) VALUES (?, ?)", (s["id"], _now()))
@@ -110,20 +110,20 @@ def make_router(d) -> APIRouter:
         return {"suppliers": _visiting(conn)}
 
     @r.delete("/desk/visiting/{supplier_id}")
-    def remove_visiting(supplier_id: str, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def remove_visiting(supplier_id: str, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
         conn.execute("DELETE FROM desk_suppliers WHERE supplier_id = ?", (supplier_id,))
         log(conn, admin, "Desk: removed a visiting supplier")
         return {"suppliers": _visiting(conn)}
 
     # ----- The Desk itself -----
     @r.get("/desk/suppliers")
-    def desk_suppliers(_: dict = Depends(desk_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def desk_suppliers(_: dict = Depends(desk_dep), conn: sqlite3.Connection = Depends(get_db)):
         """Visiting suppliers first; every supplier for the search box."""
         everyone = [{"id": x["id"], "name": x["name"]} for x in conn.execute("SELECT id, name FROM suppliers ORDER BY name COLLATE NOCASE")]
         return {"visiting": _visiting(conn), "all": everyone}
 
     @r.get("/desk/items")
-    def desk_items(supplier_id: str, _: dict = Depends(desk_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def desk_items(supplier_id: str, _: dict = Depends(desk_dep), conn: sqlite3.Connection = Depends(get_db)):
         """Medicines still to order today: name, company and quantity required, and whether this
         supplier ticked it. Nothing about other suppliers or who noted it."""
         sup = _supplier(conn, supplier_id)
@@ -142,7 +142,7 @@ def make_router(d) -> APIRouter:
         on: bool = True
 
     @r.put("/desk/offer")
-    def desk_offer(payload: OfferIn, _: dict = Depends(desk_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def desk_offer(payload: OfferIn, _: dict = Depends(desk_dep), conn: sqlite3.Connection = Depends(get_db)):
         sup = _supplier(conn, payload.supplier_id)
         if not conn.execute("SELECT 1 FROM logs WHERE id = ? AND date = ?", (payload.log_id, d["today"]())).fetchone():
             raise HTTPException(status_code=404, detail="This item is no longer on the list")
@@ -157,7 +157,7 @@ def make_router(d) -> APIRouter:
         password: str
 
     @r.post("/desk/unlock")
-    def desk_unlock(payload: UnlockIn, request: Request, user: dict = Depends(desk_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def desk_unlock(payload: UnlockIn, request: Request, user: dict = Depends(desk_dep), conn: sqlite3.Connection = Depends(get_db)):
         """Unlock the Desk screen: the password of the account logged in on it (wrong tries count
         like wrong logins, so it can't be guessed)."""
         address = d["client_address"](request)
@@ -175,7 +175,7 @@ def make_router(d) -> APIRouter:
         return dict(x) if x else {"token": None, "created_at": None, "opened_at": None}
 
     @r.get("/supplier-links/{supplier_id}")
-    def get_link(supplier_id: str, _: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def get_link(supplier_id: str, _: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
         _supplier(conn, supplier_id)
         return _link_info(conn, supplier_id)
 
@@ -183,7 +183,7 @@ def make_router(d) -> APIRouter:
         renew: bool = False
 
     @r.post("/supplier-links/{supplier_id}")
-    def make_link(supplier_id: str, payload: LinkIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def make_link(supplier_id: str, payload: LinkIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
         """Makes the supplier's link (or a new one: the old address then stops working)."""
         s = _supplier(conn, supplier_id)
         have = _link_info(conn, s["id"])
@@ -196,7 +196,7 @@ def make_router(d) -> APIRouter:
         return _link_info(conn, s["id"])
 
     @r.delete("/supplier-links/{supplier_id}")
-    def stop_link(supplier_id: str, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def stop_link(supplier_id: str, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
         s = _supplier(conn, supplier_id)
         if conn.execute("DELETE FROM supplier_links WHERE supplier_id = ?", (s["id"],)).rowcount:
             log(conn, admin, "Supplier link: turned off", s["name"])
@@ -213,7 +213,7 @@ def make_router(d) -> APIRouter:
         return {"id": x["id"], "name": x["name"]}
 
     @r.get("/link/{token}")
-    def link_items(token: str, request: Request, conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def link_items(token: str, request: Request, conn: sqlite3.Connection = Depends(get_db)):
         """What the shop still needs today (name, company, quantity), this supplier's own list first.
         Nothing about prices, other suppliers or who noted it."""
         sup = _by_token(conn, token, request)
@@ -233,7 +233,7 @@ def make_router(d) -> APIRouter:
         on: bool = True
 
     @r.put("/link/{token}/offer")
-    def link_offer(token: str, payload: LinkOfferIn, request: Request, conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def link_offer(token: str, payload: LinkOfferIn, request: Request, conn: sqlite3.Connection = Depends(get_db)):
         sup = _by_token(conn, token, request)
         if not conn.execute("SELECT 1 FROM logs WHERE id = ? AND date = ? AND ordered_supplier_id IS NULL",
                             (payload.log_id, d["today"]())).fetchone():

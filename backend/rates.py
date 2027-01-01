@@ -142,12 +142,12 @@ def make_router(d) -> APIRouter:
 
     @r.get("/rates")
     def get_rates(name: str = "", medicine_id: Optional[str] = None, _: dict = Depends(admin_dep),
-                  conn: sqlite3.Connection = Depends(get_db, scope="function")):
+                  conn: sqlite3.Connection = Depends(get_db)):
         """Every supplier's newest rate and scheme for one medicine, cheapest first."""
         return _list(conn, name, medicine_id)
 
     @r.post("/rates")
-    def add_rate(p: RateIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def add_rate(p: RateIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
         name = " ".join((p.medicine_name or "").split())
         if not key(name):
             raise HTTPException(status_code=400, detail="Which medicine?")
@@ -175,7 +175,7 @@ def make_router(d) -> APIRouter:
         return _list(conn, name, p.medicine_id)
 
     @r.delete("/rates/{rid}")
-    def delete_rate(rid: str, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def delete_rate(rid: str, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
         x = conn.execute("SELECT * FROM supplier_rates WHERE id = ?", (rid,)).fetchone()
         if not x:
             raise HTTPException(status_code=404, detail="Not found")

@@ -127,19 +127,13 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-on_saved = lambda: None  # noqa: E731  server.py puts its own here: a request that saved something is never repeated by itself
-
-
 @contextmanager
 def accounts():
     conn = sqlite3.connect(str(BASE / "accounts.db"), timeout=15)
     conn.row_factory = sqlite3.Row
     try:
         yield conn
-        changed = conn.total_changes
         conn.commit()
-        if changed:
-            on_saved()
     except Exception:
         conn.rollback()
         raise

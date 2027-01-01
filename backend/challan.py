@@ -117,7 +117,7 @@ def make_router(d) -> APIRouter:
         d["board_follows"](conn, m["id"], m["default_supplier_id"], before)
 
     @r.post("/medicines/challan/look")
-    def look(p: LookIn, _: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def look(p: LookIn, _: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
         """For each name read: the same medicine in the list, or ones that are nearly the same. Changes nothing."""
         printed = [n.strip()[:200] for n in (p.supplier, *p.other_names) if n.strip()]
         known_sup = [dict(s) for s in conn.execute("SELECT id, name FROM suppliers")]
@@ -150,7 +150,7 @@ def make_router(d) -> APIRouter:
         return {"supplier_id": sid, "supplier_near": near_sup, "supplier_read": read, "items": out, "companies": [full_company(c, known) for c in p.companies]}
 
     @r.post("/medicines/challan")
-    def save(p: SaveIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def save(p: SaveIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
         """Saves what the admin approved. New medicines are added; one already in the list keeps its name, and gets
         the new MRP (the old one stays in its MRP history), and its packing and company only where they were empty,
         unless the admin chose to replace it."""

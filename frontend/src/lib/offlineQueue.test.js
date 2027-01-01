@@ -338,16 +338,3 @@ describe("logout warning", () => {
     expect(q.mineWaiting()).toBe(0);
   });
 });
-
-test("a change whose answer got lost goes again with the same key", async () => {
-  loginAs(RAVI);
-  api.request.mockRejectedValueOnce(offline());
-  await q.sendOrKeep("put", "/logs/L9/urgent", { urgent: true });
-  api.request.mockResolvedValue({ data: { ok: true, already_done: true } });
-  await q.flush();
-  const keys = api.request.mock.calls.map((c) => c[0].changeKey);
-  expect(keys.length).toBe(2);
-  expect(keys[0]).toBeTruthy();
-  expect(keys[1]).toBe(keys[0]);
-  expect(q.pending().length).toBe(0);
-});

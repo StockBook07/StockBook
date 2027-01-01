@@ -136,7 +136,7 @@ def make_router(d) -> APIRouter:
             raise HTTPException(status_code=400, detail="Date must look like 2026-12-31")
 
     @r.get("/credit")
-    def list_credit(_: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def list_credit(_: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db)):
         """Every customer with their balance: who owes the most first, then settled ones."""
         people = [_out(x) for x in _balances(conn)]
         people.sort(key=lambda c: (c["balance"] <= 0, -c["balance"], c["name"].lower()))
@@ -144,11 +144,11 @@ def make_router(d) -> APIRouter:
         return {"customers": people, "total_due": round(sum(c["balance"] for c in due), 2), "owing": len(due)}
 
     @r.get("/credit/customers/{cid}")
-    def one_customer(cid: str, _: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def one_customer(cid: str, _: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db)):
         return _detail(conn, cid)
 
     @r.post("/credit/customers")
-    def add_customer(p: CustomerIn, user: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def add_customer(p: CustomerIn, user: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db)):
         name = " ".join((p.name or "").split())[:80]
         if not name:
             raise HTTPException(status_code=400, detail="Type the customer's name")
@@ -163,7 +163,7 @@ def make_router(d) -> APIRouter:
         return _detail(conn, cid)
 
     @r.patch("/credit/customers/{cid}")
-    def change_customer(cid: str, p: CustomerPatch, user: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def change_customer(cid: str, p: CustomerPatch, user: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db)):
         c = _customer(conn, cid)
         sets = {}
         if p.name is not None:
@@ -181,7 +181,7 @@ def make_router(d) -> APIRouter:
         return _detail(conn, cid)
 
     @r.delete("/credit/customers/{cid}")
-    def delete_customer(cid: str, user: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def delete_customer(cid: str, user: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db)):
         if user.get("role") != "admin":
             raise HTTPException(status_code=403, detail="Only an admin can remove a customer")
         c = _customer(conn, cid)
@@ -192,7 +192,7 @@ def make_router(d) -> APIRouter:
         return {"ok": True, "quick_undo": quick_undo(aid, user)}
 
     @r.post("/credit/entries")
-    def add_entry(p: EntryIn, user: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def add_entry(p: EntryIn, user: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db)):
         c = _customer(conn, p.customer_id)
         if p.kind not in ("gave", "got"):
             raise HTTPException(status_code=400, detail="Choose Gave on credit or Got payment")
@@ -207,7 +207,7 @@ def make_router(d) -> APIRouter:
         return _detail(conn, c["id"])
 
     @r.delete("/credit/entries/{eid}")
-    def delete_entry(eid: str, user: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def delete_entry(eid: str, user: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db)):
         e = conn.execute("SELECT * FROM credit_entries WHERE id = ?", (eid,)).fetchone()
         if not e:
             raise HTTPException(status_code=404, detail="Not found")
@@ -221,7 +221,7 @@ def make_router(d) -> APIRouter:
         return {**_detail(conn, c["id"]), "quick_undo": quick_undo(aid, user)}
 
     @r.post("/credit/customers/{cid}/reminded")
-    def reminded(cid: str, _: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def reminded(cid: str, _: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db)):
         _customer(conn, cid)
         conn.execute("UPDATE credit_customers SET reminded_at = ? WHERE id = ?", (_now(), cid))
         return _detail(conn, cid)

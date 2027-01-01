@@ -307,13 +307,13 @@ def make_router(d) -> APIRouter:
 
     # ----- every shop -----
     @r.get("/notebook/status")
-    def status(_: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def status(_: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db)):
         st = _state(conn)
         info = st["plan_info"]
         return {"ready": bool(st["key"]) or bool(st["plan_code"] and info.get("photos", 0) > 0 and info.get("active", True))}
 
     @r.get("/notebook/settings")
-    def get_notebook_settings(request: Request, _: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def get_notebook_settings(request: Request, _: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
         st = _state(conn)
         if st["plan_code"] and not st["key"]:
             try:
@@ -324,7 +324,7 @@ def make_router(d) -> APIRouter:
 
     @r.put("/notebook/settings")
     def put_notebook_settings(p: NotebookSettingsIn, request: Request, admin: dict = Depends(admin_dep),
-                              conn: sqlite3.Connection = Depends(get_db, scope="function")):
+                              conn: sqlite3.Connection = Depends(get_db)):
         st = _state(conn)
         if p.remove_code:
             put_settings(conn, {"plan_code": "", "plan_info": ""})
@@ -358,7 +358,7 @@ def make_router(d) -> APIRouter:
         return _view(conn, _state(conn), request)
 
     @r.post("/notebook/read")
-    def read_photos(files: List[UploadFile] = File(...), _: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def read_photos(files: List[UploadFile] = File(...), _: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db)):
         st = _state(conn)
         if not st["key"] and not st["plan_code"]:
             raise HTTPException(status_code=403, detail="Notebook photo is part of Stockbook's paid plans. Ask Stockbook for a plan code.")
@@ -403,13 +403,13 @@ def make_router(d) -> APIRouter:
         return row
 
     @r.post("/hq/plan")
-    def hq_plan(p: HqPlanIn, request: Request, conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def hq_plan(p: HqPlanIn, request: Request, conn: sqlite3.Connection = Depends(get_db)):
         st = _state(conn)
         v = _shop_view(st, _shop_by_code(conn, p.code, request))
         return {"shop": v["name"], "plan_name": v["plan_name"], "photos": v["photos"], "used": v["used"], "active": v["active"]}
 
     @r.post("/hq/read")
-    def hq_read(p: HqReadIn, request: Request, conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def hq_read(p: HqReadIn, request: Request, conn: sqlite3.Connection = Depends(get_db)):
         st = _state(conn)
         row = _shop_by_code(conn, p.code, request)
         v = _shop_view(st, row)
@@ -463,7 +463,7 @@ def make_router(d) -> APIRouter:
         return st
 
     @r.put("/hq/plans")
-    def put_plans(plans: List[PlanIn], request: Request, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def put_plans(plans: List[PlanIn], request: Request, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
         _owner(request, conn)
         out, seen = [], set()
         for p in plans[:10]:
@@ -484,7 +484,7 @@ def make_router(d) -> APIRouter:
         return _view(conn, _state(conn), request)
 
     @r.post("/hq/shops")
-    def add_shop(p: ShopIn, request: Request, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def add_shop(p: ShopIn, request: Request, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
         st = _owner(request, conn)
         name = _clean(p.name, 60)
         if not name:
@@ -498,7 +498,7 @@ def make_router(d) -> APIRouter:
         return {"code": code, **_view(conn, _state(conn), request)}
 
     @r.patch("/hq/shops/{code}")
-    def edit_shop(code: str, p: ShopPatch, request: Request, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def edit_shop(code: str, p: ShopPatch, request: Request, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
         st = _owner(request, conn)
         row = conn.execute("SELECT * FROM hq_shops WHERE code = ?", (code,)).fetchone()
         if not row:
@@ -517,7 +517,7 @@ def make_router(d) -> APIRouter:
         return {"code": new, **_view(conn, _state(conn), request)}
 
     @r.delete("/hq/shops/{code}")
-    def delete_shop(code: str, request: Request, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def delete_shop(code: str, request: Request, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db)):
         _owner(request, conn)
         row = conn.execute("SELECT name FROM hq_shops WHERE code = ?", (code,)).fetchone()
         if row:
