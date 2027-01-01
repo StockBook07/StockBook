@@ -101,6 +101,7 @@ def _tally_choice(conn: sqlite3.Connection):
     for sql in tally_choice.TABLES:
         conn.execute(sql)
     add_column(conn, "tally_bills", "company", "TEXT NOT NULL DEFAULT ''")
+    add_column(conn, "tally_bills", "gone_at", "TEXT NOT NULL DEFAULT ''")
 
 
 STEPS: List[Step] = [
@@ -108,7 +109,7 @@ STEPS: List[Step] = [
     Step(2, "entry_times", _entry_times, tuple(("logs", c) for c, _ in LOG_TIME_COLUMNS)),
     Step(3, "done_changes", _done_changes, (("done_changes", "key"),)),
     Step(4, "bill_discount", _bill_discount, (("purchase_lines", "bill_discount"),)),
-    Step(5, "tally_choice", _tally_choice, (("tally_bills", "company"), ("tally_choice", "state"), ("tally_counted", "key"))),
+    Step(5, "tally_choice", _tally_choice, (("tally_bills", "company"), ("tally_bills", "gone_at"), ("tally_choice", "state"), ("tally_counted", "key"))),
 ]
 LATEST = STEPS[-1].version
 

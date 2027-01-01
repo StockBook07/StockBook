@@ -2,7 +2,7 @@
 
 Made by `backend/tools_route_inventory.py` from the code. `tests/test_access_control.py` and `tests/test_access_more.py` check every route on each test run.
 
-Routes: **196** paths, **220** path + method pairs.
+Routes: **201** paths, **225** path + method pairs.
 
 | Method | Path | Who may use it |
 |---|---|---|
@@ -200,16 +200,21 @@ Routes: **196** paths, **220** path + method pairs.
 | POST | `/api/tally/agent` | Tally key |
 | GET | `/api/tally/agent-script` | Tally key |
 | PUT | `/api/tally/auto` | Shop admin |
+| POST | `/api/tally/bill-list` | Tally key |
 | POST | `/api/tally/cancel-connect` | Shop admin |
 | GET | `/api/tally/companies` | Shop admin |
 | PUT | `/api/tally/companies` | Shop admin |
 | POST | `/api/tally/connect` | Shop admin |
+| DELETE | `/api/tally/connector` | Shop admin |
+| GET | `/api/tally/connector-script` | Tally key |
 | GET | `/api/tally/health` | Shop admin |
+| POST | `/api/tally/pair` | Tally key |
 | POST | `/api/tally/push` | Tally key |
 | GET | `/api/tally/push-state` | Tally key |
 | POST | `/api/tally/request-sync` | Shop admin |
 | GET | `/api/tally/settings` | Shop admin |
 | PUT | `/api/tally/settings` | Shop admin |
+| POST | `/api/tally/setup-file` | Shop admin |
 | POST | `/api/tally/stop-sync` | Shop admin |
 | POST | `/api/tally/sync` | Shop admin |
 | GET | `/api/trash` | Shop admin |
