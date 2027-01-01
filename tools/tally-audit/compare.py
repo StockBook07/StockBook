@@ -813,7 +813,10 @@ class Audit:
     def run(self):
         for part in (self.scope, self.medicines, self.details, self.purchase_bills, self.same_tally, self.bill_lines, self.costs, self.stock,
                      self.expiry, self.returns, self.links, self.sync, self.summary):
+            t = time.time()
+            print("  %s ..." % part.__name__.replace("_", " "), end=" ", flush=True)
             part()
+            print("%.0f seconds" % (time.time() - t), flush=True)
         return self.r
 
 
@@ -833,7 +836,7 @@ def main(folder=None):
     folder = Path(folder or HERE / "results")
     a = newest(folder, "PRIVATE-stockbook-data-*.jsonl", "the StockBook file (step 1)")
     b = newest(folder, "PRIVATE-tally-data-*.jsonl", "the Tally file (step 2, copied from the Tally computer)")
-    print("Comparing\n  %s\n  %s\n" % (a.name, b.name))
+    print("Comparing (tool 5)\n  %s\n  %s\n" % (a.name, b.name), flush=True)
     r = Audit(load(a), load(b)).run()
     stamp = time.strftime("%Y-%m-%d-%H%M")
     safe, private = folder / ("SAFE-report-%s.txt" % stamp), folder / ("PRIVATE-details-%s.csv" % stamp)
