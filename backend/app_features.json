@@ -99,7 +99,8 @@
         { "title": "Two-way Tally link", "text": "Stock, batches and expiry come in from Tally. New medicines and purchase orders go back." },
         { "title": "Know when Tally stops", "text": "A clear warning on the home screen if nothing has come from Tally for a day.", "new": true },
         { "title": "Bring your list from Marg or Busy", "text": "Import items, suppliers and purchase rates from an Excel file made in Marg, Busy or any software.", "new": true },
-        { "title": "Medicines from a challan photo", "text": "Take a photo of a printed challan or bill. Check the list, press Save, and the medicines are in your database under that supplier.", "new": true }
+        { "title": "Medicines from a challan photo", "text": "Take a photo of a printed challan or bill. Check the list, press Save, and the medicines are in your database under that supplier.", "new": true },
+        { "title": "Many challans at once", "text": "Add all of the day's challan photos together and keep working while they are read. Challans you have not checked yet wait in Pending.", "new": true }
       ]
     },
     {

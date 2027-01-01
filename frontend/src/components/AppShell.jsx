@@ -7,6 +7,7 @@ import { useState } from "react";
 import InstallAppButton from "./InstallAppButton";
 import OfflineSign from "./OfflineSign";
 import AdminAlerts from "./AdminAlerts";
+import ChallanBanner from "./ChallanBanner";
 import UpdateAppButton from "./UpdateAppButton";
 import ThemeSwitch from "./ThemeSwitch";
 import LanguageSwitch from "./LanguageSwitch";
@@ -178,6 +179,7 @@ export default function AppShell({ children }) {
           </div>
         </header>
         <main className="flex-1 min-w-0 pb-24 md:pb-0">
+          {isAdmin && ["/admin", "/admin/medicines"].includes(location.pathname) && <ChallanBanner />}
           <div className="page-enter">{children}</div>
         </main>
         <BottomTabs isAdmin={isAdmin} home={home} onMore={() => setOpen(true)} menuOpen={open}
