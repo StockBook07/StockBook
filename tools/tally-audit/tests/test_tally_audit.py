@@ -385,5 +385,23 @@ def test_an_incomplete_list_is_no_evidence_of_deletion(db, tmp_path):
     assert count(safe, "bill-gone-from-tally") == ("CHECKED, NONE", 0) and count(safe, "bill-company-not-read") == ("UNCHECKED", 1)
 
 
+def test_a_period_tally_did_not_list_is_no_evidence_of_deletion(db, tmp_path):
+    """Tally may list only the period on its screen and still look complete."""
+    if not PS:
+        pytest.skip("no PowerShell here")
+    _, d, _ = run_tally(tmp_path, ft.shop())
+    sb = compare.defaultdict(list)
+    for l in read_server(db).stdout.splitlines():
+        x = json.loads(l)
+        sb[x["k"]].append(x)
+    day = {l["bill_key"]: l["date"] for l in sb["line"]}
+    gone = [g for g in day if g not in {h["guid"] for h in d["head"]} and g.startswith(ft.G1)]
+    assert len(gone) == 1
+    for k in ("head", "bill"):
+        d[k] = [h for h in d[k] if compare.iso(h["date"]) > day[gone[0]]]
+    safe = compare.Audit(sb, d, date(2026, 12, 28)).run().safe_text()
+    assert count(safe, "bill-gone-from-tally") == ("CHECKED, NONE", 0) and count(safe, "bill-outside-the-dates-read")[1] >= 1
+
+
 def test_excel_does_not_run_a_name():
     assert compare.cell("=1+1") == "'=1+1" and compare.cell("-4") == "-4" and compare.cell("@x") == "'@x"

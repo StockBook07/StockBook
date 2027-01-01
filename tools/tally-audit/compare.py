@@ -434,13 +434,25 @@ class Audit:
         r.found("CONFIRMED", "bill-waiting", waiting, "bills made in Tally after the last sync")
         r.found("CONFIRMED", "bill-changed-later", changed, "bills changed in Tally after the last sync, old version in StockBook")
         # In StockBook, not in Tally's list
-        gone = unknown = odd = 0
+        gone = unknown = odd = unread = 0
+        days = defaultdict(list)
+        for h in self.heads.values():
+            if h["day"]:
+                days[h["co"]].append(h["day"])
+        for co in sorted(days):
+            r.say("Company %d: the bills Tally listed are from %s to %s" % (co, min(days[co]), max(days[co])))
+        extra, files = Counter(), Counter(g[:36] for g in self.sb_bills if len(g) >= 40)
         for g in sorted(left):
             co = prefix.get(g[:36])
             day = next((l["date"] for l in self.sb_lines.get(g, [])), "")
+            extra[(("company %d" % co) if co else "another company file", fy(day) if day else "date not saved")] += 1
             if len(g) < 40 or "|" in g:
                 odd += 1
                 r.row("UNCHECKED", "bill-without-tally-id", bill=g, day=day)
+            elif co and self.complete(co) and not (day and min(days[co]) <= day <= max(days[co])):
+                # Tally may answer only for the period set on its screen: outside the dates it listed nothing is known
+                unread += 1
+                r.row("UNCHECKED", "bill-outside-the-dates-read", co, g, day)
             elif co and self.complete(co):
                 gone += 1
                 r.row("SUSPECTED", "bill-gone-from-tally", co, g, day, sb="still used", tally="not in the complete list", note="probably deleted in Tally; look it up before anything is removed")
@@ -448,6 +460,11 @@ class Audit:
                 unknown += 1
                 r.row("UNCHECKED", "bill-company-not-read", bill=g, day=day)
         r.found("SUSPECTED", "bill-gone-from-tally", gone, "StockBook bills that are not in a COMPLETE Tally list any more (probably deleted)")
+        self.unread = unread + unknown
+        r.found("UNCHECKED", "bill-outside-the-dates-read", unread, "StockBook bills from before or after the dates Tally listed (or with no date saved): not evidence of anything")
+        for (who, year), n in sorted(extra.items()):
+            r.say("  in StockBook but not in Tally's list: %s, %s: %d" % (who, year, n))
+        r.say("StockBook's bills come from %d Tally company file(s): %s bills each" % (len(files), " / ".join(str(n) for _, n in files.most_common())))
         r.found("UNCHECKED", "bill-company-not-read", unknown, "StockBook bills of a company that was not open or not read completely: not evidence of anything")
         r.found("UNCHECKED", "bill-without-tally-id", odd, "StockBook bills saved without a Tally ID")
         r.say("StockBook bills with no item lines saved: %d of %d (synced before lines were kept, so no rate, batch or expiry from them)" % (
@@ -665,7 +682,7 @@ class Audit:
     def links(self):
         r = self.r
         r.head("Medicine and supplier links")
-        real, sure = defaultdict(set), bool(self.companies) and all(self.complete(c) for c in self.companies)
+        real, sure = defaultdict(set), bool(self.companies) and all(self.complete(c) for c in self.companies) and not self.unread
         sure = sure and not any(k == ("UNCHECKED", "bill-company-not-read") and n for k, n in self.r.codes.items()) and not any(k == ("UNCHECKED", "company-not-open") and n for k, n in self.r.codes.items())
         for b in self.bills.values():
             if not yes(b["cancelled"]) and not yes(b["optional"]):
