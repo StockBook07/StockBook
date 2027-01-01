@@ -18,7 +18,7 @@ const FAQ = [
   { q: "What does the tick on an item mean?", a: "Tick an item when you have ordered it. It moves down to “Ordered” and is not sent on WhatsApp again.", admin: true },
   { q: "Can a supplier tick what they have without coming to the shop?", a: "Yes. On the Board, tap the link button on that supplier's list, then Send on WhatsApp. They open the link (no login needed) and tick what they can bring. Their ticks show on your board as “Can bring”.", admin: true },
   { q: "How do I see which supplier is cheapest?", a: "If a medicine has rates, a small yellow price shows on its card: tap it to see every supplier's last rate and scheme (like 10+1), cheapest first. Rates come from Tally bills, or add a quote by hand (pencil → ₹ Rates).", admin: true },
-  { q: "How do I connect Tally?", a: "Do this once, on the computer where Tally is. 1) In Tally: F1 → Settings → Connectivity → TallyPrime acts as Both, port 9000. Open your company. 2) On that computer open Stockbook → Settings → Tally connection → Connect Tally. 3) Type your Stockbook password and tap Download file. 4) Double-click the file within 30 minutes. 5) Back in Settings, choose your company. Stockbook first only counts; nothing is saved until you press Start sync.", to: "/admin/settings?find=tally connection", link: "Open Tally connection", admin: true },
+  { q: "How do I connect Tally?", a: "Do this once, on the computer where Tally is.\n1) In Tally: F1 → Settings → Connectivity → TallyPrime acts as Both, port 9000. Open your company.\n2) On that computer open Stockbook → Settings → Tally connection → Connect Tally.\n3) Type your Stockbook password and tap Download file.\n4) Double-click the file within 30 minutes.\n5) Back in Settings, choose your company.\nStockbook first only counts; nothing is saved until you press Start sync.", to: "/admin/settings?find=tally connection", link: "Open Tally connection", admin: true },
   { q: "Can I sync Tally from my phone?", a: "Yes. After Tally is connected once, press Sync now in Settings → Tally connection on any phone or computer. The computer with Tally must be on, with your company open in Tally.", admin: true },
   { q: "Which Windows and Tally does it work with?", a: "TallyPrime on Windows 7, 8, 10 or 11. Windows XP and Vista are too old. On Windows 7, install Service Pack 1 and the Windows updates first. Stockbook only reads Tally and never changes it.", admin: true },
   { q: "How do I keep a customer's credit (udhaar)?", a: "Open the menu → Credit Book → New. Add what they take on credit and what they pay back. The book shows the total to collect, and Remind on WhatsApp sends a polite message." },
@@ -103,7 +103,7 @@ export default function HelpPage() {
                   <span className="flex-1 font-medium text-[#1A2E2C]">{f.q}</span>
                   <ChevronDown size={18} className={`shrink-0 text-[#5B6F6B] transition-transform ${on ? "rotate-180" : ""}`} />
                 </button>
-                {on && <p className="px-4 pb-4 -mt-1 text-[0.9375rem] leading-relaxed text-[#3E4F4C]">{f.a}{f.to && <> <Link to={f.to} className="underline font-medium text-[#0F766E] whitespace-nowrap">{f.link}</Link></>}</p>}
+                {on && <p className="px-4 pb-4 -mt-1 text-[0.9375rem] leading-relaxed whitespace-pre-line text-[#3E4F4C]">{f.a}{f.to && <> <Link to={f.to} className="underline font-medium text-[#0F766E] whitespace-nowrap">{f.link}</Link></>}</p>}
               </div>
             );
           })}
