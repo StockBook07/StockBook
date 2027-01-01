@@ -28,7 +28,8 @@
         { "title": "Urgent items ring", "text": "Mark an item urgent and the owner’s phone rings straight away." },
         { "title": "No double entries", "text": "Warns you if the same medicine is already on today’s list." },
         { "title": "Works without internet", "text": "Items are kept on the phone and sent when the net is back." },
-        { "title": "Nothing gets lost offline", "text": "See what is waiting, sent or not accepted on your phone. Late entries keep the time and day they were written.", "new": true }
+        { "title": "Nothing gets lost offline", "text": "See what is waiting, sent or not accepted on your phone. Late entries keep the time and day they were written.", "new": true },
+        {"title": "Two people, one list", "text": "If two people change the same thing at the same time, both values are shown and you choose. Nothing is overwritten silently.", "new": true}
       ]
     },
     {
@@ -134,7 +135,7 @@
         { "title": "Hindi if you like", "text": "Each phone can show the app in Hindi or English. Your staff choose what is easy for them.", "new": true },
         { "title": "First-day guide for staff", "text": "New staff see 4 simple screens the first time they open the app. Show it again any time from Help.", "new": true },
         { "title": "Bigger letters", "text": "Each phone can pick small, normal, large or extra large text. Everything still fits the screen.", "new": true },
-        { "title": "Works without internet", "text": "Lists open from the copy on the phone. Notes, ticks and deletes made offline are sent when the internet is back.", "new": true }
+        { "title": "Works without internet", "text": "Lists open from the copy on the phone. Notes, returns, customer orders and credit entries made offline are sent when the net is back.", "new": true }
       ]
     }
   ],

@@ -1,4 +1,5 @@
 import React, { startTransition, useEffect, useState, useCallback, useRef, useMemo } from "react";
+import { seenOf } from "../lib/conflict";
 import { useLiveRefresh } from "../lib/live";
 import { Link } from "react-router-dom";
 import AppShell from "../components/AppShell";
@@ -284,12 +285,12 @@ export default function MedicineDatabase() {
     const { salt, h1, ...rest } = form;
     const body = { ...rest, default_supplier_id: form.default_supplier_id || null };
     const saltChanged = (salt || "").trim() !== (editing?.salt || "") || !!h1 !== !!editing?.h1;
-    const saveSalt = (id) => (saltChanged ? api.put("/medicines-salt", { medicine_id: id, salt: salt || "", h1 }) : Promise.resolve());
+    const saveSalt = (id) => (saltChanged ? api.put("/medicines-salt", { medicine_id: id, salt: salt || "", h1 }, editing ? { seen: seenOf(editing, "salt", "h1") } : undefined) : Promise.resolve());
     try {
       if (editing) {
         // Change the row where it is (it doesn't jump to another place in the list)
         await saveSalt(editing.id);
-        const { data } = await api.put(`/medicines/${editing.id}`, body);
+        const { data } = await api.put(`/medicines/${editing.id}`, body, { seen: seenOf(editing, "name", "company", "default_supplier_id", "other_supplier_ids", "pack", "mrp") });
         data.salt = (salt || "").trim().split(/\s+/).join(" "); data.h1 = !!h1;
         setMedicines((list) => list.map((x) => (x.id === editing.id ? { ...x, ...data } : x)));
         refreshCounts();
@@ -316,13 +317,13 @@ export default function MedicineDatabase() {
 
   const remove = async (id) => {
     try {
-      const { data } = await api.delete(`/medicines/${id}`);
+      const { data } = await api.delete(`/medicines/${id}`, { seen: seenOf(medicines.find((x) => x.id === id), "name", "company", "default_supplier_id", "other_supplier_ids", "pack", "mrp") });
       deletedToast(1, data.undo_token);
       setMedicines((list) => list.filter((x) => x.id !== id));
       setTotal((t) => Math.max(0, t - 1));
       setSelected((sel) => { if (!sel.has(id)) return sel; const n = new Set(sel); n.delete(id); return n; });
       refreshCounts();
-    } catch { toast.error("Failed"); }
+    } catch (err) { toast.error(err.keptTheirs ? err.response.data.detail : "Failed"); if (err.keptTheirs) quietReload(); }
   };
 
   const uploadFile = async (e) => {
