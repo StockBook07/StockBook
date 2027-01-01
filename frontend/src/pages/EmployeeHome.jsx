@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback, useRef } from "react";
 import AppShell from "../components/AppShell";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
 import QtyInput from "../components/QtyInput";
+import { seenOf } from "../lib/conflict";
 import { tallyKeys, focusField } from "../lib/tally";
 import { useLiveRefresh } from "../lib/live";
 import { useFeatures } from "../lib/features";
@@ -167,7 +168,7 @@ export default function EmployeeHome() {
         medicine_name: editing.medicine_name.trim(), quantity: editing.quantity, category: editing.category,
         order_qty: (editing.order_qty || "").trim(),
       };
-      const data = await sendOrKeep("put", `/logs/${editing.id}`, change);
+      const data = await sendOrKeep("put", `/logs/${editing.id}`, change, undefined, { seen: editing.seen });
       setLogs((prev) => prev.map((x) => (x.id === editing.id ? { ...x, ...(data || change) } : x)));
       setEditing(null);
       if (data) toast.success("Changed");
@@ -274,12 +275,13 @@ export default function EmployeeHome() {
 
   const remove = async (id) => {
     try {
-      const data = await sendOrKeep("delete", `/logs/${id}`);
+      const data = await sendOrKeep("delete", `/logs/${id}`, undefined, undefined, { seen: seenOf(logs.find((x) => x.id === id), "medicine_name", "quantity", "category", "order_qty") });
       if (!data) { setLogs((prev) => prev.filter((x) => x.id !== id)); return; } // no internet: kept on this phone
       loadLogs();
       quickUndoToast("Deleted", data?.quick_undo, loadLogs);
     } catch (err) {
       console.error("Delete log failed:", err);
+      if (err.keptTheirs) { toast(err.response.data.detail); loadLogs(); return; }
       toast.error("Couldn't delete the note");
     }
   };
@@ -353,7 +355,7 @@ export default function EmployeeHome() {
                       </div>
                     </button>
                     <button type="button" title="Edit" data-testid={`found-edit-${l.id}`}
-                      onClick={() => setEditing({ id: l.id, medicine_name: l.medicine_name, quantity: l.quantity || "", category: l.category || c.id, order_qty: l.order_qty || "" })}
+                      onClick={() => setEditing({ seen: seenOf(l, "medicine_name", "quantity", "category", "order_qty"), id: l.id, medicine_name: l.medicine_name, quantity: l.quantity || "", category: l.category || c.id, order_qty: l.order_qty || "" })}
                       className="p-2 rounded-full text-[#5B6F6B] hover:text-[#1A2E2C] hover:bg-[#EAF3F1] shrink-0"><Pencil size={15} /></button>
                   </li>
                 );
@@ -393,7 +395,7 @@ export default function EmployeeHome() {
             <div key={c.id} className={tab === c.id ? "" : "hidden md:block"}>
               <CategoryColumn cat={c} logs={byCategory(c.id)} waiting={waitingIn(c.id)} onPick={openEntry} onRemove={remove} backTo={backTo}
                 onViewPhoto={setViewing} onScan={onScan} onToggleUrgent={toggleUrgent}
-                onEdit={(l) => setEditing({ id: l.id, medicine_name: l.medicine_name, quantity: l.quantity || "", category: l.category || c.id, order_qty: l.order_qty || "" })} />
+                onEdit={(l) => setEditing({ seen: seenOf(l, "medicine_name", "quantity", "category", "order_qty"), id: l.id, medicine_name: l.medicine_name, quantity: l.quantity || "", category: l.category || c.id, order_qty: l.order_qty || "" })} />
             </div>
           ))}
         </div>

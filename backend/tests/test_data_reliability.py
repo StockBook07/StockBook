@@ -110,7 +110,8 @@ def test_every_link_in_the_report_exists(tmp_path, monkeypatch):
     with TestClient(server.app):
         pass
     not_links = {("undo_rows", "rid"), ("logs", "client_id"), ("returns", "list_id"), ("return_qr_lists", "list_id"),
-                 ("return_pool", "added_by_id"), ("credit_entries", "by_id"), ("return_links", "list_id")}
+                 ("return_pool", "added_by_id"), ("credit_entries", "by_id"), ("return_links", "list_id"),
+                 ("done_changes", "user_id"), ("money_conflicts", "by_id")}  # by whom, kept also when that login is gone
     with server.open_db() as conn:
         have = {(t, x) for t in data_check._tables(conn) for x in migrations.columns(conn, t)}
     known = {(k.table, k.column) for k in data_check.SHOP_LINKS}

@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from "react";
+import { seenOf } from "../lib/conflict";
 import { useLiveRefresh } from "../lib/live";
 import AppShell from "../components/AppShell";
 import SupplierPicker from "../components/SupplierPicker";
@@ -103,7 +104,7 @@ export default function SupplierDatabase() {
   const savePhone = async (s, typed) => {
     const phone = (typed ?? phoneEdit[s.id] ?? s.phone ?? "").trim();
     try {
-      const { data } = await api.put(`/suppliers/${s.id}`, { phone });
+      const { data } = await api.put(`/suppliers/${s.id}`, { phone }, { seen: seenOf(s, "phone") });
       setSuppliers((p) => p.map((x) => (x.id === s.id ? { ...x, ...data } : x)));
       setPhoneEdit((p) => { const n = { ...p }; delete n[s.id]; return n; });
       toast.success(phone ? `WhatsApp number saved for ${s.name}` : "Number removed");
@@ -115,7 +116,7 @@ export default function SupplierDatabase() {
     if (!name) { toast.error("Type the supplier name"); return; }
     if (name === s.name) { setNameEdit(null); return; }
     try {
-      const { data } = await api.put(`/suppliers/${s.id}`, { name });
+      const { data } = await api.put(`/suppliers/${s.id}`, { name }, { seen: seenOf(s, "name") });
       setSuppliers((p) => p.map((x) => (x.id === s.id ? { ...x, ...data } : x)).sort(byName));
       setNameEdit(null);
       toast.success(`Renamed to ${data.name}`);
@@ -124,7 +125,7 @@ export default function SupplierDatabase() {
   const saveDeals = async (s, deals_in) => {
     setSuppliers((p) => p.map((x) => (x.id === s.id ? { ...x, deals_in } : x)));
     try {
-      const { data } = await api.put(`/suppliers/${s.id}`, { deals_in });
+      const { data } = await api.put(`/suppliers/${s.id}`, { deals_in }, { seen: seenOf(s, "deals_in") });
       setSuppliers((p) => p.map((x) => (x.id === s.id ? { ...x, ...data } : x)));
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); load(); }
   };
@@ -148,7 +149,7 @@ export default function SupplierDatabase() {
 
   const deleteSupplier = async (id) => {
     if (!window.confirm("Delete this supplier? Medicines will become unassigned.")) return;
-    try { await api.delete(`/suppliers/${id}`); load(); } catch { toast.error("Failed"); }
+    try { await api.delete(`/suppliers/${id}`, { seen: seenOf(suppliers.find((x) => x.id === id), "name", "phone") }); load(); } catch (err) { toast.error(err.keptTheirs ? err.response.data.detail : "Failed"); if (err.keptTheirs) load(); }
   };
 
   const [pickedSupplier, setPickedSupplier] = useState("");

@@ -104,12 +104,23 @@ def _tally_choice(conn: sqlite3.Connection):
     add_column(conn, "tally_bills", "gone_at", "TEXT NOT NULL DEFAULT ''")
 
 
+def _change_details(conn: sqlite3.Connection):
+    """Whose change each key was, and which one exactly, so a key never stands for anything else (see server.get_db).
+    money_conflicts: values two people disagree about that only an admin may decide (see conflicts.py)."""
+    for col in ("user_id", "action", "body_hash"):
+        add_column(conn, "done_changes", col, "TEXT")
+    conn.execute("CREATE TABLE IF NOT EXISTS money_conflicts (record TEXT NOT NULL, field TEXT NOT NULL, wanted TEXT NOT NULL, "
+                 "by_id TEXT NOT NULL, by_name TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (record, field))")
+
+
 STEPS: List[Step] = [
     Step(1, "baseline", _baseline),
     Step(2, "entry_times", _entry_times, tuple(("logs", c) for c, _ in LOG_TIME_COLUMNS)),
     Step(3, "done_changes", _done_changes, (("done_changes", "key"),)),
     Step(4, "bill_discount", _bill_discount, (("purchase_lines", "bill_discount"),)),
     Step(5, "tally_choice", _tally_choice, (("tally_bills", "company"), ("tally_bills", "gone_at"), ("tally_choice", "state"), ("tally_counted", "key"))),
+    Step(6, "change_details", _change_details, (("done_changes", "user_id"), ("done_changes", "action"),
+                                                ("done_changes", "body_hash"), ("money_conflicts", "record"))),
 ]
 LATEST = STEPS[-1].version
 

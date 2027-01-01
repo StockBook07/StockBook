@@ -7,6 +7,7 @@ import VersionWatcher from "@/components/VersionWatcher";
 import OfflineSync from "@/components/OfflineSync";
 import ChallanWatch from "@/components/ChallanWatch";
 import ConfirmHost from "@/components/ConfirmDialog";
+import ConflictHost from "@/components/ConflictDialog";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import Login from "@/pages/Login";
@@ -102,6 +103,7 @@ function App() {
         <OfflineSync />
         <ChallanWatch />
         <ConfirmHost />
+        <ConflictHost />
         <PreloadPages />
         <Suspense fallback={null}>
         <Routes>
