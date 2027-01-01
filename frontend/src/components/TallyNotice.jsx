@@ -29,7 +29,7 @@ export default function TallyNotice({ className = "" }) {
   useEffect(() => {
     if (hidden) return undefined;
     let gone = false;
-    api.get("/tally/health").then(({ data }) => { 
+    api.get("/tally/health").then(({ data }) => {
       if (gone) return;
       setHealth(data?.health || null);
       try { setHint(data?.set_up === false && !localStorage.getItem(HINT_HIDDEN)); } catch { /* no hint */ }
