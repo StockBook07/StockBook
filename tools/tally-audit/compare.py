@@ -494,7 +494,8 @@ class Audit:
             n = sorted(x for x in map(tail, ids) if x is not None)
             if n:
                 r.say("%s: %d bill numbers inside the IDs, from %d to %d, middle one %d" % (who, len(n), n[0], n[-1], n[len(n) // 2]))
-        ta = [m for m in self.meds if app_key(m["name"]) not in {app_key(i["name"]) for i in self.ta["item"]}]
+        in_tally = {app_key(i["name"]) for i in self.ta["item"]}
+        ta = [m for m in self.meds if app_key(m["name"]) not in in_tally]
         r.say("Of the %d medicines only in StockBook, %d are marked as coming from Tally" % (len(ta), sum(bool(m.get("in_tally")) for m in ta)))
         # Pair by content: same date, at least half of the items the same, and only one such bill
         by_day, taken, pairs = defaultdict(list), set(), []

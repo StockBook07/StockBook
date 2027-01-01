@@ -426,5 +426,30 @@ def test_the_same_bills_under_other_ids_are_paired(db, tmp_path):
         assert x not in safe
 
 
+def test_a_shop_of_real_size_takes_seconds():
+    """20,000 items, 16,000 medicines, 800 bills with 15 lines each."""
+    sb, ta = compare.defaultdict(list), compare.defaultdict(list)
+    sb["meta"], ta["meta"] = [{"now": "2026-12-31T10:00:00+00:00"}], [{"started": "2027-01-01T10:00:00+05:30"}]
+    ta["end"] = [{"ended": "2027-01-01T10:30:00+05:30"}]
+    ta["tally_company"] = [dict(co=1, name="BIG SHOP", books="20260401")]
+    ta["bills_check"] = [dict(co=1, listed=800, read=800, complete=True)]
+    ta["item"] = [dict(co=1, name="MED %d TAB" % i, guid="g%d" % i, closing="5 Strip") for i in range(20000)]
+    sb["medicine"] = [dict(id=i, name="MED %d TAB" % (i + 8000), in_tally=1) for i in range(16000)]
+    for n in range(800):
+        g, day = "%s-%08x" % (ft.G1, n), "202605%02d" % (n % 28 + 1)
+        names = ["MED %d TAB" % ((n * 15 + j) % 20000) for j in range(15)]
+        ta["head"].append(dict(co=1, guid=g, date=day, type="Purchase", alter=str(n), cancelled="No", optional="No"))
+        ta["bill"].append(dict(ta["head"][-1], no="B%d" % n, party="ALPHA", both=False, charges={}, lines=[
+            dict(item=x, actual="5 Strip", billed="5 Strip", rate="10/Strip", discount="", amount="-50", mrp="", batches=[]) for x in names]))
+        key = "%s-%08x" % (ft.G1, n + 5000)
+        sb["bill"].append(dict(key=key, imported_at="2026-12-13"))
+        sb["line"] += [dict(bill_key=key, line=j, date=compare.iso(day), party="ALPHA", item=x, item_key=compare.app_key(x), batch="", expiry="", qty=5, free_qty=0, unit="Strip", rate=10, amount=50)
+                       for j, x in enumerate(names)]
+    t = time.time()
+    safe = compare.Audit(sb, ta, date(2027, 1, 1)).run().safe_text()
+    assert time.time() - t < 30
+    assert count(safe, "bill-id-changed") == ("CONFIRMED", 800)
+
+
 def test_excel_does_not_run_a_name():
     assert compare.cell("=1+1") == "'=1+1" and compare.cell("-4") == "-4" and compare.cell("@x") == "'@x"
