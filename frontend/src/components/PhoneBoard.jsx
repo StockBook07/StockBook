@@ -58,7 +58,8 @@ export default function PhoneBoard({ columns, suppliers, pins, urgentOn, hideOrd
   const menuCol = columns.find((c) => c.id === menuId);
   const counts = (col) => {
     const mine = col.items.filter((it) => !it.log.ordered_supplier_id || it.log.ordered_supplier_id === col.id);
-    return { mine, allTicked: mine.length > 0 && mine.every((it) => it.log.ordered_supplier_id === col.id) };
+    const ticked = mine.filter((it) => it.log.ordered_supplier_id === col.id).length;
+    return { mine, ticked, allTicked: mine.length > 0 && ticked === mine.length };
   };
   const run = (fn) => () => { closeMenu(); fn(); };
 
@@ -129,6 +130,7 @@ export default function PhoneBoard({ columns, suppliers, pins, urgentOn, hideOrd
         const done = isSup ? col.items.filter((it) => it.log.ordered_supplier_id) : [];
         const urgent = urgentOn ? todo.filter((it) => it.log.urgent).length : 0;
         const isOpen = !!open[col.id];
+        const { mine, ticked, allTicked } = counts(col);
         const phone = suppliers.find((s) => s.id === col.id)?.phone;
         const showDone = !!open[`done:${col.id}`];
         return (
@@ -147,7 +149,12 @@ export default function PhoneBoard({ columns, suppliers, pins, urgentOn, hideOrd
             {isOpen && (
               <div>
                 {isSup && (
-                  <div className="flex items-center bg-[#EAF3F1] pl-4 pr-2 py-1.5">
+                  <div className="flex items-center bg-[#EAF3F1] pr-2 py-1.5">
+                    <label className="shrink-0 self-stretch min-w-[2.75rem] flex items-center pl-4 pr-3 cursor-pointer">
+                      <input type="checkbox" data-testid={`select-all-${col.id}`} disabled={!mine.length} checked={allTicked}
+                        ref={(el) => { if (el) el.indeterminate = ticked > 0 && !allTicked; }} onChange={() => a.toggleColumnOrdered(col)}
+                        aria-label={`Tick all as ordered, ${col.name}`} className="w-5 h-5 accent-[#0F766E] disabled:opacity-30" />
+                    </label>
                     {canAdd && <button type="button" data-testid={`add-item-${col.id}`} onClick={() => a.addItem(col)} className={`${pill(false)} !border-dashed !border-[#8DBDB5]`}><Plus size={16} /> Add item</button>}
                     <span className="flex-1" />
                     <button type="button" data-testid={`whatsapp-column-${col.id}`} onClick={() => a.sendWhatsApp(col)} disabled={!todo.length} aria-label="Send on WhatsApp" className={`${round} ${phone ? "!text-[#1F8F4E]" : ""}`}><MessageCircle size={19} /></button>
@@ -180,11 +187,9 @@ export default function PhoneBoard({ columns, suppliers, pins, urgentOn, hideOrd
 
       <Sheet open={!!menuCol} onClose={closeMenu} title={menuCol?.name} testid="column-menu">
         {menuCol && (() => {
-          const { mine, allTicked } = counts(menuCol);
           const pinned = pins.includes(menuCol.id);
           return (
             <div className="-mx-2">
-              <MenuLine icon={Check} disabled={!mine.length} data-testid={`select-all-${menuCol.id}`} onClick={run(() => a.toggleColumnOrdered(menuCol))}>{allTicked ? "Untick all, not ordered" : "Tick all as ordered"}</MenuLine>
               <MenuLine icon={Link2} data-testid={`link-column-${menuCol.id}`} onClick={run(() => a.openLink(menuCol))}>Supplier link</MenuLine>
               <MenuLine icon={Send} disabled={menuCol.active === 0} data-testid={`tally-column-${menuCol.id}`} onClick={run(() => a.sendToTally(menuCol))}>Send to Tally</MenuLine>
               <MenuLine icon={pinned ? PinOff : Pin} data-testid={`pin-column-${menuCol.id}`} onClick={run(() => a.togglePin(menuCol.id))}>{pinned ? "Unpin" : "Pin to the top"}</MenuLine>
