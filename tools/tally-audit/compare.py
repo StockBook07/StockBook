@@ -472,6 +472,56 @@ class Audit:
         kinds = Counter(h["type"] for h in self.heads.values())
         r.say("Purchase voucher types in use: %d, of which %d have no 'purchase' in their name" % (len(kinds), sum("purchase" not in k.lower() for k in kinds)))
 
+    def same_tally(self):
+        """Is the Tally read now the one StockBook was synced from? Bills are compared by what is in them, not by their ID."""
+        r = self.r
+        r.head("Is this the same Tally data that StockBook was synced from?")
+        tail = lambda g: int(g[37:], 16) if re.fullmatch(r"[0-9a-fA-F]{1,12}", g[37:]) else None
+        months = lambda days: " ".join("%s:%d" % x for x in sorted(Counter(d[:7] for d in days if d).items())) or "none"
+        mine = {g: ls for g, ls in self.sb_lines.items() if g in self.sb_bills}
+        for co, c in sorted(self.companies.items()):
+            r.say("Company %d: last voucher of any kind in this Tally: %s; its change numbers: vouchers %s, items %s" % (
+                co, iso(c.get("lastv")) or "not given", c.get("altv") or "?", c.get("altm") or "?"))
+            r.say("Company %d: purchase bills by month: %s" % (co, months(h["day"] for h in self.heads.values() if h["co"] == co)))
+            for name in sorted({a for a in self.alters if a} | {x["company"] for x in self.sb["company"] if x["company"]}):
+                a, b = set(words(name)), set(words(c["name"]))
+                r.say("  a company StockBook was synced from: its change number %s; name the same: %s (%d words, %d words now, %d in common)" % (
+                    self.alters.get(name, "?"), "yes" if name.strip() == c["name"].strip() else "no", len(a), len(b), len(a & b)))
+        r.say("StockBook bills with lines, by month of the bill: %s" % months(ls[0]["date"] for ls in mine.values()))
+        r.say("StockBook bills, by month they were synced: %s" % months(str(b["imported_at"]) for b in self.sb_bills.values()))
+        r.say("StockBook medicine-supplier links, by month of the last purchase: %s" % months(str(l["last_date"] or "") for l in self.sb["link"]))
+        for who, ids in (("StockBook", list(self.sb_bills)), ("Tally now", list(self.heads))):
+            n = sorted(x for x in map(tail, ids) if x is not None)
+            if n:
+                r.say("%s: %d bill numbers inside the IDs, from %d to %d, middle one %d" % (who, len(n), n[0], n[-1], n[len(n) // 2]))
+        ta = [m for m in self.meds if app_key(m["name"]) not in {app_key(i["name"]) for i in self.ta["item"]}]
+        r.say("Of the %d medicines only in StockBook, %d are marked as coming from Tally" % (len(ta), sum(bool(m.get("in_tally")) for m in ta)))
+        # Pair by content: same date, at least half of the items the same, and only one such bill
+        by_day, taken, pairs = defaultdict(list), set(), []
+        for b in self.bills.values():
+            if not app_takes(b):
+                by_day[b["day"]].append((b, Counter(app_key(x["item"]) for x in app_lines(b))))
+        loose = same_id = 0
+        for g, ls in sorted(mine.items()):
+            if g in self.heads:
+                same_id += 1
+                continue
+            have = Counter(app_key(x["item"]) for x in ls)
+            fits = sorted(((sum((have & k).values()) / max(sum(have.values()), sum(k.values())), b["guid"]) for b, k in by_day[ls[0]["date"]] if b["guid"] not in taken), reverse=True)
+            if fits and fits[0][0] >= 0.5 and (len(fits) == 1 or fits[1][0] < fits[0][0]):
+                taken.add(fits[0][1])
+                pairs.append((self.bills[fits[0][1]], ls))
+            else:
+                loose += 1
+                r.row("UNCHECKED", "bill-not-in-this-tally", bill=g, day=ls[0]["date"], sb=ls[0]["party"])
+        exact = sum(Counter((app_key(x["item"]), x["batch"] or "", round(x["qty"] or 0, 2)) for x in ls) ==
+                    Counter((app_key(x["item"]), x["batch"], round(x["qty"], 2)) for x in app_lines(b)) for b, ls in pairs)
+        r.say("StockBook bills with lines: %d; the same ID in this Tally %d; the same bill under another ID %d (items, batches and quantities exactly the same: %d); not in this Tally at all %d" % (
+            len(mine), same_id, len(pairs), exact, loose))
+        r.found("CONFIRMED", "bill-id-changed", len(pairs), "bills that are in both but with different Tally IDs: a new sync would take them again as new bills")
+        r.found("UNCHECKED", "bill-not-in-this-tally", loose, "StockBook bills this Tally does not have under any ID")
+        self.same += pairs
+
     def bill_lines(self):
         r = self.r
         r.head("Purchase bill lines (only bills not changed since the last sync)")
@@ -732,7 +782,10 @@ class Audit:
         tried = (c.get("last-sync-time.txt") or [""])[0]
         r.say("Connector's own last attempt: %s" % (tried or "not known"))
         # A verdict only when the evidence leaves no other reading
-        if not c.get("found"):
+        if not auto and seen and last and seen > last + timedelta(hours=1):
+            verdict = "CONFIRMED", ("automatic sync is OFF in StockBook. The connector is alive (it checked in after the last sync), is told not to sync, "
+                                    "and stops without writing anything; StockBook keeps showing the old OK")
+        elif not c.get("found"):
             verdict = "UNCHECKED", "the connector's folder was not found on the Tally computer, so its log and last attempt are not known"
         elif not auto and (not tried or not last or tried[:16] <= (last + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M")):
             verdict = "CONFIRMED", "automatic sync is OFF in StockBook. The connector checks in, is told not to sync, and stops without writing anything; StockBook keeps showing the old OK"
@@ -757,7 +810,7 @@ class Audit:
             r.say("%s: %s" % (status, "; ".join("%s %d" % x for x in found) or "none"))
 
     def run(self):
-        for part in (self.scope, self.medicines, self.details, self.purchase_bills, self.bill_lines, self.costs, self.stock,
+        for part in (self.scope, self.medicines, self.details, self.purchase_bills, self.same_tally, self.bill_lines, self.costs, self.stock,
                      self.expiry, self.returns, self.links, self.sync, self.summary):
             part()
         return self.r

@@ -403,5 +403,28 @@ def test_a_period_tally_did_not_list_is_no_evidence_of_deletion(db, tmp_path):
     assert count(safe, "bill-gone-from-tally") == ("CHECKED, NONE", 0) and count(safe, "bill-outside-the-dates-read")[1] >= 1
 
 
+def test_the_same_bills_under_other_ids_are_paired(db, tmp_path):
+    """A company copied or rebuilt in Tally: every bill has another ID, the contents are the same. And the sync is off."""
+    if not PS:
+        pytest.skip("no PowerShell here")
+    _, d, _ = run_tally(tmp_path, ft.shop())
+    sb = compare.defaultdict(list)
+    for l in read_server(db).stdout.splitlines():
+        x = json.loads(l)
+        sb[x["k"]].append(x)
+    for k in ("head", "bill"):
+        for h in d[k]:
+            h["guid"] = h["guid"][:37] + "%08x" % (int(h["guid"][37:], 16) + 5000)
+    a = compare.Audit(sb, d, date(2026, 12, 28)).run()
+    safe = a.safe_text()
+    print(safe)
+    paired = count(safe, "bill-id-changed")
+    assert paired[0] == "CONFIRMED" and paired[1] >= 8 and "the same ID in this Tally 0" in safe
+    assert count(safe, "line-differs: qty") == ("CHECKED, NONE", 0)
+    assert "[CONFIRMED] ROOT CAUSE: automatic sync is OFF" in safe   # the connector's folder was not found here
+    for x in ("GARG", "AGENCY", "FREEMOL"):
+        assert x not in safe
+
+
 def test_excel_does_not_run_a_name():
     assert compare.cell("=1+1") == "'=1+1" and compare.cell("-4") == "-4" and compare.cell("@x") == "'@x"
