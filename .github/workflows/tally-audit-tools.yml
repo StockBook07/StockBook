@@ -30,6 +30,13 @@ jobs:
           $v = powershell -Version ${{ matrix.ps }} -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           Write-Output "version: $v"
           if ("$v" -notlike "${{ matrix.ps }}*") { exit 1 }
+      - name: Probe
+        if: matrix.ps == '2.0'
+        shell: cmd
+        run: |
+          echo . .\tools\tally-audit\tally-audit.ps1 > p.ps1
+          echo try { Read-Companies } catch { $_ ^| Out-String; $_.Exception.ToString(); $_.InvocationInfo.PositionMessage } >> p.ps1
+          powershell -Version 2 -NoProfile -ExecutionPolicy Bypass -File p.ps1 < nul
       - name: Tests
         shell: cmd
         run: |

@@ -211,7 +211,9 @@ function Out-Rec($rec) {
 function Why($e) {
     $m = $e.Exception.Message
     if ($m -like "TALLY_*" -or $m -like "BLOCKED*") { return $m }
-    return "ERROR " + $e.Exception.GetType().Name
+    $x = $e.Exception
+    while ($x.InnerException) { $x = $x.InnerException }
+    return "ERROR {0} line {1}" -f $x.GetType().Name, $e.InvocationInfo.ScriptLineNumber
 }
 
 # One part of the work: a problem in it is written down and the other parts go on
