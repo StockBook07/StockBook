@@ -27,8 +27,8 @@ need_ps = pytest.mark.skipif(not PS, reason="no PowerShell here")
 
 
 def ps(*args):
-    return subprocess.run([PS, *PS_ARGS, "-NoProfile", "-ExecutionPolicy", "Bypass", *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          text=True, encoding="utf-8", errors="replace", timeout=240)
+    return subprocess.run([PS, *PS_ARGS, "-NoProfile", "-ExecutionPolicy", "Bypass", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, encoding="utf-8", errors="replace", timeout=100)
 
 
 @pytest.fixture(scope="module")

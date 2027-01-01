@@ -186,7 +186,7 @@ function Json-Text([string]$s) {
 }
 
 function To-Json($v) {
-    if ($v -eq $null) { return "null" }
+    if ($null -eq $v) { return "null" }
     if ($v -is [string]) { return (Json-Text $v) }
     if ($v -is [bool]) { if ($v) { return "true" } else { return "false" } }
     if ($v -is [int] -or $v -is [long]) { return [string]$v }

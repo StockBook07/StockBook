@@ -39,7 +39,7 @@ jobs:
         run: |
           set PWSH=powershell.exe
           set PWSH_ARGS=-Version 2
-          python -m pytest -q -s tools/tally-audit/tests
+          python -m pytest -v --durations=5 tools/tally-audit/tests
       - name: The two .bat files start
         shell: cmd
         run: |
