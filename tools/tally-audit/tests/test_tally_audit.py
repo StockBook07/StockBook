@@ -379,9 +379,21 @@ def test_quick_test_with_two_companies_or_tally_closed(tmp_path):
 def test_quick_test_needs_the_word_go(tmp_path):
     f = one_company()
     s = ft.serve(f)
-    ps("-File", str(TOOL / "tally-quick-test.ps1"), "-TallyPort", str(s.server_address[1]), "-ResultDir", str(tmp_path / "x"))
+    t = tmp_path / "t.ps1"
+    t.write_text("""$global:said = 0
+function Read-Host($q) { $global:said++; if ($global:said -eq %s) { return ' GO ' }; return 'no' }
+. '%s' -TallyPort %d -ResultDir '%s'
+$code = [int](@(Quick-Main)[-1])
+Write-Output ("asked {0} code {1} requests {2}" -f $global:said, $code, $script:Requests)
+""" % ("%s", TOOL / "tally-quick-test.ps1", s.server_address[1], tmp_path / "x"))
+    body = t.read_text()
+    t.write_text(body % 99)
+    r = ps("-File", str(t))
+    assert "asked 20 code 3 requests 0" in r.stdout and not f.asked, r.stdout
+    t.write_text(body % 3)
+    r = ps("-File", str(t))
     s.shutdown()
-    assert not f.asked
+    assert "asked 3 code 0" in r.stdout and f.asked, r.stdout
 
 
 @pytest.mark.skipif(not PS or not os.environ.get("TRY_HTTPS"), reason="needs the internet (GitHub Actions)")

@@ -46,5 +46,5 @@ jobs:
         run: |
           cd tools\tally-audit
           echo. | call 2-Tally-Audit.bat | findstr /C:"Open Tally Prime" || exit /b 1
-          echo. | call Quick-Test.bat | findstr /C:"Type go" || exit /b 1
+          echo. | call Quick-Test.bat | findstr /C:"Tally quick test (read only" || exit /b 1
           echo. | call 3-Compare.bat | findstr /C:"STOPPED: the StockBook file" || exit /b 1

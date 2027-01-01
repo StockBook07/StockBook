@@ -139,8 +139,9 @@ function Open-Windows([string]$url) {
         $h = New-Object -ComObject WinHttp.WinHttpRequest.5.1
         $h.SetTimeouts(20000, 20000, 20000, 20000)
         $h.Open("GET", $url, $false)
-        $h.Option(9) = 0x0800
-        $h.Option(6) = $false
+        $set = [System.Reflection.BindingFlags]::SetProperty      # written like this for PowerShell 2.0
+        $null = [System.__ComObject].InvokeMember("Option", $set, $null, $h, [object[]]@(9, 0x0800))    # TLS 1.2 only
+        $null = [System.__ComObject].InvokeMember("Option", $set, $null, $h, [object[]]@(6, $false))    # no redirects
         $h.Send()
         return "works ($($h.Status))"
     } catch { return "no: " + (Inner-Text $_.Exception) }
