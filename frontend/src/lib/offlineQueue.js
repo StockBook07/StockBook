@@ -32,6 +32,7 @@ import { api } from "./api";
 import { phone } from "./phoneStore";
 import { writtenNow } from "./phoneClock";
 import { whoseToken } from "./loginToken";
+import { conflictOf, settled } from "./conflict";
 
 const ENTRY = "stockbook-offline-entry:";         // + key: one entry, with its owner and state
 const GONE = "stockbook-offline-gone:";           // + key: sent or removed (when), never to be shown or sent again
@@ -442,18 +443,28 @@ export async function noteMany(bodies, onStep = () => {}) {
 }
 
 let toldAt = 0;
-const entriesOf = (a) => (a.data?.log_ids ? a.data.log_ids.map(String) : [(a.url.match(/^\/logs\/([^/?]+)/) || [])[1]].filter(Boolean));
+const entriesOf = (a) => (a.data?.log_ids ? a.data.log_ids.map(String) : [(a.url.match(/^\/(?:logs|returns|customer-orders)\/([^/?]+)/) || [])[1]].filter(Boolean));
 const names = new Map(); // entry id -> medicine, from the lists shown, so a waiting change can say what it is about
 const aboutOf = (a) => { const ids = entriesOf(a); return ids.length === 1 ? names.get(ids[0]) || null : null; };
 const RESTARTING = [502, 503, 504];
 
 /** A change (tick, delete, quantity…): send it now, or keep it on the phone when there is no
- *  internet and send it later, in the same order. Returns the server's answer, or null when kept. */
-export async function sendOrKeep(method, url, data, params) {
-  const action = { method, url, data: data ?? null, params: params ?? null };
+ *  internet and send it later, in the same order. Returns the server's answer, or null when kept.
+ *  seen: what the person was looking at (conflict.js). about: what it is about, for the waiting list.
+ *  first: written on the phone BEFORE it is sent (money, orders, returns), so closing the app half-way loses nothing. */
+const onTheWay = new Map();
+export function sendOrKeep(method, url, data, params, more = {}) {
+  if (!more.first) return sendOrKeepOnce(method, url, data, params, more);
+  // Pressed twice: the second press is the first one again. Entered once more after the answer, it is a new one.
+  const text = JSON.stringify([owner?.key, method, url, data ?? null, params ?? null]);
+  if (!onTheWay.has(text)) onTheWay.set(text, sendOrKeepOnce(method, url, data, params, more).finally(() => onTheWay.delete(text)));
+  return onTheWay.get(text);
+}
+async function sendOrKeepOnce(method, url, data, params, { seen, about: said, first = false } = {}) {
+  const action = { method, url, data: data ?? null, params: params ?? null, ...(seen ? { seen } : {}) };
   const who = startWork();
-  if (!who) return (await api.request({ method, url, data, params, noRetry: true })).data; // nobody to keep it for
-  const about = aboutOf(action);
+  if (!who) return (await api.request({ method, url, data, params, seen, noRetry: true })).data; // nobody to keep it for
+  const about = said || aboutOf(action);
   const key = newKey(); // also sent along the first time: if only the answer gets lost, the server knows the change again
   const keepIt = async () => {
     const entry = { key, owner: who.tag, n: nextNumber(), action, about, saved_at: new Date().toISOString() };
@@ -470,14 +481,19 @@ export async function sendOrKeep(method, url, data, params) {
     flush().catch(() => {});
     return null;
   }
+  const early = first && (await writeDown([{ key, owner: who.tag, n: nextNumber(), action, about, saved_at: new Date().toISOString(), hold: Date.now() }])).stored;
   try {
-    const res = await api.request({ method, url, data, params, noRetry: true, asLogin: asLoginOf(who), changeKey: key });
+    const res = await api.request({ method, url, data, params, seen, noRetry: true, asLogin: asLoginOf(who), changeKey: key, ...(first ? { timeout: FORM_WAIT_MS } : {}) });
+    if (early) await forget(key);
     return res.data;
   } catch (err) {
+    const refused = (!err.switched && !isNetworkError(err) && outcomeOf(err, { action }) !== "stop")
+      || (loginOf(who) && !isNetworkError(err) && !RESTARTING.includes(err.response?.status));
+    if (early && refused) await forget(key); // the screen shows why
     if (loginOf(who) && !isNetworkError(err) && !RESTARTING.includes(err.response?.status)) throw err;
     if (!err.switched && !isNetworkError(err) && outcomeOf(err, { action }) !== "stop") throw err; // refused, whoever is here now
     const safe = await keepIt();
-    if (Date.now() - toldAt > 8000) {
+    if (first || Date.now() - toldAt > 8000) {
       toldAt = Date.now();
       toast(keptText({ why: loginOf(who) ? whyKept(err) : "switched", safe, who: who.tag.name }), { duration: safe ? 5000 : 12000 });
     }
@@ -543,7 +559,20 @@ export const failed = () => all().filter((e) => e.refused && isMine(e));
 export function retryFailed(key) {
   const item = find(key);
   if (!item?.refused || !isMine(item)) return false;
-  return patch(key, ({ refused, reason, status, failed_at, tries, conflict, ...entry }) => ({ ...entry, n: nextNumber() }));
+  return patch(key, ({ refused, reason, status, failed_at, tries, conflict, both, ask_admin, other, ...entry }) => ({
+    ...entry, n: nextNumber(), safe: false, checked: Date.now(), ...(other ? { send_key: newKey() } : {}) }));
+}
+
+/** A conflict, after the person looked at both values: "mine" sends the change again, "theirs" keeps what the other person
+ *  saved (the other fields of a form are still sent). True when something was put back in the queue. */
+export function settleConflict(key, choice) {
+  const item = find(key);
+  if (!item?.both || !isMine(item)) return false;
+  if (choice === "mine" && item.ask_admin) return false; // money: the server wouldn't take it either
+  const next = settled(item.action, item.both, choice);
+  if (!next) { removeFailed(key); return false; }
+  return patch(key, ({ refused, reason, status, failed_at, tries, conflict, both, ask_admin, ...entry }) => ({
+    ...entry, n: nextNumber(), safe: false, checked: Date.now(), action: { ...entry.action, data: entry.action.data === null ? null : next.data, seen: next.seen } }));
 }
 
 /** Remove a refused entry for good (only its maker can; the screen asks first). */
@@ -562,7 +591,9 @@ function refuse(key, err) {
   return patch(key, ({ hold, ...item }) => {
     const conflict = isConflict(item, status);
     const gone = conflict && status === 404;
-    return { ...item, refused: true, status, failed_at: new Date().toISOString(), ...(conflict ? { conflict: true } : {}),
+    const { fields: both, ask_admin } = conflictOf(err) || {};
+    const other = !!err?.response?.headers?.["x-stockbook-other-change"]; // its number already stands for something else
+    return { ...item, ...(both ? { both } : {}), ...(ask_admin ? { ask_admin } : {}), ...(other ? { other } : {}), refused: true, status, failed_at: new Date().toISOString(), ...(conflict ? { conflict: true } : {}),
       reason: gone ? (item.log_id ? "The entry was deleted before its photo arrived." : "The entry was deleted before this change arrived.") : reasonOf(err) };
   });
 }
@@ -637,7 +668,7 @@ async function sendPhoto(logId, blob, timeout, who, key) {
 /** Sends one waiting entry, only as the person who started the sending. Returns a remark for the person, if there is one. */
 async function send(item, who) {
   if (item.action) {
-    await api.request({ ...item.action, data: item.action.data ?? undefined, params: item.action.params ?? undefined, noRetry: true, timeout: HOLD_MS, asLogin: asLoginOf(who), changeKey: item.key });
+    await api.request({ ...item.action, data: item.action.data ?? undefined, params: item.action.params ?? undefined, noRetry: true, askConflict: false, timeout: HOLD_MS, asLogin: asLoginOf(who), changeKey: item.send_key || item.key, checked: !!item.checked });
     return null;
   }
   const hasPhoto = !!(item.photo || item.photo_kept);
@@ -717,6 +748,11 @@ async function makeSafe(who) {
   if (weak.length && await phone.putEntries(weak)) weak.forEach((e) => patch(e.key, { safe: true }));
 }
 
+// The server remembers for 400 days which changes it has done. An older one could be done twice, so a person looks first.
+const MAX_AGE_MS = 365 * 86400 * 1000;
+export const TOO_OLD = "This was written more than a year ago, so Stockbook can't tell whether it was already saved. It was NOT sent. Look in the book first: if it is missing, try again; if it is there, remove this entry.";
+const tooOld = (item) => { const at = item.checked || Date.parse(item.saved_at); return at > 0 && Date.now() - at > MAX_AGE_MS; };
+
 const MAX_SERVER_TRIES = 30; // about 7 minutes of retries every 15 s, or many app openings
 
 let flushing = false;
@@ -734,6 +770,10 @@ export async function flush() {
       if (!loginOf(who)) break; // logged out or switched while sending
       const item = load().find((e) => e.owner.key === who.tag.key && !isHeld(e) && (sure || !e.action));
       if (!item) break;
+      if (tooOld(item)) {
+        if (!refuse(item.key, { response: { status: 0, data: { detail: TOO_OLD } } })) break;
+        continue;
+      }
       let outcome = "sent";
       let error = null;
       let note = null;

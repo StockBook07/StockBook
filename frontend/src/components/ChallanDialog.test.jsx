@@ -2,8 +2,11 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 
-let mockPosts, mockLook;
-jest.mock("../lib/challan/readPhoto", () => ({ readChallanPhoto: () => {}, stopReading: () => {} }));
+let mockPosts, mockLook, mockDrafts, mockThere;
+jest.mock("../lib/challan/pending", () => ({
+  keepDraft: async (id, draft, supplier) => { mockDrafts.push([id, draft, supplier]); },
+  removeChallan: async () => { mockThere = false; }, stillPending: async () => mockThere,
+}));
 jest.mock("../lib/undo", () => ({ quickUndoToast: () => {} }));
 jest.mock("../lib/api", () => ({
   formatApiError: (d) => (d ? String(d) : ""),
@@ -24,14 +27,11 @@ const type = (n, v) => act(async () => {
   n.dispatchEvent(new Event("input", { bubbles: true }));
 });
 const saves = () => mockPosts.filter(([u]) => u === "/medicines/challan").map(([, b]) => b);
-const open = async (items) => {
-  await act(async () => { root.render(<ChallanDialog suppliers={[{ id: "s1", name: "Sample Pharma Agency" }]} onClose={() => { closed++; }} onSaved={() => { saved++; }} readPhoto={async () => ({ supplier: "SAMPLE PHARMA", items, photo: "data:," })} />); });
-  const input = el("challan-gallery");
-  Object.defineProperty(input, "files", { value: [new File(["x"], "a.jpg")] });
-  await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
-};
+const open = (items, draft) => act(async () => {
+  root.render(<ChallanDialog id="c1" work={{ id: "c1", draft, out: { supplier: "SAMPLE PHARMA", otherNames: [], items, photo: "data:," } }} suppliers={[{ id: "s1", name: "Sample Pharma Agency" }]} onClose={() => { closed++; }} onSaved={() => { saved++; }} />);
+});
 beforeEach(() => {
-  mockPosts = []; saved = 0; closed = 0;
+  mockPosts = []; mockDrafts = []; mockThere = true; saved = 0; closed = 0;
   mockLook = (b) => ({ supplier_id: null, companies: b.companies, items: b.names.map((n) => (n === "DOLO 650" ? { match: OLD, near: [], twin: false } : n === "DOLO-650" ? { match: null, near: [OLD], twin: true } : { match: null, near: [], twin: false })) });
   box = document.createElement("div"); document.body.appendChild(box); root = createRoot(box);
 });
@@ -50,7 +50,7 @@ test("shows old and new MRP, marks doubtful lines, and saves only what is ticked
   expect(saves()).toEqual([{ supplier_id: null, supplier_name: "SAMPLE PHARMA", printed_name: "", items: [
     { medicine_id: "m1", name: "DOLO 650", company: "", pack: "15", mrp: "33.50", replace: false, make_default: false },
     { medicine_id: null, name: "PAN 40", company: "", pack: "15", mrp: "155.00", replace: false, make_default: false }] }]);
-  expect([saved, closed]).toEqual([1, 1]);
+  expect([saved, closed, mockThere]).toEqual([1, 0, false]); // the page opens the next one
 });
 
 test("a nearly same name must be decided first", async () => {
@@ -98,6 +98,7 @@ test("a supplier found in the list is used; a nearly same one is asked about fir
   expect(el("challan-save").disabled).toBe(true);
   await click(button("Sample Pharma Agency"));
   expect(el("challan-supplier-ask")).toBeNull();
+  mockThere = true;
   await click(el("challan-save"));
   expect(saves()[1]).toMatchObject({ supplier_id: "s1", supplier_name: "", printed_name: "SAMPLE PHARMA" });
 });
@@ -114,4 +115,35 @@ test("replace the old one, or only change its default supplier", async () => {
   await click(button("Make Sample Pharma Agency default"));
   await click(el("challan-save"));
   expect(saves()[0].items.map((i) => [i.medicine_id, i.replace, i.make_default])).toEqual([["m1", true, false], ["m2", false, true]]);
+});
+
+test("closing keeps the challan and every change; opened again, the changes are there and the list is asked again", async () => {
+  await open([item("DOLO 650", "33.50"), item("PAN 4O", "155.00", ["name"])]);
+  await click(button("Keep in pending"));
+  expect([closed, mockDrafts]).toEqual([1, []]); // only looked at: nothing changed
+  await type(rows()[1].querySelector('[data-testid="challan-name"]'), "PAN 40");
+  await click(rows()[0].querySelector("input[type=checkbox]"));
+  await click(button("Keep in pending"));
+  expect(closed).toBe(2);
+  expect(saves()).toEqual([]);
+  const [[id, draft]] = mockDrafts;
+  expect(id).toBe("c1");
+
+  await act(async () => root.unmount()); root = createRoot(box);
+  const plain = mockLook;
+  // meanwhile PAN 40 was added with another challan, and DOLO's MRP changed
+  mockLook = (b) => ({ ...plain(b), items: b.names.map((n) => ({ match: n === "PAN 40" ? { id: "m7", name: "PAN 40", mrp: "150.00" } : { ...OLD, mrp: "31.00" }, near: [], twin: false })) });
+  await open([item("DOLO 650", "33.50"), item("PAN 4O", "155.00", ["name"])], JSON.parse(JSON.stringify(draft)));
+  expect(rows()[0].querySelector("input[type=checkbox]").checked).toBe(false);
+  expect(rows()[0].textContent).toContain("₹31.00");
+  await click(el("challan-save"));
+  expect(saves()[0].items.map((i) => [i.medicine_id, i.name])).toEqual([["m7", "PAN 40"]]);
+});
+
+test("a challan saved meanwhile in another tab is not saved twice", async () => {
+  await open([item("PAN 40", "155.00")]);
+  mockThere = false;
+  await click(el("challan-save"));
+  expect(saves()).toEqual([]);
+  expect(closed).toBe(1);
 });

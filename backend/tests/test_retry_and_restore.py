@@ -442,6 +442,6 @@ def test_the_new_step_adds_only_a_table(tmp_path, monkeypatch):
     server, _ = setup(tmp_path, monkeypatch)
     with TestClient(server.app):
         with server.open_db() as conn:
-            assert conn.execute("PRAGMA user_version").fetchone()[0] == migrations.STEPS[-1].version == 5
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == migrations.STEPS[-1].version == 6
             assert conn.execute("SELECT COUNT(*) FROM done_changes").fetchone()[0] == 0
             assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 0  # not enforced until old links are checked

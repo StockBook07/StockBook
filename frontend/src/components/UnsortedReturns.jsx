@@ -10,6 +10,7 @@ import { tallyKeys, focusStep } from "../lib/tally";
 import SupplierNameInput from "./SupplierNameInput";
 import { confirmQtyMrp } from "./ConfirmDialog";
 import { api, formatApiError } from "../lib/api";
+import { seenOf } from "../lib/conflict";
 import { smartMatch } from "../lib/search";
 import { fillPicked, fillDetails } from "../lib/returnFill";
 import { useVoiceBoxes } from "../lib/useVoiceBoxes";
@@ -121,14 +122,16 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
     try {
       const { data } = await api.put(`/returns/pool/${editing.id}`, {
         medicine_name: editing.medicine_name, company: editing.company || "", quantity: joinQty(editing.quantity, editing.pack), mrp: editing.mrp,
-      });
+      }, { seen: editing.seen });
       setItems((p) => p.map((i) => (i.id === data.id ? data : i)));
       setEditing(null);
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
   const remove = async (ids) => {
     try {
-      const { data } = await api.post("/returns/pool/delete", { ids });
+      const { data } = await api.post("/returns/pool/delete", {
+        ids, seen: Object.fromEntries(items.filter((i) => ids.includes(i.id)).map((i) => [i.id, seenOf(i, "quantity", "mrp")])),
+      });
       setItems((p) => p.filter((i) => !ids.includes(i.id)));
       setSelected((s) => { const n = new Set(s); ids.forEach((id) => n.delete(id)); return n; });
       quickUndoToast(ids.length === 1 ? "Removed" : `${ids.length} items removed`, data?.quick_undo, () => load());
@@ -237,7 +240,7 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
         className={`bg-white ${snap?.isDragging ? "shadow-lg rounded-xl ring-2 ring-[#0F766E]/40" : ""}`} data-testid={`pool-item-${i.id}`}>
         {editing?.id === i.id ? editRow : (
           <div className="flex items-start gap-2 px-3 py-2.5"
-            onDoubleClick={inBucket ? undefined : editOnDoubleClick(() => { const [qty, pack] = splitQty(i.quantity); setEditing({ ...i, quantity: qty, pack }); })}>
+            onDoubleClick={inBucket ? undefined : editOnDoubleClick(() => { const [qty, pack] = splitQty(i.quantity); setEditing({ ...i, quantity: qty, pack, seen: seenOf(i, "medicine_name", "company", "quantity", "mrp") }); })}>
             {isAdmin && (
               <span {...(prov?.dragHandleProps || {})} className="mt-0.5 text-[#B5B9B4] cursor-grab shrink-0" title="Drag to a supplier"><GripVertical size={16} /></span>
             )}
@@ -260,7 +263,7 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
                 <button type="button" onClick={() => assign([i.id], "")} title="Back to unsorted" data-testid={`pool-unsort-${i.id}`}
                   className="p-1.5 rounded-full text-[#5B6F6B] hover:bg-[#EAF3F1]"><X size={14} /></button>
               ) : (<>
-                <button type="button" onClick={() => { const [qty, pack] = splitQty(i.quantity); setEditing({ ...i, quantity: qty, pack }); }} title="Edit"
+                <button type="button" onClick={() => { const [qty, pack] = splitQty(i.quantity); setEditing({ ...i, quantity: qty, pack, seen: seenOf(i, "medicine_name", "company", "quantity", "mrp") }); }} title="Edit"
                   data-testid={`pool-edit-${i.id}`} className="p-1.5 rounded-full text-[#5B6F6B] hover:bg-[#EAF3F1]"><Pencil size={14} /></button>
                 <button type="button" onClick={() => remove([i.id])} title="Delete" data-testid={`pool-delete-${i.id}`}
                   className="p-1.5 rounded-full text-[#5B6F6B] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><Trash2 size={14} /></button>

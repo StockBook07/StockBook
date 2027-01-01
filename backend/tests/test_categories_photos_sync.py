@@ -26,6 +26,13 @@ def make_app(tmp_path, monkeypatch):
     return importlib.reload(server)
 
 
+def seen(**values):
+    """The header with what the person was looking at (see conflicts.py)."""
+    import json
+    from urllib.parse import quote
+    return {"X-Stockbook-Seen": quote(json.dumps(values))}
+
+
 def logins(c):
     a = {"Authorization": "Bearer " + c.post("/api/auth/login", json={"username": "papa", "password": "pw1234"}).json()["token"]}
     for u in ("ravi", "mohan"):

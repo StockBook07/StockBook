@@ -1,5 +1,7 @@
 import React, { startTransition, useEffect, useState, useCallback, useRef, useMemo } from "react";
+import { seenOf } from "../lib/conflict";
 import { useLiveRefresh } from "../lib/live";
+import { Link } from "react-router-dom";
 import AppShell from "../components/AppShell";
 import { undoToast } from "../lib/undo";
 import SupplierPicker from "../components/SupplierPicker";
@@ -7,7 +9,8 @@ import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
 import { Plus, Search, Upload, ClipboardPaste, Pencil, Trash2, X, FileUp, ReceiptText, CheckSquare, Copy, AlertTriangle } from "lucide-react";
 import CompanyInput from "../components/CompanyInput";
-import ChallanDialog from "../components/ChallanDialog";
+import AddChallans from "../components/AddChallans";
+import { useChallans } from "../lib/challan/pending";
 import { capFirst } from "../lib/text";
 import { editOnDoubleClick } from "../lib/dblclick";
 import { useFindParam } from "../lib/findParam";
@@ -23,6 +26,7 @@ export default function MedicineDatabase() {
   const [showForm, setShowForm] = useState(false);
   const [showPaste, setShowPaste] = useState(false);
   const [showChallan, setShowChallan] = useState(false);
+  const pendingChallans = useChallans().list.length;
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({ name: "", company: "", default_supplier_id: "", other_supplier_ids: [], pack: "", mrp: "", salt: "", h1: false });
   const [mrps, setMrps] = useState([]); // MRP history of the medicine being edited (newest first)
@@ -281,12 +285,12 @@ export default function MedicineDatabase() {
     const { salt, h1, ...rest } = form;
     const body = { ...rest, default_supplier_id: form.default_supplier_id || null };
     const saltChanged = (salt || "").trim() !== (editing?.salt || "") || !!h1 !== !!editing?.h1;
-    const saveSalt = (id) => (saltChanged ? api.put("/medicines-salt", { medicine_id: id, salt: salt || "", h1 }) : Promise.resolve());
+    const saveSalt = (id) => (saltChanged ? api.put("/medicines-salt", { medicine_id: id, salt: salt || "", h1 }, editing ? { seen: seenOf(editing, "salt", "h1") } : undefined) : Promise.resolve());
     try {
       if (editing) {
         // Change the row where it is (it doesn't jump to another place in the list)
         await saveSalt(editing.id);
-        const { data } = await api.put(`/medicines/${editing.id}`, body);
+        const { data } = await api.put(`/medicines/${editing.id}`, body, { seen: seenOf(editing, "name", "company", "default_supplier_id", "other_supplier_ids", "pack", "mrp") });
         data.salt = (salt || "").trim().split(/\s+/).join(" "); data.h1 = !!h1;
         setMedicines((list) => list.map((x) => (x.id === editing.id ? { ...x, ...data } : x)));
         refreshCounts();
@@ -313,13 +317,13 @@ export default function MedicineDatabase() {
 
   const remove = async (id) => {
     try {
-      const { data } = await api.delete(`/medicines/${id}`);
+      const { data } = await api.delete(`/medicines/${id}`, { seen: seenOf(medicines.find((x) => x.id === id), "name", "company", "default_supplier_id", "other_supplier_ids", "pack", "mrp") });
       deletedToast(1, data.undo_token);
       setMedicines((list) => list.filter((x) => x.id !== id));
       setTotal((t) => Math.max(0, t - 1));
       setSelected((sel) => { if (!sel.has(id)) return sel; const n = new Set(sel); n.delete(id); return n; });
       refreshCounts();
-    } catch { toast.error("Failed"); }
+    } catch (err) { toast.error(err.keptTheirs ? err.response.data.detail : "Failed"); if (err.keptTheirs) quietReload(); }
   };
 
   const uploadFile = async (e) => {
@@ -469,6 +473,11 @@ loading ? (
             >
               <ReceiptText size={16} /> Add from challan
             </button>
+            {pendingChallans > 0 && (
+              <Link to="/admin/challans" data-testid="pending-challans-btn" className="pill-btn inline-flex items-center gap-2 px-5 py-2.5 border border-[#E3BE62] bg-[#FFF8E6] text-sm font-medium text-[#7A5A10]">
+                Pending challans <span className="px-2 rounded-full bg-[#B04A3A] text-white tabular-nums">{pendingChallans}</span>
+              </Link>
+            )}
             <button
               data-testid="import-paste-btn"
               onClick={() => setShowPaste(true)}
@@ -946,7 +955,7 @@ loading ? (
         </div>
       )}
 
-      {showChallan && <ChallanDialog suppliers={suppliers} onClose={() => setShowChallan(false)} onSaved={load} />}
+      {showChallan && <AddChallans onClose={() => setShowChallan(false)} />}
       {showPaste && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#1A2E2C]/40 backdrop-blur-sm px-4">
           <div className="bg-white rounded-3xl border border-[#D9E6E3] max-w-2xl w-full p-8">

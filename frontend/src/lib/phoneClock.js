@@ -22,6 +22,12 @@ export function serverSaid(dateLine) {
   try { localStorage.setItem(KEY, JSON.stringify(last)); } catch { /* phone full: kept while the app is open */ }
 }
 
+/** The shop's day now (India), by the server's clock where it is known: for money written without internet. */
+export function shopDay() {
+  const off = last?.server && last?.phone ? Date.parse(last.server) - Date.parse(last.phone) : 0;
+  return new Date(Date.now() + off + 330 * 60 * 1000).toISOString().slice(0, 10);
+}
+
 /** The times that go with an entry written now. */
 export function writtenNow() {
   const t = { noted_at: new Date().toISOString() };

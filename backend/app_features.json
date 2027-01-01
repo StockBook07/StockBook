@@ -28,7 +28,8 @@
         { "title": "Urgent items ring", "text": "Mark an item urgent and the owner’s phone rings straight away." },
         { "title": "No double entries", "text": "Warns you if the same medicine is already on today’s list." },
         { "title": "Works without internet", "text": "Items are kept on the phone and sent when the net is back." },
-        { "title": "Nothing gets lost offline", "text": "See what is waiting, sent or not accepted on your phone. Late entries keep the time and day they were written.", "new": true }
+        { "title": "Nothing gets lost offline", "text": "See what is waiting, sent or not accepted on your phone. Late entries keep the time and day they were written.", "new": true },
+        {"title": "Two people, one list", "text": "If two people change the same thing at the same time, both values are shown and you choose. Nothing is overwritten silently.", "new": true}
       ]
     },
     {
@@ -99,7 +100,8 @@
         { "title": "Two-way Tally link", "text": "Stock, batches and expiry come in from Tally. New medicines and purchase orders go back." },
         { "title": "Know when Tally stops", "text": "A clear warning on the home screen if nothing has come from Tally for a day.", "new": true },
         { "title": "Bring your list from Marg or Busy", "text": "Import items, suppliers and purchase rates from an Excel file made in Marg, Busy or any software.", "new": true },
-        { "title": "Medicines from a challan photo", "text": "Take a photo of a printed challan or bill. Check the list, press Save, and the medicines are in your database under that supplier.", "new": true }
+        { "title": "Medicines from a challan photo", "text": "Take a photo of a printed challan or bill. Check the list, press Save, and the medicines are in your database under that supplier.", "new": true },
+        { "title": "Many challans at once", "text": "Add all of the day's challan photos together and keep working while they are read. Challans you have not checked yet wait in Pending.", "new": true }
       ]
     },
     {
@@ -133,7 +135,7 @@
         { "title": "Hindi if you like", "text": "Each phone can show the app in Hindi or English. Your staff choose what is easy for them.", "new": true },
         { "title": "First-day guide for staff", "text": "New staff see 4 simple screens the first time they open the app. Show it again any time from Help.", "new": true },
         { "title": "Bigger letters", "text": "Each phone can pick small, normal, large or extra large text. Everything still fits the screen.", "new": true },
-        { "title": "Works without internet", "text": "Lists open from the copy on the phone. Notes, ticks and deletes made offline are sent when the internet is back.", "new": true }
+        { "title": "Works without internet", "text": "Lists open from the copy on the phone. Notes, returns, customer orders and credit entries made offline are sent when the net is back.", "new": true }
       ]
     }
   ],
