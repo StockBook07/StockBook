@@ -189,16 +189,23 @@ def salt_key(salt: str) -> str:
 
 
 # ---------- Tally data coming in ----------
+def keeps_bill_discount(conn: sqlite3.Connection) -> bool:
+    """False only while this shop's database update (step 4) was refused: it then works on the old structure."""
+    return any(r[1] == "bill_discount" for r in conn.execute("PRAGMA table_info(purchase_lines)"))
+
+
 def save_purchase_lines(conn: sqlite3.Connection, bill, key_fn, gentle_rest=None):
     """Every batch line of a Tally purchase bill (replaced when the bill comes again, e.g. edited)."""
     if not getattr(bill, "lines", None):
         return
     conn.execute("DELETE FROM purchase_lines WHERE bill_key = ?", (bill.key,))
+    off = float(getattr(bill, "discount", 0) or 0)
+    more = ", bill_discount" if keeps_bill_discount(conn) else ""
     conn.executemany(
-        "INSERT INTO purchase_lines (bill_key, line, date, party, item, item_key, batch, expiry, qty, free_qty, unit, rate, amount)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO purchase_lines (bill_key, line, date, party, item, item_key, batch, expiry, qty, free_qty, unit, rate, amount"
+        f"{more}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?{', ?' if more else ''})",
         [(bill.key, i, bill.date, bill.party, ln["item"], key_fn(ln["item"]), ln["batch"], ln["expiry"],
-          ln["qty"], ln["free_qty"], ln["unit"], ln["rate"], ln["amount"]) for i, ln in enumerate(bill.lines)])
+          ln["qty"], ln["free_qty"], ln["unit"], ln["rate"], ln["amount"], *((off,) if more else ())) for i, ln in enumerate(bill.lines)])
 
 
 def note_company(conn: sqlite3.Connection, company: str, last_bill: str = ""):

@@ -41,6 +41,7 @@ class PurchaseBill:
     alter_id: int = 0  # Tally's change counter for the voucher (grows with every new/edited voucher)
     # One per batch line: {item, batch, expiry (YYYY-MM-DD or ""), qty, free_qty, unit, rate, amount}
     lines: List[dict] = field(default_factory=list)
+    discount: float = 0.0  # discount on the whole bill, in percent of its items (0 when Tally didn't send the ledgers)
 
 
 _NUM = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
@@ -117,6 +118,33 @@ def _bill_lines(el: ET.Element) -> List[dict]:
                           "qty": qty, "free_qty": max(0.0, qty - paid), "unit": unit, "rate": rate,
                           "amount": abs(tally_number(_text(b.find("AMOUNT")) or _text(inv.find("AMOUNT"))))})
     return lines
+
+
+_DISCOUNT = re.compile(r"disc|scheme|rebate", re.I)
+_TAX = re.compile(r"gst|\bvat\b|\btax\b|cess", re.I)
+
+
+def _bill_discount(el: ET.Element, party: str) -> float:
+    """The discount ledger at the foot of a bill, in percent of the items' total. The items are entered on the other
+    side of the books than a discount received, so their amounts have opposite signs."""
+    items = 0.0
+    for tag in ("ALLINVENTORYENTRIES.LIST", "INVENTORYENTRIES.LIST"):
+        items += sum(tally_number(_text(inv.find("AMOUNT"))) for inv in el.findall(tag))
+    off = 0.0
+    for tag in ("LEDGERENTRIES.LIST", "ALLLEDGERENTRIES.LIST"):
+        rows = el.findall(tag)
+        for row_ in rows:
+            name = _text(row_.find("LEDGERNAME"))
+            if (name == party or _text(row_.find("ISPARTYLEDGER")).lower() == "yes"
+                    or _TAX.search(name) or not _DISCOUNT.search(name)):
+                continue
+            off += tally_number(_text(row_.find("AMOUNT")))
+        if rows:
+            break  # the same ledgers can be listed under both names
+    if not items or not off:
+        return 0.0
+    percent = -100 * off / items
+    return round(percent, 4) if 0 < percent < 50 else 0.0
 
 
 def _to_utf8(raw: bytes) -> bytes:
@@ -241,7 +269,8 @@ def _bill_from(el: ET.Element) -> Optional["PurchaseBill"]:
     number = _text(el.find("VOUCHERNUMBER"))
     alter = _text(el.find("ALTERID"))
     return PurchaseBill(key=guid or f"{date}|{number}|{party}", date=date, party=party, items=items,
-                        alter_id=int(alter) if alter.isdigit() else 0, lines=_bill_lines(el))
+                        alter_id=int(alter) if alter.isdigit() else 0, lines=_bill_lines(el),
+                        discount=_bill_discount(el, party))
 
 
 def parse_tally_stream(stream, limit: int = 0, extra: Optional[dict] = None):

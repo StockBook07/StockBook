@@ -76,7 +76,9 @@ export default function RatesSheet({ item, suppliers, listed = [], onClose, onAd
                     </div>
                     <div className="mt-1 text-sm text-[#1A2E2C]">
                       <b>₹{rupees(r.rate)}</b>
-                      {r.scheme && <> · scheme <b>{r.scheme}</b> = ₹{rupees(r.effective)} each</>}
+                      {r.scheme && <> · scheme <b>{r.scheme}</b></>}
+                      {r.discount > 0 && <> · less <b>{r.discount}%</b></>}
+                      {(r.scheme || r.discount > 0) && <> = ₹{rupees(r.effective)} each</>}
                     </div>
                     <div className="text-xs text-[#5B6F6B]">{r.source === "tally" ? "Tally bill" : "Typed"} · {shortDate(r.date)}</div>
                   </div>
