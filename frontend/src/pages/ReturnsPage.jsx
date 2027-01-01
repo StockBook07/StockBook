@@ -26,6 +26,7 @@ import CompanyInput from "../components/CompanyInput";
 import { editOnDoubleClick } from "../lib/dblclick";
 import { useFindParam } from "../lib/findParam";
 import ReturnLinksSheet from "../components/ReturnLinksSheet";
+import { addMoney, paise } from "../lib/money";
 import { useVoiceBoxes } from "../lib/useVoiceBoxes";
 import { groupReturns, NO_SUPPLIER } from "../lib/returnGroups";
 
@@ -49,8 +50,8 @@ function mrpValue(mrp) {
   const n = parseFloat(String(mrp || "").replace(/,/g, "").replace(/[^\d.]/g, ""));
   return Number.isFinite(n) ? n : 0;
 }
-const lineAmount = (r) => qtyCount(r.quantity) * mrpValue(r.mrp);
-const listTotal = (items) => items.reduce((sum, r) => sum + lineAmount(r), 0);
+const lineAmount = (r) => paise(qtyCount(r.quantity) * mrpValue(r.mrp)) / 100;
+const listTotal = (items) => addMoney(items.map(lineAmount));
 const money = (n) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /** Small add-row at the bottom of a supplier's card: keeps adding to that party. */

@@ -7,6 +7,7 @@
 """
 import conflicts
 import entry_times
+import money as exact
 import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -61,8 +62,7 @@ def clean_phone(p: str) -> str:
 def money(x: float) -> str:
     """12345.5 -> "12,345.50"; 500 -> "500" (Indian grouping)."""
     neg = x < 0
-    x = abs(round(x, 2))
-    whole, frac = int(x), round((x - int(x)) * 100)
+    whole, frac = divmod(abs(exact.paise(x)), 100)
     s = str(whole)
     if len(s) > 3:
         head, tail = s[:-3], s[-3:]
@@ -110,17 +110,18 @@ def make_router(d) -> APIRouter:
         return dict(c)
 
     def _balances(conn, cid: Optional[str] = None):
-        q = ("SELECT c.*, COALESCE(SUM(CASE e.kind WHEN 'gave' THEN e.amount ELSE -e.amount END), 0) AS balance,"
+        q = ("SELECT c.*, COALESCE(SUM(CASE e.kind WHEN 'gave' THEN {p} ELSE -{p} END), 0) AS balance,"
              " MAX(e.date) AS last_date, COUNT(e.id) AS entries,"
              " MAX(CASE WHEN e.kind = 'got' THEN e.date END) AS last_paid"
              " FROM credit_customers c LEFT JOIN credit_entries e ON e.customer_id = c.id")
+        q = q.replace("{p}", exact.SQL_PAISE.format("e.amount"))  # in whole paise: fractions never add up to a wrong paisa
         if cid:
             return conn.execute(q + " WHERE c.id = ? GROUP BY c.id", (cid,)).fetchone()
         return conn.execute(q + " GROUP BY c.id").fetchall()
 
     def _out(x) -> dict:
         o = dict(x)
-        o["balance"] = round(o["balance"] or 0, 2)
+        o["balance"] = exact.rupees(o["balance"])
         return o
 
     def _detail(conn, cid: str) -> dict:
@@ -131,17 +132,18 @@ def make_router(d) -> APIRouter:
         return c
 
     def _day(s: Optional[str]) -> str:
+        today = entry_times.shop_now().date().strftime("%Y-%m-%d")
         if not s:
-            return entry_times.shop_now().date().strftime("%Y-%m-%d")
-        try:
-            return datetime.strptime(s[:10], "%Y-%m-%d").strftime("%Y-%m-%d")
+            return today
+        try:  # a day that hasn't come yet is a phone with a wrong clock: money is never dated ahead
+            return min(datetime.strptime(s[:10], "%Y-%m-%d").strftime("%Y-%m-%d"), today)
         except ValueError:
             raise HTTPException(status_code=400, detail="Date must look like 2026-12-31")
 
     def _new_entry(conn, user: dict, c, kind: str, amount: Optional[float], note: str, date: Optional[str]):
         if kind not in ("gave", "got"):
             raise HTTPException(status_code=400, detail="Choose Gave on credit or Got payment")
-        amount = round(amount or 0, 2)
+        amount = exact.round_to(amount)
         if not (0 < amount <= MAX_AMOUNT):
             raise HTTPException(status_code=400, detail="Type the amount, e.g. 450")
         day = _day(date)
@@ -158,7 +160,7 @@ def make_router(d) -> APIRouter:
         people = [_out(x) for x in _balances(conn)]
         people.sort(key=lambda c: (c["balance"] <= 0, -c["balance"], c["name"].lower()))
         due = [c for c in people if c["balance"] > 0]
-        return {"customers": people, "total_due": round(sum(c["balance"] for c in due), 2), "owing": len(due)}
+        return {"customers": people, "total_due": exact.rupees(sum(exact.paise(c["balance"]) for c in due)), "owing": len(due)}
 
     @r.get("/credit/customers/{cid}")
     def one_customer(cid: str, _: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):

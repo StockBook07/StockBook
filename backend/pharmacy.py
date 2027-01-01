@@ -15,6 +15,7 @@
 import conflicts
 import entry_times
 import json
+import money
 import re
 import sqlite3
 import tally_choice
@@ -823,7 +824,7 @@ def make_router(d) -> APIRouter:
             if x["supplier_id"] in out:
                 o = out[x["supplier_id"]]
                 o["credit_pending"].append(dict(x))
-                o["credit_value"] += d["return_value"](x["mrp"], x["quantity"])
+                o["credit_value"] = money.rupees(money.paise(o["credit_value"]) + money.line_paise(x["mrp"], x["quantity"]))
         rows = [o for o in out.values() if o["due"] or o["credit_pending"]]
         rows.sort(key=lambda o: (-abs(o["due"] or 0), d["natural_key"](o["name"])))
         updated = conn.execute("SELECT MAX(updated_at) FROM supplier_dues WHERE company = ?", (current_company(conn),)).fetchone()[0]

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
+import { addMoney } from "../lib/money";
 import { Download, ChevronDown, ChevronRight, Check } from "lucide-react";
 import { PageHeader, Card, Tabs, lightBtn, primaryBtn, input, shortDate, downloadCsv, money } from "../components/PageBits";
 
@@ -110,8 +111,8 @@ function Suppliers() {
     .catch((err) => toast.error(formatApiError(err.response?.data?.detail))), []);
   useEffect(() => { load(); }, [load]);
   const rows = data?.suppliers || [];
-  const totalDue = rows.reduce((s, x) => s + Math.abs(x.due || 0), 0);
-  const totalCredit = rows.reduce((s, x) => s + x.credit_value, 0);
+  const totalDue = addMoney(rows.map((x) => Math.abs(x.due || 0)));
+  const totalCredit = addMoney(rows.map((x) => x.credit_value));
   return (
     <>
       <p className="mb-4 text-sm text-[#5B6F6B] max-w-3xl">

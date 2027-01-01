@@ -3,6 +3,7 @@ import AppShell from "../components/AppShell";
 import MedicineAutocomplete from "../components/MedicineAutocomplete";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
+import { addMoney } from "../lib/money";
 import { Undo2, Check, EyeOff, Plus, Download, AlertTriangle } from "lucide-react";
 import { rangeIds } from "../lib/range";
 import { PageHeader, Card, Field, input, primaryBtn, lightBtn, shortDate, todayStr, downloadCsv, money } from "../components/PageBits";
@@ -65,7 +66,7 @@ export default function Expiry() {
   const all = items.length > 0 && chosen.length === items.length;
   const today = todayStr();
   const expired = items.filter((x) => x.expiry < today);
-  const value = (list) => list.reduce((s, x) => s + (x.rate || 0) * (x.qty ?? x.bought_qty ?? 0), 0);
+  const value = (list) => addMoney(list.map((x) => (x.rate || 0) * (x.qty ?? x.bought_qty ?? 0)));
 
   const mark = async (action, list = chosen) => {
     const keys = list.map((x) => x.key);

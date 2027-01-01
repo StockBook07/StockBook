@@ -9,6 +9,7 @@ How it works (only the Stockbook owner sees this):
 - The owner's own shop (on the HQ) reads photos directly, with no limit.
 """
 import base64
+import entry_times
 import json
 import os
 import secrets
@@ -253,7 +254,7 @@ def make_router(d) -> APIRouter:
 
     def _state(conn) -> dict:
         s = get_settings(conn, KEYS)
-        this = datetime.now().strftime("%Y-%m")
+        this = entry_times.shop_now().strftime("%Y-%m")
         month = _json(s["notebook_month"], {})
         return {"key": s["gemini_key"] or "", "model": s["gemini_model"] or "", "this_month": this,
                 "month_photos": month.get("photos", 0) if month.get("month") == this else 0,
@@ -443,13 +444,13 @@ def make_router(d) -> APIRouter:
         except HTTPException as e:
             failed = e
         if read:
-            now = datetime.now().isoformat(timespec="minutes")
+            now = entry_times.shop_now().isoformat(timespec="minutes")
             conn.execute("UPDATE hq_shops SET used = ?, month = ?, last_used = ? WHERE code = ?",
                          (v["used"] + read, st["this_month"], now, row["code"]))
             conn.commit()
         if failed is not None:
             if failed.status_code == 400:  # a problem with the owner's key: tell the owner, not the shop
-                put_settings(conn, {"hq_last_error": f"{datetime.now():%d %b %H:%M}: {failed.detail}"})
+                put_settings(conn, {"hq_last_error": f"{entry_times.shop_now():%d %b %H:%M}: {failed.detail}"})
                 conn.commit()
                 raise HTTPException(status_code=503, detail=GENERIC_FAIL)
             raise failed
@@ -493,7 +494,7 @@ def make_router(d) -> APIRouter:
             raise HTTPException(status_code=400, detail="Choose a plan")
         code = new_code()
         conn.execute("INSERT INTO hq_shops (code, name, phone, plan, created_at) VALUES (?, ?, ?, ?, ?)",
-                     (code, name, _clean(p.phone, 20), p.plan, datetime.now().isoformat(timespec="minutes")))
+                     (code, name, _clean(p.phone, 20), p.plan, entry_times.shop_now().isoformat(timespec="minutes")))
         log(conn, admin, "Added a shop to a plan", f"{name}: {_plan(st, p.plan)['name']}")
         return {"code": code, **_view(conn, _state(conn), request)}
 

@@ -41,6 +41,7 @@ from typing import List, Optional, Sequence
 
 import bcrypt
 import isolation
+import money
 isolation.install()  # restore / test copy: no internet, no background jobs
 import jwt
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, Response, UploadFile, File, Form
@@ -2712,7 +2713,7 @@ def master_shop_backup(sid: int, m: dict = Depends(require_master)):
     data = _full_backup_zip(shop_id=sid)
     master_log(m, "Downloaded a shop's backup", s["name"])
     safe = re.sub(r"[^A-Za-z0-9]+", "-", s["name"]).strip("-")[:40] or f"shop-{sid}"
-    name = f"stockbook-{safe}-{datetime.now():%Y-%m-%d_%H%M}.zip"
+    name = f"stockbook-{safe}-{entry_times.shop_now():%Y-%m-%d_%H%M}.zip"
     return Response(content=data, media_type="application/zip",
                     headers={"Content-Disposition": f"attachment; filename={name}"})
 
@@ -6037,10 +6038,8 @@ class ReturnStatusIn(BaseModel):
 
 def _clean_mrp(v: Optional[str]) -> str:
     v = (v or "").strip().replace("₹", "").replace(",", "").strip()
-    try:
-        return f"{float(v):.2f}" if v else ""
-    except ValueError:
-        return v[:20]
+    price = money.typed_price(v)
+    return f"{money.round_to(price):.2f}" if price is not None else v[:20]
 
 
 def clean_company(v: Optional[str]) -> str:
@@ -8549,7 +8548,7 @@ def backup_download(request: Request, conn: sqlite3.Connection = Depends(get_db,
     except BackupLockBroken as e:
         raise HTTPException(status_code=409, detail=str(e))
     _put_settings(conn, {"backup_last_download": datetime.now(timezone.utc).isoformat()})
-    name = f"stockbook-full-backup-{datetime.now():%Y-%m-%d_%H%M}.zip" + (backup_lock.SUFFIX if locked else "")
+    name = f"stockbook-full-backup-{entry_times.shop_now():%Y-%m-%d_%H%M}.zip" + (backup_lock.SUFFIX if locked else "")
     return Response(content=data, media_type="application/octet-stream" if locked else "application/zip",
                     headers={"Content-Disposition": f"attachment; filename={name}", "Cache-Control": "no-store",
                              "X-Stockbook-Locked": "1" if locked else "0"})
@@ -8841,11 +8840,11 @@ def run_gmail_backup(actor: Optional[dict] = None) -> dict:
                 data, locked = _lock_if_set(conn, data)
         except BackupLockBroken as e:
             with open_db() as conn:
-                _put_settings(conn, {"gbackup_error": f"{datetime.now():%d %b %H:%M}: {e}"[:400]})
+                _put_settings(conn, {"gbackup_error": f"{entry_times.shop_now():%d %b %H:%M}: {e}"[:400]})
             raise
-        name = f"stockbook-backup-{datetime.now():%Y-%m-%d}.zip" + (backup_lock.SUFFIX if locked else "")
+        name = f"stockbook-backup-{entry_times.shop_now():%Y-%m-%d}.zip" + (backup_lock.SUFFIX if locked else "")
         body = ("Stockbook backup — all data" + (" and medicine photos" if with_photos else " (photos left out: too big for Gmail)")
-                + f", made {datetime.now():%d %b %Y %H:%M}."
+                + f", made {entry_times.shop_now():%d %b %Y %H:%M}."
                 + (" It is locked with your shop's backup password." if locked else "") + "\n\n"
                 "To put it back: download the attached file, then in Stockbook open Settings > Backups > "
                 "Restore from a backup file and choose it" + (" (it asks for the backup password)" if locked else "")
@@ -8856,7 +8855,7 @@ def run_gmail_backup(actor: Optional[dict] = None) -> dict:
         except Exception as e:
             msg = str(e) or e.__class__.__name__
             with open_db() as conn:
-                _put_settings(conn, {"gbackup_error": f"{datetime.now():%d %b %H:%M}: {msg}"[:400]})
+                _put_settings(conn, {"gbackup_error": f"{entry_times.shop_now():%d %b %H:%M}: {msg}"[:400]})
             raise RuntimeError(msg)
         with open_db() as conn:
             _put_settings(conn, {"gbackup_last_ok": datetime.now(timezone.utc).isoformat(), "gbackup_error": "",
@@ -8891,7 +8890,7 @@ def _gbackup_shop():
     try:
         with open_db() as conn:
             st = _get_settings(conn, GBACKUP_KEYS)
-        if _gbackup_due(st, datetime.now()) and all(_gbackup_creds(st)):
+        if _gbackup_due(st, entry_times.utc_now().astimezone(entry_times.SHOP_ZONE)) and all(_gbackup_creds(st)):
             run_gmail_backup()
     except Exception as e:
         logger.warning("Gmail backup failed (shop %s): %s", shops.current(), e)
@@ -9689,12 +9688,7 @@ def _note_on_board(conn, user, medicine_id, name, quantity, category):
 
 
 def _return_value(mrp, quantity) -> float:
-    try:
-        price = float(re.sub(r"[^\d.]", "", mrp or "") or 0)
-    except ValueError:
-        price = 0.0
-    m = re.match(r"\s*(\d+)", quantity or "")
-    return price * (int(m.group(1)) if m else 1)
+    return money.rupees(money.line_paise(mrp, quantity))
 
 
 def _check_agent_key(conn, request: Request):

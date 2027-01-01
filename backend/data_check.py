@@ -4,6 +4,8 @@ numbers or other content, so the result can be shared.
 
 Nothing here repairs or deletes: what to do with a broken link is decided by a person first. SQLite's own foreign keys
 stay off until every shop's report is clean, because switching them on would refuse ordinary work on old records."""
+import money
+import re
 import sqlite3
 from pathlib import Path
 from typing import List, NamedTuple, Optional
@@ -86,9 +88,35 @@ def report(conn: sqlite3.Connection, links=SHOP_LINKS, photos: Optional[Path] = 
                        f'AND NOT EXISTS (SELECT 1 FROM "{k.to}" b WHERE b.{k.to_column} = a.{k.column})')
         if n:
             out["deleted_since" if k.keeps_name else "broken"][f"{k.table}.{k.column} -> {k.to}"] = n
+    out["money"] = money_check(conn)
     if photos is not None and "photo" in cols.get("logs", ()):
         out["photos_missing"] = sum(not (photos / Path(r[0]).name).is_file()
                                     for r in conn.execute("SELECT photo FROM logs WHERE photo IS NOT NULL AND photo != ''"))
+    return out
+
+
+def money_check(conn: sqlite3.Connection) -> dict:
+    """Old sums (fractions) next to the new ones (whole paise). Reads only; what differs is counted, never changed."""
+    tables, out = set(_tables(conn)), {}
+    if "credit_entries" in tables:
+        old, whole, odd, customers = {}, {}, 0, 0
+        for cid, kind, amount in conn.execute("SELECT customer_id, kind, amount FROM credit_entries"):
+            sign, a = (1 if kind == "gave" else -1), amount if isinstance(amount, (int, float)) else 0
+            odd += money.dec(a) * 100 % 1 != 0 or a is not amount
+            old[cid], whole[cid] = old.get(cid, 0.0) + sign * a, whole.get(cid, 0) + sign * money.paise(a)
+        customers = sum(money.paise(round(old[c], 2)) != whole[c] for c in old)
+        out["credit book"] = {"amounts": _one(conn, "SELECT COUNT(*) FROM credit_entries"), "not in whole paise": odd, "balances that differ": customers,
+                              "total differs by paise": abs(sum(whole.values()) - money.paise(round(sum(old.values()), 2)))}
+    if "returns" in tables:
+        n = unread = part = 0
+        for mrp, qty in conn.execute("SELECT mrp, quantity FROM returns"):
+            n += 1
+            unread += bool((mrp or "").strip()) and money.typed_price(mrp) is None
+            part += bool(re.match(r"\s*\d+\.\d*[1-9]", qty or ""))
+        out["returns"] = {"items": n, "price not a number": unread, "quantity with a fraction (was counted without it)": part}
+    if "purchase_lines" in tables:
+        out["purchase lines"] = {"lines": _one(conn, "SELECT COUNT(*) FROM purchase_lines"),
+                                 "amount not in whole paise": sum(money.dec(r[0]) * 100 % 1 != 0 for r in conn.execute("SELECT amount FROM purchase_lines WHERE amount IS NOT NULL"))}
     return out
 
 
@@ -103,6 +131,8 @@ def lines(title: str, r: dict) -> List[str]:
         out.append("   points to something deleted since, name kept (normal): " + "; ".join(f"{k}: {n}" for k, n in r["deleted_since"].items()))
     if r["no_id"]:
         out.append("   records without an id: " + "; ".join(f"{k}: {n}" for k, n in r["no_id"].items()))
+    for what, n in r.get("money", {}).items():
+        out.append(f"   money, {what}: " + ", ".join(f"{k} {v}" for k, v in n.items()))
     if r["photos_missing"]:
         out.append(f"   entries whose photo file is missing: {r['photos_missing']}")
     return out
