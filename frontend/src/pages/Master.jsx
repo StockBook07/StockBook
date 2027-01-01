@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Crown, Store, Sparkles, Server, UserCog, LogOut, KeyRound, Smartphone, Mail, Download, Monitor, MessageSquare } from "lucide-react";
+import { Crown, Store, Sparkles, Server, UserCog, LogOut, KeyRound, Smartphone, Mail, Download, Monitor, MessageSquare, Fingerprint } from "lucide-react";
 import { api, API, formatApiError } from "../lib/api";
 import { MASTER_TOKEN, MASTER_LOGIN_ENDED, onReturn } from "../lib/master";
+import { canQuickUnlock, forgetQuickUnlock, quickLogin, quickUnlockOn, turnOnQuickUnlock } from "../lib/quickUnlock";
 import PasswordInput from "../components/PasswordInput";
 import InstallAppButton from "../components/InstallAppButton";
 import MasterInstallButton, { canOfferDesktop } from "../components/MasterInstallButton";
@@ -79,7 +80,27 @@ function MasterSetup({ onIn }) {
   );
 }
 
-function MasterLogin({ onIn }) {
+function MasterLogin({ onIn, askNow }) {
+  const [touch, setTouch] = useState(quickUnlockOn); // this phone opens with its fingerprint or face
+  const [touching, setTouching] = useState(false);
+  const asked = useRef(false);
+  const unlock = useCallback(async () => {
+    asked.current = true;
+    setTouching(true);
+    try { onIn(await quickLogin(api)); return; } catch (e) {
+      const text = e.kind ? e.message : errText(e);
+      if (text) toast.error(text);
+    }
+    setTouch(quickUnlockOn());
+    setTouching(false);
+  }, [onIn]);
+  // Asks by itself once, when the app is opened (or comes back to the front); not right after "Log out"
+  useEffect(() => {
+    if (!askNow || !quickUnlockOn()) return undefined;
+    const go = () => { if (!asked.current && !document.hidden) unlock(); };
+    go();
+    return onReturn(go);
+  }, [askNow, unlock]);
   const [mode, setMode] = useState("login"); // login / forgot / code / twostep
   const [ticket, setTicket] = useState("");
   const [twoCode, setTwoCode] = useState("");
@@ -132,7 +153,14 @@ function MasterLogin({ onIn }) {
           ) : mode === "login" ? (
             <form onSubmit={login} className="space-y-3">
               <h1 className="font-semibold text-lg text-[#1E1A4D]" data-testid="master-login-title">Log in</h1>
-              <input className={box} placeholder="Master login name" value={f.username} onChange={set("username")} autoFocus
+              {touch && (
+                <>
+                  <button type="button" onClick={unlock} disabled={touching} className={mainBtn} data-testid="master-touch">
+                    <Fingerprint size={18} /> {touching ? "Waiting…" : "Unlock with fingerprint"}</button>
+                  <p className="text-center text-xs text-[#8A88A6]">or use your password</p>
+                </>
+              )}
+              <input className={box} placeholder="Master login name" value={f.username} onChange={set("username")} autoFocus={!touch}
                 autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="username" data-testid="master-username" required />
               <PasswordInput className={box} placeholder="Master password" value={f.password} onChange={set("password")}
                 autoComplete="current-password" testid="master-password" required />
@@ -277,7 +305,27 @@ function Unread({ n, corner }) {
   );
 }
 
-function MasterHome({ me, onOut, onToken }) {
+/** Right after a full login in the phone app: "Use your fingerprint next time?" */
+function QuickUnlockOffer({ ticket, onDone }) {
+  const [busy, setBusy] = useState(false);
+  const yes = async () => {
+    setBusy(true);
+    try { await turnOnQuickUnlock(api, { ticket }); toast.success("Done. Next time, just use your fingerprint."); onDone(); }
+    catch (e) { const text = e.kind ? e.message : errText(e); if (text) toast.error(text); setBusy(false); }
+  };
+  return (
+    <div className="mb-5 bg-white rounded-2xl border border-[#D6D3EE] p-4" data-testid="master-touch-offer">
+      <div className="font-semibold text-[#1E1A4D] flex items-center gap-2"><Fingerprint size={18} /> Use your fingerprint next time?</div>
+      <p className="mt-1 text-sm text-[#5C5A7A]">Master then opens, and approves updates, with the fingerprint or face saved on this phone. Anyone whose fingerprint or face is saved on this phone can do the same.</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" onClick={yes} disabled={busy} data-testid="master-touch-yes" className="pill-btn px-4 py-2 bg-[#3B2F8F] text-white text-sm disabled:opacity-50">{busy ? "Waiting…" : "Turn on"}</button>
+        <button type="button" onClick={onDone} disabled={busy} className="pill-btn px-4 py-2 text-sm text-[#5C5A7A]">Not now</button>
+      </div>
+    </div>
+  );
+}
+
+function MasterHome({ me, onOut, onToken, ticket, onOffered }) {
   const [tab, setTab] = useState(() => sessionStorage.getItem("master-tab") || "shops");
   const [unread, setUnread] = useState(0);
   useEffect(() => {
@@ -307,6 +355,7 @@ function MasterHome({ me, onOut, onToken }) {
         </nav>
       </header>
       <main className="max-w-4xl mx-auto px-3 sm:px-4 py-5">
+        {ticket && <QuickUnlockOffer ticket={ticket} onDone={onOffered} />}
         {tab === "shops" && (
           <>
             <h2 className="font-serif font-bold text-2xl text-[#1E1A4D] mb-1">All shops</h2>
@@ -389,11 +438,17 @@ export default function Master() {
     }, 4 * 60 * 1000);
     return () => { clearInterval(timer); events.forEach((e) => window.removeEventListener(e, mark)); };
   }, [me]);
-  const onIn = (data) => { localStorage.setItem(MASTER_TOKEN, data.token); check(); };
+  const [ticket, setTicket] = useState(""); // after a full login in the phone app: may turn on its fingerprint
+  const [loggedOut, setLoggedOut] = useState(false);
+  const onIn = useCallback((data) => {
+    localStorage.setItem(MASTER_TOKEN, data.token);
+    setTicket(data.phone_ticket && canQuickUnlock() && !quickUnlockOn() ? data.phone_ticket : "");
+    check();
+  }, [check]);
   const onOut = () => {
-    api.post("/master/logout").catch(() => {}).finally(() => { localStorage.removeItem(MASTER_TOKEN); setMe(null); });
+    api.post("/master/logout").catch(() => {}).finally(() => { localStorage.removeItem(MASTER_TOKEN); forgetQuickUnlock(); setLoggedOut(true); setMe(null); });
   };
   const onToken = (t) => localStorage.setItem(MASTER_TOKEN, t);
   if (me === undefined) return null;
-  return me ? <MasterHome me={me} onOut={onOut} onToken={onToken} /> : <MasterLogin onIn={onIn} />;
+  return me ? <MasterHome me={me} onOut={onOut} onToken={onToken} ticket={ticket} onOffered={() => setTicket("")} /> : <MasterLogin onIn={onIn} askNow={!loggedOut} />;
 }
