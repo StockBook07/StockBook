@@ -228,6 +228,24 @@ def test_work_in_tally_meanwhile_does_not_spoil_it(tmp_path, slow):
 
 
 @need_ps
+def test_part_two_needs_the_word_go(tmp_path):
+    """The same wait with typed answers played back (PowerShell 2.0 can't take them from a pipe, only from its window)."""
+    fake = ft.shop()
+    s = ft.serve(fake)
+    t = tmp_path / "t.ps1"
+    t.write_text("""$global:said = New-Object System.Collections.ArrayList
+function Read-Host($q) { $null = $global:said.Add($script:Requests); return @('', 'no', ' GO ')[$global:said.Count - 1] }
+. '%s' -Port %d -OutDir '%s' -PauseSeconds 0
+$code = [int](@(Main)[-1])
+Write-Output ("asked {0} code {1} at-wait {2} in-all {3}" -f $global:said.Count, $code, (($global:said | Sort-Object -Unique) -join "/"), $script:Requests)
+""" % (TOOL / "tally-audit.ps1", s.server_address[1], tmp_path))
+    r = ps("-File", str(t))
+    s.shutdown()
+    m = re.search(r"asked 3 code 0 at-wait (\d+) in-all (\d+)", r.stdout)   # one number: nothing was asked of Tally while it waited
+    assert m and int(m[2]) > int(m[1]), r.stdout
+
+
+@pytest.mark.skipif(not PS or PS_ARGS[-1:] == ["2.0"], reason="PowerShell 2.0 can't read typed answers from a pipe")
 def test_part_two_waits_for_the_owner(tmp_path):
     fake = ft.shop()
     s = ft.serve(fake)
