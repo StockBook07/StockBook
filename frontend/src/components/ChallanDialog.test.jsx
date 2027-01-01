@@ -147,3 +147,17 @@ test("a challan saved meanwhile in another tab is not saved twice", async () => 
   expect(saves()).toEqual([]);
   expect(closed).toBe(1);
 });
+
+test("a challan already waiting with the company in the packing box is put right on opening, also half done", async () => {
+  const plain = mockLook;
+  mockLook = (b) => ({ ...plain(b), companies: b.companies.map((c) => (c === "SUN PH" ? "Sun Pharma" : c)) });
+  const glued = { ...item("LEVIPIL 750MG", "207.93", ["pack"]), pack: "SUN PH10 S" };
+  const draft = { supplier: "s1", sameAs: "", readName: "", rows: [{ ...glued, line: 0, include: true, match: null, near: [], twin: false, looked: "LEVIPIL 750MG" }] };
+  for (const d of [undefined, draft]) {
+    await open([glued], d);
+    const values = [...rows()[0].querySelectorAll("input")].map((i) => i.value);
+    expect(values).toEqual(expect.arrayContaining(["LEVIPIL 750MG", "Sun Pharma", "10", "207.93"]));
+    expect(rows()[0].textContent).not.toContain("Not sure of the packing");
+    await act(async () => root.unmount()); root = createRoot(box);
+  }
+});

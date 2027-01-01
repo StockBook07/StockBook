@@ -1,12 +1,12 @@
 {
   "files": {
     "main.css": "/static/css/main.8ce21a5e.css",
-    "main.js": "/static/js/main.1cebaa54.js",
+    "main.js": "/static/js/main.b40f02a7.js",
     "static/js/682.873ab1f6.chunk.js": "/static/js/682.873ab1f6.chunk.js",
     "static/js/874.c7c99848.chunk.js": "/static/js/874.c7c99848.chunk.js",
     "static/js/736.089e27ac.chunk.js": "/static/js/736.089e27ac.chunk.js",
-    "static/js/988.cdb4c8e2.chunk.js": "/static/js/988.cdb4c8e2.chunk.js",
-    "static/js/716.9cdc78a5.chunk.js": "/static/js/716.9cdc78a5.chunk.js",
+    "static/js/988.d2820e5c.chunk.js": "/static/js/988.d2820e5c.chunk.js",
+    "static/js/716.e36287a1.chunk.js": "/static/js/716.e36287a1.chunk.js",
     "static/js/658.fff77ab9.chunk.js": "/static/js/658.fff77ab9.chunk.js",
     "static/js/187.ec671f58.chunk.js": "/static/js/187.ec671f58.chunk.js",
     "static/js/800.651196d9.chunk.js": "/static/js/800.651196d9.chunk.js",
@@ -27,10 +27,10 @@
     "static/js/345.e890cf3b.chunk.js": "/static/js/345.e890cf3b.chunk.js",
     "static/js/961.a126e331.chunk.js": "/static/js/961.a126e331.chunk.js",
     "static/js/876.b88976a1.chunk.js": "/static/js/876.b88976a1.chunk.js",
-    "static/js/545.2e849c43.chunk.js": "/static/js/545.2e849c43.chunk.js",
+    "static/js/545.8abc53f4.chunk.js": "/static/js/545.8abc53f4.chunk.js",
     "static/js/412.12070e8d.chunk.js": "/static/js/412.12070e8d.chunk.js",
     "static/js/292.76e31134.chunk.js": "/static/js/292.76e31134.chunk.js",
-    "static/js/561.22db19c2.chunk.js": "/static/js/561.22db19c2.chunk.js",
+    "static/js/561.a781fe5a.chunk.js": "/static/js/561.a781fe5a.chunk.js",
     "static/media/cormorant-garamond-latin-400-italic.woff": "/static/media/cormorant-garamond-latin-400-italic.aae4b07bf7b4dbde9b4b.woff",
     "static/media/cormorant-garamond-latin-ext-400-italic.woff": "/static/media/cormorant-garamond-latin-ext-400-italic.5e9244ea287f4d700f21.woff",
     "static/media/cormorant-garamond-latin-400-italic.woff2": "/static/media/cormorant-garamond-latin-400-italic.f56542fdae0ae762504e.woff2",
@@ -117,6 +117,6 @@
   },
   "entrypoints": [
     "static/css/main.8ce21a5e.css",
-    "static/js/main.1cebaa54.js"
+    "static/js/main.b40f02a7.js"
   ]
 }
