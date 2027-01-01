@@ -12,6 +12,7 @@
 - Two-way Tally: new medicines and supplier orders sent to Tally (the Tally computer's upload script
   takes them and puts them in Tally), with the answer from Tally shown here.
 """
+import conflicts
 import entry_times
 import json
 import re
@@ -523,6 +524,9 @@ def make_router(d) -> APIRouter:
         return {"days": days, "since": since, "total": total, "items": out}
 
     # ----- Customer orders -----
+    ORDER_LABELS = {"status": "Status", "customer": "Customer", "phone": "Phone", "medicine_name": "Medicine", "quantity": "Quantity",
+                    "note": "Note", "advance": "Advance"}
+
     def _order(conn, oid):
         o = _row(conn.execute("SELECT * FROM customer_orders WHERE id = ?", (oid,)).fetchone())
         if not o:
@@ -553,7 +557,7 @@ def make_router(d) -> APIRouter:
         return _order(conn, oid)
 
     @r.patch("/customer-orders/{oid}")
-    def change_order(oid: str, p: CustomerOrderPatch, user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def change_order(oid: str, p: CustomerOrderPatch, user: dict = Depends(user_dep), saw: dict = Depends(conflicts.seen), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         o = _order(conn, oid)
         sets = {}
         for f in ("customer", "medicine_name", "quantity", "note", "advance"):
@@ -562,6 +566,9 @@ def make_router(d) -> APIRouter:
                 sets[f] = v.strip()
         if p.phone is not None:
             sets["phone"] = clean_phone(p.phone)
+        if p.status is not None:
+            sets["status"] = p.status
+        sets = conflicts.combine(conn, log, user, saw, f"{o['medicine_name']} for {o['customer']}", o, sets, ORDER_LABELS, money=("advance",))
         if p.told:
             sets["told_at"] = _now()
         if p.status is not None:
@@ -581,8 +588,10 @@ def make_router(d) -> APIRouter:
         return _order(conn, oid)
 
     @r.delete("/customer-orders/{oid}")
-    def delete_order(oid: str, user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def delete_order(oid: str, user: dict = Depends(user_dep), saw: dict = Depends(conflicts.seen), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         o = _order(conn, oid)
+        money = ("status", "advance") if o["advance"] else ()  # an advance was taken: after a conflict only an admin deletes it
+        conflicts.still_same(conn, log, user, saw, f"{o['medicine_name']} for {o['customer']}", o, ORDER_LABELS, money=money)
         conn.execute("DELETE FROM customer_orders WHERE id = ?", (oid,))
         aid = log(conn, user, "Deleted customer order", f"{o['medicine_name']} for {o['customer']}")
         return {"ok": True, "quick_undo": quick_undo(aid, user)}
@@ -620,8 +629,8 @@ def make_router(d) -> APIRouter:
         return _refill(conn, rid)
 
     @r.patch("/refills/{rid}")
-    def change_refill(rid: str, p: RefillPatch, user: dict = Depends(user_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
-        _refill(conn, rid)
+    def change_refill(rid: str, p: RefillPatch, user: dict = Depends(user_dep), saw: dict = Depends(conflicts.seen), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+        x = _refill(conn, rid)
         sets = {}
         for f in ("customer", "medicines", "note"):
             v = getattr(p, f)
@@ -635,6 +644,9 @@ def make_router(d) -> APIRouter:
             sets["next_due"] = _date_ok(p.next_due)
         if p.active is not None:
             sets["active"] = 1 if p.active else 0
+        sets = conflicts.combine(conn, log, user, saw, f"Reminder for {x['customer']}", x, sets, {
+            "customer": "Customer", "phone": "Phone", "medicines": "Medicines", "note": "Note", "every_days": "Every how many days",
+            "next_due": "Next due", "active": "Active"})
         if sets:
             conn.execute(f"UPDATE refills SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?", (*sets.values(), rid))
         return _refill(conn, rid)
@@ -713,13 +725,16 @@ def make_router(d) -> APIRouter:
         return {"salt": m["salt"], "items": items[:50]}
 
     @r.put("/medicines-salt")
-    def set_salt(p: SaltIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
-        m = conn.execute("SELECT name FROM medicines WHERE id = ?", (p.medicine_id,)).fetchone()
+    def set_salt(p: SaltIn, admin: dict = Depends(admin_dep), saw: dict = Depends(conflicts.seen), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+        m = conn.execute("SELECT name, salt, h1 FROM medicines WHERE id = ?", (p.medicine_id,)).fetchone()
         if not m:
             raise HTTPException(status_code=404, detail="Medicine not found")
-        conn.execute("UPDATE medicines SET salt = ? WHERE id = ?", (" ".join(p.salt.split()), p.medicine_id))
-        if p.h1 is not None:
-            conn.execute("UPDATE medicines SET h1 = ? WHERE id = ?", (1 if p.h1 else 0, p.medicine_id))
+        new = {"salt": " ".join(p.salt.split()), **({} if p.h1 is None else {"h1": 1 if p.h1 else 0})}
+        new = conflicts.combine(conn, log, admin, saw, m["name"], dict(m), new, {"salt": "Salt", "h1": "Schedule H1"})
+        if "salt" in new:
+            conn.execute("UPDATE medicines SET salt = ? WHERE id = ?", (new["salt"], p.medicine_id))
+        if "h1" in new:
+            conn.execute("UPDATE medicines SET h1 = ? WHERE id = ?", (new["h1"], p.medicine_id))
         log(conn, admin, "Changed salt", f"{m['name']}: {p.salt.strip()}")
         return {"ok": True}
 

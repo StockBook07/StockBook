@@ -78,6 +78,7 @@ import secretbox
 import backup_lock
 import migrations
 import entry_times
+import conflicts
 import master_auth
 import master_phone
 from collections import OrderedDict, deque
@@ -479,6 +480,8 @@ def get_db(request: Request):
     change, so the same change arriving again is recognised and not done twice."""
     key = "" if request.method == "GET" else request.headers.get("X-Stockbook-Change", "").strip()[:80]
     with open_db() as conn:
+        if request.method != "GET" and request.headers.get(conflicts.HEADER):
+            conn.execute("BEGIN IMMEDIATE")  # comparing with what is saved, and saving, are one step (conflicts.py)
         key = key if key and migrations.columns(conn, "done_changes") else ""  # a database that could not be updated
         if key and conn.execute("SELECT 1 FROM done_changes WHERE key = ?", (key,)).fetchone():
             raise AlreadyDone()
@@ -868,8 +871,19 @@ SECURITY_ACTIONS = (
 SECURITY_KEEP_DAYS = 366
 
 
+CHANGE_KEYS_KEEP_DAYS = 400  # a phone can lie in a drawer for months and then send what waited on it
+
+
+def _clear_old_changes(conn: sqlite3.Connection, now: str):
+    """Forget the keys of changes (see get_db) that no phone can still be holding."""
+    if migrations.columns(conn, "done_changes"):
+        before = (datetime.fromisoformat(now) - timedelta(days=CHANGE_KEYS_KEEP_DAYS)).isoformat()
+        conn.execute("DELETE FROM done_changes WHERE done_at < ?", (before,))
+
+
 def _prune_activity(conn: sqlite3.Connection):
     now = datetime.now(timezone.utc)
+    _clear_old_changes(conn, now.isoformat())
     marks = ",".join("?" * len(SECURITY_ACTIONS))
     conn.execute(f"DELETE FROM activity WHERE at < ? AND action NOT IN ({marks})",
                  ((now - timedelta(days=ACTIVITY_KEEP_DAYS)).isoformat(), *SECURITY_ACTIONS))
@@ -3201,19 +3215,32 @@ def _clean_phone(phone: str) -> str:
     return digits
 
 
+def _deals_list(text: Optional[str]) -> List[str]:
+    return [x for x in (text or "").split(",") if x]
+
+
 @api_router.put("/suppliers/{supplier_id}", response_model=SupplierOut)
-def update_supplier(supplier_id: str, payload: SupplierUpdate, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+def update_supplier(supplier_id: str, payload: SupplierUpdate, admin: dict = Depends(require_admin), saw: dict = Depends(conflicts.seen), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     cur = conn.execute("SELECT id, name, phone, deals_in FROM suppliers WHERE id = ?", (supplier_id,)).fetchone()
     if not cur:
         raise HTTPException(status_code=404, detail="Supplier not found")
-    name = " ".join((payload.name if payload.name is not None else cur["name"]).split())
+    new = {}
+    if payload.name is not None:
+        new["name"] = " ".join(payload.name.split())
+    if payload.phone is not None:
+        new["phone"] = _clean_phone(payload.phone)
+    if payload.deals_in is not None:
+        new["deals_in"] = _deals_list(_deals_text(payload.deals_in))
+    now = {**dict(cur), "deals_in": _deals_list(cur["deals_in"])}
+    new = conflicts.combine(conn, log_activity, admin, saw, cur["name"], now, new, {"name": "Name", "phone": "Phone", "deals_in": "Deals in"})
+    name = new.get("name", cur["name"])
     if not name:
         raise HTTPException(status_code=400, detail="Name required")
     clash = conn.execute("SELECT 1 FROM suppliers WHERE name = ? COLLATE NOCASE AND id != ?", (name, supplier_id)).fetchone()
     if clash:
         raise HTTPException(status_code=400, detail="Another supplier already has this name. Use Merge instead.")
-    phone = _clean_phone(payload.phone) if payload.phone is not None else cur["phone"]
-    deals = _deals_text(payload.deals_in) if payload.deals_in is not None else cur["deals_in"]
+    phone = new.get("phone", cur["phone"])
+    deals = _deals_text(new["deals_in"]) if "deals_in" in new else cur["deals_in"]
     conn.execute("UPDATE suppliers SET name = ?, phone = ?, deals_in = ? WHERE id = ?", (name, phone, deals, supplier_id))
     if name != cur["name"]:
         # Renamed: the old name still finds this supplier (Tally bills keep using it), and the
@@ -3232,8 +3259,10 @@ def update_supplier(supplier_id: str, payload: SupplierUpdate, admin: dict = Dep
 
 
 @api_router.delete("/suppliers/{supplier_id}")
-def delete_supplier(supplier_id: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
-    who = conn.execute("SELECT name FROM suppliers WHERE id = ?", (supplier_id,)).fetchone()
+def delete_supplier(supplier_id: str, admin: dict = Depends(require_admin), saw: dict = Depends(conflicts.seen), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    who = conn.execute("SELECT name, phone FROM suppliers WHERE id = ?", (supplier_id,)).fetchone()
+    if who:
+        conflicts.still_same(conn, log_activity, admin, saw, who["name"], dict(who), {"name": "Name", "phone": "Phone"})
     cur = conn.execute("DELETE FROM suppliers WHERE id = ?", (supplier_id,))
     if cur.rowcount == 0:
         raise HTTPException(status_code=404, detail="Supplier not found")
@@ -4435,14 +4464,52 @@ def delete_medicine_mrp(medicine_id: str, mrp_id: int, admin: dict = Depends(req
     return _get_medicine(conn, medicine_id)
 
 
+MEDICINE_LABELS = {"name": "Name", "company": "Company", "default_supplier_id": "Default supplier", "other_supplier_ids": "Also from",
+                   "pack": "Packing", "mrp": "MRP"}
+
+
+def _supplier_names(conn: sqlite3.Connection):
+    """For showing both values of a conflict: supplier ids as names."""
+    def show(field, value):
+        if not field.startswith(("default_supplier", "other_supplier", "supplier_id", "ordered_supplier")):
+            return value
+        ids = value if isinstance(value, (list, tuple)) else [value]
+        found = [conn.execute("SELECT name FROM suppliers WHERE id = ?", (str(i),)).fetchone() for i in ids if i]
+        return ", ".join(f["name"] if f else "?" for f in found) or "None"
+    return show
+
+
+def _medicine_now(conn: sqlite3.Connection, medicine_id: str) -> dict:
+    m = _get_medicine(conn, medicine_id)
+    return {**{f: m.get(f) for f in MEDICINE_LABELS}, "other_supplier_ids": [x["id"] for x in m.get("other_suppliers") or []]}
+
+
+def _combine_medicine(conn: sqlite3.Connection, admin: dict, saw: dict, medicine_id: str, payload: MedicineIn, name: str) -> MedicineIn:
+    """The edit form sends every field: what this person didn't touch keeps the newer value of someone else."""
+    now = _medicine_now(conn, medicine_id)
+    new = {"name": name, "company": (payload.company or "").strip(), "default_supplier_id": payload.default_supplier_id}
+    if payload.other_supplier_ids is not None:
+        new["other_supplier_ids"] = payload.other_supplier_ids
+    if payload.pack is not None:
+        new["pack"] = _clean_pack(payload.pack)
+    if payload.mrp is not None:
+        new["mrp"] = _clean_mrp(payload.mrp)
+    ok = conflicts.combine(conn, log_activity, admin, saw, now["name"], now, new, MEDICINE_LABELS, show=_supplier_names(conn))
+    left = {f: (None if f in ("other_supplier_ids", "pack", "mrp") else now[f]) for f in new if f not in ok}
+    return payload.model_copy(update={"name": name, **left})
+
+
 @api_router.put("/medicines/{medicine_id}", response_model=MedicineOut)
-def update_medicine(medicine_id: str, payload: MedicineIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+def update_medicine(medicine_id: str, payload: MedicineIn, admin: dict = Depends(require_admin), saw: dict = Depends(conflicts.seen), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     name = clean_med_name(payload.name)
     if not name:
         raise HTTPException(status_code=400, detail="Name required")
     before = conn.execute("SELECT default_supplier_id, default_manual FROM medicines WHERE id = ?", (medicine_id,)).fetchone()
     if not before:
         raise HTTPException(status_code=404, detail="Not found")
+    if saw:
+        payload = _combine_medicine(conn, admin, saw, medicine_id, payload, name)
+        name = payload.name
     snap = _snapshot(conn, log_ids=_board_logs_of(conn, [medicine_id]), medicine_ids=[medicine_id])
     old_links = _medicine_links(conn, medicine_id)
     # Picking a (different) default by hand pins it, so Tally sync won't change it later
@@ -4467,7 +4534,10 @@ def update_medicine(medicine_id: str, payload: MedicineIn, admin: dict = Depends
 
 
 @api_router.delete("/medicines/{medicine_id}")
-def delete_medicine(medicine_id: str, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+def delete_medicine(medicine_id: str, admin: dict = Depends(require_admin), saw: dict = Depends(conflicts.seen), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    if saw and conn.execute("SELECT 1 FROM medicines WHERE id = ?", (medicine_id,)).fetchone():
+        now = _medicine_now(conn, medicine_id)
+        conflicts.still_same(conn, log_activity, admin, saw, now["name"], now, MEDICINE_LABELS, show=_supplier_names(conn))
     batch, names = _forget_medicines(conn, [medicine_id], admin)
     if not names:
         raise HTTPException(status_code=404, detail="Not found")
@@ -5567,12 +5637,14 @@ def _make_default_supplier(conn: sqlite3.Connection, log: dict, supplier_id: str
 
 
 @api_router.put("/logs/{log_id}/assign")
-def assign_log_supplier(log_id: str, payload: LogAssignSupplier, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+def assign_log_supplier(log_id: str, payload: LogAssignSupplier, admin: dict = Depends(require_admin), saw: dict = Depends(conflicts.seen), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     log = _get_log(conn, log_id)
     if not log:
         raise HTTPException(status_code=404, detail="Not found")
     if payload.supplier_id and not conn.execute("SELECT 1 FROM suppliers WHERE id = ?", (payload.supplier_id,)).fetchone():
         raise HTTPException(status_code=400, detail="Supplier not found")
+    conflicts.still_same(conn, log_activity, admin, saw, log["medicine_name"], {"supplier_ids": _log_supplier_ids(conn, log_id)},
+                         {"supplier_ids": "In the lists of"}, action="Move", show=_supplier_names(conn))
     snap = _snapshot(conn, log_ids=[log_id])
     medicine_id = log["medicine_id"]
     learned = False
@@ -5642,12 +5714,14 @@ def remove_log_supplier(log_id: str, supplier_id: str, admin: dict = Depends(req
 
 
 @api_router.put("/logs/{log_id}/order")
-def set_log_ordered(log_id: str, payload: LogOrder, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+def set_log_ordered(log_id: str, payload: LogOrder, admin: dict = Depends(require_admin), saw: dict = Depends(conflicts.seen), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Tick (supplier_id) or untick (null) 'ordered'. In the other supplier lists the
     item then shows as crossed out with 'ordered to <supplier>'."""
     log = _get_log(conn, log_id)
     if not log:
         raise HTTPException(status_code=404, detail="Not found")
+    conflicts.combine(conn, log_activity, admin, saw, log["medicine_name"], log, {"ordered_supplier_id": payload.supplier_id},
+                      {"ordered_supplier_id": "Ordered from"}, show=_supplier_names(conn))
     sname = conn.execute("SELECT name FROM suppliers WHERE id = ?", (payload.supplier_id,)).fetchone() if payload.supplier_id else None
     log_activity(conn, admin, "Ordered" if payload.supplier_id else "Not ordered", log["medicine_name"] + (f" → {sname['name']}" if sname else ""))
     if payload.supplier_id is None:
@@ -5695,8 +5769,11 @@ def set_logs_ordered_bulk(payload: LogOrderBulk, admin: dict = Depends(require_a
     return {"changed": len(changed), "logs": [_get_log_decorated(conn, i) for i in changed]}
 
 
+ENTRY_LABELS = {"medicine_name": "Medicine", "quantity": "Quantity left", "category": "Section", "order_qty": "Quantity required"}
+
+
 @api_router.put("/logs/{log_id}")
-def update_log(log_id: str, payload: LogUpdate, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+def update_log(log_id: str, payload: LogUpdate, user: dict = Depends(get_current_user), saw: dict = Depends(conflicts.seen), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Change a noted item. Employees can change their own items (name, quantity left, section);
     the admin can change any item, and the quantity to order."""
     is_admin = user.get("role") == "admin"
@@ -5720,6 +5797,11 @@ def update_log(log_id: str, payload: LogUpdate, user: dict = Depends(get_current
         upd["order_qty"] = payload.order_qty.strip()[:60]
     if not upd:
         raise HTTPException(status_code=400, detail="Nothing to update")
+    upd = conflicts.combine(conn, log_activity, user, saw, before["medicine_name"], before, upd, ENTRY_LABELS,
+                            show=lambda f, v: section_label(v) if f == "category" else v)
+    if not upd:  # everything in it was changed by someone else, and nothing by this person
+        now = _get_log_decorated(conn, log_id)
+        return now if is_admin else {k: v for k, v in now.items() if k in before and k not in EMPLOYEE_HIDDEN_LOG_FIELDS}
     if upd.get("medicine_name") and upd["medicine_name"] != before["medicine_name"]:
         # A new name: it is now that medicine (or a medicine not in the database yet)
         med = conn.execute("SELECT id, company FROM medicines WHERE name = ? COLLATE NOCASE LIMIT 1",
@@ -5802,14 +5884,18 @@ def _bulk_clear(conn: sqlite3.Connection, logs: List[dict], day: str, supplier_i
 
 
 @api_router.delete("/logs/{log_id}")
-def delete_log(log_id: str, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+def delete_log(log_id: str, user: dict = Depends(get_current_user), saw: dict = Depends(conflicts.seen), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     sql, params = "SELECT id FROM logs WHERE id = ?", [log_id]
     if user.get("role") != "admin":
         sql += " AND added_by_id = ?"
         params.append(user["id"])
-    found = conn.execute(sql.replace("SELECT id", "SELECT id, medicine_name"), params).fetchone()
+    found = conn.execute(sql.replace("SELECT id", "SELECT *"), params).fetchone()
     if not found:
         raise HTTPException(status_code=404, detail="Not found")
+    labels = {**ENTRY_LABELS, **({"ordered_supplier_id": "Ordered from"} if user.get("role") == "admin" else {})}
+    show = _supplier_names(conn)
+    conflicts.still_same(conn, log_activity, user, saw, found["medicine_name"], dict(found), labels,
+                         show=lambda f, v: section_label(v) if f == "category" else show(f, v))
     snap = _snapshot(conn, log_ids=[log_id], with_medicines=False)
     _delete_logs(conn, [log_id], user)
     aid = log_activity(conn, user, "Deleted item", found["medicine_name"])
@@ -5827,6 +5913,7 @@ class ReturnIn(BaseModel):
     company: Optional[str] = ""
     quantity: Optional[str] = ""
     mrp: Optional[str] = ""
+    list_id: Optional[str] = None   # that list's own name: its number can be another list's by the time a kept item arrives
     list_no: Optional[int] = None   # add to this list (List 1, List 2 …) — employees don't see supplier names
     new_list: bool = False          # start a new list (else an employee keeps adding to their open list)
 
@@ -5913,6 +6000,14 @@ def _list_no_key(conn: sqlite3.Connection, list_no: int) -> Optional[tuple]:
     """(list key, supplier_id, supplier_name) of "List n"."""
     for k, (no, sid, sname) in _pending_lists(conn).items():
         if no == list_no:
+            return k, sid, sname
+    return None
+
+
+def _list_key_row(conn: sqlite3.Connection, list_id: str) -> Optional[tuple]:
+    """The same for a list's own name."""
+    for k, (_, sid, sname) in _pending_lists(conn).items():
+        if k == list_id:
             return k, sid, sname
     return None
 
@@ -6083,7 +6178,7 @@ def add_return(payload: ReturnIn, user: dict = Depends(get_current_user), conn: 
     is_admin = user.get("role") == "admin"
     chosen = is_admin and bool((payload.supplier_name or "").strip())
     if payload.list_no:  # "Add items" on a list: same list, same party
-        found = _list_no_key(conn, payload.list_no)
+        found = _list_key_row(conn, payload.list_id) if payload.list_id else _list_no_key(conn, payload.list_no)
         if not found:
             raise HTTPException(status_code=400, detail="That list is no longer there. Refresh the page.")
         list_id, sid, sname = found
@@ -6111,10 +6206,25 @@ def add_return(payload: ReturnIn, user: dict = Depends(get_current_user), conn: 
     return _return_for(user, _with_list_no(conn, row(conn.execute("SELECT * FROM returns WHERE id = ?", (rid,)).fetchone())))
 
 
+RETURN_LABELS = {"medicine_name": "Item", "company": "Company", "quantity": "Quantity", "mrp": "MRP"}
+
+
+def _combine_return(conn: sqlite3.Connection, user: dict, saw: dict, r: dict, payload: ReturnUpdate) -> ReturnUpdate:
+    clean = {"medicine_name": clean_med_name, "company": clean_company, "quantity": lambda v: v.strip()[:40], "mrp": _clean_mrp}
+    labels = dict(RETURN_LABELS)
+    if user.get("role") == "admin":
+        clean["supplier_name"], labels["supplier_name"] = (lambda v: " ".join(v.split())), "Supplier"
+    new = {f: fix(getattr(payload, f)) for f, fix in clean.items() if getattr(payload, f) is not None}
+    ok = conflicts.combine(conn, log_activity, user, saw, r["medicine_name"], r, new, labels)
+    return payload.model_copy(update={f: None for f in new if f not in ok})
+
+
 @api_router.put("/returns/{rid}")
-def update_return(rid: str, payload: ReturnUpdate, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+def update_return(rid: str, payload: ReturnUpdate, user: dict = Depends(get_current_user), saw: dict = Depends(conflicts.seen), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     r = _own_return(conn, rid, user)
     upd = {}
+    if saw:
+        payload = _combine_return(conn, user, saw, r, payload)
     if payload.medicine_name is not None:
         name = clean_med_name(payload.medicine_name)
         if not name:
@@ -6145,8 +6255,9 @@ def update_return(rid: str, payload: ReturnUpdate, user: dict = Depends(get_curr
 
 
 @api_router.delete("/returns/{rid}")
-def delete_return(rid: str, user: dict = Depends(get_current_user), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+def delete_return(rid: str, user: dict = Depends(get_current_user), saw: dict = Depends(conflicts.seen), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     r = _own_return(conn, rid, user)
+    conflicts.still_same(conn, log_activity, user, saw, r["medicine_name"], r, {"status": "Status", **RETURN_LABELS}, action="Remove")
     conn.execute("UPDATE returns SET status = 'deleted' WHERE id = ?", (rid,))
     log_activity(conn, user, "Removed from return list", r["medicine_name"])
     return {"ok": True, "previous": r["status"]}
