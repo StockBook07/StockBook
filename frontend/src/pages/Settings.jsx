@@ -21,6 +21,7 @@ import { askNotificationPermission, notificationsSupported, notify, whatsappUrl,
 import { reloadToNewest } from "../lib/reload";
 import { useFeatures, setFeatures } from "../lib/features";
 import TallySendCard from "../components/TallySendCard";
+import { TallyHealth } from "../components/TallyNotice";
 import DeskCard from "../components/DeskCard";
 import ShopNameCard from "../components/ShopNameCard";
 import ShopOwnerCard from "../components/ShopOwnerCard";
@@ -309,6 +310,7 @@ export default function Settings() {
     try {
       const { data } = await api.put("/tally/auto", { auto });
       setTally((t) => ({ ...t, ...data }));
+      loadTally(); // the warning above changes with the switch
       toast.success(auto ? "Automatic sync on: every 30 minutes" : "Automatic sync off: Tally syncs only when you press Sync now");
     } catch (err) {
       setTally((t) => ({ ...t, tally_agent_auto: !auto }));
@@ -693,6 +695,7 @@ export default function Settings() {
           <SettingsSection id="tally-settings" keywords="tally sync import export connection stock" title="Tally connection" icon={PlugZap}
             desc={<>Brings new items and purchase bills from Tally Prime, so new medicines and their suppliers appear here automatically.</>}>
 
+            {!syncing && <TallyHealth health={tally.tally_health} />}
             {agentMode ? (
               <>
                 <div className={`mt-4 rounded-2xl border p-4 text-sm ${agentOnline ? "bg-[#E9F4F2] border-[#C2DDD7]" : "bg-[#FBEFEC] border-[#EBCFC7]"}`} data-testid="tally-agent-state">
@@ -759,7 +762,7 @@ export default function Settings() {
                   ) : tally.tally_agent_request ? (
                     <span data-testid="tally-waiting" className="text-[#0F766E]">Waiting for the shop computer to start (within about 2 minutes)…</span>
                   ) : tally.tally_last_run ? (
-                    <span data-testid="tally-status" className={tally.tally_last_ok === "1" ? "text-[#115E59]" : "text-[#B04A3A]"}>
+                    <span data-testid="tally-status" className={tally.tally_last_ok === "1" && tally.tally_health?.ok !== false ? "text-[#115E59]" : "text-[#B04A3A]"}>
                       Last sync {new Date(tally.tally_last_run).toLocaleString()}: {tally.tally_last_status}
                     </span>
                   ) : null}
@@ -853,7 +856,7 @@ export default function Settings() {
                 <span data-testid="tally-progress" className="text-sm text-[#0F766E]">{tally.tally_progress}</span>
               )}
               {!syncing && tally.tally_last_run && (
-                <span data-testid="tally-status" className={`text-sm ${tally.tally_last_ok === "1" ? "text-[#115E59]" : "text-[#B04A3A]"}`}>
+                <span data-testid="tally-status" className={`text-sm ${tally.tally_last_ok === "1" && tally.tally_health?.ok !== false ? "text-[#115E59]" : "text-[#B04A3A]"}`}>
                   Last sync {new Date(tally.tally_last_run).toLocaleString()}: {tally.tally_last_status}
                 </span>
               )}

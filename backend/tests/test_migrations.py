@@ -22,6 +22,7 @@ def _old_db(path, n=50):
     c = sqlite3.connect(path)
     c.execute("PRAGMA journal_mode=WAL")
     c.execute(OLD_LOGS)
+    c.execute("CREATE TABLE purchase_lines (bill_key TEXT NOT NULL, line INTEGER NOT NULL)")  # init_db makes it before the steps run
     c.executemany("INSERT INTO logs VALUES (?, ?, '2026-12-20', '2026-12-20T05:00:00+00:00')", [(str(i), f"Med {i}") for i in range(n)])
     c.commit()
     return c
@@ -92,7 +93,7 @@ def test_killed_in_the_middle(tmp_path):
     assert c.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     have, version, cols = _state(c)
     assert set(have) == {1} and version == 1 and "noted_day" not in cols
-    assert migrations.run(c) == [2, 3]
+    assert migrations.run(c) == [s.version for s in migrations.STEPS[1:]]
     assert c.execute("SELECT COUNT(*) FROM logs").fetchone()[0] == 2000
 
 

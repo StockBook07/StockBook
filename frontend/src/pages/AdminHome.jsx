@@ -18,6 +18,7 @@ import { useQuickAdd } from "../lib/quickAdd";
 import TodayCard from "../components/TodayCard";
 import SetupChecklist from "../components/SetupChecklist";
 import RatesSheet, { BestRate } from "../components/RatesSheet";
+import TallyNotice from "../components/TallyNotice";
 import SupplierLinkSheet from "../components/SupplierLinkSheet";
 import { PasteListButton } from "../components/PasteListDialog";
 import ScanVoice from "../components/ScanVoice";
@@ -1082,6 +1083,8 @@ export default function AdminHome() {
             </div>
           </>
         )}
+
+        <TallyNotice className="mb-4" />
 
         <AdminQuickAdd onSaved={() => load(true)} />
 
