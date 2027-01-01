@@ -65,6 +65,9 @@ export default function ConnectTally({ connected, onChange }) {
             <li>Type your Stockbook password and download the file. If the browser warns, choose <b>Keep</b>.</li>
             <li>Double-click <b>Connect-Tally.bat</b> within 30 minutes. If Windows asks, choose <b>Run</b>.</li>
           </ol>
+          <p className="mt-3 text-xs text-[#5B6F6B]" data-testid="connect-tally-windows">
+            For TallyPrime on Windows 7, 8, 10 or 11. Windows XP and Vista are too old. Once connected, you can sync from any phone or computer.
+          </p>
           <form onSubmit={download} className="mt-3 flex flex-wrap items-center gap-2">
             <PasswordInput testid="connect-tally-password" value={mine} onChange={setMine} placeholder="Your password" autoComplete="current-password" required
               className="w-52 px-3 py-2 rounded-xl border border-[#D9E6E3] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30" />

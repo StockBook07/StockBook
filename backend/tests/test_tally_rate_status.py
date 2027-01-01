@@ -135,7 +135,11 @@ def ago(**kw):
 
 def test_never_connected_says_nothing(shop):
     assert shop.health() is None
+    ever = lambda: shop.c.get("/api/tally/health", headers=shop.a).json()["set_up"]  # noqa: E731
+    assert ever() is False  # the home screen then shows where to connect it
     assert shop.c.get("/api/tally/health", headers=shop.e).status_code == 403
+    shop.put(tally_agent_seen=ago(days=40))
+    assert ever() is True
 
 
 def test_good_sync_then_automatic_sync_off_for_weeks(shop):
