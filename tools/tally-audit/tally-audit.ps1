@@ -154,7 +154,8 @@ function Read-Elements([string]$xml, [string]$tag, [scriptblock]$do) {
     while (-not $r.EOF) {
         if ($r.NodeType -eq [System.Xml.XmlNodeType]::Element -and $r.Name -ceq $tag) {
             $el = $doc.ReadNode($r)      # also moves on to the next element
-            & $do $el
+            # Tally also sends a counter with the same name, <VOUCHER>0</VOUCHER>: that is not a record
+            if ($el.HasAttributes -or @($el.ChildNodes | Where-Object { $_.NodeType -eq [System.Xml.XmlNodeType]::Element }).Count) { & $do $el }
         } else { $null = $r.Read() }
     }
     $r.Close()

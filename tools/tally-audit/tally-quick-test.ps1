@@ -18,7 +18,7 @@ param(
 $QuickHere = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $QuickHere "tally-audit.ps1") -Port $TallyPort -PauseSeconds 0 -TimeoutMinutes 4
 if (-not $ResultDir) { $ResultDir = Join-Path $QuickHere "results" }
-$QuickVersion = "1"
+$QuickVersion = "2"
 $script:Report = New-Object System.Collections.ArrayList
 $script:QuickClock = [System.Diagnostics.Stopwatch]::StartNew()
 
@@ -41,7 +41,11 @@ function Ask([string]$label, [string]$tag, [string]$body, $keep = $null) {
         return $null
     }
     $box = @{ n = 0; seconds = $script:LastSeconds }
-    Read-Elements $xml $tag { param($e) $box.n++; if ($keep) { & $keep $e } }
+    Read-Elements $xml $tag {
+        param($e)
+        $box.n++
+        if ($keep) { & $keep $e }
+    }
     Say ("{0} : {1} s, {2} came, {3} KB" -f $label, (Secs $box.seconds), $box.n, [int]($xml.Length / 1024))
     return $box
 }

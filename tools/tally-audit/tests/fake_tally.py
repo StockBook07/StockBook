@@ -87,7 +87,7 @@ class Fake:
                     body += self.bill_xml(v, n != "PurchaseHeads", "LedgerEntries" in fetch.split(","))
         if n == "PurchaseHeads" and self.after_heads:
             self.after_heads.pop(0)()          # somebody works in Tally just after this answer
-        return "<ENVELOPE><BODY><DATA><COLLECTION>" + body + "</COLLECTION></DATA></BODY></ENVELOPE>"
+        return "<ENVELOPE><BODY><DESC><CMPINFO><COMPANY>0</COMPANY><STOCKITEM>0</STOCKITEM><VOUCHER>0</VOUCHER></CMPINFO></DESC><DATA><COLLECTION>" + body + "</COLLECTION></DATA></BODY></ENVELOPE>"
 
 
 def serve(fake, encoding="utf-8", port=0):
