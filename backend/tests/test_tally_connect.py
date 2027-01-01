@@ -71,7 +71,7 @@ def test_bills_gone_from_tally(s):
     assert send([["g0", 0]], {"name": "OTHER", "guid": "x"}).status_code == 409
     assert send([]).json() == {"gone": 0, "held": 0, "missing": []}       # an empty list proves nothing
     assert send([["g0", 0], ["g1", 1], ["g3", 0], ["g9", 0]]).json() == {"gone": 2, "held": 0, "missing": ["g9"]}
-    assert sorted(r for _, r in s.rate()) == [10, 13] or len(s.rate()) <= 2
+    assert {r for _, r in s.rate()} <= {10, 13}
     assert s.company(ONE)["bills"] == 2
     send([["g0", 0], ["g1", 0], ["g2", 0], ["g3", 0]])
     assert s.company(ONE)["bills"] == 4                                   # back again
