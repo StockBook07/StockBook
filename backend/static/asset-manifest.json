@@ -1,10 +1,10 @@
 {
   "files": {
-    "main.css": "/static/css/main.502483f0.css",
-    "main.js": "/static/js/main.d45bfe91.js",
+    "main.css": "/static/css/main.b3d1350e.css",
+    "main.js": "/static/js/main.67a96c5d.js",
     "static/js/555.bc79bcfc.chunk.js": "/static/js/555.bc79bcfc.chunk.js",
     "static/js/876.a7589f1c.chunk.js": "/static/js/876.a7589f1c.chunk.js",
-    "static/js/434.adabdd13.chunk.js": "/static/js/434.adabdd13.chunk.js",
+    "static/js/434.9808e3fc.chunk.js": "/static/js/434.9808e3fc.chunk.js",
     "static/js/943.ccd11292.chunk.js": "/static/js/943.ccd11292.chunk.js",
     "static/js/753.d5bbb668.chunk.js": "/static/js/753.d5bbb668.chunk.js",
     "static/js/196.8f097c3c.chunk.js": "/static/js/196.8f097c3c.chunk.js",
@@ -114,7 +114,7 @@
     "static/media/plus-jakarta-sans-cyrillic-ext-700-normal.woff2": "/static/media/plus-jakarta-sans-cyrillic-ext-700-normal.a0e96d83baf4846fa06c.woff2"
   },
   "entrypoints": [
-    "static/css/main.502483f0.css",
-    "static/js/main.d45bfe91.js"
+    "static/css/main.b3d1350e.css",
+    "static/js/main.67a96c5d.js"
   ]
 }

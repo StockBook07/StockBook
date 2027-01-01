@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import { Camera, Check, ChevronDown, ChevronRight, Copy, CopyPlus, Forward, Link2, MessageCircle, MoreVertical, Pencil, Pin, PinOff, Plus, Send, Trash2 } from "lucide-react";
 import Sheet from "./Sheet";
 import QtyInput from "./QtyInput";
@@ -33,7 +33,7 @@ function RequiredBox({ log, onSave, testid, className = "" }) {
 
 /**
  * The Board on phones: suppliers as closed lines with their counts; tap one to open its items, one line each;
- * tap an item for everything else (send, copy, edit, delete, rates, photo). Computers keep the columns.
+ * only one supplier is open at a time, in its own coloured box; tap an item for everything else (send, copy, edit, delete, rates, photo). Computers keep the columns.
  * `a` holds the board's actions, `extras` draws the parts an item shares with the computer's card.
  */
 export default function PhoneBoard({ columns, suppliers, pins, urgentOn, hideOrderedItems, canAdd, open, setOpen, sendingFor, addingFor, a, extras }) {
@@ -41,6 +41,20 @@ export default function PhoneBoard({ columns, suppliers, pins, urgentOn, hideOrd
   const [menuId, setMenuId] = useState(null);
   const closeMenu = React.useCallback(() => setMenuId(null), []);
   const toggle = (id) => setOpen((v) => ({ ...v, [id]: !v[id] }));
+  // Opening one supplier closes the others. The line that was tapped stays under the finger, though the list above it got shorter.
+  const tapped = useRef(null);
+  const openOnly = (id, el) => {
+    document.activeElement?.blur?.(); // a quantity still being typed is saved first
+    tapped.current = { el, top: el.getBoundingClientRect().top };
+    a.closePickers();
+    setItem(null);
+    setOpen((v) => (v[id] ? {} : { [id]: true }));
+  };
+  useLayoutEffect(() => {
+    const t = tapped.current;
+    tapped.current = null;
+    if (t) { const moved = t.el.getBoundingClientRect().top - t.top; if (moved) window.scrollBy(0, moved); }
+  }, [open]);
   const menuCol = columns.find((c) => c.id === menuId);
   const counts = (col) => {
     const mine = col.items.filter((it) => !it.log.ordered_supplier_id || it.log.ordered_supplier_id === col.id);
@@ -108,7 +122,7 @@ export default function PhoneBoard({ columns, suppliers, pins, urgentOn, hideOrd
   };
 
   return (
-    <div className="-mx-3 sm:-mx-4 bg-white border-b border-[#D9E6E3]" data-testid="phone-board">
+    <div className="-mx-3 sm:-mx-4" data-testid="phone-board">
       {columns.map((col) => {
         const isSup = col.id !== UNASSIGNED;
         const todo = isSup ? col.items.filter((it) => !it.log.ordered_supplier_id) : col.items;
@@ -118,21 +132,22 @@ export default function PhoneBoard({ columns, suppliers, pins, urgentOn, hideOrd
         const phone = suppliers.find((s) => s.id === col.id)?.phone;
         const showDone = !!open[`done:${col.id}`];
         return (
-          <section key={col.id} className="border-t border-[#D9E6E3]" data-testid={`column-${col.id}`}>
-            <button type="button" onClick={() => toggle(col.id)} aria-expanded={isOpen} data-testid={`open-column-${col.id}`}
-              className={`w-full min-h-[3.375rem] flex items-center gap-2 pl-3 pr-4 py-2 text-left ${!isSup ? "bg-[#F5EDDC] text-[#6B4E17]" : isOpen ? "bg-[#EAF3F1] text-[#1A2E2C]" : "text-[#1A2E2C]"}`}>
+          <section key={col.id} className={`bg-white ${!isOpen ? "-mt-px border-y border-[#D9E6E3]"
+            : `mx-2 my-4 rounded-2xl border-2 shadow-md ${isSup ? "border-[#0F766E]" : "border-[#C9A24A]"}`}`} data-testid={`column-${col.id}`}>
+            <button type="button" onClick={(e) => openOnly(col.id, e.currentTarget)} aria-expanded={isOpen} data-testid={`open-column-${col.id}`}
+              className={`w-full min-h-[3.375rem] flex items-center gap-2 pl-3 pr-4 py-2 text-left ${isOpen ? "rounded-t-[0.85rem]" : ""} ${!isSup ? "bg-[#F5EDDC] text-[#6B4E17]" : isOpen ? "bg-[#0F766E] text-white" : "text-[#1A2E2C]"}`}>
               {isOpen ? <ChevronDown size={18} className="shrink-0 opacity-70" /> : <ChevronRight size={18} className="shrink-0 opacity-70" />}
               <span className="flex-1 min-w-0 font-semibold leading-snug [overflow-wrap:anywhere]">{col.name}</span>
-              {pins.includes(col.id) && <Pin size={14} className="shrink-0 text-[#0F766E]" aria-label="Pinned" />}
+              {pins.includes(col.id) && <Pin size={14} className={`shrink-0 ${isOpen ? "text-white" : "text-[#0F766E]"}`} aria-label="Pinned" />}
               {urgent > 0 && <span className="shrink-0 px-2 py-0.5 rounded-md bg-[#F7E9E4] text-[#B04A3A] text-xs font-semibold">{urgent} urgent</span>}
-              <span data-testid={`column-count-${col.id}`} className={`shrink-0 min-w-[1.9rem] h-7 px-2 inline-flex items-center justify-center rounded-full text-[0.9375rem] font-bold ${isSup ? "bg-[#E3F4F0] text-[#0F766E]" : "bg-white text-[#7A5A1E]"}`}>
+              <span data-testid={`column-count-${col.id}`} className={`shrink-0 min-w-[1.9rem] h-7 px-2 inline-flex items-center justify-center rounded-full text-[0.9375rem] font-bold ${!isSup ? "bg-white text-[#7A5A1E]" : isOpen ? "bg-white text-[#0F766E]" : "bg-[#E3F4F0] text-[#0F766E]"}`}>
                 {!todo.length && done.length ? <Check size={16} aria-label="All ordered" /> : todo.length}
               </span>
             </button>
             {isOpen && (
               <div>
                 {isSup && (
-                  <div className="flex items-center bg-[#EAF3F1] pl-4 pr-2 pb-2">
+                  <div className="flex items-center bg-[#EAF3F1] pl-4 pr-2 py-1.5">
                     {canAdd && <button type="button" data-testid={`add-item-${col.id}`} onClick={() => a.addItem(col)} className={`${pill(false)} !border-dashed !border-[#8DBDB5]`}><Plus size={16} /> Add item</button>}
                     <span className="flex-1" />
                     <button type="button" data-testid={`whatsapp-column-${col.id}`} onClick={() => a.sendWhatsApp(col)} disabled={!todo.length} aria-label="Send on WhatsApp" className={`${round} ${phone ? "!text-[#1F8F4E]" : ""}`}><MessageCircle size={19} /></button>
