@@ -529,8 +529,10 @@ function Update-Self($ans) {
     $try = Join-Path $Here "connector-new.ps1"
     [System.IO.File]::WriteAllBytes($try, $bytes)
     $exe = (Get-Process -Id $PID).Path
+    $ErrorActionPreference = "Continue"      # what it writes to the error stream is read, not thrown
     $out = & $exe -NoProfile -ExecutionPolicy Bypass -File $try -SelfCheck 2>&1 | Out-String
     if ($out -notmatch ("(?m)^OK " + [regex]::Escape($want) + "\s*$")) { Log "The new version $want did not start - kept this one"; Remove-Item $try; return }
+    $ErrorActionPreference = "Stop"
     Copy-Item -Force $Self ($Self + ".old")
     Move-Item -Force $try $Self
     Log "Updated to version $want"
