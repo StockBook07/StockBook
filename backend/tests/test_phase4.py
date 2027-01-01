@@ -26,15 +26,15 @@ def test_rates_and_schemes(tmp_path, monkeypatch):
         board = {l["id"]: l for l in c.get("/api/logs", headers=a).json()}
         assert board[dolo]["rates"] is None
 
-        # From a Tally bill: 10 + 1 free at ₹33 -> ₹30 a strip
+        # From a Tally bill: 10 + 1 free (Tally's quantity: 11) at ₹33 -> ₹30 a strip
         today = date.today().strftime("%Y-%m-%d")
         db = sqlite3.connect(str(tmp_path / "stockbook.db"))
         db.execute("INSERT INTO purchase_lines (bill_key, line, date, party, item, item_key, qty, free_qty, rate, amount)"
-                   " VALUES ('b1', 0, ?, 'RAMESH PHARMA', 'DOLO-650 TAB', 'dolo650tab', 10, 1, 33, 330)", (today,))
+                   " VALUES ('b1', 0, ?, 'RAMESH PHARMA', 'DOLO-650 TAB', 'dolo650tab', 11, 1, 33, 330)", (today,))
         db.execute("INSERT INTO purchase_lines (bill_key, line, date, party, item, item_key, qty, free_qty, rate, amount)"
                    " VALUES ('b2', 0, '2020-01-01', 'RAMESH PHARMA', 'Dolo 650', 'dolo650', 10, 0, 1, 10)")  # too old
         db.execute("INSERT INTO purchase_lines (bill_key, line, date, party, item, item_key, qty, free_qty, rate, amount)"
-                   " VALUES ('b3', 0, ?, 'RAMESH PHARMA', 'Dolo 650', 'dolo650', 10, 1, 33, 330)", (today,))
+                   " VALUES ('b3', 0, ?, 'RAMESH PHARMA', 'Dolo 650', 'dolo650', 11, 1, 33, 330)", (today,))
         db.commit()
         db.close()
         r = c.get("/api/rates", params={"name": "Dolo 650"}, headers=a).json()
