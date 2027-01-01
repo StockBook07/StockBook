@@ -1,4 +1,4 @@
-import { packOf, parseChallan } from "./challanParse";
+import { companyAndPack, packOf, parseChallan } from "./challanParse";
 import { boxesFromMap, lettersOf, resize, smallestBox, turn } from "./textReader";
 
 // A made-up challan: every cell where a printer would put it, then the paper is tilted and bent
@@ -112,4 +112,17 @@ test("another bill peeping out from behind does not give the supplier", () => {
   expect(r.supplier).toBe("SAMPLE PHARMA");
   expect(r.otherNames).not.toContain("OTHER TRADERS & SONS");
   expect(r.items.length).toBe(2);
+});
+
+test("company and packing printed so close that they were read as one", () => {
+  expect(companyAndPack("SUN PH10 S")).toEqual({ company: "SUN PH", pack: "10" });
+  expect(companyAndPack("TASMED10'S")).toEqual({ company: "TASMED", pack: "10" });
+  expect(companyAndPack("CIPLA 1X15 TAB")).toEqual({ company: "CIPLA", pack: "15" });
+  expect(companyAndPack("ABBOTT 100ML")).toEqual({ company: "ABBOTT", pack: "100ML" });
+  for (const t of ["", "10 S", "IX15", "STRIP10", "TAB 10", "100 ML", "SUN PH", "6 IN15"]) expect(companyAndPack(t)).toBeNull();
+  expect(packOf("10'S")).toBe("10");
+  for (const col of ["PACK", "MFD"]) {
+    const r = parseChallan(bend([...top, ...ITEMS, ...line(480, { SN: "3", "ITEM NAME": "MAGNIRAX FORTE", [col]: "TASMED10 S", EXPIRY: "08/28", RATE: "150.00", "M.R.P.": "196.88" })]));
+    expect(r.items[2]).toMatchObject({ name: "MAGNIRAX FORTE", company: "TASMED", pack: "10", mrp: "196.88", check: [] });
+  }
 });

@@ -95,13 +95,25 @@ const digits = (t) => t.replace(/[Oo]/g, "0").replace(/[Il|]/g, "1");
 
 /** "1X15" / "IX15" / "1X14 TAB" -> "15"; "10TAB" -> "10"; "15ML" stays as printed. */
 export function packOf(text) {
-  const t = (text || "").replace(/^[^\dA-Za-z|]+|[^\dA-Za-z|]+$/g, "");
+  const t = (text || "").replace(/(\d)\s*['’`´]\s*(?=S\b)/gi, "$1").replace(/^[^\dA-Za-z|]+|[^\dA-Za-z|]+$/g, "");
   const m = /^[\dIl|]{1,3}\s*[xX*×]\s*([\dOIl]+)\s*(.*)$/.exec(t);
   if (m) return (digits(m[1]) + (/^(ML|GM|G|MG|L)\b/i.test(m[2]) ? ` ${m[2].toUpperCase()}` : /^M$/i.test(m[2]) ? " ML" : "")).trim();
   const k = /^(?:\d+ )?[1Il]\s*[NHK]\s*(\d+)$/.exec(t); // a blurred X: "6 IN15"
   if (k) return k[1];
   const n = /^([\dOIl]+)\s*([A-Za-z]*)$/.exec(t);
   return n ? (digits(n[1]) + n[2].toUpperCase().replace(/^(TABS?|CAPS?|S)$/, "")).replace(/^0+(?=\d)/, "") : t;
+}
+
+const cleanPack = (p) => /^\d+ ?[A-Z]{0,4}$/.test(p);
+const PACK_WORD = /^(TABS?|CAPS?|STRIPS?|BOT|BOTTLE|BOX|PACK|PKT|VIAL|AMP|TUBE|JAR|SYP|INJ|PCS|KIT)\b/i;
+/** Company and packing printed so close that they were read as one: "SUN PH10 S" -> SUN PH and 10. null = not such a cell. */
+export function companyAndPack(text) {
+  const t = (text || "").trim();
+  if (cleanPack(packOf(t))) return null;
+  const m = /^([A-Z][A-Z .&-]*[A-Z.])\s*((?:[\dIl|]{1,3}\s*[xX*×]\s*)?\d[\dO]*\s*['’`´]?\s*(?:S|TABS?|CAPS?|ML|GM?|MG|L)?)$/.exec(t);
+  if (!m || PACK_WORD.test(m[1]) || m[1].replace(/[^A-Z]/g, "").length < 3) return null;
+  const pack = packOf(m[2]);
+  return cleanPack(pack) ? { company: plainCompany(m[1]), pack } : null;
 }
 
 /** Letters that are easily mixed up standing where a number belongs: "IOMG", "S0MG", "4O". */
@@ -184,9 +196,11 @@ export function parseChallan(read) {
     const gap = names.some((w) => w.gap > WIDE) || lines.some((l) => l.some((w, i) => i > 0 && w.x - w.w / 2 - (l[i - 1].x + l[i - 1].w / 2) > 1.2 * w.h));
     if (gap || /(^| )[0O]( |$)/.test(name) || /\b0\.\d{4,}\b(?!%)/.test(name) || !name || name.replace(/[^A-Za-z]/g, "").length < 3 || Math.min(1, ...names.map((w) => w.low)) < 0.6 || oddNumber(name)) check.push("name");
     if (!mrp || r.low < 0.8 || (rate && rate > Number(mrp))) check.push("mrp");
-    const pack = packOf(get("pack").map((w) => w.text).join(" "));
-    if (pack && !/^\d+ ?[A-Z]{0,4}$/.test(pack)) check.push("pack");
-    return { name, pack, mrp, company: plainCompany(get("company").map((w) => w.text).join(" ")), check, box: { x: r.x, y: r.y, w: r.col === "gap" ? 0 : r.w, h: r.h },
+    const packText = get("pack").map((w) => w.text).join(" "), companyText = get("company").map((w) => w.text).join(" ");
+    const both = (!packText || !companyText) && companyAndPack(packText || companyText);
+    const pack = both ? both.pack : packOf(packText), company = both ? both.company : plainCompany(companyText);
+    if (pack && !cleanPack(pack)) check.push("pack");
+    return { name, pack, mrp, company, check, box: { x: r.x, y: r.y, w: r.col === "gap" ? 0 : r.w, h: r.h },
       nameBox: names.length ? {
         l: Math.min(...names.map((w) => w.x - w.w / 2)), r: Math.max(...names.map((w) => w.x + w.w / 2)),
         t: Math.min(...names.map((w) => w.y - w.h / 2)), b: Math.max(...names.map((w) => w.y + w.h / 2)) } : null };
