@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Camera, Check, Image as ImageIcon, Plus, ReceiptText, Trash2, X } from "lucide-react";
+import { AlertTriangle, Check, Plus, ReceiptText, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, formatApiError } from "../lib/api";
-import { readChallanPhoto, stopReading } from "../lib/challan/readPhoto";
+import { keepDraft, removeChallan, stillPending } from "../lib/challan/pending";
 import { quickUndoToast } from "../lib/undo";
 import SupplierPicker from "./SupplierPicker";
 
@@ -14,60 +14,80 @@ const emptyRow = () => ({ key: nextKey++, include: true, name: "", company: "", 
 const money = (v) => { const n = Number(String(v || "").replace(/,/g, "")); return v !== "" && Number.isFinite(n) ? n.toFixed(2) : ""; };
 const badMrp = (r) => !!String(r.mrp).trim() && !/^\d{1,6}(\.\d{1,2})?$/.test(String(r.mrp).trim().replace(/,/g, ""));
 
-/** "Add from challan": a photo of a challan or bill is read on this phone, the admin checks the list,
- *  and only then the ticked medicines are saved in the Medicine Database. */
-export default function ChallanDialog({ suppliers, onClose, onSaved, readPhoto = readChallanPhoto }) {
-  const [step, setStep] = useState(null);     // while reading: { step, part }
-  const [photo, setPhoto] = useState("");
-  const [showPhoto, setShowPhoto] = useState(false);
-  const [rows, setRows] = useState(null);     // null = no photo read yet
-  const [found, setFound] = useState(true);
+const asked = (list, extra = {}) => api.post("/medicines/challan/look", { names: list.map((r) => r.name), companies: list.map((r) => r.company), ...extra }).then((r) => r.data);
+const looked = (r, hit) => ({ ...r, match: hit.match, near: hit.near, twin: hit.twin, looked: r.name });
+
+/** A list the admin left half done: their choices stay, what the medicine list says about each is fetched again. */
+function freshen(r, hit) {
+  if (!r.match) return hit.match ? looked(r, hit) : r;
+  const now = [hit.match, ...hit.near].find((m) => m && m.id === r.match.id);
+  return now ? { ...r, match: now } : { ...looked(r, hit), replace: false, makeDefault: false };
+}
+
+/** Check one pending challan. What was read is shown beside its picture, and only the ticked medicines are saved, after
+ *  Save. Closing keeps the challan, with every change made so far, in the Pending list.
+ *  work: { out, draft } from openChallan(). more: how many other challans wait after this one. */
+export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, onSaved }) {
+  const { out } = work;
+  const [showPhoto, setShowPhoto] = useState(!out.items.length);
+  const [rows, setRows] = useState(null);     // null = being compared with the medicine list
   const [readName, setReadName] = useState(""); // the supplier's name on the paper
   const [supplier, setSupplier] = useState("");
   const [supNear, setSupNear] = useState([]); // suppliers in the list with nearly the printed name: the admin says which
   const [sameAs, setSameAs] = useState("");   // the one the admin said it is
   const [saving, setSaving] = useState(false);
   const alive = useRef(true);
-  const busy = !!step || saving;
+  const changed = useRef(null);               // changes not on the phone's disk yet
+  const first = useRef(true);
+  const found = out.items.length > 0, photo = out.photo;
 
-  useEffect(() => { alive.current = true; return () => { alive.current = false; stopReading(); }; }, []);
   useEffect(() => {
-    const onKey = (e) => { if (e.key === "Escape" && !busy && !rows) onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, busy, rows]);
-
-  const look = async (list, extra = {}) => (await api.post("/medicines/challan/look", { names: list.map((r) => r.name), companies: list.map((r) => r.company), ...extra })).data;
-  const looked = (r, hit) => ({ ...r, match: hit.match, near: hit.near, twin: hit.twin, looked: r.name });
-
-  const pick = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    setStep({ step: "ready", part: 0 });
-    try {
-      const out = await readPhoto(file, (s) => alive.current && setStep(s));
-      if (!alive.current) return;
-      let list = out.items.map((it) => ({ ...emptyRow(), ...it }));
+    alive.current = true;
+    (async () => {
+      const old = work.draft;
+      let list = old ? old.rows.map((r) => ({ ...emptyRow(), ...r, key: nextKey++, strip: out.items[r.line]?.strip || "" }))
+        : out.items.map((it, line) => ({ ...emptyRow(), ...it, line }));
       let sid = "", near = [], printed = out.supplier;
       try {
-        const data = await look(list, { supplier: out.supplier, other_names: out.otherNames || [] });
-        list = list.map((r, i) => looked({ ...r, company: data.companies[i] }, data.items[i]));
-        sid = data.supplier_id || ""; near = data.supplier_near || []; printed = data.supplier_read || printed;
+        if (!old || list.length) {
+          const data = await asked(list, { supplier: out.supplier, other_names: out.otherNames || [] });
+          list = list.map((r, i) => (old ? freshen(r, data.items[i]) : looked({ ...r, company: data.companies[i] }, data.items[i])));
+          sid = data.supplier_id || ""; near = data.supplier_near || []; printed = data.supplier_read || printed;
+        }
       } catch (err) {
         toast.error(formatApiError(err.response?.data?.detail) || "Couldn't compare with your medicine list. Check the internet.");
       }
       if (!alive.current) return;
-      setPhoto(out.photo); setReadName(printed);
-      setSupplier(sid || (printed && !near.length ? NEW : "")); setSupNear(near); setSameAs("");
-      setFound(list.length > 0); setShowPhoto(!list.length);
+      // a supplier chosen earlier that is no longer in the list is asked for again
+      const kept = old && old.supplier && (old.supplier === NEW || suppliers.some((s) => s.id === old.supplier));
+      setReadName(old?.readName || printed);
+      setSupplier(kept ? old.supplier : sid || (printed && !near.length ? NEW : ""));
+      setSupNear(kept ? [] : near); setSameAs(kept ? old.sameAs : "");
       setRows(list.length ? list : [emptyRow()]);
-    } catch (err) {
-      if (!alive.current || err.message === "stopped") return;
-      toast.error(err.message === "download" ? "Couldn't get the photo reader. Check the internet and try again."
-        : err.message === "photo" ? "This file isn't a photo that can be opened." : "This phone couldn't read the photo. Please try again.");
-    } finally { if (alive.current) setStep(null); }
+    })();
+    return () => { alive.current = false; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Every change is kept on the phone by itself, so a closed app or a phone call loses nothing
+  const keep = async () => {
+    const d = changed.current;
+    if (!d) return;
+    changed.current = null;
+    try { await keepDraft(id, d, supName); } catch { toast.error("This phone is full, so the changes couldn't be kept. Save the list now."); }
   };
+  useEffect(() => {
+    if (!rows) return undefined;
+    if (first.current) { first.current = false; return undefined; }
+    changed.current = { rows: rows.map(({ strip, key, ...r }) => r), supplier, sameAs, readName };
+    const t = setTimeout(keep, 500);
+    return () => clearTimeout(t);
+  }, [rows, supplier, sameAs]); // eslint-disable-line react-hooks/exhaustive-deps
+  const close = async () => { if (saving) return; await keep(); onClose(); };
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); close(); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   const set = (key, patch) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   // A corrected name is looked up again, so a medicine already in the list is never added twice
@@ -75,7 +95,7 @@ export default function ChallanDialog({ suppliers, onClose, onSaved, readPhoto =
     if (r.match && r.match.name === r.name) return;
     if (r.name === r.looked || !r.name.trim()) return;
     try {
-      const data = await look([r]);
+      const data = await asked([r]);
       setRows((rs) => rs.map((x) => (x.key === r.key && x.name === r.name ? looked(x, data.items[0]) : x)));
     } catch { /* looked up once more before saving */ }
   };
@@ -90,9 +110,10 @@ export default function ChallanDialog({ suppliers, onClose, onSaved, readPhoto =
   const save = async () => {
     setSaving(true);
     try {
+      if (!(await stillPending(id))) { toast.message("This challan was already saved or removed."); changed.current = null; onClose(); return; }
       const stale = chosen.filter((r) => !r.match && r.looked !== r.name);
       if (stale.length) {
-        const data = await look(stale);
+        const data = await asked(stale);
         const by = new Map(stale.map((r, i) => [r.key, looked(r, data.items[i])]));
         setRows((rs) => rs.map((r) => by.get(r.key) || r));
         if ([...by.values()].some((r) => r.match || r.twin)) { toast.message("Some of these are already in your list. Please check once more, then save."); return; }
@@ -104,9 +125,10 @@ export default function ChallanDialog({ suppliers, onClose, onSaved, readPhoto =
         items: chosen.map((r) => ({ medicine_id: r.match?.id || null, name: r.name.trim(), company: r.company.trim(), pack: r.pack.trim(), mrp: String(r.mrp).trim(), replace: !!r.match && r.replace, make_default: !!r.match && r.makeDefault })),
       });
       const said = [`${data.added} new medicine${data.added === 1 ? "" : "s"} added`, data.replaced && `${data.replaced} replaced`, data.mrp_changed && `${data.mrp_changed} MRP${data.mrp_changed === 1 ? "" : "s"} changed`].filter(Boolean).join(", ");
-      quickUndoToast(said, data.quick_undo, onSaved);
-      onSaved?.();
-      onClose();
+      changed.current = null;
+      await removeChallan(id).catch(() => {});
+      quickUndoToast(said, data.quick_undo);
+      onSaved();
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail) || "Not saved. Check the internet and try again.");
     } finally { if (alive.current) setSaving(false); }
@@ -114,7 +136,6 @@ export default function ChallanDialog({ suppliers, onClose, onSaved, readPhoto =
 
   const supName = supplier === NEW ? readName : suppliers.find((s) => s.id === supplier)?.name || "";
   const otherDefault = (r) => !!r.match?.default_supplier_id && !!supplier && r.match.default_supplier_id !== supplier;
-  const close = () => { if (!rows || window.confirm("Close without saving? Nothing from this challan will be kept.")) onClose(); };
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#1A2E2C]/40 backdrop-blur-sm sm:px-4" data-testid="challan-dialog">
@@ -122,42 +143,13 @@ export default function ChallanDialog({ suppliers, onClose, onSaved, readPhoto =
         <div className="flex items-center gap-2 px-4 sm:px-6 pt-4 pb-3 border-b border-[#EAF3F1]">
           <ReceiptText size={20} className="text-[#0F766E]" />
           <h2 id="challan-title" className="font-serif text-xl sm:text-2xl text-[#1A2E2C] flex-1">
-            {rows && found ? `Check ${rows.length} medicine${rows.length === 1 ? "" : "s"}` : "Add from challan"}
+            {rows && found ? `Check ${rows.length} medicine${rows.length === 1 ? "" : "s"}` : "Check challan"}
           </h2>
           <button type="button" onClick={close} disabled={saving} aria-label="Close" className="p-2 rounded-full text-[#5B6F6B] hover:bg-[#EAF3F1]"><X size={18} /></button>
         </div>
 
         {!rows ? (
-          <div className="p-4 sm:p-6 overflow-y-auto">
-            {step ? (
-              <div className="py-8 text-center" data-testid="challan-reading" aria-live="polite">
-                <p className="text-[#1A2E2C] font-medium">{step.step === "ready" ? "Getting the photo reader ready…" : "Reading the challan…"}</p>
-                <div className="mt-4 mx-auto max-w-sm h-2 rounded-full bg-[#EAF3F1] overflow-hidden">
-                  <div className="h-full bg-[#0F766E] transition-[width]" style={{ width: `${Math.round(step.part * 100)}%` }} />
-                </div>
-                <p className="mt-3 text-sm text-[#5B6F6B]">{step.step === "ready" ? "The first time takes longer: about 17 MB is saved on this phone." : "This can take up to a minute. Keep this window open."}</p>
-              </div>
-            ) : (
-              <>
-                <p className="text-sm text-[#5B6F6B]">Take a photo of a printed challan or bill. You check the list, and nothing is saved until you press Save.</p>
-                <div className="mt-4 grid gap-2 sm:grid-cols-2">
-                  <label className="pill-btn inline-flex items-center justify-center gap-2 px-5 py-3 bg-[#0F766E] text-white text-sm hover:bg-[#115E59] cursor-pointer">
-                    <Camera size={16} /> Take photo
-                    <input type="file" accept="image/*" capture="environment" className="sr-only" onChange={pick} data-testid="challan-camera" />
-                  </label>
-                  <label className="pill-btn inline-flex items-center justify-center gap-2 px-5 py-3 border border-[#D9E6E3] bg-white text-sm hover:bg-[#EAF3F1] cursor-pointer">
-                    <ImageIcon size={16} /> Choose from gallery
-                    <input type="file" accept="image/*" className="sr-only" onChange={pick} data-testid="challan-gallery" />
-                  </label>
-                </div>
-                <ul className="mt-4 text-sm text-[#5B6F6B] list-disc pl-5 space-y-1">
-                  <li>Lay the paper flat, in good light, with the whole paper in the photo.</li>
-                  <li>Handwritten challans can't be read. You can type those medicines beside the photo.</li>
-                  <li>The photo is read on this phone. It is not sent or kept anywhere.</li>
-                </ul>
-              </>
-            )}
-          </div>
+          <p className="p-8 text-center text-[#5B6F6B]" aria-live="polite">Comparing with your medicine list…</p>
         ) : (
           <>
             <div className="px-4 sm:px-6 py-3 border-b border-[#EAF3F1] text-sm">
@@ -258,9 +250,9 @@ export default function ChallanDialog({ suppliers, onClose, onSaved, readPhoto =
                 {askSupplier ? "Choose the supplier above first" : undecided.length ? `Choose what to do with the ${undecided.length} yellow line${undecided.length === 1 ? "" : "s"} that ask${undecided.length === 1 ? "s" : ""} "Is this…?"`
                   : `${fresh} new, ${changes} MRP change${changes === 1 ? "" : "s"}, ${chosen.length - fresh} already in list`}
               </span>
-              <button type="button" onClick={() => { setRows(null); setPhoto(""); }} disabled={saving} className="pill-btn px-4 py-2 border border-[#D9E6E3] text-sm hover:bg-[#EAF3F1]">New photo</button>
+              <button type="button" onClick={close} disabled={saving} data-testid="challan-keep" className="pill-btn px-4 py-2 border border-[#D9E6E3] text-sm hover:bg-[#EAF3F1]">Keep in pending</button>
               <button type="button" onClick={save} disabled={!chosen.length || saving || askSupplier || !!undecided.length || !!wrongMrp.length} data-testid="challan-save"
-                className="pill-btn px-5 py-2 bg-[#0F766E] text-white text-sm hover:bg-[#115E59] disabled:opacity-40">{saving ? "Saving…" : `Save ${chosen.length} medicine${chosen.length === 1 ? "" : "s"}`}</button>
+                className="pill-btn px-5 py-2 bg-[#0F766E] text-white text-sm hover:bg-[#115E59] disabled:opacity-40">{saving ? "Saving…" : `Save ${chosen.length} medicine${chosen.length === 1 ? "" : "s"}${more ? " and next" : ""}`}</button>
             </div>
           </>
         )}
