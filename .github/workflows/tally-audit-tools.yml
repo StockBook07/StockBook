@@ -39,10 +39,12 @@ jobs:
           set PWSH=%RUNNER_TEMP%\ps\powershell.exe
           "%PWSH%" -Version ${{ matrix.ps }} -NoProfile -Command "$PSVersionTable.PSVersion.ToString() + ' CLR ' + $PSVersionTable.CLRVersion" < nul
           set PWSH_ARGS=-Version ${{ matrix.ps }}
+          set TRY_HTTPS=https://github.com/robots.txt
           python -m pytest -v -s --durations=5 tools/tally-audit/tests
       - name: The two .bat files start
         shell: cmd
         run: |
           cd tools\tally-audit
           echo. | call 2-Tally-Audit.bat | findstr /C:"Open Tally Prime" || exit /b 1
+          echo. | call Quick-Test.bat | findstr /C:"Type go" || exit /b 1
           echo. | call 3-Compare.bat | findstr /C:"STOPPED: the StockBook file" || exit /b 1

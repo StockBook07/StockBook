@@ -119,3 +119,4 @@ Server-Backup/backup-log.txt
 pre-release-*.tar*
 stockbook-full-backup-*
 stockbook-backup-*.zip
+tools/tally-audit/server-address.txt

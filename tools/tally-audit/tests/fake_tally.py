@@ -20,6 +20,7 @@ def bill(n, date, party, lines, alter, co=G1, type="Purchase", cancelled="No", l
 class Fake:
     def __init__(self):
         self.asked, self.refuse, self.ignore_dates, self.both, self.after_heads = [], [], False, False, []
+        self.ignore_alter = False
         self.companies = [dict(name=CO1, guid=G1, books="20260401"), dict(name=CO2, guid=G2, books="20250401")]
         self.items = {CO1: [], CO2: []}
         self.bills = {CO1: [], CO2: []}
@@ -63,8 +64,9 @@ class Fake:
             return "<RESPONSE><LINEERROR>Could not find description</LINEERROR></RESPONSE>"
         n, body = name[1], ""
         a, b = (re.search(r"<SVFROMDATE>(\d+)", q) or [0, "0"])[1], (re.search(r"<SVTODATE>(\d+)", q) or [0, "99999999"])[1]
+        above = int((re.search(r"\$AlterID &gt; (\d+)", q) or [0, "0"])[1])
         if n == "Companies":
-            body = "".join("<COMPANY NAME=%s><GUID>%s</GUID><STARTINGFROM>%s</STARTINGFROM><BOOKSFROM>%s</BOOKSFROM></COMPANY>" % (quoteattr(c["name"]), c["guid"], c["books"], c["books"]) for c in self.companies)
+            body = "".join("<COMPANY NAME=%s><GUID>%s</GUID><STARTINGFROM>%s</STARTINGFROM><BOOKSFROM>%s</BOOKSFROM><ALTVCHID> 300</ALTVCHID></COMPANY>" % (quoteattr(c["name"]), c["guid"], c["books"], c["books"]) for c in self.companies)
         elif n == "VoucherTypes":
             body = "".join("<VOUCHERTYPE NAME=%s><PARENT>%s</PARENT></VOUCHERTYPE>" % v for v in (('"Purchase"', "Purchase"), ('"GST Inward"', "Purchase"), ('"Debit Note"', "Debit Note")))
         elif n in ("Items", "StockToday"):
@@ -75,10 +77,13 @@ class Fake:
         elif n == "Batches":
             it = unescape(re.search(r"<CHILDOF>&quot;(.*?)&quot;</CHILDOF>", q)[1])
             body = "".join("<BATCH NAME=%s><CLOSINGBALANCE> %s</CLOSINGBALANCE><EXPIRYPERIOD>%s</EXPIRYPERIOD></BATCH>" % (quoteattr(x), c, e) for x, c, e in self.batches.get(it, []))
-        elif n in ("PurchaseHeads", "PurchaseLines", "PurchaseReturns"):
+        elif n in ("ItemHeads", "NewItems", "ItemStock"):
+            rows = [(k, i) for k, i in enumerate(self.items[co], 1) if self.ignore_alter or k > above]
+            body = "".join(self.item_xml(i, False).replace("<PARENT>", "<ALTERID> %d</ALTERID><PARENT>" % k, 1) for k, i in rows)
+        elif n in ("PurchaseHeads", "PurchaseLines", "PurchaseReturns", "NewLines"):
             kind = "return" if "IsDebitNote" in q else "buy"
             for v in self.bills[co]:
-                if v["kind"] == kind and (self.ignore_dates or a <= v["date"] <= b):
+                if v["kind"] == kind and (self.ignore_dates or a <= v["date"] <= b) and (self.ignore_alter or v["alter"] > above):
                     body += self.bill_xml(v, n != "PurchaseHeads", "LedgerEntries" in fetch.split(","))
         if n == "PurchaseHeads" and self.after_heads:
             self.after_heads.pop(0)()          # somebody works in Tally just after this answer

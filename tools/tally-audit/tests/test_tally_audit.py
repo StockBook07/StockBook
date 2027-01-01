@@ -327,6 +327,79 @@ $a = @{ s = 'a"b\\c' + [char]9 + [char]233; n = $null; e = @(); one = @('x'); t 
         "s": 'a"b\\c\t\xe9', "n": None, "e": [], "one": ["x"], "t": True, "f": False, "i": 5, "d": 1.25, "neg": -0.5, "deep": [["p", "q"]], "h": {"z": 1}}, r.stdout
 
 
+# ---------- The quick test before a new connector ----------
+def run_quick(tmp_path, fake, *extra):
+    s = ft.serve(fake)
+    out = tmp_path / "quick"
+    r = ps("-File", str(TOOL / "tally-quick-test.ps1"), "-TallyPort", str(s.server_address[1]), "-ResultDir", str(out), "-NoAsk", *extra)
+    s.shutdown()
+    files = list(out.glob("SAFE-quick-test-*.txt"))
+    return r, files[0].read_text(encoding="utf-8") if files else ""
+
+
+def one_company():
+    f = ft.shop()
+    f.companies = f.companies[:1]
+    return f
+
+
+@need_ps
+def test_quick_test_measures_and_tells_nothing_private(tmp_path):
+    f = one_company()
+    r, text = run_quick(tmp_path, f, "-Address", "https://127.0.0.1:9/api/health")
+    assert r.returncode == 0, r.stdout
+    assert "Only the new bills, quickly : YES" in text and "change number given: yes" in text, text
+    assert re.search(r"A\. .* s, 5 came", text) and re.search(r"B\. .* s, 5 came", text) and re.search(r"C\. .* s, 0 came", text), text
+    assert re.search(r"D\. .* s, 5 came", text) and re.search(r"Newest medicines : .* s, 5 came", text) and re.search(r"with stock .* s, 10 came", text), text
+    assert "Secure connection to Stockbook : NO" in text and "works" not in text, text
+    for secret in ("GARG", "AGENCY", "FREEMOL", "100.00", "127.0.0.1", "aaaaaaaa"):
+        assert secret not in text, secret
+    assert f.asked and all("<TALLYREQUEST>Export</TALLYREQUEST>" in q for q in f.asked)
+    assert all("$$IsPurchase" in q for q in f.asked if "<TYPE>Voucher</TYPE>" in q)
+
+
+@need_ps
+def test_quick_test_says_when_tally_ignores_the_change_number(tmp_path):
+    f = one_company()
+    f.ignore_alter = f.ignore_dates = True
+    r, text = run_quick(tmp_path, f)
+    assert r.returncode == 0 and "quickly : NO, Tally did not keep to the change number" in text, r.stdout
+
+
+@need_ps
+def test_quick_test_with_two_companies_or_tally_closed(tmp_path):
+    f = ft.shop()
+    r, text = run_quick(tmp_path, f)
+    assert "keep only MEDICOS open" in text and len(f.asked) == 1, r.stdout
+    r = ps("-File", str(TOOL / "tally-quick-test.ps1"), "-TallyPort", "9", "-ResultDir", str(tmp_path / "x"), "-NoAsk")
+    assert r.returncode == 1 and "Open Tally Prime with MEDICOS" in r.stdout, r.stdout
+
+
+@need_ps
+def test_quick_test_needs_the_word_go(tmp_path):
+    f = one_company()
+    s = ft.serve(f)
+    ps("-File", str(TOOL / "tally-quick-test.ps1"), "-TallyPort", str(s.server_address[1]), "-ResultDir", str(tmp_path / "x"))
+    s.shutdown()
+    assert not f.asked
+
+
+@pytest.mark.skipif(not PS or not os.environ.get("TRY_HTTPS"), reason="needs the internet (GitHub Actions)")
+def test_secure_connection_is_recognised(tmp_path):
+    r, text = run_quick(tmp_path, one_company(), "-Address", os.environ["TRY_HTTPS"])
+    print(text)
+    assert "PowerShell, TLS 1.2 : works" in text and "Windows, TLS 1.2 : works" in text and "Connection to Stockbook : YES".lower() in text.lower(), r.stdout
+
+
+def test_quick_test_is_plain_and_fits_the_old_powershell():
+    text = (TOOL / "tally-quick-test.ps1").read_text(encoding="ascii")
+    assert re.findall(r"https?://[\w.$]+", text) == []  # the repository is public: the address is only in server-address.txt
+    for word in ("[ordered]", "ConvertTo-Json", "ConvertFrom-Json", "CopyTo", "pscustomobject", " -Raw", "IsNullOrWhiteSpace", "Invoke-WebRequest",
+                 "Invoke-RestMethod", "CertificateValidationCallback", "-Method POST", "Remove-Item", "Import</"):
+        assert word not in text, word
+    assert not (TOOL / "server-address.txt").exists()
+
+
 # ---------- Step 3: comparing ----------
 @pytest.fixture(scope="module")
 def result(db, connector, tmp_path_factory):
