@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AppShell from "../components/AppShell";
+import { seenOf } from "../lib/conflict";
+import { sendOrKeep } from "../lib/offlineQueue";
+import WaitingHere from "../components/WaitingHere";
 import { EmptyState } from "../components/Sheet";
 import { focusMainInput } from "../lib/quickAdd";
 import FindBox from "../components/FindBox";
@@ -37,6 +40,7 @@ const FORM_STEPS = { quantity: 2, medicine_name: 3, company: 4, pack: 5, mrp: 6 
 const packCls = "w-full px-3 py-2 rounded-lg bg-white border border-[#D9E6E3] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40";
 
 /** "2*15" → 2, "2pc" → 2, "2 strip" → 2; no number typed counts as 1. */
+const RETURN_SEEN = ["supplier_name", "medicine_name", "company", "quantity", "mrp"];
 function qtyCount(q) {
   const m = String(q || "").match(/\d+(\.\d+)?/);
   return m ? parseFloat(m[0]) : 1;
@@ -50,7 +54,7 @@ const listTotal = (items) => items.reduce((sum, r) => sum + lineAmount(r), 0);
 const money = (n) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /** Small add-row at the bottom of a supplier's card: keeps adding to that party. */
-function GroupAddRow({ supplier, listNo, onAdded, onClose }) {
+function GroupAddRow({ supplier, listNo, listId, onAdded, onClose }) {
   const [f, setF] = useState({ medicine_id: null, medicine_name: "", company: "", quantity: "", mrp: "", pack: "" });
   const [k, setK] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -64,10 +68,10 @@ function GroupAddRow({ supplier, listNo, onAdded, onClose }) {
     setSaving(true);
     try {
       const body = withPack(f);
-      const { data } = await api.post("/returns", listNo ? { ...body, list_no: listNo }
-        : { ...body, supplier_name: supplier === NO_SUPPLIER ? "" : supplier }); // same list as the card
+      const data = await sendOrKeep("post", "/returns", listNo ? { ...body, list_no: listNo, ...(listId ? { list_id: listId } : {}) }
+        : { ...body, supplier_name: supplier === NO_SUPPLIER ? "" : supplier }, undefined, { first: true }); // same list as the card
       forgetReturnSuggestions();
-      onAdded(data);
+      if (data) onAdded(data);
       setF({ medicine_id: null, medicine_name: "", company: "", quantity: "", mrp: "", pack: "" });
       setK((x) => x + 1);
       focusStep(rowRef, 1); // next item: back to QTY
@@ -128,13 +132,13 @@ function ReturnAddForm({ isAdmin, suppliers, onAdded }) {
     if (saving || !(await confirmQtyMrp(form.quantity, form.mrp))) return;
     setSaving(true);
     try {
-      const { data } = await api.post("/returns", { ...withPack(form), ...(!isAdmin && newList ? { new_list: true } : {}) });
+      const data = await sendOrKeep("post", "/returns", { ...withPack(form), ...(!isAdmin && newList ? { new_list: true } : {}) }, undefined, { first: true });
       forgetReturnSuggestions();
       setNewList(false);
-      onAdded(data, newList);
-      toast.success(isAdmin ? `Added to ${data.supplier_name || "the list"}` : `${data.medicine_name} added to List ${data.list_no}`);
+      if (data) onAdded(data, newList);
+      if (data) toast.success(isAdmin ? `Added to ${data.supplier_name || "the list"}` : `${data.medicine_name} added to List ${data.list_no}`);
       // Keep the supplier: usually several items go back to the same party
-      setForm({ ...emptyForm, supplier_name: data.supplier_name || form.supplier_name });
+      setForm({ ...emptyForm, supplier_name: data?.supplier_name || form.supplier_name });
       setFormKey((k) => k + 1);
       focusStep(formRef, 2); // next item: back to QTY (the supplier stays)
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
@@ -355,7 +359,7 @@ export default function ReturnsPage() {
 
   const remove = async (r) => {
     try {
-      const { data } = await api.delete(`/returns/${r.id}`);
+      const { data } = await api.delete(`/returns/${r.id}`, { seen: seenOf(r, "status", ...RETURN_SEEN) });
       setItems((p) => p.filter((x) => x.id !== r.id));
       load(true);
       toast.success(`${r.medicine_name} removed`, {
@@ -368,11 +372,13 @@ export default function ReturnsPage() {
   const saveEdit = async (editing) => {
     if (!(await confirmQtyMrp(editing.quantity, editing.mrp))) return;
     try {
-      const { data } = await api.put(`/returns/${editing.id}`, {
+      const change = {
         ...(isAdmin ? { supplier_name: editing.supplier_name } : {}),
         medicine_name: editing.medicine_name, company: editing.company || "", quantity: joinQty(editing.quantity, editing.pack), mrp: editing.mrp,
-      });
-      setItems((p) => p.map((r) => (r.id === data.id ? data : r)));
+      };
+      const data = await sendOrKeep("put", `/returns/${editing.id}`, change, undefined, { seen: editing.seen, about: editing.medicine_name, first: true });
+      setItems((p) => p.map((r) => (r.id === editing.id ? data || { ...r, ...change } : r)));
+      if (!data) { setEditing(null); return; } // no internet: kept on this phone
       forgetReturnSuggestions();
       setEditing(null);
       load(true);
@@ -541,7 +547,7 @@ export default function ReturnsPage() {
             </tr>,
             ...rows.map((r) => (
             <tr key={r.id} className="border-b border-[#D9E6E3]/60 last:border-0 align-top" data-testid={`return-row-${r.id}`}
-              onDoubleClick={tab === "pending" && canChange(r) ? editOnDoubleClick(() => { const [qty, pack] = splitQty(r.quantity); setEditing({ ...r, quantity: qty, pack }); }) : undefined}>
+              onDoubleClick={tab === "pending" && canChange(r) ? editOnDoubleClick(() => { const [qty, pack] = splitQty(r.quantity); setEditing({ ...r, seen: seenOf(r, ...RETURN_SEEN), quantity: qty, pack }); }) : undefined}>
               <td className="px-4 py-2 text-[#1A2E2C] whitespace-nowrap">{r.quantity || "—"}</td>
               <td className="px-2 py-2">
                 <div className="font-medium text-[#1A2E2C] [overflow-wrap:anywhere]">{r.medicine_name}</div>
@@ -559,7 +565,7 @@ export default function ReturnsPage() {
               <td className="pr-2 sm:pr-3 py-1.5 whitespace-nowrap text-right">
                 {tab === "pending" && canChange(r) && (
                   <>
-                    <button onClick={() => { const [qty, pack] = splitQty(r.quantity); setEditing({ ...r, quantity: qty, pack }); }} title="Edit" data-testid={`return-edit-${r.id}`}
+                    <button onClick={() => { const [qty, pack] = splitQty(r.quantity); setEditing({ ...r, seen: seenOf(r, ...RETURN_SEEN), quantity: qty, pack }); }} title="Edit" data-testid={`return-edit-${r.id}`}
                       className="p-1.5 rounded-full text-[#5B6F6B] hover:bg-[#EAF3F1]"><Pencil size={14} /></button>
                     <button onClick={() => remove(r)} title="Remove" data-testid={`return-delete-${r.id}`}
                       className="p-1.5 rounded-full text-[#5B6F6B] hover:text-[#B04A3A] hover:bg-[#F7E9E4]"><Trash2 size={14} /></button>
@@ -571,7 +577,7 @@ export default function ReturnsPage() {
         </tbody>
       </table>
       {tab === "pending" && addingTo === lkey && (
-        <GroupAddRow supplier={supplier} listNo={listNo} onClose={() => setAddingTo(null)}
+        <GroupAddRow supplier={supplier} listNo={listNo} listId={list[0]?.list_id} onClose={() => setAddingTo(null)}
           onAdded={(data) => {
             setReveal(data.id);
             setItems((p) => [...p, data]);
@@ -656,6 +662,7 @@ export default function ReturnsPage() {
           </div>
         ) : (<>
 
+        <WaitingHere match={/^\/returns/} />
         <ReturnAddForm isAdmin={isAdmin} suppliers={suppliers} onAdded={(data, startedNewList) => {
           setReveal(data.id);
           if (tab === "pending") { if (!isAdmin && startedNewList) load(true); else setItems((p) => [...p, data]); }

@@ -32,6 +32,7 @@ import { api } from "./api";
 import { phone } from "./phoneStore";
 import { writtenNow } from "./phoneClock";
 import { whoseToken } from "./loginToken";
+import { conflictOf, settled } from "./conflict";
 
 const ENTRY = "stockbook-offline-entry:";         // + key: one entry, with its owner and state
 const GONE = "stockbook-offline-gone:";           // + key: sent or removed (when), never to be shown or sent again
@@ -442,18 +443,20 @@ export async function noteMany(bodies, onStep = () => {}) {
 }
 
 let toldAt = 0;
-const entriesOf = (a) => (a.data?.log_ids ? a.data.log_ids.map(String) : [(a.url.match(/^\/logs\/([^/?]+)/) || [])[1]].filter(Boolean));
+const entriesOf = (a) => (a.data?.log_ids ? a.data.log_ids.map(String) : [(a.url.match(/^\/(?:logs|returns|customer-orders)\/([^/?]+)/) || [])[1]].filter(Boolean));
 const names = new Map(); // entry id -> medicine, from the lists shown, so a waiting change can say what it is about
 const aboutOf = (a) => { const ids = entriesOf(a); return ids.length === 1 ? names.get(ids[0]) || null : null; };
 const RESTARTING = [502, 503, 504];
 
 /** A change (tick, delete, quantity…): send it now, or keep it on the phone when there is no
- *  internet and send it later, in the same order. Returns the server's answer, or null when kept. */
-export async function sendOrKeep(method, url, data, params) {
-  const action = { method, url, data: data ?? null, params: params ?? null };
+ *  internet and send it later, in the same order. Returns the server's answer, or null when kept.
+ *  seen: what the person was looking at (conflict.js). about: what it is about, for the waiting list.
+ *  first: written on the phone BEFORE it is sent (money, orders, returns), so closing the app half-way loses nothing. */
+export async function sendOrKeep(method, url, data, params, { seen, about: said, first = false } = {}) {
+  const action = { method, url, data: data ?? null, params: params ?? null, ...(seen ? { seen } : {}) };
   const who = startWork();
-  if (!who) return (await api.request({ method, url, data, params, noRetry: true })).data; // nobody to keep it for
-  const about = aboutOf(action);
+  if (!who) return (await api.request({ method, url, data, params, seen, noRetry: true })).data; // nobody to keep it for
+  const about = said || aboutOf(action);
   const key = newKey(); // also sent along the first time: if only the answer gets lost, the server knows the change again
   const keepIt = async () => {
     const entry = { key, owner: who.tag, n: nextNumber(), action, about, saved_at: new Date().toISOString() };
@@ -470,14 +473,19 @@ export async function sendOrKeep(method, url, data, params) {
     flush().catch(() => {});
     return null;
   }
+  const early = first && (await writeDown([{ key, owner: who.tag, n: nextNumber(), action, about, saved_at: new Date().toISOString(), hold: Date.now() }])).stored;
   try {
-    const res = await api.request({ method, url, data, params, noRetry: true, asLogin: asLoginOf(who), changeKey: key });
+    const res = await api.request({ method, url, data, params, seen, noRetry: true, asLogin: asLoginOf(who), changeKey: key, ...(first ? { timeout: FORM_WAIT_MS } : {}) });
+    if (early) await forget(key);
     return res.data;
   } catch (err) {
+    const refused = (!err.switched && !isNetworkError(err) && outcomeOf(err, { action }) !== "stop")
+      || (loginOf(who) && !isNetworkError(err) && !RESTARTING.includes(err.response?.status));
+    if (early && refused) await forget(key); // the screen shows why
     if (loginOf(who) && !isNetworkError(err) && !RESTARTING.includes(err.response?.status)) throw err;
     if (!err.switched && !isNetworkError(err) && outcomeOf(err, { action }) !== "stop") throw err; // refused, whoever is here now
     const safe = await keepIt();
-    if (Date.now() - toldAt > 8000) {
+    if (first || Date.now() - toldAt > 8000) {
       toldAt = Date.now();
       toast(keptText({ why: loginOf(who) ? whyKept(err) : "switched", safe, who: who.tag.name }), { duration: safe ? 5000 : 12000 });
     }
@@ -543,7 +551,18 @@ export const failed = () => all().filter((e) => e.refused && isMine(e));
 export function retryFailed(key) {
   const item = find(key);
   if (!item?.refused || !isMine(item)) return false;
-  return patch(key, ({ refused, reason, status, failed_at, tries, conflict, ...entry }) => ({ ...entry, n: nextNumber() }));
+  return patch(key, ({ refused, reason, status, failed_at, tries, conflict, both, ...entry }) => ({ ...entry, n: nextNumber() }));
+}
+
+/** A conflict, after the person looked at both values: "mine" sends the change again, "theirs" keeps what the other person
+ *  saved (the other fields of a form are still sent). True when something was put back in the queue. */
+export function settleConflict(key, choice) {
+  const item = find(key);
+  if (!item?.both || !isMine(item)) return false;
+  const next = settled(item.action, item.both, choice);
+  if (!next) { removeFailed(key); return false; }
+  return patch(key, ({ refused, reason, status, failed_at, tries, conflict, both, ...entry }) => ({
+    ...entry, n: nextNumber(), safe: false, action: { ...entry.action, data: entry.action.data === null ? null : next.data, seen: next.seen } }));
 }
 
 /** Remove a refused entry for good (only its maker can; the screen asks first). */
@@ -562,7 +581,8 @@ function refuse(key, err) {
   return patch(key, ({ hold, ...item }) => {
     const conflict = isConflict(item, status);
     const gone = conflict && status === 404;
-    return { ...item, refused: true, status, failed_at: new Date().toISOString(), ...(conflict ? { conflict: true } : {}),
+    const both = conflictOf(err)?.fields;
+    return { ...item, ...(both ? { both } : {}), refused: true, status, failed_at: new Date().toISOString(), ...(conflict ? { conflict: true } : {}),
       reason: gone ? (item.log_id ? "The entry was deleted before its photo arrived." : "The entry was deleted before this change arrived.") : reasonOf(err) };
   });
 }
@@ -637,7 +657,7 @@ async function sendPhoto(logId, blob, timeout, who, key) {
 /** Sends one waiting entry, only as the person who started the sending. Returns a remark for the person, if there is one. */
 async function send(item, who) {
   if (item.action) {
-    await api.request({ ...item.action, data: item.action.data ?? undefined, params: item.action.params ?? undefined, noRetry: true, timeout: HOLD_MS, asLogin: asLoginOf(who), changeKey: item.key });
+    await api.request({ ...item.action, data: item.action.data ?? undefined, params: item.action.params ?? undefined, noRetry: true, askConflict: false, timeout: HOLD_MS, asLogin: asLoginOf(who), changeKey: item.key });
     return null;
   }
   const hasPhoto = !!(item.photo || item.photo_kept);

@@ -223,6 +223,19 @@ def test_two_at_the_same_moment(shop):
         assert sorted(codes) == [200, 409]
 
 
+def test_a_repeat_is_refused_where_it_cannot_be_recognised(shop):
+    server, c, _, e = shop
+    k = sqlite3.connect(server.DB_PATH)
+    k.execute("DROP TABLE done_changes")
+    k.commit()
+    k.close()
+    body = {"medicine_name": "Azee", "quantity": "1"}
+    key = {**e, "X-Stockbook-Change": "k9"}
+    assert c.post("/api/returns", json=body, headers=key).status_code == 200
+    assert c.post("/api/returns", json=body, headers={**key, "X-Stockbook-Again": "1"}).status_code == 409
+    assert len(c.get("/api/returns", headers=e).json()) == 1
+
+
 def test_old_keys_are_cleared_only_after_very_long(shop):
     server, c, a, _ = shop
     k = sqlite3.connect(server.DB_PATH)

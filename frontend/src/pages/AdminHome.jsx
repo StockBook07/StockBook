@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useMemo, useCallback, useRef } from "react";
+import { seenOf } from "../lib/conflict";
 import { Link } from "react-router-dom";
 import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
@@ -299,6 +300,9 @@ function AdminQuickAdd({ onSaved, supplier = null, logs = [], onClose }) {
   );
 }
 
+// The supplier lists an item is in, as shown here (see lib/conflict.js)
+const listsOf = (log) => ({ supplier_ids: (log?.suppliers || []).map((s) => s.id) });
+
 // Edit one item: its own small form, so typing here doesn't redraw the whole board
 function EditLogDialog({ initial, onSave, onCancel, onRates }) {
   const [editing, setEditing] = useState(initial);
@@ -555,7 +559,7 @@ export default function AdminHome() {
       return { ...l, suppliers: next };
     }));
     try {
-      const { data } = await api.put(`/logs/${logId}/assign`, { supplier_id: to, from_supplier_id: from });
+      const { data } = await api.put(`/logs/${logId}/assign`, { supplier_id: to, from_supplier_id: from }, { seen: listsOf(logs.find((l) => l.id === logId)) });
       replaceLog(data);
       if (to && data.learned) {
         undoToast(`${data.medicine_name}: remembered — next time it goes to ${supplierName(to)} by itself`, data.undo, () => load(true));
@@ -567,14 +571,14 @@ export default function AdminHome() {
         undoToast(`Moved to ${supplierName(to)}`, data.undo, () => load(true));
       }
     } catch (err) {
-      toast.error("Failed to move");
+      toast.error(err.keptTheirs ? err.response.data.detail : "Failed to move");
       load(true);
     }
   };
 
   const assign = async (logId, supplierId, remember) => {
     try {
-      const { data } = await api.put(`/logs/${logId}/assign`, { supplier_id: supplierId, remember });
+      const { data } = await api.put(`/logs/${logId}/assign`, { supplier_id: supplierId, remember }, { seen: listsOf(logs.find((l) => l.id === logId)) });
       replaceLog(data);
       toast.success(remember ? "Saved as default supplier" : "Supplier set for today");
     } catch (err) {
@@ -587,7 +591,7 @@ export default function AdminHome() {
     const target = log.ordered_supplier_id === sid ? null : sid;
     replaceLog({ ...log, ordered_supplier_id: target, ordered_supplier_name: target ? supplierName(target) : null });
     try {
-      const data = await sendOrKeep("put", `/logs/${log.id}/order`, { supplier_id: target });
+      const data = await sendOrKeep("put", `/logs/${log.id}/order`, { supplier_id: target }, undefined, { seen: seenOf(log, "ordered_supplier_id") });
       if (data) replaceLog(data);
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
@@ -666,7 +670,7 @@ export default function AdminHome() {
       return { ...l, suppliers: next };
     }));
     try {
-      const { data } = await api.put(`/logs/${log.id}/assign`, { supplier_id: to, from_supplier_id: from, remember: true, forget_from: true });
+      const { data } = await api.put(`/logs/${log.id}/assign`, { supplier_id: to, from_supplier_id: from, remember: true, forget_from: true }, { seen: listsOf(log) });
       replaceLog(data);
       undoToast(`${log.medicine_name} sent to ${supplierName(to)} — from now on it goes there by itself`, data.undo, () => load(true));
     } catch (err) {
@@ -694,7 +698,7 @@ export default function AdminHome() {
     if ((log.order_qty || "") === value) return;
     replaceLog({ ...log, order_qty: value });
     try {
-      const data = await sendOrKeep("put", `/logs/${log.id}`, { order_qty: value });
+      const data = await sendOrKeep("put", `/logs/${log.id}`, { order_qty: value }, undefined, { seen: seenOf(log, "order_qty") });
       if (data) replaceLog(data);
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
@@ -707,7 +711,7 @@ export default function AdminHome() {
     const label = CATEGORIES.find((c) => c.id === cat)?.label || "no section";
     replaceLog({ ...log, category: cat });
     try {
-      const data = await sendOrKeep("put", `/logs/${log.id}`, { category: cat });
+      const data = await sendOrKeep("put", `/logs/${log.id}`, { category: cat }, undefined, { seen: seenOf(log, "category") });
       if (!data) return; // no internet: kept on this phone
       replaceLog(data);
       if ((data.category || "") !== (cat || "")) {
@@ -728,7 +732,7 @@ export default function AdminHome() {
         category: editing.category || "",
         order_qty: editing.order_qty || "",
       };
-      const data = await sendOrKeep("put", `/logs/${editing.id}`, change);
+      const data = await sendOrKeep("put", `/logs/${editing.id}`, change, undefined, { seen: editing.seen });
       if (!data) { setLogs((p) => p.map((l) => (l.id === editing.id ? { ...l, ...change } : l))); setEditing(null); return; }
       replaceLog(data);
       setEditing(null);
@@ -753,10 +757,10 @@ export default function AdminHome() {
 
   const removeLog = async (id) => {
     try {
-      const data = await sendOrKeep("delete", `/logs/${id}`);
+      const data = await sendOrKeep("delete", `/logs/${id}`, undefined, undefined, { seen: seenOf(logs.find((l) => l.id === id), "medicine_name", "quantity", "category", "order_qty", "ordered_supplier_id") });
       setLogs((p) => p.filter((l) => l.id !== id));
       if (data) undoToast("Deleted", data.undo, () => load(true));
-    } catch { toast.error("Failed"); }
+    } catch (err) { toast.error(err.keptTheirs ? err.response.data.detail : "Failed"); load(true); }
   };
 
   const downloadPDF = async () => {
@@ -806,7 +810,7 @@ export default function AdminHome() {
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
 
-  const openEdit = (log) => setEditing({ id: log.id, medicine_name: log.medicine_name, quantity: log.quantity || "", category: log.category || "", order_qty: log.order_qty || "" });
+  const openEdit = (log) => setEditing({ seen: seenOf(log, "medicine_name", "quantity", "category", "order_qty"), id: log.id, medicine_name: log.medicine_name, quantity: log.quantity || "", category: log.category || "", order_qty: log.order_qty || "" });
   const iconBtn = "p-2 rounded-full text-[#5B6F6B] hover:text-[#1A2E2C] hover:bg-[#EAF3F1]";
 
   // The parts of an item that computers and phones both show: best rate, who can bring it, the two supplier pickers

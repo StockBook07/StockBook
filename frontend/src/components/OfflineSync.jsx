@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState, useCallback } from "react";
 import { toast } from "sonner";
 import { CloudOff, AlertTriangle, X, RotateCcw, Trash2, Users, Download, Clock, Check, Camera, ChevronUp, RefreshCw } from "lucide-react";
 import {
-  flush, setQueueOwner, mineWaiting, othersWaiting, unknownOwner, failed, retryFailed, removeFailed,
+  flush, setQueueOwner, mineWaiting, othersWaiting, unknownOwner, failed, retryFailed, settleConflict, removeFailed,
   myWaiting, recentlySent, PHONE_FULL,
   reviewUnknown, adoptUnknown, discardUnknown, exportUnknown,
 } from "../lib/offlineQueue";
@@ -10,22 +10,9 @@ import { isShowingSaved } from "../lib/savedCopy";
 import { useKeyboardOpen } from "../lib/keyboard";
 import { setOfflineNow, OPEN_WAITING } from "../lib/offlineNote";
 import { useAuth } from "../context/AuthContext";
+import { describeEntry } from "../lib/describeEntry";
+import { BothValues } from "./ConflictDialog";
 
-const describe = (e) => {
-  if (e.body) {
-    const name = e.body.medicine_name || "Note";
-    if (e.log_id) return `Photo of ${name}`;
-    return `${name}${e.body.quantity ? ` · left ${e.body.quantity}` : ""}${e.photo || e.photo_kept ? " · with photo" : ""}`;
-  }
-  const a = e.action || {};
-  const name = e.about || a.data?.medicine_name;
-  const what = (text) => (name ? `${name} · ${text.toLowerCase()}` : text);
-  if (a.method === "delete") return what("Delete");
-  if (/\/urgent$/.test(a.url)) return what(a.data?.urgent ? "Mark as urgent" : "Unmark urgent");
-  if (/order-bulk$/.test(a.url)) return `${a.data?.ordered ? "Mark as ordered" : "Unmark as ordered"} (${a.data?.log_ids?.length || 0} items)`;
-  if (/\/order$/.test(a.url)) return what(a.data?.supplier_id ? "Mark as ordered" : "Unmark as ordered");
-  return what("Change");
-};
 const when = (iso) => { try { return new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }); } catch { return ""; } };
 
 const NOTE_MS = 5000; // the note at the bottom, then only the sign in the top bar (OfflineSign) stays
@@ -127,18 +114,31 @@ export default function OfflineSync() {
   const waiting = open ? myWaiting() : [];
   const sentLately = open ? recentlySent() : [];
   const again = (f) => { if (!retryFailed(f.key)) toast.error(PHONE_FULL, { duration: 12000 }); count(); flush().then(count); };
-  const drop = (f) => { if (window.confirm(`Remove "${describe(f)}" from this phone? It was never saved on the server.`)) { removeFailed(f.key); count(); } };
+  const settle = (f, choice) => { settleConflict(f.key, choice); count(); flush().then(count); };
+  const drop = (f) => { if (window.confirm(`Remove "${describeEntry(f)}" from this phone? It was never saved on the server.`)) { removeFailed(f.key); count(); } };
   const refusedItem = (f) => (
     <li key={f.key} className="rounded-xl border border-[#E8C9A0] bg-[#FBF3E8] p-2.5" data-testid={f.conflict ? "conflict-entry" : "failed-entry"}>
-      <div className="font-medium">{describe(f)}</div>
+      <div className="font-medium">{describeEntry(f)}</div>
       <div className="text-xs text-[#7A4B12]">{f.reason}</div>
       <div className="text-[11px] text-[#5B6F6B]">Noted {when(f.saved_at)}</div>
-      <div className="mt-1.5 flex gap-2">
-        <button type="button" data-testid="failed-retry" className="pill-btn inline-flex items-center gap-1 px-3 py-1 bg-[#0F766E] text-white text-xs"
-          onClick={() => again(f)}><RotateCcw size={12} /> Try again</button>
-        <button type="button" data-testid="failed-remove" className="pill-btn inline-flex items-center gap-1 px-3 py-1 border border-[#D9E6E3] text-xs"
-          onClick={() => drop(f)}><Trash2 size={12} /> Remove</button>
-      </div>
+      {f.both ? (
+        <>
+          <BothValues fields={f.both} />
+          <div className="mt-1.5 flex gap-2">
+            <button type="button" data-testid="settle-theirs" className="pill-btn px-3 py-1 border border-[#D9E6E3] bg-white text-xs"
+              onClick={() => settle(f, "theirs")}>Keep theirs</button>
+            <button type="button" data-testid="settle-mine" className="pill-btn px-3 py-1 bg-[#0F766E] text-white text-xs"
+              onClick={() => settle(f, "mine")}>Use mine</button>
+          </div>
+        </>
+      ) : (
+        <div className="mt-1.5 flex gap-2">
+          <button type="button" data-testid="failed-retry" className="pill-btn inline-flex items-center gap-1 px-3 py-1 bg-[#0F766E] text-white text-xs"
+            onClick={() => again(f)}><RotateCcw size={12} /> Try again</button>
+          <button type="button" data-testid="failed-remove" className="pill-btn inline-flex items-center gap-1 px-3 py-1 border border-[#D9E6E3] text-xs"
+            onClick={() => drop(f)}><Trash2 size={12} /> Remove</button>
+        </div>
+      )}
     </li>
   );
 
@@ -197,7 +197,7 @@ export default function OfflineSync() {
               <ul className="mt-2 space-y-1.5">
                 {waiting.map((w) => (
                   <li key={w.key} className="rounded-xl border border-dashed border-[#B7CBC7] bg-[#F5FAF9] px-2.5 py-2" data-testid="waiting-entry">
-                    <div className="font-medium break-words">{describe(w)}</div>
+                    <div className="font-medium break-words">{describeEntry(w)}</div>
                     <div className="text-[11px] text-[#5B6F6B]"><Clock size={11} className="inline mr-1 -mt-0.5" />Noted {when(w.saved_at)}</div>
                     {!w.safe && <div className="text-xs text-[#B04A3A]" data-testid="not-safe"><AlertTriangle size={12} className="inline mr-1 -mt-0.5" />Not safely stored yet. Closing the app now could lose it.</div>}
                     {w.photo_lost && <div className="text-xs text-[#B04A3A]"><Camera size={12} className="inline mr-1 -mt-0.5" />The photo was not saved: the phone was full. Take it again.</div>}
@@ -230,7 +230,7 @@ export default function OfflineSync() {
                     <li key={`${e.key}-${e.sent_at}`} className="py-1.5 flex gap-2" data-testid="sent-entry">
                       <Check size={14} className="shrink-0 mt-0.5 text-[#0F766E]" />
                       <div className="min-w-0">
-                        <div className="break-words">{describe({ ...e, log_id: null })}</div>
+                        <div className="break-words">{describeEntry({ ...e, log_id: null })}</div>
                         <div className="text-[11px] text-[#5B6F6B]">Noted {when(e.saved_at)} · sent {when(e.sent_at)}{e.note ? ` · ${e.note}` : ""}</div>
                       </div>
                     </li>
@@ -255,13 +255,13 @@ export default function OfflineSync() {
                 <ul className="mt-2 space-y-2">
                   {old.map((e) => (
                     <li key={e.key} className="rounded-xl border border-[#D9E6E3] p-2.5" data-testid="unknown-entry">
-                      <div className="font-medium">{describe(e)}</div>
+                      <div className="font-medium">{describeEntry(e)}</div>
                       <div className="text-[11px] text-[#5B6F6B]">Saved {when(e.saved_at)}</div>
                       <div className="mt-1.5 flex gap-2">
                         <button type="button" className="pill-btn px-3 py-1 bg-[#0F766E] text-white text-xs" data-testid="unknown-adopt"
-                          onClick={() => { if (window.confirm(`Nobody knows which login or shop saved "${describe(e)}".\n\nAdd it to ${user.shop?.name || "your shop"} under YOUR name? Only do this if you are sure it belongs to your shop.`)) { if (!adoptUnknown(e.key)) toast.error(PHONE_FULL, { duration: 12000 }); count(); flush().then(count); } }}>Add to my shop</button>
+                          onClick={() => { if (window.confirm(`Nobody knows which login or shop saved "${describeEntry(e)}".\n\nAdd it to ${user.shop?.name || "your shop"} under YOUR name? Only do this if you are sure it belongs to your shop.`)) { if (!adoptUnknown(e.key)) toast.error(PHONE_FULL, { duration: 12000 }); count(); flush().then(count); } }}>Add to my shop</button>
                         <button type="button" className="pill-btn px-3 py-1 border border-[#D9E6E3] text-xs" data-testid="unknown-discard"
-                          onClick={() => { if (window.confirm(`Delete "${describe(e)}" from this phone for good? It was never saved on the server. (Tip: "Save all to a file" first.)`)) { discardUnknown(e.key); count(); } }}>Delete</button>
+                          onClick={() => { if (window.confirm(`Delete "${describeEntry(e)}" from this phone for good? It was never saved on the server. (Tip: "Save all to a file" first.)`)) { discardUnknown(e.key); count(); } }}>Delete</button>
                       </div>
                     </li>
                   ))}

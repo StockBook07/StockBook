@@ -482,7 +482,10 @@ def get_db(request: Request):
     with open_db() as conn:
         if request.method != "GET" and request.headers.get(conflicts.HEADER):
             conn.execute("BEGIN IMMEDIATE")  # comparing with what is saved, and saving, are one step (conflicts.py)
-        key = key if key and migrations.columns(conn, "done_changes") else ""  # a database that could not be updated
+        if key and not migrations.columns(conn, "done_changes"):  # a database that could not be updated: it can't tell
+            if request.headers.get("X-Stockbook-Again"):
+                raise HTTPException(status_code=409, detail="This may be saved already. Please check before doing it again.")
+            key = ""
         if key and conn.execute("SELECT 1 FROM done_changes WHERE key = ?", (key,)).fetchone():
             raise AlreadyDone()
         yield conn
@@ -4481,7 +4484,7 @@ def _supplier_names(conn: sqlite3.Connection):
 
 def _medicine_now(conn: sqlite3.Connection, medicine_id: str) -> dict:
     m = _get_medicine(conn, medicine_id)
-    return {**{f: m.get(f) for f in MEDICINE_LABELS}, "other_supplier_ids": [x["id"] for x in m.get("other_suppliers") or []]}
+    return {**{f: m.get(f) for f in MEDICINE_LABELS}, "other_supplier_ids": m.get("other_supplier_ids") or []}
 
 
 def _combine_medicine(conn: sqlite3.Connection, admin: dict, saw: dict, medicine_id: str, payload: MedicineIn, name: str) -> MedicineIn:

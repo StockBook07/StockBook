@@ -6,6 +6,7 @@ import { useTheme } from "@/lib/theme";
 import VersionWatcher from "@/components/VersionWatcher";
 import OfflineSync from "@/components/OfflineSync";
 import ConfirmHost from "@/components/ConfirmDialog";
+import ConflictHost from "@/components/ConflictDialog";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import Login from "@/pages/Login";
@@ -99,6 +100,7 @@ function App() {
         <VersionWatcher />
         <OfflineSync />
         <ConfirmHost />
+        <ConflictHost />
         <PreloadPages />
         <Suspense fallback={null}>
         <Routes>
