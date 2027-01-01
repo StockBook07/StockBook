@@ -88,10 +88,17 @@ def _done_changes(conn: sqlite3.Connection):
     conn.execute("CREATE TABLE IF NOT EXISTS done_changes (key TEXT PRIMARY KEY, done_at TEXT NOT NULL) WITHOUT ROWID")
 
 
+def _bill_discount(conn: sqlite3.Connection):
+    """The discount on a whole Tally bill (percent), kept with its lines. Bills already here keep 0 until Tally sends
+    them again."""
+    add_column(conn, "purchase_lines", "bill_discount", "REAL NOT NULL DEFAULT 0")
+
+
 STEPS: List[Step] = [
     Step(1, "baseline", _baseline),
     Step(2, "entry_times", _entry_times, tuple(("logs", c) for c, _ in LOG_TIME_COLUMNS)),
     Step(3, "done_changes", _done_changes, (("done_changes", "key"),)),
+    Step(4, "bill_discount", _bill_discount, (("purchase_lines", "bill_discount"),)),
 ]
 LATEST = STEPS[-1].version
 

@@ -2,7 +2,7 @@
 
 Made by `backend/tools_route_inventory.py` from the code. `tests/test_access_control.py` and `tests/test_access_more.py` check every route on each test run.
 
-Routes: **188** paths, **211** path + method pairs.
+Routes: **189** paths, **212** path + method pairs.
 
 | Method | Path | Who may use it |
 |---|---|---|
@@ -196,6 +196,7 @@ Routes: **188** paths, **211** path + method pairs.
 | PUT | `/api/tally/auto` | Shop admin |
 | POST | `/api/tally/cancel-connect` | Shop admin |
 | POST | `/api/tally/connect` | Shop admin |
+| GET | `/api/tally/health` | Shop admin |
 | POST | `/api/tally/push` | Tally key |
 | GET | `/api/tally/push-state` | Tally key |
 | POST | `/api/tally/request-sync` | Shop admin |

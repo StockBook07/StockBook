@@ -4783,6 +4783,7 @@ TALLY_DEFAULTS = {
     "tally_last_run": "",            # ISO time of the last attempt
     "tally_last_status": "",         # human readable result
     "tally_last_ok": "",             # "1" / "0"
+    "tally_last_good": "",           # ISO time of the last sync that read everything (failed ones don't change it)
     "tally_resume": "",              # JSON {company: YYYY-MM-DD} where an interrupted first sync continues
 }
 
@@ -4795,6 +4796,50 @@ def _get_settings(conn: sqlite3.Connection, keys) -> dict:
         if k in out:
             out[k] = secretbox.plain_of(k, out[k])
     return out
+
+
+def _tally_result(conn: sqlite3.Connection, ok: bool, status: str) -> dict:
+    """The settings to save after a Tally sync. The time of the last good one stays when a later one fails."""
+    st = _get_settings(conn, ["tally_last_run", "tally_last_ok", "tally_last_good"])
+    now = datetime.now(timezone.utc).isoformat()
+    good = now if ok else st["tally_last_good"] or (st["tally_last_run"] if st["tally_last_ok"] == "1" else "")
+    return {"tally_last_run": now, "tally_last_status": status, "tally_last_ok": "1" if ok else "0", "tally_last_good": good}
+
+
+TALLY_STALE_HOURS = 24
+
+
+def _older_than(iso: str, hours: float) -> bool:
+    try:
+        return datetime.now(timezone.utc) - datetime.fromisoformat(iso) > timedelta(hours=hours)
+    except (ValueError, TypeError):
+        return True
+
+
+def _tally_health(conn: sqlite3.Connection, agent: dict) -> Optional[dict]:
+    """Is what came from Tally up to date? None = Tally was never connected, or it is syncing right now.
+    {ok, code, text, last_good}: the screens show the text, so an old "OK" never looks like a fresh one."""
+    st = _get_settings(conn, ["tally_last_run", "tally_last_ok", "tally_last_good", "tally_last_status", "tally_auto_minutes",
+                              "tally_agent_running"])
+    if not (st["tally_last_run"] or agent["tally_agent_seen"]) or agent["tally_agent_running"] or _tally_lock.locked():
+        return None
+    good = st["tally_last_good"] or (st["tally_last_run"] if st["tally_last_ok"] == "1" else "")
+    by_agent = bool(agent["tally_agent_seen"])
+    auto = agent["tally_agent_auto"] if by_agent else int(st["tally_auto_minutes"] or 0) > 0
+    old = not good or _older_than(good, TALLY_STALE_HOURS)
+    if st["tally_agent_running"] == "1":  # began, then nothing more was heard
+        code, text = "stopped", "The last sync stopped before it finished. New bills may be missing."
+    elif st["tally_last_ok"] == "0":
+        code, text = "failed", "The last sync did not finish: " + (st["tally_last_status"] or "no reason was given")
+    elif old and not auto:
+        code, text = "off", "Automatic sync is off, so newer bills from Tally are not in Stockbook."
+    elif old and by_agent and _older_than(agent["tally_agent_seen"], TALLY_STALE_HOURS):
+        code, text = "away", "The shop computer with Tally has not connected for more than a day, so newer bills are not in Stockbook."
+    elif old:
+        code, text = "old", "Nothing has come from Tally for more than a day. Is Tally open on the shop computer, with your company?"
+    else:
+        code, text = "ok", "Tally is up to date."
+    return {"ok": code == "ok", "code": code, "text": text, "last_good": good or None}
 
 
 def _put_settings(conn: sqlite3.Connection, values: dict):
@@ -4835,7 +4880,6 @@ def run_tally_sync() -> dict:
         raise HTTPException(status_code=409, detail="A Tally sync is already running")
     result, touched = _new_tally_result(), set()
     items_total = 0
-    now_iso = datetime.now(timezone.utc).isoformat()
     try:
         with open_db() as conn:
             s = _get_settings(conn, list(TALLY_DEFAULTS))
@@ -4888,7 +4932,7 @@ def run_tally_sync() -> dict:
                 _choose_defaults(conn, touched, False, result)
                 done = f" (saved so far: {result['bills_new']} bills, {result['new_medicines']} items; " \
                        f"the next sync continues from here)" if result["bills_new"] or result["new_medicines"] else ""
-                _put_settings(conn, {"tally_last_run": now_iso, "tally_last_status": str(e) + done, "tally_last_ok": "0"})
+                _put_settings(conn, _tally_result(conn, False, str(e) + done))
             raise HTTPException(status_code=502, detail=str(e))
         with open_db() as conn:
             _choose_defaults(conn, touched, False, result)
@@ -4896,8 +4940,8 @@ def run_tally_sync() -> dict:
             result["period"] = f"{base_start:%d %b %Y} – {today:%d %b %Y}"
             status = (f"OK: {result['new_medicines']} new items, {result['bills_new']} new bills, "
                       f"{result['new_suppliers']} new suppliers")
-            _put_settings(conn, {"tally_last_sync_date": f"{today:%Y-%m-%d}", "tally_last_run": now_iso,
-                                 "tally_last_status": status, "tally_last_ok": "1", "tally_resume": ""})
+            _put_settings(conn, {"tally_last_sync_date": f"{today:%Y-%m-%d}", "tally_resume": "",
+                                 **_tally_result(conn, True, status)})
         logger.info("Tally sync: %s", status)
         return result
     finally:
@@ -4911,7 +4955,14 @@ def get_tally_settings(_: dict = Depends(require_admin), conn: sqlite3.Connectio
     out["tally_running"] = _tally_lock.locked()
     out["tally_progress"] = _tally_progress["text"]
     out.update(_agent_state(conn))
+    out["tally_health"] = _tally_health(conn, out)
     return out
+
+
+@api_router.get("/tally/health")
+def get_tally_health(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    """For the home screen: only whether what came from Tally is up to date."""
+    return {"health": _tally_health(conn, _agent_state(conn))}
 
 
 @api_router.put("/tally/settings")
@@ -4951,8 +5002,7 @@ def tally_sync_now(wait: bool = False, _: dict = Depends(require_admin)):
         except Exception:
             logger.exception("Tally sync failed")
             with open_db() as conn:
-                _put_settings(conn, {"tally_last_run": datetime.now(timezone.utc).isoformat(),
-                                     "tally_last_status": "Sync failed unexpectedly — see the Stockbook window", "tally_last_ok": "0"})
+                _put_settings(conn, _tally_result(conn, False, "Sync failed unexpectedly — see the Stockbook window"))
 
     threading.Thread(target=contextvars.copy_context().run, args=(_bg,), daemon=True, name="tally-sync").start()
     return {"started": True}
@@ -7280,9 +7330,11 @@ def _tally_push_sync(raw: bytes, key: Optional[str], company: str = "", no_alter
         # otherwise an interrupted read would skip the months it hadn't reached.
         if not no_alter:
             _save_alter(conn, company, result["max_alter_id"])
-        _put_settings(conn, {"tally_last_run": datetime.now(timezone.utc).isoformat(), "tally_last_ok": "1",
-                             "tally_last_status": f"Upload from Tally computer: {result['new_medicines']} new items, "
-                                                  f"{result['bills_new']} new bills"})
+        # One part of a longer sync is not a finished sync: the Tally computer says "done" at the end
+        st = _get_settings(conn, ["tally_agent_running", "tally_agent_skip"])
+        if "1" not in (st["tally_agent_running"], st["tally_agent_skip"]):
+            _put_settings(conn, _tally_result(conn, True, f"Upload from Tally computer: {result['new_medicines']} new items, "
+                                                          f"{result['bills_new']} new bills"))
     if any(result.get(k) for k in ("bills_new", "new_medicines", "new_suppliers", "defaults_set")):
         _changed()  # new medicines / suppliers: open screens (Medicine Database, board) show them
     return result
@@ -7692,13 +7744,26 @@ def tally_push_state(request: Request, company: str = "", single: bool = False, 
 
 # ---------- "Sync now" from anywhere: the Tally computer checks in every 2 minutes ----------
 AGENT_KEYS = ["tally_agent_seen", "tally_agent_request", "tally_agent_requested_at", "tally_agent_running",
-              "tally_agent_progress", "tally_agent_started", "tally_agent_tally", "tally_agent_auto"]
+              "tally_agent_progress", "tally_agent_started", "tally_agent_tally", "tally_agent_auto", "tally_agent_step"]
 
 
 # "... no purchase bills came from Tally - <company> - is the right company open?" /
 # "... waiting to read all bills - <company> (tried in the last 12 hours)"
 _EMPTY_COMPANY = re.compile(r"(?:no purchase bills came from Tally - ([^;]+?) - is the right company open\?"
                             r"|waiting to read all bills - ([^;]+?) \(tried in the last 12 hours\))")
+
+
+def _sync_gap(conn: sqlite3.Connection, text: str) -> str:
+    """The upload script ends with "OK" also when it skipped a company. What was not read, in words ("" = nothing)."""
+    m = re.match(r"\s*OK: \d+ new items,(.*)", text or "", re.S)
+    if not m:
+        return ""
+    if not m.group(1).strip():
+        return "No company was read from Tally. Open your company in Tally on the shop computer."
+    company = pharmacy.current_company(conn)
+    if company and "new bills - " in text and f"new bills - {company}" not in text:
+        return f"{company} was not read. Open it in Tally on the shop computer."
+    return ""
 
 
 class TallyAgentEvent(BaseModel):
@@ -7717,12 +7782,11 @@ class TallySyncRequest(BaseModel):
 def _agent_state(conn: sqlite3.Connection) -> dict:
     st = _get_settings(conn, AGENT_KEYS)
     running = st["tally_agent_running"] == "1"
-    if running and st["tally_agent_seen"]:
-        try:  # the Tally computer went off in the middle: don't show "running" for ever
-            if datetime.now(timezone.utc) - datetime.fromisoformat(st["tally_agent_seen"]) > timedelta(minutes=45):
-                running = False
-        except ValueError:
-            pass
+    # The Tally computer went off in the middle: don't show "running" for ever. Its later check-ins
+    # (every 2 minutes) don't count, only a step of the sync itself.
+    step = st["tally_agent_step"] or st["tally_agent_seen"]
+    if running and step and _older_than(step, 0.75):
+        running = False
     try:
         tally = json.loads(st["tally_agent_tally"]) if st["tally_agent_tally"] else None
     except ValueError:
@@ -7766,21 +7830,24 @@ def tally_agent(payload: TallyAgentEvent, request: Request, conn: sqlite3.Connec
         else:
             values["tally_agent_skip"] = ""
     elif payload.event == "start":
-        values.update({"tally_agent_running": "1", "tally_agent_started": now, "tally_agent_progress": payload.text[:300],
+        values.update({"tally_agent_running": "1", "tally_agent_started": now, "tally_agent_step": now, "tally_agent_progress": payload.text[:300],
                        "tally_agent_stop": "", "tally_agent_skip": ""})
     elif payload.event == "progress":
         if _get_settings(conn, ["tally_agent_stop"])["tally_agent_stop"] == "1":
             out["stop"] = True  # someone pressed "Stop" in Stockbook
         else:
             values["tally_agent_progress"] = payload.text[:300]
+            values["tally_agent_step"] = now
     elif payload.event == "tally":  # answer to "Connect to Tally": nothing is synced
         values["tally_agent_tally"] = json.dumps({
             "open": bool(payload.tally_open), "at": now, "text": payload.text[:300],
             "companies": [str(c)[:200] for c in (payload.companies or [])[:20]]})
     elif payload.event in ("done", "error"):
-        values.update({"tally_agent_running": "", "tally_agent_progress": "", "tally_last_run": now,
-                       "tally_last_status": payload.text[:500] or ("Done" if payload.event == "done" else "Failed"),
-                       "tally_last_ok": "1" if payload.event == "done" else "0"})
+        ok = payload.event == "done"
+        status = payload.text[:500] or ("Done" if ok else "Failed")
+        gap = _sync_gap(conn, payload.text) if ok else ""
+        values.update({"tally_agent_running": "", "tally_agent_progress": "",
+                       **_tally_result(conn, ok and not gap, gap or status)})
     else:
         raise HTTPException(status_code=400, detail="Unknown event")
     # A company read in full: from now on only its new bills are asked for
@@ -7818,8 +7885,8 @@ def tally_stop_sync(admin: dict = Depends(require_admin), conn: sqlite3.Connecti
     """Stop the sync on the Tally computer. It stops after the step it is on (a month of bills);
     what was already sent is kept. Stockbook shows it as stopped at once."""
     _put_settings(conn, {"tally_agent_stop": "1", "tally_agent_request": "", "tally_agent_running": "",
-                         "tally_agent_progress": "", "tally_last_run": datetime.now(timezone.utc).isoformat(),
-                         "tally_last_status": f"Stopped by {admin.get('name') or 'admin'}", "tally_last_ok": "0"})
+                         "tally_agent_progress": "",
+                         **_tally_result(conn, False, f"Stopped by {admin.get('name') or 'admin'}")})
     log_activity(conn, admin, "Stopped the Tally sync")
     return {"stopped": True, **_agent_state(conn)}
 
