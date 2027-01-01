@@ -2,8 +2,9 @@ import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import QRCode from "qrcode";
 import { MASTER_TOKEN } from "../lib/master";
-import { ShieldCheck, ShieldAlert, Smartphone, LogOut, Copy, KeyRound, History } from "lucide-react";
+import { Fingerprint, ShieldCheck, ShieldAlert, Smartphone, LogOut, Copy, KeyRound, History } from "lucide-react";
 import { api, formatApiError } from "../lib/api";
+import { canQuickUnlock, forgetQuickUnlock, quickUnlockOn, turnOnQuickUnlock } from "../lib/quickUnlock";
 import PasswordInput from "./PasswordInput";
 
 // Master → Account → Security: 2-step login (free authenticator app), recovery codes,
@@ -134,6 +135,59 @@ function WhenOn({ st, onChanged }) {
   );
 }
 
+/** Phones that open Master with their fingerprint or face. A computer only sees (and can remove) them. */
+function QuickUnlockCard({ phones, twoStep, onChanged }) {
+  const [open, setOpen] = useState(false);
+  const [f, setF] = useState({ password: "", code: "" });
+  const [busy, setBusy] = useState(false);
+  const canTurnOn = canQuickUnlock() && !quickUnlockOn();
+  if (!phones.length && !canTurnOn) return null;
+  const turnOn = async (e) => {
+    e.preventDefault(); setBusy(true);
+    try { await turnOnQuickUnlock(api, f); toast.success("Fingerprint unlock is on"); setOpen(false); onChanged(); }
+    catch (err) { if (!err.kind) toast.error(errText(err)); else if (err.message) toast.error(err.message); }
+    setF({ password: "", code: "" }); setBusy(false);
+  };
+  const remove = async (p) => {
+    if (!window.confirm(`Turn off fingerprint unlock on ${p.label}? It then needs the password (and code) again.`)) return;
+    try {
+      await api.post(`/master/phone/${p.id}/remove`);
+      if (p.this) forgetQuickUnlock();
+      toast.success("Turned off"); onChanged();
+    } catch (err) { toast.error(errText(err)); }
+  };
+  return (
+    <div className={card} data-testid="master-quick-unlock">
+      <div className="font-semibold text-[#1E1A4D] flex items-center gap-2"><Fingerprint size={17} /> Fingerprint unlock</div>
+      <p className="text-sm text-[#5C5A7A] mt-1">
+        These phones open Master, and approve updates, with a fingerprint or face saved on the phone. Logging out there,
+        or adding a new fingerprint to the phone, asks for the full login again.
+      </p>
+      {!!phones.length && (
+        <ul className="mt-2 divide-y divide-[#EFEDF9]">
+          {phones.map((p) => (
+            <li key={p.id} className="py-2 flex items-center gap-3 text-sm">
+              <div className="flex-1 min-w-0">
+                <div className="text-[#1E1A4D] truncate">{p.label}{p.this && <span className="text-[#2E7D4F]"> · this one</span>}</div>
+                <div className="text-xs text-[#8A88A6]">Since {when(p.since)} · last used {when(p.last_used)}</div>
+              </div>
+              <button type="button" className={lightBtn} onClick={() => remove(p)}>Turn off</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {canTurnOn && !open && <button type="button" className={`${mainBtn} mt-3`} onClick={() => setOpen(true)} data-testid="master-quick-on">Turn on for this phone</button>}
+      {canTurnOn && open && (
+        <form onSubmit={turnOn} className="mt-3 space-y-2">
+          <PasswordInput className={box} placeholder="Your Master password" value={f.password} onChange={(v) => setF({ ...f, password: v })} autoComplete="current-password" required />
+          {twoStep && <input className={box} placeholder="6-digit code" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} autoComplete="one-time-code" required />}
+          <button type="submit" disabled={busy} className={mainBtn}>{busy ? "Waiting…" : "Turn on"}</button>
+        </form>
+      )}
+    </div>
+  );
+}
+
 export default function MasterSecurity() {
   const [st, setSt] = useState(null);
   const load = useCallback(() => api.get("/master/security").then((r) => setSt(r.data)).catch((e) => toast.error(errText(e))), []);
@@ -151,6 +205,7 @@ export default function MasterSecurity() {
       await api.post("/master/logout-everywhere");
     } catch (e) { /* logged out anyway below */ }
     localStorage.removeItem(MASTER_TOKEN);
+    forgetQuickUnlock();
     window.location.reload();
   };
   if (!st) return null;
@@ -168,6 +223,8 @@ export default function MasterSecurity() {
         </p>
         {on ? <WhenOn st={st.two_step} onChanged={load} /> : <TurnOn onChanged={load} />}
       </div>
+
+      <QuickUnlockCard phones={st.phones || []} twoStep={on} onChanged={load} />
 
       {!!(st.checks || []).length && (
         <div className={card} data-testid="master-security-checks">

@@ -99,11 +99,13 @@ public class MainActivity extends Activity {
     private PermissionRequest pendingWebPermission;
     private AppUpdater updater;
     private String unlockCallback;
+    private QuickUnlock quickUnlock;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         updater = new AppUpdater(this);
+        quickUnlock = new QuickUnlock(this);
         String url = prefs().getString(KEY_URL, null);
         if (url == null || url.isEmpty()) {
             url = DEFAULT_URL;
@@ -556,6 +558,31 @@ public class MainActivity extends Activity {
 
     // ---------- Called from the web app ----------
     private class Bridge {
+        /** Can this app be opened with the phone's fingerprint or face? */
+        @JavascriptInterface
+        public boolean canQuickUnlock() {
+            return quickUnlock.available();
+        }
+
+        /** Makes this phone's key and signs text with it; window[callback](json), see QuickUnlock. */
+        @JavascriptInterface
+        public void quickUnlockNew(String callback, String text, String title) {
+            if (callback == null || !callback.matches("[A-Za-z_$][A-Za-z0-9_$]*") || text == null) return;
+            runOnUiThread(() -> quickUnlock.create(text, title, json -> callJs(callback, json)));
+        }
+
+        /** Asks for the fingerprint or face and signs text; window[callback](json). */
+        @JavascriptInterface
+        public void quickUnlockSign(String callback, String text, String title) {
+            if (callback == null || !callback.matches("[A-Za-z_$][A-Za-z0-9_$]*") || text == null) return;
+            runOnUiThread(() -> quickUnlock.sign(text, title, json -> callJs(callback, json)));
+        }
+
+        @JavascriptInterface
+        public void quickUnlockForget() {
+            quickUnlock.forget();
+        }
+
         /** Desk screen: can the phone's own lock (PIN, pattern, fingerprint) be asked for? */
         @JavascriptInterface
         public boolean canConfirmPhoneLock() {

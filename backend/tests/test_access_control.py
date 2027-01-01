@@ -20,7 +20,7 @@ OPEN = {
     "/api/app/master-version.json", "/api/app/version.json", "/api/auth/forgot/start", "/api/auth/forgot/verify",
     "/api/auth/logout", "/api/auth/signup", "/api/auth/signup/start", "/api/auth/signup/verify", "/api/auth/login",
     "/api/daily", "/api/health", "/api/master/forgot/start", "/api/master/forgot/verify", "/api/master/login",
-    "/api/master/login/code", "/api/master/setup", "/api/system/new-version",
+    "/api/master/login/code", "/api/master/phone/login", "/api/master/phone/login/start", "/api/master/setup", "/api/system/new-version",
 }
 KEYED = {"/api/tally/agent", "/api/tally/agent-script", "/api/tally/push", "/api/tally/push-state"}
 SECRET = "ZQXSECRETMEDONE"

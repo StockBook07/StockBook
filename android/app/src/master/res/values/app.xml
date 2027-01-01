@@ -5,4 +5,5 @@
     <string name="start_path" translatable="false">/master</string>
     <string name="apk_name" translatable="false">StockbookMaster.apk</string>
     <string name="version_file" translatable="false">master-version.json</string>
+    <bool name="quick_unlock">true</bool>
 </resources>

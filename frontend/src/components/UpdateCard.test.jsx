@@ -18,6 +18,11 @@ jest.mock("../lib/api", () => ({
   },
 }));
 
+jest.mock("../lib/quickUnlock", () => ({
+  quickUnlockOn: () => !!global.mockTouch,
+  quickApprove: (api, commit) => global.mockTouch(commit),
+}));
+
 const UpdateCard = require("./UpdateCard").default;
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
@@ -136,4 +141,33 @@ test("nothing waits: Turn off asks for the password first; an older check that a
   await answer(mockCalls[2], { ...QUICK, latest: "bbbbbbb", update_available: true });
   await answer(mockCalls[1], { ...QUICK, release_pin: PIN, ...WAITS });
   expect(el("update-status").textContent).toContain("A new version is available");
+});
+
+describe("on a phone with fingerprint unlock", () => {
+  const again = async () => { // drawn again, now on such a phone
+    await act(async () => root.unmount());
+    root = createRoot(box);
+    mockCalls = [];
+    await act(async () => { root.render(<UpdateCard />); });
+    await answer(mockCalls[0], { ...QUICK, release_pin: "a".repeat(40) });
+    await answer(mockCalls[1], { ...QUICK, release_pin: "a".repeat(40), ...WAITS });
+    await click(el("update-card-toggle"));
+  };
+  afterEach(() => { delete global.mockTouch; });
+
+  test("the fingerprint approves exactly the waiting version, without a password", async () => {
+    global.mockTouch = jest.fn(() => Promise.resolve({ challenge: "q", signature: "s" }));
+    await again();
+    await click(el("release-touch"));
+    expect(global.mockTouch).toHaveBeenCalledWith(PIN);
+    expect(mockPut).toHaveBeenCalledWith({ commit: PIN, phone: { challenge: "q", signature: "s" }, update: true });
+  });
+
+  test("cancelling approves nothing and leaves the password", async () => {
+    global.mockTouch = jest.fn(() => Promise.reject(Object.assign(new Error(""), { kind: "password" })));
+    await again();
+    await click(el("release-touch"));
+    expect(mockPut).not.toHaveBeenCalled();
+    expect(box.querySelector('input[type="password"]')).not.toBeNull();
+  });
 });
