@@ -134,7 +134,7 @@
         { "title": "Hindi if you like", "text": "Each phone can show the app in Hindi or English. Your staff choose what is easy for them.", "new": true },
         { "title": "First-day guide for staff", "text": "New staff see 4 simple screens the first time they open the app. Show it again any time from Help.", "new": true },
         { "title": "Bigger letters", "text": "Each phone can pick small, normal, large or extra large text. Everything still fits the screen.", "new": true },
-        { "title": "Works without internet", "text": "Lists open from the copy on the phone. Notes, ticks, return items, customer orders and credit book entries made offline are sent when the internet is back.", "new": true }
+        { "title": "Works without internet", "text": "Lists open from the copy on the phone. Notes, returns, customer orders and credit entries made offline are sent when the net is back.", "new": true }
       ]
     }
   ],

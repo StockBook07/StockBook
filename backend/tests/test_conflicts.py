@@ -112,7 +112,7 @@ def test_medicine_and_supplier(shop):
     s = [c.post("/api/suppliers", json={"name": n}, headers=a).json() for n in ("ALPHA", "BETA", "GAMMA")]
     m = c.post("/api/medicines", json={"name": "Telma 40", "company": "Glenmark", "default_supplier_id": s[0]["id"], "pack": "15", "mrp": "100"}, headers=a).json()
     look = dict(name=m["name"], company=m["company"], default_supplier_id=s[0]["id"], pack=m["pack"], mrp=m["mrp"],
-                other_supplier_ids=[x["id"] for x in m.get("other_suppliers") or []])
+                other_supplier_ids=m["other_supplier_ids"])
     form = {k: v for k, v in look.items()}
     url = f"/api/medicines/{m['id']}"
     assert c.put(url, json={**form, "default_supplier_id": s[1]["id"]}, headers=saw(a, **look)).status_code == 200
