@@ -5,6 +5,7 @@ import { Toaster } from "sonner";
 import { useTheme } from "@/lib/theme";
 import VersionWatcher from "@/components/VersionWatcher";
 import OfflineSync from "@/components/OfflineSync";
+import ChallanWatch from "@/components/ChallanWatch";
 import ConfirmHost from "@/components/ConfirmDialog";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import ProtectedRoute from "@/components/ProtectedRoute";
@@ -46,6 +47,7 @@ const EmployeeHome = page(() => import("@/pages/EmployeeHome"));
 const ReturnsPage = page(() => import("@/pages/ReturnsPage"));
 const AdminHome = page(() => import("@/pages/AdminHome"));
 const MedicineDatabase = page(() => import("@/pages/MedicineDatabase"));
+const PendingChallans = page(() => import("@/pages/PendingChallans"));
 const SupplierDatabase = page(() => import("@/pages/SupplierDatabase"));
 const Settings = page(() => import("@/pages/Settings"));
 const HistoryPage = page(() => import("@/pages/History"));
@@ -63,7 +65,7 @@ const HelpPage = page(() => import("@/pages/HelpPage"));
 
 // Start fetching the page being opened right away, while the login is still being checked.
 const opening = {
-  "/employee": EmployeeHome, "/returns": ReturnsPage, "/admin": AdminHome, "/admin/medicines": MedicineDatabase, "/admin/suppliers": SupplierDatabase,
+  "/employee": EmployeeHome, "/returns": ReturnsPage, "/admin": AdminHome, "/admin/medicines": MedicineDatabase, "/admin/challans": PendingChallans, "/admin/suppliers": SupplierDatabase,
   "/admin/settings": Settings, "/admin/history": HistoryPage, "/admin/activity": ActivityPage, "/desk": DeskPage, "/features": FeaturesPage, "/privacy": PrivacyPage, "/credit": CreditBook, "/help": HelpPage,
 }[window.location.pathname.replace(/\/+$/, "")];
 if (opening) opening.load().catch(() => {});
@@ -75,7 +77,7 @@ function PreloadPages() {
   React.useEffect(() => {
     if (!role || role === "desk") return undefined;
     const wanted = role === "admin"
-      ? [AdminHome, ReturnsPage, Settings, MedicineDatabase, SupplierDatabase, HistoryPage, ActivityPage, EmployeeHome]
+      ? [AdminHome, ReturnsPage, Settings, MedicineDatabase, PendingChallans, SupplierDatabase, HistoryPage, ActivityPage, EmployeeHome]
       : [EmployeeHome, ReturnsPage];
     const t = setTimeout(() => wanted.forEach((p) => p.load().catch(() => {})), 2500);
     return () => clearTimeout(t);
@@ -98,6 +100,7 @@ function App() {
         <Toaster position="top-right" richColors theme={mode} />
         <VersionWatcher />
         <OfflineSync />
+        <ChallanWatch />
         <ConfirmHost />
         <PreloadPages />
         <Suspense fallback={null}>
@@ -114,6 +117,7 @@ function App() {
           <Route path="/returns" element={<ProtectedRoute><ReturnsPage /></ProtectedRoute>} />
           <Route path="/admin" element={<ProtectedRoute requireAdmin><AdminHome /></ProtectedRoute>} />
           <Route path="/admin/medicines" element={<ProtectedRoute requireAdmin><MedicineDatabase /></ProtectedRoute>} />
+          <Route path="/admin/challans" element={<ProtectedRoute requireAdmin><PendingChallans /></ProtectedRoute>} />
           <Route path="/admin/suppliers" element={<ProtectedRoute requireAdmin><SupplierDatabase /></ProtectedRoute>} />
           <Route path="/admin/settings" element={<ProtectedRoute requireAdmin><Settings /></ProtectedRoute>} />
           <Route path="/admin/history" element={<ProtectedRoute requireAdmin><HistoryPage /></ProtectedRoute>} />
