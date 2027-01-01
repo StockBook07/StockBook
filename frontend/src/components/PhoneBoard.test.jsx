@@ -53,3 +53,12 @@ test("tap a supplier, then an item: its buttons show only then; ordered items st
   await tap("ordered-head-s1");
   expect($("log-card-b__s1")).not.toBeNull();
 });
+
+test("opening one list closes the one that was open", async () => {
+  expect($("log-card-c__unassigned")).not.toBeNull();
+  await tap("open-column-s1");
+  expect($("log-card-a__s1")).not.toBeNull();
+  expect($("log-card-c__unassigned")).toBeNull();
+  await tap("open-column-s1");
+  expect($("log-card-a__s1")).toBeNull();
+});
