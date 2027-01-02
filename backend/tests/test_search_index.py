@@ -1,4 +1,5 @@
 """The list kept in memory for searching: always fresh, made once, small, and never another shop's."""
+import json
 import random
 import threading
 import time
@@ -145,7 +146,7 @@ def test_shops_never_see_each_other_and_memory_is_limited(tmp_path, monkeypatch)
         versions = set()
         for sid in sids:
             with server.shops.use(sid), server.open_db() as conn:
-                versions.add(server.medicine_names(v="", user=ADMIN, conn=conn)["v"])
+                versions.add(json.loads(server.medicine_names(v="", user=ADMIN, conn=conn).body)["v"])
         assert len(versions) == 4
 
 

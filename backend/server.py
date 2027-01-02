@@ -45,6 +45,7 @@ import isolation
 import money
 isolation.install()  # restore / test copy: no internet, no background jobs
 import jwt
+from fastapi.concurrency import run_in_threadpool
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, Response, UploadFile, File, Form
 from fastapi.responses import StreamingResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -341,11 +342,14 @@ CREATE TABLE IF NOT EXISTS tally_bills (
 """
 
 
+_NOT_KEY = re.compile(r"[\W_]+")  # all but letters and digits: the same as str.isalnum() for every letter, twice as fast
+
+
 @functools.lru_cache(maxsize=200_000)
 def search_key(text: Optional[str]) -> str:
     """Letters and digits only, small letters: "ARIP-MT 2 (TAB)" -> "aripmt2tab".
     Remembered, so searching 20,000 names again on the next key press is quick."""
-    return "".join(ch for ch in (text or "").lower() if ch.isalnum())
+    return _NOT_KEY.sub("", (text or "").lower())
 
 
 TABLET_WORDS = re.compile(r"\b(TAB|TABS|TABLET|TABLETS|CAP|CAPS|CAPSULE|CAPSULES)\b", re.I)
@@ -419,7 +423,14 @@ class StockConn(sqlite3.Connection):
             _something_saved()
 
 
+_SHOPS_WAITING: set = set()  # shops not brought up to date yet since the start (see _start_shops)
+_prepare_lock = threading.RLock()
+_preparing = threading.local()
+
+
 def connect() -> sqlite3.Connection:
+    if _SHOPS_WAITING and shops.current() in _SHOPS_WAITING and getattr(_preparing, "sid", None) != shops.current():
+        _prepare_shop(shops.current())
     conn = sqlite3.connect(str(shop_db()), timeout=15, check_same_thread=False, factory=StockConn)
     # INSERT OR REPLACE also records the row it replaced (for Undo)
     conn.execute("PRAGMA recursive_triggers=ON")
@@ -3755,13 +3766,37 @@ def auto_merge_exact_duplicates(conn: sqlite3.Connection) -> int:
     return merged
 
 
-def _each_shop(job, *args):
-    """Run a background job once for every shop that is in use (the owner's shop first)."""
+_switched_off: dict = {}  # (job, shop) -> how its database files looked when the job found nothing switched on
+
+
+def _files_mark(sid: int) -> tuple:
+    """Changes whenever anything is saved in this shop. Much cheaper than opening its database."""
+    mark = []
+    for end in ("", "-wal"):
+        try:
+            st = os.stat(str(DB_PATH if sid == shops.MAIN else shops.db_path(sid)) + end)
+            mark.append((st.st_mtime_ns, st.st_size) if st.st_size else None)
+        except OSError:
+            mark.append(None)
+    return tuple(mark)
+
+
+def _each_shop(job, *args, remember_off: bool = False):
+    """Run a background job once for every shop that is in use (the owner's shop first).
+    remember_off: a job that answers False (it is switched off here) leaves the shop alone until something is
+    saved in it. Opening 10,000 databases every minute would keep half a processor busy for nothing."""
     for sid in shops.all_ids():
+        mark = _files_mark(sid) if remember_off else None
+        if mark and _switched_off.get((job.__name__, sid)) == mark:
+            continue
         if sid != shops.MAIN and shops.problem(sid):
             continue  # paused / trial over: nothing runs for it
         with shops.use(sid):
-            job(*args)
+            off = job(*args) is False
+        if off and mark:
+            _switched_off[(job.__name__, sid)] = mark
+        else:
+            _switched_off.pop((job.__name__, sid), None)
 
 
 def _auto_dedupe_once():
@@ -3996,13 +4031,16 @@ def hide_quantity(payload: QtyHideIn, user: dict = Depends(get_current_user), co
 _FUZZY: OrderedDict = OrderedDict()
 _index_guard = threading.Lock()  # for the dicts themselves; held only for a moment
 _index_making = threading.Lock()  # one list is made at a time on the whole server: the others wait for it (less memory, same speed)
+_index_maker: Optional[str] = None  # the database file whose list is being made now
+_index_used: dict = {}  # database file -> when its list was last searched
 _index_forgotten: dict = {}  # database file -> times its data was replaced or removed: a list begun before that is not kept
 _index_wake = threading.Event()
 _index_todo: set = set()  # shops where something was saved
 # Search lists kept in memory for all shops together (the least used make room). Measured: about 1.3 KB for
-# each medicine, so at most about 105 MB (the live server has 1 GB in all). A single shop with more medicines
-# than this is searched straight from its database: slower, but with little memory.
+# each medicine, so at most about 105 MB (the live server has 1 GB in all). A shop with more medicines than
+# this, or for which there is no room, is searched straight from its database: slower, but with little memory.
 INDEX_MAX_MEDICINES = int(os.environ.get("STOCKBOOK_INDEX_MAX_MEDICINES") or 50_000)
+INDEX_IN_USE_SECONDS = 600  # a list searched this recently is not thrown away for another shop's
 _SEARCH_MS: deque = deque(maxlen=500)  # how long the last searches took on this server, in milliseconds
 
 
@@ -4053,10 +4091,16 @@ def _med_signature(conn: sqlite3.Connection) -> tuple:
 _plain_key = search_key.__wrapped__  # for the lists: they keep the keys themselves, so not remembered a second time
 
 
+def _all_medicines(conn: sqlite3.Connection, columns: str = "id, name, company") -> str:
+    """These columns of every medicine, as one JSON text: [[id, name, company], ...]. Row by row, Python lets the
+    other requests go first after each single row: with 8 at once that took 12 times longer."""
+    return conn.execute(f"SELECT json_group_array(json_array({columns})) FROM medicines").fetchone()[0]
+
+
 def _index_build(conn: sqlite3.Connection, sig: tuple, old: Optional[dict]) -> dict:
     """The shop's names ready for searching. Medicines that didn't change since `old` are taken over as they are."""
     before = {e[2]: e for e in old["names"]} if old else {}
-    rows_now = conn.execute("SELECT id, name, company FROM medicines").fetchall()
+    rows_now = json.loads(_all_medicines(conn))
     keys = {e[5]: (e[1], e[5]) for e in old["names"]} if old else {}  # company -> (key, company): one copy, shared by its medicines
     names, added, gone = [], [], []
     for mid, name, company in rows_now:
@@ -4123,6 +4167,7 @@ def _index_words_changed(words: dict, added: list, gone: list) -> dict:
 def _fuzzy_index(conn: sqlite3.Connection, words: bool = False) -> dict:
     """This shop's search list, always as fresh as its data. It is made by one request at a time: others
     asking meanwhile wait for that one instead of each making the same list (which made all of them slow)."""
+    global _index_maker
     key = str(shop_db())
     if conn.in_transaction:  # changes not saved yet (and maybe never): nobody else may see them
         idx = _index_build(conn, _med_signature(conn), _FUZZY.get(key))
@@ -4132,22 +4177,27 @@ def _fuzzy_index(conn: sqlite3.Connection, words: bool = False) -> dict:
     idx = _FUZZY.get(key)
     if idx is None or idx["sig"] != _med_signature(conn) or (words and idx["words"] is None):
         with _index_making:
-            with _index_guard:
-                forgotten = _index_forgotten.get(key, 0)
-                idx = _FUZZY.get(key)
-            sig = _med_signature(conn)  # read before the names: a change in between is picked up by the next search
-            if idx is None or idx["sig"] != sig:
-                _index_room(key, sig[1])  # before making it, so the old and the new lists never add up
-                idx = _index_build(conn, sig, idx)
-            if words and idx["words"] is None:
-                idx = {**idx, "words": _index_words(idx["names"])}
-            shop_db()  # the shop was removed meanwhile: stops here
-            with _index_guard:
-                if _index_forgotten.get(key, 0) == forgotten:  # else: its data was replaced meanwhile
-                    _FUZZY[key] = idx
+            _index_maker = key
+            try:
+                with _index_guard:
+                    forgotten = _index_forgotten.get(key, 0)
+                    idx = _FUZZY.get(key)
+                sig = _med_signature(conn)  # read before the names: a change in between is picked up by the next search
+                if idx is None or idx["sig"] != sig:
+                    _index_room(key, sig[1])  # before making it, so the old and the new lists never add up
+                    idx = _index_build(conn, sig, idx)
+                if words and idx["words"] is None:
+                    idx = {**idx, "words": _index_words(idx["names"])}
+                shop_db()  # the shop was removed meanwhile: stops here
+                with _index_guard:
+                    if _index_forgotten.get(key, 0) == forgotten:  # else: its data was replaced meanwhile
+                        _FUZZY[key] = idx
+            finally:
+                _index_maker = None
     with _index_guard:  # most recently used last
         if key in _FUZZY:
             _FUZZY.move_to_end(key)
+            _index_used[key] = time.monotonic()
     return idx
 
 
@@ -4161,6 +4211,7 @@ def _index_room(key: str, medicines: int):
                 break
             if k != key:
                 total -= len(_FUZZY.pop(k)["names"])
+                _index_used.pop(k, None)
                 removed = True
     if removed:
         _give_memory_back()
@@ -4178,21 +4229,38 @@ def _index_too_big(conn: sqlite3.Connection) -> bool:
     return conn.execute("SELECT count(*) FROM medicines").fetchone()[0] > INDEX_MAX_MEDICINES
 
 
+def _search_directly(conn: sqlite3.Connection) -> bool:
+    """Search this shop's database itself, without its list in memory? The answers are the same. Yes when the
+    shop is too big to keep, when another shop's list is being made just now, or when the lists in use leave no
+    room: with many shops at work, making and throwing away lists all the time made everybody wait."""
+    if _index_too_big(conn):
+        _forget_index(shop_dir())  # it may have been small enough before
+        return True
+    key, maker = str(shop_db()), _index_maker
+    if key in _FUZZY or conn.in_transaction:
+        return False
+    if maker is not None and maker != key:
+        return True
+    lately = time.monotonic() - INDEX_IN_USE_SECONDS
+    with _index_guard:
+        in_use = sum(len(i["names"]) for k, i in _FUZZY.items() if _index_used.get(k, 0) > lately)
+    return in_use + conn.execute("SELECT count(*) FROM medicines").fetchone()[0] > INDEX_MAX_MEDICINES
+
+
 def _names_with(conn: sqlite3.Connection, part: str):
     """(name key, company key, id, sort order) of the medicines with `part` in their name or company."""
-    if not _index_too_big(conn):
+    if not _search_directly(conn):
         return (e[:4] for e in _fuzzy_index(conn)["names"] if part in e[0] or part in e[1])
-    _forget_index(shop_dir())  # it may have been small enough before
-    keys = ((_plain_key(r["name"]), _plain_key(r["company"]), r) for r in conn.execute("SELECT id, name, company FROM medicines"))
-    return ((nk, ck, r["id"], natural_key(r["name"])) for nk, ck, r in keys if part in nk or part in ck)
+    keys = ((_plain_key(name), _plain_key(company), mid, name) for mid, name, company in json.loads(_all_medicines(conn)))
+    return ((nk, ck, mid, natural_key(name)) for nk, ck, mid, name in keys if part in nk or part in ck)
 
 
 def _words_near(conn: sqlite3.Connection, typed: List[str]) -> dict:
     """The words for finding spelling mistakes. A shop too big to keep: only the ones that can be near what was typed."""
-    if not _index_too_big(conn):
+    if not _search_directly(conn):
         return _fuzzy_index(conn, words=True)["words"]
     first, mid = {c for t in typed for c in t[:2]}, {t[1:3] for t in typed if len(t) >= 3}
-    return _index_words(((_plain_key(r["name"]), "", r["id"], None, r["name"]) for r in conn.execute("SELECT id, name FROM medicines")),
+    return _index_words(((_plain_key(name), "", mid, None, name) for mid, name in json.loads(_all_medicines(conn, "id, name"))),
                         lambda w: w[0] in first or w[1:3] in mid)
 
 
@@ -4203,6 +4271,7 @@ def _forget_index(folder: Path):
     with _index_guard:
         _index_forgotten[key] = _index_forgotten.get(key, 0) + 1
         _FUZZY.pop(key, None)
+        _index_used.pop(key, None)
 
 
 def _warm_index(sid: int):
@@ -4219,7 +4288,7 @@ def _index_loop(stop: threading.Event):
     """Search lists made ready in the background: at start for the shops used last, later soon after a change,
     so the first person searching doesn't wait for it."""
     left = INDEX_MAX_MEDICINES
-    for sid in sorted(shops.all_ids(), key=lambda i: (shops.get(i) or {}).get("last_seen") or "", reverse=True):
+    for sid in sorted(shops.all_ids(), key=lambda i: (shops.get(i) or {}).get("last_seen") or "", reverse=True)[:200]:
         if stop.is_set() or left <= 0:
             break
         try:
@@ -4296,8 +4365,9 @@ def medicine_names(v: str = "", user: dict = Depends(get_current_user), conn: sq
     ver = "-".join(str(x) for x in _med_signature(conn)) + f"-{BUILD_ID}-{shops.current()}{'a' if admin else 'e'}"
     if v == ver:
         return {"v": ver, "same": True}
-    sql = "SELECT id, name, company" + (", default_supplier_id" if admin else "") + " FROM medicines"
-    return {"v": ver, "items": [list(r) for r in conn.execute(sql)]}
+    # Sent as the database made it: FastAPI would first look at every single word of it, far slower for a big shop
+    items = _all_medicines(conn, "id, name, company" + (", default_supplier_id" if admin else ""))
+    return Response(f'{{"v":{json.dumps(ver)},"items":{items}}}', media_type="application/json")
 
 
 @api_router.get("/medicines/suggest")
@@ -5332,7 +5402,7 @@ def tally_sync_now(wait: bool = False, _: dict = Depends(require_admin)):
 def _tally_auto_loop(stop_event):
     """Background: sync with Tally every N minutes when auto sync is switched on."""
     while not stop_event.wait(60):
-        _each_shop(_tally_auto_shop)
+        _each_shop(_tally_auto_shop, remember_off=True)
 
 
 def _tally_auto_shop():
@@ -5342,7 +5412,9 @@ def _tally_auto_shop():
             if tally_choice.locked(conn):
                 return
         minutes = int(s["tally_auto_minutes"] or 0)
-        if minutes <= 0 or _tally_lock.locked():
+        if minutes <= 0:
+            return False
+        if _tally_lock.locked():
             return
         last = s["tally_last_run"]
         if last and datetime.now(timezone.utc) - datetime.fromisoformat(last) < timedelta(minutes=minutes):
@@ -8977,7 +9049,7 @@ def _gbackup_loop(stop: threading.Event):
     if stop.wait(60):
         return
     while not stop.is_set():
-        _each_shop(_gbackup_shop)
+        _each_shop(_gbackup_shop, remember_off=True)
         if stop.wait(60):
             return
 
@@ -8986,6 +9058,8 @@ def _gbackup_shop():
     try:
         with open_db() as conn:
             st = _get_settings(conn, GBACKUP_KEYS)
+        if st["gbackup_on"] != "1":
+            return False
         if _gbackup_due(st, entry_times.utc_now().astimezone(entry_times.SHOP_ZONE)) and all(_gbackup_creds(st)):
             run_gmail_backup()
     except Exception as e:
@@ -9602,6 +9676,22 @@ def monitor_check_now(_: dict = Depends(require_owner)):
 _stop_background = threading.Event()
 
 
+MAX_OPEN_FILES = 65_536
+
+
+def _allow_many_files():
+    """Linux lets a program have 1,024 files open unless it asks for more. Each phone at work needs a few
+    (its connection and its shop's database), so a few hundred phones at once got errors."""
+    try:
+        import resource
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        want = MAX_OPEN_FILES if hard == resource.RLIM_INFINITY else min(hard, MAX_OPEN_FILES)
+        if soft != resource.RLIM_INFINITY and soft < want:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (want, hard))
+    except Exception:
+        pass  # Windows has no such limit
+
+
 def _start_shops():
     """Every shop's data brought up to date (new tables etc.), and every login name in the shared list,
     so people log in with just their mobile number / email."""
@@ -9610,22 +9700,57 @@ def _start_shops():
     main = shops.get(shops.MAIN, fresh=True)
     if name and main and main["name"] != name:
         shops.update(shops.MAIN, name=name)
-    for sid in shops.all_ids():
-        if (shops.get(sid) or {}).get("deleted_at"):
-            continue
-        with shops.care_for(sid):  # a paused shop is brought up to date too, ready for when it starts again
-            try:
+    _SHOPS_WAITING.clear()
+    with shops.accounts() as conn:  # the shops used last first
+        ids = [r["id"] for r in conn.execute("SELECT id FROM shops WHERE deleted_at IS NULL ORDER BY coalesce(last_seen, '') DESC, id")]
+    _prepare_shop(shops.MAIN)
+    _SHOPS_WAITING.update(i for i in ids if i != shops.MAIN and shops.folder(i).is_dir())
+    until = time.monotonic() + START_SECONDS
+    for sid in ids:
+        if time.monotonic() >= until:
+            break
+        if sid in _SHOPS_WAITING:
+            _prepare_shop(sid)
+    if _SHOPS_WAITING:
+        logger.info("%s shops are brought up to date while the server works", len(_SHOPS_WAITING))
+        threading.Thread(target=_prepare_rest, daemon=True, name="prepare-shops").start()
+
+
+START_SECONDS = 20  # so long the server prepares shops before it answers; the others follow (1,000 shops took 30 seconds)
+
+
+def _prepare_shop(sid: int):
+    """One shop brought up to date. Nobody works in it before that: connect() comes here first and waits."""
+    with _prepare_lock:
+        if sid != shops.MAIN and sid not in _SHOPS_WAITING:
+            return  # somebody else did it meanwhile
+        token = _SAVING_REQUEST.set(None)  # not a change made by the person who happens to come first
+        _preparing.sid = sid
+        try:
+            with shops.care_for(sid):  # a paused shop is brought up to date too, ready for when it starts again
                 if sid != shops.MAIN:
                     init_db()
                 with open_db() as conn:
-                    for u in conn.execute("SELECT id, username FROM users"):
-                        shops.add_login(u["username"], sid, u["id"])
-            except Exception:
-                logger.exception("Couldn't open shop %s", sid)
+                    users = {u["username"]: u["id"] for u in conn.execute("SELECT id, username FROM users")}
+                for name in shops.logins_missing(users):
+                    shops.add_login(name, sid, users[name])
+        except Exception:
+            logger.exception("Couldn't open shop %s", sid)
+        finally:
+            _preparing.sid = None
+            _SAVING_REQUEST.reset(token)
+            _SHOPS_WAITING.discard(sid)
+
+
+def _prepare_rest():
+    for sid in sorted(_SHOPS_WAITING):
+        _prepare_shop(sid)
+        time.sleep(0.02)  # people at work go first
 
 
 @app.on_event("startup")
 def on_startup():
+    _allow_many_files()
     _update_accounts()
     init_db()
     seed_admin()
@@ -9757,10 +9882,18 @@ def changes(_: dict = Depends(get_current_user)):
     return {"stamp": _stamp()}
 
 
+def _check_login(request: Request):
+    with open_db() as conn:
+        get_current_user(request, conn)
+
+
 @api_router.get("/changes/wait")
-async def wait_for_change(since: str = "", _: dict = Depends(get_current_user)):
+async def wait_for_change(request: Request, since: str = ""):
     """Answers as soon as anything is saved on any phone or computer (or after 25 seconds with no change),
-    so open screens update within a moment of a change, without asking again and again."""
+    so open screens update within a moment of a change, without asking again and again.
+    The login is checked first and the database closed again before the waiting: one kept open for every waiting
+    screen used up the server's open files with about 200 phones."""
+    await run_in_threadpool(_check_login, request)
     if since and since == _stamp():
         loop = asyncio.get_running_loop()
         _CHANGE_LOOP["loop"] = loop
