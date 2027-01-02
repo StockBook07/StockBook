@@ -22,7 +22,7 @@ param(
     [switch]$NoTask                  # for the tests: do not make the scheduled task
 )
 $ErrorActionPreference = "Stop"
-$ConnectorVersion = "1"
+$ConnectorVersion = "2"
 $Protocol = 6
 $Self = $MyInvocation.MyCommand.Path
 $Here = Split-Path -Parent $Self
@@ -229,12 +229,23 @@ function Assert-ReadOnly([string]$body) {
     }
 }
 
+# The days the bills are asked for: from the first day of the books. Without days it understands, Tally silently gives
+# only the period that is open on its screen. How it wants them written differs, see Find-Dates.
+$script:Dates = 1
+function Bill-Days {
+    $en = [Globalization.CultureInfo]::InvariantCulture
+    $how = 'd-MMM-yyyy'; $type = ' TYPE="Date"'
+    if ($script:Dates -eq 2) { $how = 'yyyyMMdd' }
+    if ($script:Dates -ge 3) { $type = '' }
+    return "<SVFROMDATE$type>" + $script:Company.books.ToString($how, $en) + "</SVFROMDATE><SVTODATE$type>" + (Get-Date).Date.AddYears(1).ToString($how, $en) + "</SVTODATE>"
+}
+
 # above / below: only records whose change number is higher than above and lower than below (0 = no limit)
 function New-Request([string]$name, [string]$type, [string]$fetch, [long]$above = 0, [long]$below = 0) {
     $co = ""; $vars = ""
     if ($script:Company) {
         $co = "<SVCURRENTCOMPANY>" + [System.Security.SecurityElement]::Escape($script:Company.name) + "</SVCURRENTCOMPANY>"
-        if ($type -eq "Voucher") { $vars = "<SVFROMDATE>{0:yyyyMMdd}</SVFROMDATE><SVTODATE>{1:yyyyMMdd}</SVTODATE>" -f $script:Company.books, (Get-Date).Date.AddYears(1) }
+        if ($type -eq "Voucher") { $vars = Bill-Days }
     }
     $f = @(); $sys = ""
     if ($above -gt 0) { $f += "StockbookAbove"; $sys += '<SYSTEM TYPE="Formulae" NAME="StockbookAbove">$AlterID &gt; ' + $above + "</SYSTEM>" }
@@ -378,10 +389,30 @@ function Read-Heads([long]$above) {
         $n = To-Long (Txt $e "ALTERID"); $g = Guid-Of $e
         if ($n -gt $above -and $g) {
             $off = (Txt $e "ISCANCELLED") -eq "Yes" -or (Txt $e "ISOPTIONAL") -eq "Yes"
-            $null = $h.Add(@{ alter = $n; guid = $g; off = $off })
+            $null = $h.Add(@{ alter = $n; guid = $g; off = $off; day = (Txt $e "DATE") })
         }
     }
     return , $h
+}
+
+# Once for each company: which way of writing the days gives its bills from the first day of its books?
+function Find-Dates($state, [string]$id) {
+    if ($state["dates|$id"]) { $script:Dates = [int]$state["dates|$id"]; return }
+    $best = 1; $most = -1; $from = ""
+    $early = $script:Company.books.AddYears(1).ToString("yyyyMMdd")
+    foreach ($s in 1..3) {
+        $script:Dates = $s
+        Progress "Looking for the oldest bills of $($script:Company.name)"
+        try { $h = Read-Heads 0 } catch { if ($_.Exception.Message -ne "TALLY_REFUSED") { $script:Dates = 1; throw }; continue }
+        $first = ""
+        foreach ($b in $h) { if ($b.day -and (-not $first -or [string]::CompareOrdinal($b.day, $first) -lt 0)) { $first = $b.day } }
+        if ($h.Count -gt $most) { $best = $s; $most = $h.Count; $from = $first }
+        if ($first -and [string]::CompareOrdinal($first, $early) -lt 0) { break }
+    }
+    $script:Dates = $best
+    $state["dates|$id"] = "$best"
+    Write-Pairs $StateFile $state
+    Log "$($script:Company.name): books from $($script:Company.books.ToString('yyyyMMdd')), first bill $from, $most bills (dates $best)"
 }
 
 # Reads the bills with these change numbers, a few at a time, oldest change first, and sends each part.
@@ -478,6 +509,7 @@ function Sync($jobs, [string]$mode, [bool]$asked, [bool]$countOnly, $state) {
         $nightDue = Night-Due $state["night|$id"]
         if ($job.mode -eq "on" -and -not $asked -and -not $nightDue -and $co.altv -and $state["altv|$id"] -eq $co.altv) { $read += $co.name; continue }
         if (-not $script:Started) { $script:Started = $true; $null = Tell "start" "Syncing with Tally..." }
+        Find-Dates $state $id
         $above = [long]0
         if ($job.mode -eq "count" -or $mode -ne "all") {
             $q = "?company=" + [Uri]::EscapeDataString($co.name) + "&guid=" + [Uri]::EscapeDataString($co.guid)
