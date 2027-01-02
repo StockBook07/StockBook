@@ -64,7 +64,7 @@ export default function ShopOwnerCard({ onSaved }) {
   const wrongLine = error && <p role="alert" data-testid="owner-error" className="text-sm text-[#B04A3A] bg-[#F7E9E4] border border-[#E9CCC2] rounded-lg px-3 py-2">{error}</p>;
 
   return (
-    <div className="mt-4 rounded-2xl border border-[#D9E6E3] bg-[#F5FAF9]" data-testid="shop-owner-card" data-keep-open={sentTo ? "" : undefined}>
+    <div className="mt-4 rounded-2xl border border-[#D9E6E3] bg-[#F5FAF9]" data-testid="shop-owner-card">
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} data-testid="shop-owner-toggle"
         className="w-full flex items-center gap-2 text-left p-4 rounded-2xl text-[#1A2E2C] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E]/30">
         <Store size={15} className="shrink-0" />
