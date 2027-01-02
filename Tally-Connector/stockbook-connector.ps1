@@ -22,7 +22,7 @@ param(
     [switch]$NoTask                  # for the tests: do not make the scheduled task
 )
 $ErrorActionPreference = "Stop"
-$ConnectorVersion = "3"
+$ConnectorVersion = "4"
 $Protocol = 6
 $Self = $MyInvocation.MyCommand.Path
 $Here = Split-Path -Parent $Self
@@ -143,10 +143,24 @@ function Read-All($stream) {
 }
 
 # One call to Stockbook; gives back the bytes of the answer. A refusal is thrown as "SERVER <code>: <why>".
+# A lost connection or a server that is just starting: twice more, a little later. Nothing comes in twice, bills are known by their id.
 function Ask-Server([string]$method, [string]$path, $body = $null, [string]$type = "application/json; charset=utf-8", $headers = $null, [int]$seconds = 60) {
+    foreach ($wait in 3, 15, 0) {
+        try { return , (Ask-Once $method $path $body $type $headers $seconds) }
+        catch {
+            $m = $_.Exception.Message
+            if (-not $wait -or $m -eq "NO_SERVER: Timeout" -or $m -notmatch "^(NO_SERVER: |SERVER 50[234]: )") { throw $m }
+            Log "$m - trying again"
+            Start-Sleep -Seconds $wait
+        }
+    }
+}
+
+function Ask-Once([string]$method, [string]$path, $body = $null, [string]$type = "application/json; charset=utf-8", $headers = $null, [int]$seconds = 60) {
     try {
         $q = [System.Net.HttpWebRequest]::Create($script:Cfg.server + "/api" + $path)
         $q.Method = $method
+        $q.KeepAlive = $false                    # a question to Tally can take longer than a server keeps a connection open
         $q.AllowAutoRedirect = $false            # the key goes to this address only
         $q.UserAgent = "Stockbook-connector/$ConnectorVersion"
         $q.Timeout = $seconds * 1000
@@ -166,6 +180,7 @@ function Ask-Server([string]$method, [string]$path, $body = $null, [string]$type
         $a.Close()
     } catch {
         $w = Find-WebException $_.Exception
+        if (-not $w -and $_.Exception.GetBaseException() -is [System.IO.IOException]) { throw "NO_SERVER: broken off" }
         if (-not $w) { throw }
         if (-not $w.Response) { throw "NO_SERVER: $($w.Status)" }
         $code = [int]$w.Response.StatusCode
@@ -587,6 +602,7 @@ function Plain-Why([string]$m) {
     if ($m -eq "TALLY_SLOW") { return "Tally was busy. The sync goes on by itself later." }
     if ($m -eq "TALLY_REFUSED") { return "Tally did not accept the question" }
     if ($m -eq "TALLY_BROKE") { return "Tally closed in the middle. The sync goes on by itself later." }
+    if ($m -match "^NO_SERVER: ") { return "The internet connection of the shop computer was lost for a moment. The sync goes on by itself later." }
     if ($m -match "^SERVER \d+: (.+)$") { return $Matches[1] }
     return "The connector on the shop computer had a problem: $m"
 }
@@ -646,7 +662,7 @@ function Main {
             $m = $_.Exception.Message
             Log "$m (line $($_.InvocationInfo.ScriptLineNumber))"
             $why = Plain-Why $m
-            if ($m -eq "TALLY_SLOW" -and $count.Count) {     # a count goes on after 5 minutes, not after half an hour
+            if (($m -eq "TALLY_SLOW" -or $m -match "^NO_SERVER: ") -and $count.Count) {     # a count goes on after 5 minutes, not after half an hour
                 $state["last"] = (Get-Date).AddMinutes(5 - $AutoMinutes).ToString("yyyy-MM-dd HH:mm:ss")
                 Write-Pairs $StateFile $state
             }
