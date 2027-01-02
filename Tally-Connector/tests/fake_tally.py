@@ -9,8 +9,8 @@ from xml.sax.saxutils import escape, quoteattr
 
 
 class Company:
-    def __init__(self, name, guid):
-        self.name, self.guid, self.items, self.bills, self.changes = name, guid, [], {}, 0
+    def __init__(self, name, guid, books="20260401"):
+        self.name, self.guid, self.items, self.bills, self.changes, self.books = name, guid, [], {}, 0, books
 
     def bill(self, n, party="ALPHA AGENCY", item="DOLO 650", rate=10, date="20261105", kind="buy", discount=0, **more):
         """Makes or edits bill n; each time Tally gives it a new change number."""
@@ -22,6 +22,7 @@ class Company:
 class Tally:
     def __init__(self, *companies, encoding="utf-8"):
         self.companies, self.asked, self.slow, self.ignore_below, self.encoding = list(companies), [], 0, False, encoding
+        self.period, self.dates = ("20260401", "20270331"), "typed"   # open on its screen; how it wants days written
         fake = self
 
         class H(BaseHTTPRequestHandler):
@@ -54,7 +55,7 @@ class Tally:
         name = re.search(r"<ID>StockbookRead(\w+)</ID>", q)[1]
         wanted = unescape((re.search(r"<SVCURRENTCOMPANY>(.*?)</SVCURRENTCOMPANY>", q) or [0, ""])[1])
         if name == "Companies":
-            body = "".join(f"<COMPANY NAME={quoteattr(c.name)}><GUID>{c.guid}</GUID><BOOKSFROM>20260401</BOOKSFROM><ALTVCHID> {c.changes}</ALTVCHID></COMPANY>"
+            body = "".join(f"<COMPANY NAME={quoteattr(c.name)}><GUID>{c.guid}</GUID><BOOKSFROM>{c.books}</BOOKSFROM><ALTVCHID> {c.changes}</ALTVCHID></COMPANY>"
                            for c in self.companies)
             return self.wrap(body)
         co = next((c for c in self.companies if c.name == wanted), None)
@@ -66,7 +67,20 @@ class Tally:
         above = int((re.search(r"\$AlterID &gt; (\d+)", q) or [0, 0])[1])
         below = 0 if self.ignore_below else int((re.search(r"\$AlterID &lt; (\d+)", q) or [0, 0])[1])
         rows = [b for b in co.bills.values() if b["kind"] == "buy" and b["alter"] > above and (not below or b["alter"] < below)]
-        return self.wrap("".join(self.bill_xml(b, name == "Bills") for b in rows))
+        first, last = self.days(q)
+        return self.wrap("".join(self.bill_xml(b, name == "Bills") for b in rows if first <= b["date"] <= last))
+
+    def days(self, q):
+        """The days asked for; written in a way this Tally doesn't know, it silently takes the period on its screen."""
+        out = []
+        for tag in ("SVFROMDATE", "SVTODATE"):
+            m = re.search(rf'<{tag}( TYPE="Date")?>([^<]*)</{tag}>', q)
+            how = "%Y%m%d" if m[2].isdigit() else "%d-%b-%Y"
+            style = {(True, "%d-%b-%Y"): "typed", (True, "%Y%m%d"): "numbers", (False, "%d-%b-%Y"): "plain"}.get((bool(m[1]), how))
+            if style != self.dates:
+                return self.period
+            out.append(time.strftime("%Y%m%d", time.strptime(m[2], how)))
+        return out
 
     @staticmethod
     def wrap(body):

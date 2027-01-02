@@ -193,6 +193,44 @@ def test_count_first_then_save_then_only_what_is_new(w):
     assert "SECRET" not in everything
 
 
+@pytest.mark.parametrize("dates, tries", [("typed", 1), ("numbers", 2), ("plain", 3)])
+def test_bills_since_the_first_day_of_the_books(w, dates, tries):
+    """Not only the year that is open on Tally's screen, however this Tally wants the days written."""
+    w.one.books, w.tally.dates = "20170401", dates
+    w.one.bill(60, item="OLDMED", date="20170510")
+    w.one.bill(61, item="OLDMED", date="20210510")
+    w.install()
+    w.auto(False)
+    w.act(w.one, "choose")
+    w.tally.names()
+    w.run()
+    c = w.company(w.one)["count"]
+    assert (c["bills"], c["first_bill"]) == (14, "2017-05-10"), w.log()
+    assert w.tally.names().count("Heads") == tries + 1
+    w.act(w.one, "approve")
+    w.run()
+    assert w.q("SELECT COUNT(*) FROM tally_bills") == [(14,)], w.log()
+    assert w.tally.names().count("Heads") == 2          # found once, remembered
+
+
+def test_a_first_sync_that_broke_off_goes_on_by_itself(w):
+    w.install()
+    w.auto(False)
+    w.act(w.one, "choose")
+    w.run()
+    w.act(w.one, "approve")
+    real = w.tally.answer
+    w.tally.answer = lambda q: "<ENVELOPE><broken" if "StockbookReadBills" in q else real(q)
+    w.run()
+    w.tally.answer = real
+    assert w.q("SELECT COUNT(*) FROM tally_bills") == [(0,)]
+    w.run()                                      # nobody pressed anything
+    assert w.q("SELECT COUNT(*) FROM tally_bills") == [(12,)], w.log()
+    w.tally.names()
+    w.run()
+    assert w.tally.names() == []
+
+
 def test_cancelled_and_deleted_bills_go_and_lost_ones_come(w):
     w.install()
     w.start(w.one)
@@ -311,10 +349,10 @@ def test_a_new_version_comes_only_when_it_starts(w, monkeypatch):
 
     def offer(data, version):
         monkeypatch.setattr(server, "_agent_script", lambda which=server.AGENT_FILE: (data, version) if which == server.CONNECTOR_FILE else real(which))
-    offer(first.replace(b'$ConnectorVersion = "1"', b'$ConnectorVersion = "9"') + b"\nfunction {", "9")
+    offer(first.replace(b'$ConnectorVersion = "2"', b'$ConnectorVersion = "9"') + b"\nfunction {", "9")
     w.run()
     assert file.read_bytes() == first and "did not start" in w.log()
-    good = first.replace(b'$ConnectorVersion = "1"', b'$ConnectorVersion = "9"')
+    good = first.replace(b'$ConnectorVersion = "2"', b'$ConnectorVersion = "9"')
     offer(good, "9")
     w.run()
     assert file.read_bytes() == good, w.log()
@@ -375,3 +413,12 @@ def test_the_scheduled_task(w):
     ps = f". '{w.dir / 'stockbook-connector.ps1'}'; $TaskName = 'Stockbook connector test'; Make-Task; schtasks /Query /XML /TN $TaskName; schtasks /Delete /F /TN $TaskName"
     p = subprocess.run([PWSH, *ARGS, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
     assert "PT2M" in p.stdout and "<DisallowStartIfOnBatteries>false" in p.stdout, p.stdout + p.stderr
+
+
+def test_the_first_version_gets_no_work_before_its_update(w):
+    w.install()
+    w.act(w.one, "choose")
+    ask = lambda v: requests.post(w.url + "/api/tally/agent", json={"event": "check", "protocol": 6, "version": v}, headers={"X-Stockbook-Key": w.key}).json()  # noqa: E731
+    first = ask("1")
+    assert first["companies"] == [] and first["request"] is None and first["script_version"] == "2"
+    assert ask("2")["request"] == "new"          # what was asked for waits for the new version

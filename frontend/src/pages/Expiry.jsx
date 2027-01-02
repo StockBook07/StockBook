@@ -12,6 +12,8 @@ const monthYear = (s) => {
   try { return new Date(s + "T00:00:00").toLocaleDateString(undefined, { month: "short", year: "numeric" }); } catch { return s; }
 };
 
+const span = (m) => (m < 12 ? `${m} month${m > 1 ? "s" : ""}` : m === 12 ? "1 year" : `${m / 12} years`);
+
 function AddBatch({ onSaved }) {
   const blank = { medicine_name: "", batch: "", expiry: "", qty: "", supplier_name: "" };
   const [f, setF] = useState(blank);
@@ -120,10 +122,10 @@ export default function Expiry() {
         )}
         <div className="flex flex-wrap items-center gap-2 mb-4">
           <span className="text-sm text-[#5B6F6B]">Expiring within</span>
-          {[1, 2, 3, 6, 12].map((m) => (
+          {[1, 2, 3, 6, 12, 24].map((m) => (
             <button key={m} type="button" onClick={() => setMonths(m)} data-testid={`expiry-months-${m}`}
               className={`pill-btn px-3 py-1.5 text-xs border ${months === m ? "bg-[#0F766E] text-white border-[#0F766E]" : "bg-white border-[#D9E6E3]"}`}>
-              {m} month{m > 1 ? "s" : ""}
+              {span(m)}
             </button>
           ))}
           <button type="button" className={`${lightBtn} ml-auto`} onClick={() => setShowAdd((v) => !v)}><Plus size={13} /> Add a batch by hand</button>
@@ -177,7 +179,7 @@ export default function Expiry() {
             </table>
           </div>
         )}
-        {data && items.length === 0 && data.have_batches && <p className="text-sm text-[#5B6F6B]">Nothing expiring in the next {months} month{months > 1 ? "s" : ""}. 👍</p>}
+        {data && items.length === 0 && data.have_batches && <p className="text-sm text-[#5B6F6B]">Nothing expiring in the next {span(months)}. 👍</p>}
       </div>
     </AppShell>
   );

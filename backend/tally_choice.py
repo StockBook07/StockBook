@@ -27,7 +27,8 @@ TABLES = (
     "CREATE TABLE IF NOT EXISTS tally_choice (name TEXT PRIMARY KEY, guid TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'seen',"
     " seen_at TEXT NOT NULL DEFAULT '', counted_at TEXT NOT NULL DEFAULT '', approved_at TEXT NOT NULL DEFAULT '',"
     " approved_by TEXT NOT NULL DEFAULT '')",
-    # What a count found; emptied when the company is switched on or counted again
+    # What a count found; emptied when the company is switched on or counted again. Only the rows of kind 'added'
+    # (suppliers a sync added, until an admin has looked at them) stay.
     "CREATE TABLE IF NOT EXISTS tally_counted (company TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL,"
     " info TEXT NOT NULL DEFAULT '', PRIMARY KEY (company, kind, key)) WITHOUT ROWID",
 )
@@ -115,6 +116,35 @@ def same_old_bill(conn: sqlite3.Connection, bill) -> bool:
 
 
 # ---------- Counting ----------
+def _forget_count(conn: sqlite3.Connection, company: str):
+    conn.execute("DELETE FROM tally_counted WHERE company = ? AND kind != 'added'", (company,))
+
+
+def old_count(conn: sqlite3.Connection, company: str) -> bool:
+    """A count by the first connector: without the suppliers' names, and only of the year open in Tally."""
+    return bool(conn.execute("SELECT 1 FROM tally_counted WHERE company = ? AND kind = 'supplier' LIMIT 1", (company,)).fetchone())
+
+
+def parties(conn: sqlite3.Connection, company: str = "") -> list:
+    """(company, name in Tally) of the suppliers found by a count."""
+    if not ready(conn):
+        return []
+    return [(r["company"], r["info"]) for r in conn.execute(
+        "SELECT company, info FROM tally_counted WHERE kind = 'party' AND (company = ? OR ? = '') ORDER BY info", (company, company))]
+
+
+def added(conn: sqlite3.Connection) -> list:
+    """Suppliers a sync added that no admin has looked at yet: [{company, id, name, party}]."""
+    if not ready(conn):
+        return []
+    return [dict(r) for r in conn.execute("SELECT c.company, s.id, s.name, c.info AS party FROM tally_counted c"
+                                          " JOIN suppliers s ON s.id = c.key WHERE c.kind = 'added' ORDER BY s.name")]
+
+
+def looked_at(conn: sqlite3.Connection, supplier_id: str):
+    conn.execute("DELETE FROM tally_counted WHERE kind = 'added' AND key = ?", (supplier_id,))
+
+
 def add_count(conn: sqlite3.Connection, company: str, kind: str, rows):
     """rows: (key, info). Sent again, a thing is still counted once."""
     conn.executemany("INSERT OR REPLACE INTO tally_counted (company, kind, key, info) VALUES (?, ?, ?, ?)",
@@ -137,9 +167,9 @@ def count_mark(conn: sqlite3.Connection, company: str, reached: int = 0) -> int:
     return max(known, reached)
 
 
-def _count_of(conn: sqlite3.Connection, name: str) -> dict:
+def _count_of(conn: sqlite3.Connection, name: str, known) -> dict:
     n = {(r["kind"], r["info"]): r["n"] for r in conn.execute(
-        "SELECT kind, CASE WHEN kind = 'bill' THEN '' ELSE info END AS info, COUNT(*) AS n FROM tally_counted WHERE company = ?"
+        "SELECT kind, CASE WHEN kind = 'item' THEN info ELSE '' END AS info, COUNT(*) AS n FROM tally_counted WHERE company = ?"
         " GROUP BY 1, 2", (name,))}
     days = conn.execute("SELECT MIN(NULLIF(info, '')) AS a, MAX(info) AS b FROM tally_counted WHERE company = ? AND kind = 'bill'", (name,)).fetchone()
 
@@ -147,17 +177,19 @@ def _count_of(conn: sqlite3.Connection, name: str) -> dict:
         return sum(v for (k, _), v in n.items() if k == kind)
     return {"bills": total("bill"), "first_bill": days["a"] or "", "last_bill": days["b"] or "",
             "medicines": total("item"), "medicines_new": n.get(("item", "new"), 0), "medicines_deleted": n.get(("item", "deleted"), 0),
-            "suppliers": total("supplier"), "suppliers_new": n.get(("supplier", "new"), 0)}
+            "suppliers": total("party"), "suppliers_new": sum(1 for _, p in parties(conn, name) if not known(conn, p))}
 
 
 # ---------- For the screen and the connector ----------
-def listing(conn: sqlite3.Connection) -> dict:
+def listing(conn: sqlite3.Connection, known) -> dict:
+    """known(conn, name): the supplier a bill under this name goes to, or None."""
     if not ready(conn):
         return {"companies": [], "old_bills": 0}
     out = []
     for r in conn.execute("SELECT * FROM tally_choice ORDER BY state = 'seen', name"):
         out.append({"name": r["name"], "state": r["state"], "seen_at": r["seen_at"], "approved_at": r["approved_at"],
-                    "counted_at": r["counted_at"], "count": _count_of(conn, r["name"]) if r["state"] == "count" and r["counted_at"] else None,
+                    "counted_at": r["counted_at"], "count": _count_of(conn, r["name"], known)
+                    if r["state"] == "count" and r["counted_at"] and not old_count(conn, r["name"]) else None,
                     "bills": conn.execute("SELECT COUNT(*) FROM tally_bills WHERE gone_at = '' AND company = ?", (r["name"],)).fetchone()[0]})
     return {"companies": out, "old_bills": conn.execute("SELECT COUNT(*) FROM tally_bills WHERE company = ''").fetchone()[0]}
 
@@ -166,6 +198,10 @@ def jobs_for(conn: sqlite3.Connection) -> Optional[list]:
     """What the connector should read: [{name, guid, mode}]. None = no company was chosen yet."""
     if not locked(conn):
         return None
+    for r in conn.execute("SELECT name FROM tally_choice WHERE state = 'count'").fetchall():
+        if old_count(conn, r["name"]):  # count it again, this time in full
+            _forget_count(conn, r["name"])
+            conn.execute("UPDATE tally_choice SET counted_at = '' WHERE name = ?", (r["name"],))
     return [{"name": r["name"], "guid": r["guid"], "mode": r["state"]} for r in conn.execute(
         "SELECT name, guid, state FROM tally_choice WHERE state = 'on' OR (state = 'count' AND counted_at = '') ORDER BY name")]
 
@@ -176,22 +212,22 @@ def choose(conn: sqlite3.Connection, name: str) -> str:
     if not r:
         raise HTTPException(status_code=404, detail="This company has not been seen in Tally yet. Open it in Tally on the shop computer.")
     state = "on" if r["approved_at"] else "count"
-    conn.execute("DELETE FROM tally_counted WHERE company = ?", (name,))
+    _forget_count(conn, name)
     conn.execute("UPDATE tally_choice SET state = ?, counted_at = '' WHERE name = ?", (state, name))
     return state
 
 
 def approve(conn: sqlite3.Connection, name: str, by: str):
     r = conn.execute("SELECT state, counted_at FROM tally_choice WHERE name = ?", (name,)).fetchone() if ready(conn) else None
-    if not r or r["state"] != "count" or not r["counted_at"]:
+    if not r or r["state"] != "count" or not r["counted_at"] or old_count(conn, name):
         raise HTTPException(status_code=409, detail="Count this company first")
-    conn.execute("DELETE FROM tally_counted WHERE company = ?", (name,))
+    _forget_count(conn, name)
     conn.execute("UPDATE tally_choice SET state = 'on', approved_at = ?, approved_by = ? WHERE name = ?", (_now(), by, name))
 
 
 def switch_off(conn: sqlite3.Connection, name: str):
     if ready(conn):
-        conn.execute("DELETE FROM tally_counted WHERE company = ?", (name,))
+        _forget_count(conn, name)
         conn.execute("UPDATE tally_choice SET state = 'off', counted_at = '' WHERE name = ? AND state IN ('count', 'on')", (name,))
 
 

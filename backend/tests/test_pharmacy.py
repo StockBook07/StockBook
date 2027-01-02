@@ -86,29 +86,29 @@ def test_expiry_from_tally_and_supplier_money(tmp_path, monkeypatch):
         assert r.status_code == 200, r.text
         assert r.json()["stock_levels"] == 3
 
-        # 15 Dolo on the shelf: 10 from the newest bill (NEW1) and 5 from the old one (OLD1, expired). Pan sold out.
+        # 15 Dolo on the shelf: 10 from the newest bill (NEW1) and 5 from the old one (OLD1). Pan sold out.
+        # OLD1 has expired already, so it is left out.
         assert c.get("/api/expiry", headers=e).status_code == 403
         ex = c.get("/api/expiry?months=3", headers=a).json()
         assert ex["have_stock"] and ex["have_batches"]
         got = {(x["item"], x["batch"]): x for x in ex["items"]}
-        assert set(got) == {("Dolo 650", "OLD1"), ("Dolo 650", "NEW1")}
-        assert got[("Dolo 650", "OLD1")]["qty"] == 5 and got[("Dolo 650", "OLD1")]["expired"]
+        assert set(got) == {("Dolo 650", "NEW1")}
         assert got[("Dolo 650", "NEW1")]["qty"] == 10 and got[("Dolo 650", "NEW1")]["supplier"] == "Kishoram Agencies"
-        assert len(c.get("/api/expiry?months=24", headers=a).json()["items"]) == 3
+        assert len(c.get("/api/expiry?months=24", headers=a).json()["items"]) == 2
         # Hand-written batch, then marking things done
         assert c.post("/api/expiry", json={"medicine_name": "Syrup X", "expiry": "02/2020"}, headers=a).json()["expiry"] == "2020-02-29"
-        keys = [got[("Dolo 650", "OLD1")]["key"]]
+        keys = [got[("Dolo 650", "NEW1")]["key"]]
         c.post("/api/expiry/done", json={"keys": keys, "action": "returned"}, headers=a)
         left = [x["batch"] or x["item"] for x in c.get("/api/expiry?months=3", headers=a).json()["items"]]
-        assert "OLD1" not in left and "Syrup X" in left
+        assert "NEW1" not in left and "Syrup X" in left
         c.post("/api/expiry/done", json={"keys": keys, "action": "undo"}, headers=a)
-        assert "OLD1" in [x["batch"] for x in c.get("/api/expiry?months=3", headers=a).json()["items"]]
+        assert "NEW1" in [x["batch"] for x in c.get("/api/expiry?months=3", headers=a).json()["items"]]
 
         # An old-year company with old stock doesn't count: the newest bills decide the company
         old = stock([("Dolo 650", 999)])
         assert c.post("/api/tally/push", content=envelope(old), headers={**k, "X-Stockbook-Company": "Shop 2025-26"}).status_code == 200
         dolo = [x for x in c.get("/api/expiry?months=3", headers=a).json()["items"] if x["item"] == "Dolo 650"]
-        assert sum(x["qty"] for x in dolo) == 15
+        assert sum(x["qty"] for x in dolo) == 10
 
         # Supplier dues + credit notes for returned items
         sups = {s["name"]: s["id"] for s in c.get("/api/suppliers", headers=a).json()}

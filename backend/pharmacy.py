@@ -284,8 +284,11 @@ def mark_in_tally(conn: sqlite3.Connection, items: list, key_fn):
 
 # ---------- Expiry ----------
 def expiry_list(conn: sqlite3.Connection, months: int, find_supplier) -> dict:
-    """Batches expiring within `months` (or already expired) that are probably still on the shelf.
+    """Batches expiring within `months` that are probably still on the shelf. Batches from Tally bills that have
+    already expired are left out (owner's rule: old bills are kept for rates, their old expiry means nothing);
+    a batch typed in by hand stays until it is marked done.
     With Tally's closing stock: the stock is taken to be from the newest bills (first in, first out)."""
+    today = entry_times.shop_now().date().strftime("%Y-%m-%d")
     limit = (entry_times.shop_now().date() + timedelta(days=31 * months)).strftime("%Y-%m-%d")
     done = {r["key"]: r["action"] for r in conn.execute("SELECT key, action FROM expiry_done")}
     stock = stock_map(conn)
@@ -293,7 +296,7 @@ def expiry_list(conn: sqlite3.Connection, months: int, find_supplier) -> dict:
     out = []
     ours, names_ = tally_choice.only_ours(conn)
     near_keys = {r["item_key"] for r in conn.execute(
-        f"SELECT DISTINCT item_key FROM purchase_lines WHERE expiry != '' AND expiry <= ?{ours}", (limit, *names_))}
+        f"SELECT DISTINCT item_key FROM purchase_lines WHERE expiry >= ? AND expiry <= ?{ours}", (today, limit, *names_))}
     for k in near_keys:
         left = stock.get(k, (0, ""))[0] if have_stock else None
         if have_stock and left <= 0:
@@ -309,7 +312,7 @@ def expiry_list(conn: sqlite3.Connection, months: int, find_supplier) -> dict:
                 take = None
                 if ln["date"] and ln["date"] < (entry_times.shop_now().date() - timedelta(days=540)).strftime("%Y-%m-%d"):
                     continue  # bought long ago: probably sold
-            if not ln["expiry"] or ln["expiry"] > limit:
+            if not ln["expiry"] or not today <= ln["expiry"] <= limit:
                 continue
             key = f"bill:{ln['bill_key']}:{ln['line']}"
             if key in done:

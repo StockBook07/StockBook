@@ -23,7 +23,7 @@ export default function TallyCompanies({ refresh, onChange }) {
   useEffect(() => { load(); }, [load, refresh]);
 
   const act = async (c, action) => {
-    if (action === "approve" && !window.confirm(`Start sync for ${c.name}?\n\nA backup is made first. Then its medicines and purchase bills are saved in Stockbook.`)) return;
+    if (action === "approve" && !window.confirm(`Start sync for ${c.name}?\n\nA backup is made first. Then its medicines and purchase bills are saved in Stockbook.${c.count?.suppliers_new ? `\n\n${n(c.count.suppliers_new)} new suppliers will be added with the names they have in Tally. To merge or rename them first, press Cancel and open "New suppliers from Tally".` : ""}`)) return;
     if (action === "off" && !window.confirm(`Turn off ${c.name}?\n\nNo new bills will come from it. Bills already saved are kept.`)) return;
     setBusy(c.name);
     try {
@@ -65,6 +65,7 @@ export default function TallyCompanies({ refresh, onChange }) {
                 <div><b>{n(c.count.medicines)}</b> medicines, {n(c.count.medicines_new)} of them new in Stockbook</div>
                 {c.count.medicines_deleted > 0 && <div>{n(c.count.medicines_deleted)} medicines you deleted earlier will stay deleted</div>}
                 <div><b>{n(c.count.suppliers)}</b> suppliers, {n(c.count.suppliers_new)} of them new</div>
+                {c.count.suppliers_new > 0 && <div className="text-xs text-[#5B716D] mt-1">Check them first under New suppliers from Tally, below.</div>}
                 <button type="button" disabled={!!busy} onClick={() => act(c, "approve")} className={`${btn} mt-3 bg-[#0F766E] text-white hover:bg-[#115E59]`}>
                   {busy === c.name ? "Making a backup…" : "Start sync"}
                 </button>

@@ -23,6 +23,7 @@ import { useFeatures, setFeatures } from "../lib/features";
 import TallySendCard from "../components/TallySendCard";
 import { TallyHealth } from "../components/TallyNotice";
 import TallyCompanies from "../components/TallyCompanies";
+import TallySuppliers from "../components/TallySuppliers";
 import ConnectTally from "../components/ConnectTally";
 import DeskCard from "../components/DeskCard";
 import ShopNameCard from "../components/ShopNameCard";
@@ -319,6 +320,7 @@ export default function Settings() {
       toast.error(formatApiError(err.response?.data?.detail));
     }
   };
+  const [sorted, setSorted] = useState(0);    // new suppliers from Tally sorted out here: the count changes too
   const loadTally = useCallback(async () => {
     try { const { data } = await api.get("/tally/settings"); setTally(data); } catch { /* shown on save */ }
   }, []);
@@ -699,7 +701,7 @@ export default function Settings() {
 
             {!syncing && <TallyHealth health={tally.tally_health} />}
             <ConnectTally connected={!!tally.tally_connector} onChange={loadTally} />
-            <TallyCompanies refresh={`${tally.tally_agent_seen}|${tally.tally_last_run}|${agentBusy}`} onChange={loadTally} />
+            <TallyCompanies refresh={`${tally.tally_agent_seen}|${tally.tally_last_run}|${agentBusy}|${sorted}`} onChange={loadTally} />
             {agentMode ? (
               <>
                 <div className={`mt-4 rounded-2xl border p-4 text-sm ${agentOnline ? "bg-[#E9F4F2] border-[#C2DDD7]" : "bg-[#FBEFEC] border-[#EBCFC7]"}`} data-testid="tally-agent-state">
@@ -743,6 +745,7 @@ export default function Settings() {
                     </button>
                   )}
                 </div>
+                <TallySuppliers refresh={`${tally.tally_agent_seen}|${tally.tally_last_run}|${agentBusy}`} onChange={() => setSorted((v) => v + 1)} />
                 <label className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-[#D9E6E3] px-4 py-3 cursor-pointer" data-testid="tally-auto-row">
                   <span className="text-sm text-[#1A2E2C]">
                     <b>Automatic sync</b>

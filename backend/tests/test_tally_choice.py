@@ -234,3 +234,76 @@ def test_expiry_and_stock_leave_the_old_company_out(s):
     assert parties() == [] and s.c.get("/api/expiry", headers=s.a).json()["have_stock"] is False
     s.push(ONE, dated("new", "RAM"), stock("DOLO"))
     assert parties() == ["RAM"]
+
+
+def new_ones(s):
+    return {x["party"]: x for x in s.c.get("/api/tally/new-suppliers", headers=s.a).json()}
+
+
+def decide(s, **p):
+    return s.c.post("/api/tally/new-suppliers", json=p, headers=s.a)
+
+
+def test_new_suppliers_are_sorted_out_before_the_sync(s):
+    for name in ("KIRAN MEDICINE TRADERS", "GUPTA PHARMA"):
+        s.c.post("/api/suppliers", json={"name": name}, headers=s.a)
+    ids = {x["name"]: x["id"] for x in s.c.get("/api/suppliers", headers=s.a).json()}
+    s.ev("check", open=[ONE])
+    s.act(ONE, "choose")
+    s.push(ONE, bill("g1", "GUPTA PHARMA"), bill("g2", "KIRAN MEDICINES TRADERS"), bill("g3", "ZED LTD"), bill("g4", "GUPTA PHARMACY"), bill("g5", "YAK"))
+    s.ev("done", counted=["ALPHA"])
+    assert s.company(ONE)["count"]["suppliers"] == 5 and s.company(ONE)["count"]["suppliers_new"] == 4
+    new = new_ones(s)
+    assert {p: x["like"] for p, x in new.items()} == {"KIRAN MEDICINES TRADERS": ids["KIRAN MEDICINE TRADERS"],
+                                                      "GUPTA PHARMACY": ids["GUPTA PHARMA"], "ZED LTD": "", "YAK": ""}
+    assert s.c.get("/api/tally/new-suppliers", headers=s.e).status_code == 403
+    assert s.c.post("/api/tally/new-suppliers", json={"action": "save", "party": "YAK", "name": "YAK"}, headers=s.e).status_code == 403
+    assert decide(s, action="save", party="NOT LISTED", name="X").status_code == 404
+    assert decide(s, action="save", party="ZED LTD", name="Gupta Pharma").status_code == 400
+    assert decide(s, action="merge", party="ZED LTD", into_id=ids["GUPTA PHARMA"]).status_code == 200
+    assert "ZED LTD" in {x["party"] for x in decide(s, action="undo", party="ZED LTD").json()}
+    assert decide(s, action="merge", party="KIRAN MEDICINES TRADERS", into_id=ids["KIRAN MEDICINE TRADERS"]).status_code == 200
+    assert decide(s, action="save", party="ZED LTD", name="Zed Limited").status_code == 200
+    assert decide(s, action="save", party="ZED LTD", name="Zed Limited").status_code == 409
+    assert set(new_ones(s)) == {"GUPTA PHARMACY", "YAK"} and s.company(ONE)["count"]["suppliers_new"] == 2
+
+    s.act(ONE, "approve")
+    s.push(ONE, bill("g2", "KIRAN MEDICINES TRADERS"), bill("g3", "ZED LTD", "AZEE"), bill("g4", "GUPTA PHARMACY"), bill("g5", "YAK"))
+    have = {n for n, in s.q("SELECT name FROM suppliers")}
+    assert have >= {"KIRAN MEDICINE TRADERS", "Zed Limited", "GUPTA PHARMACY", "YAK"} and not have & {"KIRAN MEDICINES TRADERS", "ZED LTD"}
+    # the two that were not sorted out came in, and can still be renamed or merged
+    new = new_ones(s)
+    assert set(new) == {"GUPTA PHARMACY", "YAK"} and new["GUPTA PHARMACY"]["like"] == ids["GUPTA PHARMA"]
+    assert decide(s, action="merge", id=new["GUPTA PHARMACY"]["id"], into_id=ids["GUPTA PHARMA"]).status_code == 200
+    s.act(ONE, "off"), s.act(ONE, "choose")
+    assert set(new_ones(s)) == {"YAK"}           # switching a company off and on forgets nothing
+    assert decide(s, action="save", id=new["YAK"]["id"], name="YAK & CO").status_code == 200
+    assert new_ones(s) == {}
+    s.push(ONE, bill("g6", "YAK"), bill("g7", "GUPTA PHARMACY"))
+    assert {n for n, in s.q("SELECT name FROM suppliers")} == (have | {"YAK & CO", "GUPTA PHARMA"}) - {"YAK", "GUPTA PHARMACY"}
+    assert new_ones(s) == {}
+
+
+def test_a_count_by_the_first_connector_is_done_again(s):
+    s.ev("check", open=[ONE])
+    s.act(ONE, "choose")
+    db = sqlite3.connect(str(s.path / "stockbook.db"))
+    db.executemany("INSERT INTO tally_counted VALUES ('ALPHA', ?, ?, ?)", [("supplier", "ram", "new"), ("mark", "alter", "900")])
+    db.execute("UPDATE tally_choice SET counted_at = 'x'")
+    db.commit()
+    db.close()
+    assert s.company(ONE)["count"] is None and s.act(ONE, "approve").status_code == 409
+    assert [c["mode"] for c in s.ev("check", open=[ONE])["companies"]] == ["count"]
+    assert s.c.get("/api/tally/push-state", params={"company": "ALPHA", "guid": "id-a"}, headers=s.k).json() == {"max_alter_id": 0}
+
+
+def test_the_first_sync_goes_on_until_it_is_done_or_stopped(s):
+    s.c.put("/api/tally/auto", json={"auto": False}, headers=s.a)
+    s.on(ONE)
+    assert s.ev("check")["request"] == "new" and s.ev("check")["request"] == "new"  # asked once, broken off
+    s.ev("error", text="Tally closed")
+    assert s.ev("check")["request"] == "new"
+    s.ev("done", read=["ALPHA"])
+    assert s.ev("check")["request"] is None
+    s.c.post("/api/tally/request-sync", json={"mode": "new"}, headers=s.a)
+    assert s.ev("check")["request"] == "new" and s.ev("check")["request"] is None

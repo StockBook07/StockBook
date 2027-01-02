@@ -16,6 +16,7 @@ import io
 import re
 import json
 import csv
+import difflib
 import uuid
 import secrets
 import shutil
@@ -3231,17 +3232,22 @@ def _remember_old_name(conn: sqlite3.Connection, old_name: str, supplier_id: str
     conn.execute("INSERT OR REPLACE INTO supplier_aliases (name_key, supplier_id) VALUES (?, ?)", (_alias_key(old_name), supplier_id))
 
 
-def _get_or_create_supplier(conn: sqlite3.Connection, name: str) -> Optional[str]:
-    name = (name or "").strip()
+def _known_supplier(conn: sqlite3.Connection, name: str) -> Optional[str]:
+    """The supplier with exactly this name, or one that was called this before (renamed or merged)."""
+    name = " ".join((name or "").split())
     if not name:
         return None
-    name = " ".join(name.split())
     existing = conn.execute("SELECT id FROM suppliers WHERE name = ? COLLATE NOCASE", (name,)).fetchone()
-    if existing:
-        return existing["id"]
-    renamed = _aliased_supplier(conn, name)  # e.g. a Tally bill still using the old name
-    if renamed:
-        return renamed
+    return existing["id"] if existing else _aliased_supplier(conn, name)  # e.g. a Tally bill still using the old name
+
+
+def _get_or_create_supplier(conn: sqlite3.Connection, name: str) -> Optional[str]:
+    name = " ".join((name or "").split())
+    if not name:
+        return None
+    known = _known_supplier(conn, name)
+    if known:
+        return known
     sid = new_id()
     conn.execute("INSERT INTO suppliers (id, name) VALUES (?, ?)", (sid, name))
     return sid
@@ -4944,8 +4950,8 @@ def _count_tally(conn: sqlite3.Connection, bills: list, items: list, company: st
         (search_key(n), "" if keys.get(n) else "deleted" if _is_deleted_name(conn, n) else "new") for n in sorted(names) if n])
     tally_choice.add_count(conn, company, "bill", [(b.key, b.date) for b in bills])
     tally_choice.count_mark(conn, company, max([b.alter_id for b in bills] or [0]))
-    tally_choice.add_count(conn, company, "supplier", [
-        (search_key(p), "" if _find_supplier(conn, p) else "new") for p in sorted({b.party for b in bills})])
+    tally_choice.add_count(conn, company, "party", [
+        (_alias_key(p), " ".join(p.split())) for p in sorted({b.party for b in bills}) if p])
     return {**_new_tally_result(), "bills_found": len(bills), "stock_items_found": len(items), "counted_only": True, "max_alter_id": 0}
 
 
@@ -4978,7 +4984,10 @@ def _record_tally_bills(conn: sqlite3.Connection, bills: list, result: dict, tou
         if bill.party.lower() not in known_suppliers:
             known_suppliers.add(bill.party.lower())
             result["new_suppliers"] += 1
-        sid = _get_or_create_supplier(conn, bill.party)
+        before = _known_supplier(conn, bill.party)
+        sid = before or _get_or_create_supplier(conn, bill.party)
+        if company and sid and not before:  # shown in Settings until an admin has looked at it
+            tally_choice.add_count(conn, company, "added", [(sid, " ".join(bill.party.split()))])
         for item in bill.items:
             item = clean_med_name(item)
             if not item:
@@ -6162,12 +6171,9 @@ def _find_supplier(conn: sqlite3.Connection, name: str) -> Optional[str]:
     name = " ".join((name or "").split())
     if not name:
         return None
-    found = conn.execute("SELECT id FROM suppliers WHERE name = ? COLLATE NOCASE", (name,)).fetchone()
-    if found:
-        return found["id"]
-    renamed = _aliased_supplier(conn, name)
-    if renamed:
-        return renamed
+    known = _known_supplier(conn, name)
+    if known:
+        return known
     close = [x["id"] for x in conn.execute("SELECT id, name FROM suppliers")
              if _supplier_name_matches(x["name"], name) and _supplier_name_matches(name, x["name"])]
     return close[0] if len(close) == 1 else None
@@ -8233,6 +8239,10 @@ def tally_agent(payload: TallyAgentEvent, request: Request, conn: sqlite3.Connec
     values = {"tally_agent_seen": now}
     out = {"ok": True}
     chosen = tally_choice.jobs_for(conn)
+    # The first connector only got the bills of the year open in Tally: it updates itself before it gets work
+    old = who == "connector" and payload.event == "check" and bool(chosen) and payload.version == "1"
+    if old:
+        chosen = []
     if who == "connector":
         values["tally_connector_seen"] = now
         values["tally_pair"] = ""  # the setup file did its work
@@ -8247,7 +8257,9 @@ def tally_agent(payload: TallyAgentEvent, request: Request, conn: sqlite3.Connec
     st = _get_settings(conn, ["tally_agent_request", "tally_agent_auto", "tally_agent_asked", "tally_agent_skip"])
     auto = st["tally_agent_auto"] != "0"
     if payload.event == "check":
-        req = st["tally_agent_request"]
+        req = "" if old else st["tally_agent_request"]
+        if not req and any(c["mode"] == "on" for c in chosen or []) and _get_settings(conn, ["tally_first_sync"])["tally_first_sync"]:
+            req = "new"  # the first sync of a company broke off (computer or Tally closed): it goes on by itself
         out["request"] = req or None
         out["auto"] = auto
         out["jobs"] = conn.execute("SELECT COUNT(*) FROM tally_jobs WHERE status = 'waiting'").fetchone()[0]
@@ -8294,6 +8306,8 @@ def tally_agent(payload: TallyAgentEvent, request: Request, conn: sqlite3.Connec
             missed = [n for n in on if n not in payload.read]
             gap = "" if payload.count_only else f"{', '.join(missed)} was not read. Open it in Tally on the shop computer." if missed else ""
         values.update({"tally_agent_running": "", "tally_agent_progress": ""})
+        if ok and on and not payload.count_only:
+            values["tally_first_sync"] = ""
         if (on and not payload.count_only) or chosen is None or not ok:  # a count alone is not a sync
             values.update(_tally_result(conn, ok and not gap, gap or status))
     else:
@@ -8326,7 +8340,7 @@ class TallyCompanyIn(BaseModel):
 @api_router.get("/tally/companies")
 def get_tally_companies(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """The companies seen in Tally, which ones are chosen, and what was counted in them."""
-    return tally_choice.listing(conn)
+    return tally_choice.listing(conn, _known_supplier)
 
 
 @api_router.put("/tally/companies")
@@ -8342,7 +8356,7 @@ def put_tally_company(p: TallyCompanyIn, admin: dict = Depends(require_admin), c
             logger.exception("Backup before the first Tally sync failed")
             raise HTTPException(status_code=503, detail="The safety backup could not be made, so nothing was switched on. Please try again.")
         tally_choice.approve(conn, p.name, admin["name"])
-        _put_settings(conn, {_alter_key(p.name): ""})  # read from its first bill
+        _put_settings(conn, {_alter_key(p.name): "", "tally_first_sync": "1"})  # read from its first bill
         text = "Switched on sync for a Tally company"
     elif p.action == "off":
         tally_choice.switch_off(conn, p.name)
@@ -8353,7 +8367,89 @@ def put_tally_company(p: TallyCompanyIn, admin: dict = Depends(require_admin), c
         _put_settings(conn, {"tally_agent_request": "new", "tally_agent_requested_at": datetime.now(timezone.utc).isoformat()})
     _put_settings(conn, {"tally_refused": ""})
     log_activity(conn, admin, text, p.name)
-    return tally_choice.listing(conn)
+    return tally_choice.listing(conn, _known_supplier)
+
+
+def _like_supplier(name: str, suppliers: list) -> Optional[str]:
+    """The supplier that is probably the same as this name from Tally. Only ever a suggestion."""
+    close = [s for s in suppliers if _supplier_name_matches(s["name"], name) or _supplier_name_matches(name, s["name"])]
+    if len(close) == 1:
+        return close[0]["id"]
+    want, best = "".join(_name_words(name)), (0.8, None)
+    for s in close or suppliers:
+        m = difflib.SequenceMatcher(None, want, "".join(_name_words(s["name"])))
+        if m.real_quick_ratio() > best[0] and m.quick_ratio() > best[0] and m.ratio() > best[0]:
+            best = (m.ratio(), s["id"])
+    return best[1]
+
+
+def _new_tally_suppliers(conn: sqlite3.Connection) -> list:
+    """Suppliers from Tally an admin should look at: names a count found that Stockbook doesn't know (id ''), and
+    suppliers a sync added. like: the supplier here that it probably is."""
+    found = {_alias_key(p): {"id": "", "party": p, "name": p} for _, p in tally_choice.parties(conn) if not _known_supplier(conn, p)}
+    out = list(found.values()) + [{k: r[k] for k in ("id", "party", "name")} for r in tally_choice.added(conn)]
+    if out:
+        new = {x["id"] for x in out}
+        old = [s for s in rows(conn.execute("SELECT id, name FROM suppliers")) if s["id"] not in new]
+        for x in out:
+            x["like"] = _like_supplier(x["name"], old) or ""
+    return sorted(out, key=lambda x: natural_key(x["name"]))
+
+
+class TallySupplierIn(BaseModel):
+    action: str                     # save | merge | undo
+    party: str = ""                 # the name in Tally, for one that is not in Stockbook yet
+    id: str = ""                    # the supplier a sync added
+    name: str = ""                  # save: the name to keep it under
+    into_id: str = ""               # merge: the supplier it really is
+
+
+@api_router.get("/tally/new-suppliers")
+def get_tally_new_suppliers(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    return _new_tally_suppliers(conn)
+
+
+@api_router.post("/tally/new-suppliers")
+def decide_tally_supplier(p: TallySupplierIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    """Save a new supplier from Tally (under another name if wanted), or say which supplier it really is. Tally's own
+    name is remembered, so its bills go there. undo: takes back a merge made before the sync."""
+    party, name = " ".join(p.party.split()), " ".join(p.name.split())
+    if p.id:
+        if p.id not in {r["id"] for r in tally_choice.added(conn)}:
+            raise HTTPException(status_code=404, detail="This supplier is not on the list any more")
+    elif _alias_key(party) not in {_alias_key(x) for _, x in tally_choice.parties(conn)}:
+        raise HTTPException(status_code=404, detail="This supplier is not on the list any more")
+    elif p.action != "undo" and _known_supplier(conn, party):
+        raise HTTPException(status_code=409, detail="This supplier was already saved")
+    if p.action == "save":
+        if not name:
+            raise HTTPException(status_code=400, detail="Name required")
+        if p.id:
+            update_supplier(p.id, SupplierUpdate(name=name), admin, {}, conn)
+            tally_choice.looked_at(conn, p.id)
+        else:
+            if _known_supplier(conn, name):
+                raise HTTPException(status_code=400, detail="Another supplier already has this name. Choose it under Same as instead.")
+            sid = _get_or_create_supplier(conn, name)
+            if _alias_key(name) != _alias_key(party):
+                _remember_old_name(conn, party, sid)
+            log_activity(conn, admin, "Added supplier", name)
+    elif p.action == "merge":
+        kept = conn.execute("SELECT name FROM suppliers WHERE id = ?", (p.into_id,)).fetchone()
+        if not kept:
+            raise HTTPException(status_code=404, detail="Supplier not found")
+        if p.id:
+            merge_supplier(p.id, SupplierMerge(into_id=p.into_id), admin, conn)
+            tally_choice.looked_at(conn, p.id)
+        else:
+            _remember_old_name(conn, party, p.into_id)
+            log_activity(conn, admin, "Merged suppliers", f"{party} → {kept['name']}")
+    elif p.action == "undo" and not p.id:
+        conn.execute("DELETE FROM supplier_aliases WHERE name_key = ?", (_alias_key(party),))
+        log_activity(conn, admin, "Took back a supplier merge", party)
+    else:
+        raise HTTPException(status_code=400, detail="Unknown action")
+    return _new_tally_suppliers(conn)
 
 
 class TallyAutoIn(BaseModel):
@@ -8373,7 +8469,7 @@ def tally_stop_sync(admin: dict = Depends(require_admin), conn: sqlite3.Connecti
     """Stop the sync on the Tally computer. It stops after the step it is on (a month of bills);
     what was already sent is kept. Stockbook shows it as stopped at once."""
     _put_settings(conn, {"tally_agent_stop": "1", "tally_agent_request": "", "tally_agent_running": "",
-                         "tally_agent_progress": "",
+                         "tally_agent_progress": "", "tally_first_sync": "",
                          **_tally_result(conn, False, f"Stopped by {admin.get('name') or 'admin'}")})
     log_activity(conn, admin, "Stopped the Tally sync")
     return {"stopped": True, **_agent_state(conn)}
