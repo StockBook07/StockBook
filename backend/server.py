@@ -8343,7 +8343,7 @@ class TallyCompanyIn(BaseModel):
     action: str                     # choose | approve | off
 
 
-def _tally_companies(conn: sqlite3.Connection) -> dict:
+def _companies_listing(conn: sqlite3.Connection) -> dict:
     skip = tally_choice.skipped(conn)
     return tally_choice.listing(conn, lambda conn, name: _alias_key(name) in skip or _known_supplier(conn, name))
 
@@ -8351,7 +8351,7 @@ def _tally_companies(conn: sqlite3.Connection) -> dict:
 @api_router.get("/tally/companies")
 def get_tally_companies(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """The companies seen in Tally, which ones are chosen, and what was counted in them."""
-    return _tally_companies(conn)
+    return _companies_listing(conn)
 
 
 @api_router.put("/tally/companies")
@@ -8378,7 +8378,7 @@ def put_tally_company(p: TallyCompanyIn, admin: dict = Depends(require_admin), c
         _put_settings(conn, {"tally_agent_request": "new", "tally_agent_requested_at": datetime.now(timezone.utc).isoformat()})
     _put_settings(conn, {"tally_refused": ""})
     log_activity(conn, admin, text, p.name)
-    return _tally_companies(conn)
+    return _companies_listing(conn)
 
 
 def _like_supplier(name: str, suppliers: list) -> Optional[str]:
