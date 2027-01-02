@@ -6,6 +6,7 @@
 Only admins see rates (they are purchase prices).
 """
 import entry_times
+import money
 import pharmacy
 import re
 import sqlite3
@@ -59,9 +60,9 @@ def effective_rate(rate: float, scheme: str) -> float:
     """The real price of one piece once the free pieces are counted."""
     s = parse_scheme(scheme)
     if not s or not rate:
-        return round(rate or 0, 2)
+        return money.round_to(rate)
     buy, free = s
-    return round(rate * buy / (buy + free), 2)
+    return money.round_to(money.dec(rate) * money.dec(buy) / (money.dec(buy) + money.dec(free)))
 
 
 def bill_cost(lines) -> Optional[dict]:
@@ -71,25 +72,26 @@ def bill_cost(lines) -> Optional[dict]:
     Tally's quantity already holds the free pieces: 10+1 is qty 11, free 1. GST is left out.
     The line's amount is used when it fits the rate (then a discount on the line shows in it); an amount that
     doesn't fit is about another unit (a box and its strips), so the rate is used."""
-    got = paid = full = cost = 0.0
+    got = paid = full = cost = money.ZERO
     for ln in lines:
-        qty, rate, amount = ln["qty"] or 0, ln["rate"] or 0, ln["amount"] or 0
+        qty, rate, amount = money.dec(ln["qty"]), money.dec(ln["rate"]), money.dec(ln["amount"])
         if qty <= 0 or (rate <= 0 < amount):  # no quantity, or an amount without a rate: nothing to go by
             continue
         got += qty
-        billed = max(0.0, qty - (ln["free_qty"] or 0)) if rate > 0 else 0.0
+        billed = max(money.ZERO, qty - money.dec(ln["free_qty"])) if rate > 0 else money.ZERO
         if not billed:
             continue  # free pieces
         by_rate = rate * billed
-        net = amount if 0.5 < amount / by_rate <= 1.005 else by_rate
-        off = ln["bill_discount"] or 0  # this bill's discount, in percent
+        net = amount if money.dec("0.5") < amount / by_rate <= money.dec("1.005") else by_rate
+        off = money.dec(ln["bill_discount"])  # this bill's discount, in percent
         paid, full = paid + billed, full + by_rate
         cost += net * (1 - off / 100) if 0 < off < 50 else net
     if not full:
         return None
-    less = round(100 * (1 - cost / full), 2)
-    return {"rate": round(full / paid, 2), "scheme": f"{_num(round(paid, 3))}+{_num(round(got - paid, 3))}" if got - paid > 0.0005 else "",
-            "discount": less if less >= 0.1 else 0, "effective": round(cost / got, 2)}
+    less = money.round_to(100 * (1 - cost / full))
+    free = money.round_to(got - paid, 3)
+    return {"rate": money.round_to(full / paid), "scheme": f"{_num(money.round_to(paid, 3))}+{_num(free)}" if got - paid > money.dec("0.0005") else "",
+            "discount": less if less >= 0.1 else 0, "effective": money.round_to(cost / got)}
 
 
 def rates_for(conn: sqlite3.Connection, keys: List[str], med_ids: List[str], find_supplier) -> Dict[str, List[dict]]:
@@ -135,7 +137,7 @@ def rates_for(conn: sqlite3.Connection, keys: List[str], med_ids: List[str], fin
             if r["supplier_id"] not in names:
                 continue
             offer(r["item_key"], r["supplier_id"], {
-                "supplier_id": r["supplier_id"], "supplier": names[r["supplier_id"]], "rate": round(r["rate"], 2),
+                "supplier_id": r["supplier_id"], "supplier": names[r["supplier_id"]], "rate": money.round_to(r["rate"]),
                 "scheme": r["scheme"], "discount": 0, "effective": effective_rate(r["rate"], r["scheme"]), "date": r["date"],
                 "source": "hand", "id": r["id"], "note": r["note"]})
     return {k: sorted(v.values(), key=lambda e: (e["effective"], e["supplier"].lower())) for k, v in best.items()}
@@ -205,9 +207,9 @@ def make_router(d) -> APIRouter:
         conn.execute("DELETE FROM supplier_rates WHERE item_key = ? AND supplier_id = ?", (k, sup["id"]))
         conn.execute("INSERT INTO supplier_rates (id, medicine_id, medicine_name, item_key, supplier_id, rate, scheme, note, date,"
                      " created_at, by_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                     (new_id(), p.medicine_id, name, k, sup["id"], round(p.rate, 2), scheme, (p.note or "").strip()[:100],
+                     (new_id(), p.medicine_id, name, k, sup["id"], money.round_to(p.rate), scheme, (p.note or "").strip()[:100],
                       day, _now(), admin["name"]))
-        log(conn, admin, "Saved a supplier rate", f"{name}: {sup['name']} ₹{round(p.rate, 2):g}" + (f" ({scheme})" if scheme else ""))
+        log(conn, admin, "Saved a supplier rate", f"{name}: {sup['name']} ₹{money.round_to(p.rate):g}" + (f" ({scheme})" if scheme else ""))
         return _list(conn, name, p.medicine_id)
 
     @r.delete("/rates/{rid}")
