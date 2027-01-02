@@ -179,5 +179,8 @@ def test_company_cut_short_on_the_paper(tmp_path, monkeypatch):
         assert look("TAS") == ("Taskmate Labs", [])
         assert look("TAS", "MAGNIRAX FORTE")[0] == "Tasmed"  # who makes this very medicine comes first
         assert look("GSK")[0] == "GSK"
+        save(("AAAF 5", "GL", "GL"))
+        assert look("GL")[0] == "GL" and "Glenmark" in look("GL")[1]  # "Leave as GL" is asked again next time
+        assert look("GLENMARK") == ("Glenmark", [])
         save(("AAAE 4", "Tasmed", "TAS"))
         assert look("TAS") == ("Tasmed", [])

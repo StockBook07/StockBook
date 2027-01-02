@@ -193,5 +193,34 @@ test("a company still in the packing box moves to the company box on leaving it,
   expect(button("Abbott")).toBeTruthy();
   await type(pack(0), "TAS 10'S"); await type(pack(2), "SYRUP 100 ML"); await type(pack(3), "TAS 10");
   await click(el("challan-save"));
+  await click(button("Leave as AB"));
   expect(saves()[0].items.map((i) => [i.company, i.pack, i.printed_company])).toEqual([["Tasmed", "10", "TAS"], ["AB", "10", "AB"], ["", "SYRUP 100 ML", ""], ["Cipla", "10", "Cipla"]]);
+});
+
+test("a short name that several companies share is asked on Save: once for all its lines, or line by line", async () => {
+  const plain = mockLook;
+  mockLook = (b) => ({ ...plain(b), company_options: b.companies.map((c) => (c === "AB" ? ["Abbott", "Abbvie"] : [])) });
+  const of = (name, company) => ({ ...item(name, "50.00"), company });
+  const list = [of("ONE", "AB"), of("TWO", "AB"), of("THREE", "Cipla"), of("DOLO 650", "AB")];
+  const ask = () => el("challan-company-ask");
+  await open(list);
+  await click(el("challan-save"));
+  expect(saves()).toEqual([]);
+  expect(ask().textContent).toContain("Which company is AB?ONE, TWO");
+  await click(button("Back to list"));
+  expect([ask(), saves().length]).toEqual([null, 0]);
+  await click(el("challan-save"));
+  await click([...ask().querySelectorAll("button")].find((b) => b.textContent === "Abbott"));
+  expect(saves()).toHaveLength(1);
+  expect(saves()[0].items.map((i) => i.company)).toEqual(["Abbott", "Abbott", "Cipla", "AB"]); // the last is in the list already: its company stays there
+  await act(async () => root.unmount()); root = createRoot(box); mockPosts = []; mockThere = true;
+  await open(list);
+  await click(el("challan-save"));
+  await click(button("Not the same for all"));
+  expect(ask().textContent).toContain("?ONE");
+  await click([...ask().querySelectorAll("button")].find((b) => b.textContent === "Abbvie"));
+  expect([saves().length, ask().textContent.includes("?TWO")]).toEqual([0, true]);
+  await type(el("challan-company-other"), "Abaris");
+  await click(button("Use this"));
+  expect(saves().map((b) => b.items.map((i) => i.company))).toEqual([["Abbvie", "Abaris", "Cipla", "AB"]]);
 });

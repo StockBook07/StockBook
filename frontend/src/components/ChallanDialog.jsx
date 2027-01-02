@@ -40,6 +40,21 @@ async function separated(list) {
   return moved.map((r) => by.get(r.key) || r);
 }
 
+/** Companies cut so short that several fit ("AB"), still not decided: asked on Save, once for each short name.
+ *  each = the admin said that they differ: then once for each medicine. */
+function openCompanies(list, settled, each) {
+  const ask = new Map();
+  for (const r of list) {
+    if ((r.match && !r.replace) || !r.printed || r.company !== r.printed || !r.options.length || settled.has(r.key)) continue;
+    const k = each.has(r.printed) ? r.key : r.printed;
+    const q = ask.get(k) || { id: k, printed: r.printed, rows: [], options: [] };
+    q.rows.push(r);
+    q.options = [...new Set([...q.options, ...r.options])].slice(0, 6);
+    ask.set(k, q);
+  }
+  return [...ask.values()];
+}
+
 /** A list the admin left half done: their choices stay, what the medicine list says about each is fetched again. */
 function freshen(r, hit) {
   if (!r.match) return hit.match ? looked(r, hit) : r;
@@ -58,6 +73,10 @@ export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, 
   const [supplier, setSupplier] = useState("");
   const [supNear, setSupNear] = useState([]); // suppliers in the list with nearly the printed name: the admin says which
   const [sameAs, setSameAs] = useState("");   // the one the admin said it is
+  const [asking, setAsking] = useState(false); // Save was pressed while some companies are still not decided
+  const [settled, setSettled] = useState(() => new Set()); // lines left with the short name
+  const [each, setEach] = useState(() => new Set());       // short names asked about line by line
+  const [otherCo, setOtherCo] = useState("");
   const [saving, setSaving] = useState(false);
   const alive = useRef(true);
   const changed = useRef(null);               // changes not on the phone's disk yet
@@ -109,7 +128,7 @@ export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, 
   }, [rows, supplier, sameAs]); // eslint-disable-line react-hooks/exhaustive-deps
   const close = async () => { if (saving) return; await keep(); onClose(); };
   useEffect(() => {
-    const onKey = (e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); close(); } };
+    const onKey = (e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); if (asking) setAsking(false); else close(); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
@@ -127,6 +146,15 @@ export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, 
     } catch { /* looked up once more before saving */ }
   };
 
+  const question = asking ? openCompanies((rows || []).filter((r) => r.include && r.name.trim()), settled, each)[0] : null;
+  const answer = (company) => {
+    const keys = new Set(question.rows.map((r) => r.key));
+    setOtherCo("");
+    if (company) setRows((rs) => rs.map((r) => (keys.has(r.key) ? { ...r, company } : r)));
+    if (!company || company === question.printed) setSettled((s) => new Set([...s, ...keys]));
+  };
+  // The last answer given, the save goes on by itself
+  useEffect(() => { if (asking && !question) { setAsking(false); save(); } }, [asking, question]); // eslint-disable-line react-hooks/exhaustive-deps
   const splitPack = async (r) => {
     if (!companyAndPack(r.pack)) return;
     try {
@@ -156,6 +184,7 @@ export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, 
         setRows((rs) => rs.map((r) => by.get(r.key) || r));
         if ([...by.values()].some((r) => r.match || r.twin)) { toast.message("Some of these are already in your list. Please check once more, then save."); return; }
       }
+      if (openCompanies(items, settled, each).length) { setAsking(true); return; }
       const { data } = await api.post("/medicines/challan", {
         supplier_id: supplier && supplier !== NEW ? supplier : null,
         supplier_name: supplier === NEW ? readName.trim() : "",
@@ -290,7 +319,25 @@ export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, 
                 <button type="button" onClick={() => setRows((rs) => [...rs, emptyRow()])} data-testid="challan-add-line" className="pill-btn inline-flex items-center gap-1.5 px-4 py-2 border border-[#D9E6E3] text-sm hover:bg-[#EAF3F1]"><Plus size={14} /> Add a line</button>
               </div>
             </div>
-            <div className="px-4 sm:px-6 py-3 border-t border-[#EAF3F1] flex flex-wrap items-center gap-2">
+            {question && (
+              <div role="alertdialog" aria-labelledby="challan-ask-title" className="px-4 sm:px-6 py-4 border-t-2 border-[#0F766E] bg-[#F5FAF9] shrink-0 max-h-[60vh] overflow-y-auto" data-testid="challan-company-ask">
+                <h3 id="challan-ask-title" className="font-serif text-lg text-[#1A2E2C]">Which company is {question.printed}?</h3>
+                <p className="mt-0.5 text-sm text-[#5B6F6B]">{question.rows.slice(0, 4).map((r) => r.name).join(", ")}{question.rows.length > 4 ? ` and ${question.rows.length - 4} more` : ""}</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {question.options.map((c) => <button key={c} type="button" onClick={() => answer(c)} className="px-4 py-2 rounded-full bg-[#0F766E] text-white text-sm font-medium">{c}</button>)}
+                </div>
+                <div className="mt-3 flex gap-2">
+                  <CompanyInput value={otherCo} onChange={setOtherCo} placeholder="Another company" aria-label="Another company" className={field} wrapClassName="flex-1 min-w-0" testid="challan-company-other" />
+                  <button type="button" disabled={!otherCo.trim()} onClick={() => answer(otherCo.trim())} className="pill-btn px-4 py-1.5 border border-[#0F766E] text-[#0F766E] text-sm disabled:opacity-40">Use this</button>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {question.rows.length > 1 && <button type="button" onClick={() => setEach((s) => new Set([...s, question.printed]))} className="pill-btn px-4 py-2 border border-[#D9E6E3] bg-white text-sm">Not the same for all</button>}
+                  <button type="button" onClick={() => answer("")} className="pill-btn px-4 py-2 border border-[#D9E6E3] bg-white text-sm">Leave as {question.printed}</button>
+                  <button type="button" onClick={() => setAsking(false)} className="pill-btn px-4 py-2 border border-[#D9E6E3] bg-white text-sm">Back to list</button>
+                </div>
+              </div>
+            )}
+            {!question && <div className="px-4 sm:px-6 py-3 border-t border-[#EAF3F1] flex flex-wrap items-center gap-2">
               <span className="flex-1 min-w-[10rem] text-xs text-[#5B6F6B]" data-testid="challan-summary">
                 {askSupplier ? "Choose the supplier above first" : undecided.length ? `Choose what to do with the ${undecided.length} yellow line${undecided.length === 1 ? "" : "s"} that ask${undecided.length === 1 ? "s" : ""} "Is this…?"`
                   : `${fresh} new, ${changes} MRP change${changes === 1 ? "" : "s"}, ${chosen.length - fresh} already in list`}
@@ -298,7 +345,7 @@ export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, 
               <button type="button" onClick={close} disabled={saving} data-testid="challan-keep" className="pill-btn px-4 py-2 border border-[#D9E6E3] text-sm hover:bg-[#EAF3F1]">Keep in pending</button>
               <button type="button" onClick={save} disabled={!chosen.length || saving || askSupplier || !!undecided.length || !!wrongMrp.length} data-testid="challan-save"
                 className="pill-btn px-5 py-2 bg-[#0F766E] text-white text-sm hover:bg-[#115E59] disabled:opacity-40">{saving ? "Saving…" : `Save ${chosen.length} medicine${chosen.length === 1 ? "" : "s"}${more ? " and next" : ""}`}</button>
-            </div>
+            </div>}
           </>
         )}
       </div>

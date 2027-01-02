@@ -102,11 +102,15 @@ class Companies:
         best = None
         same_brand = [k for k in order if k in brand and k != s]
         longer = [k for k in order if fits[k] < 3 and k != s]
-        if s in self.name:  # also a company by itself, unless that is only an earlier cut-short one
-            best = longer[0] if longer and self.uses[longer[0]] >= 10 * self.uses[s] and len(s) >= 4 else s
+        # "AB" left as it is on an earlier challan is not a company by itself: still asked
+        left = s in self.name and len(s) <= 3 and bool(longer) and max(map(self.uses.get, longer)) >= 5 * self.uses[s]
+        if s in self.name and not left:  # also a company by itself, unless that is only an earlier cut-short one
+            if not (longer and self.uses[longer[0]] >= 10 * self.uses[s] and len(s) >= 4):
+                return self.name[s], []
+            best = longer[0]
         elif len(same_brand) == 1:
             best = same_brand[0]
-        elif longer and len(s) >= 3:
+        elif longer and len(s) >= 3 and not left:
             top = min(fits[k] for k in longer)
             rank = sorted((k for k in longer if fits[k] == top), key=self.uses.get, reverse=True)
             if len(rank) == 1 or (len(s) >= 4 and self.uses[rank[0]] >= 5 * self.uses[rank[1]]):
