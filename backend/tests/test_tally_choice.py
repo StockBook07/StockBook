@@ -307,3 +307,36 @@ def test_the_first_sync_goes_on_until_it_is_done_or_stopped(s):
     assert s.ev("check")["request"] is None
     s.c.post("/api/tally/request-sync", json={"mode": "new"}, headers=s.a)
     assert s.ev("check")["request"] == "new" and s.ev("check")["request"] is None
+
+
+def test_a_deleted_new_supplier_stays_away_until_it_is_brought_back(s):
+    s.ev("check", open=[ONE])
+    s.act(ONE, "choose")
+    s.push(ONE, bill("g1", "RAM"), bill("g2", "SHYAM"))
+    s.ev("done", counted=["ALPHA"])
+    assert decide(s, action="delete", party="SHYAM").status_code == 200
+    assert [x["party"] for x in new_ones(s).values() if x.get("deleted")] == ["SHYAM"]
+    assert s.company(ONE)["count"]["suppliers_new"] == 1
+    s.act(ONE, "approve")
+    both = (bill("g1", "RAM", "DOLO", 10), bill("g2", "SHYAM", "DOLO", 9))
+    for _ in range(2):
+        s.push(ONE, *both)
+        assert s.q("SELECT name FROM suppliers") == [("RAM",)] and s.rate() == [("RAM", 10)]
+    check = lambda: s.c.post("/api/tally/bill-list", json={"company": "ALPHA", "guid": "id-a", "bills": [["g1", 0], ["g2", 0]]}, headers=s.k).json()  # noqa: E731
+    assert check()["missing"] == [] and s.rate() == [("RAM", 10)]     # not asked for again every night
+    # brought back: its bills are missing now, so they are read again
+    assert decide(s, action="undo", party="SHYAM").status_code == 200
+    assert check()["missing"] == ["g2"]
+    s.push(ONE, both[1])
+    assert sorted(s.rate()) == [("RAM", 10), ("SHYAM", 9)]
+    # deleted after the sync added it
+    new = new_ones(s)
+    assert not any(x.get("deleted") for x in new.values())
+    assert decide(s, action="delete", party="SHYAM", id=new["SHYAM"]["id"]).status_code == 200
+    s.push(ONE, *both)
+    assert s.rate() == [("RAM", 10)] and s.q("SELECT name FROM suppliers") == [("RAM",)] and check()["missing"] == []
+    # added by hand later: then it is wanted
+    s.c.post("/api/suppliers", json={"name": "Shyam"}, headers=s.a)
+    assert "SHYAM" not in new_ones(s)
+    s.push(ONE, both[1])
+    assert len(s.rate()) == 2

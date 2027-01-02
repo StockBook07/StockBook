@@ -126,7 +126,7 @@ FILES = {
         "created_at": (MOMENT, "When it was written", None), "added_by_name": (TEXT, WHO, None)}),
     "purchase_bills": ("tally_bills", "Purchase bills read from Tally", {
         "key": (ID, "The bill's identifier in Tally", None), "company": (TEXT, "Tally company", None),
-        "imported_at": (MOMENT, "When it was read", None), "gone_at": (MOMENT, "When it was no longer in Tally", None)}),
+        "imported_at": (MOMENT, "When it was read", None), "gone_at": (TEXT, "When it was no longer in Tally; 'skip' if its supplier was deleted here", None)}),
     "purchase_lines": ("purchase_lines", "Lines of purchase bills read from Tally", {
         "bill_key": (ID, "The bill", "purchase_bills"), "line": (ID, "Line of the bill, 0 = first", None), "date": (DAY, "Day of the bill", None),
         "party": (TEXT, "Supplier's name in Tally", None), "item": (TEXT, "Item name in Tally", None),
