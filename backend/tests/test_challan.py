@@ -166,6 +166,7 @@ def test_company_cut_short_on_the_paper(tmp_path, monkeypatch):
         assert look("SNOVARTI")[0] == "Novartis"
         assert look("TAS") == ("TAS", ["Tasmed", "Taskmate Labs"])          # two fit: asked, not guessed
         assert look("TAS", "MAGNIRAX FORTE")[0] == "Tasmed"                 # it makes the other Magnirax
+        assert look("TA") == ("TA", ["Tasmed", "Taskmate Labs"]) and look("TA", "MAGNIRAX FORTE")[0] == "Tasmed"  # also two letters
         assert look("GSK") == ("GSK", ["Glaxo Smith Kline"])
         assert look("", "LEVIPIL 750MG") == ("", ["Sun Pharma"])            # not printed: only suggested
         assert look("ZYDUS") == ("ZYDUS", []) and look("") == ("", [])
@@ -176,6 +177,7 @@ def test_company_cut_short_on_the_paper(tmp_path, monkeypatch):
                 {"name": n, "company": co, "printed_company": p} for n, co, p in items]}).status_code == 200
         save(("AAAB 1", "Taskmate Labs", "TAS"), ("AAAC 2", "Glaxo Smith Kline", "GSK"), ("AAAD 3", "Tasmed", "GSK"))
         assert look("TAS") == ("Taskmate Labs", [])
+        assert look("TAS", "MAGNIRAX FORTE")[0] == "Tasmed"  # who makes this very medicine comes first
         assert look("GSK")[0] == "GSK"
         save(("AAAE 4", "Tasmed", "TAS"))
         assert look("TAS") == ("Tasmed", [])

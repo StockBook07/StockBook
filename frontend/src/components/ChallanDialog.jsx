@@ -29,6 +29,17 @@ function mend(r) {
  *  to choose from. printed: null = not asked yet, so what the admin chose before is never changed. */
 const companied = (r, company, options) => (r.printed === null ? { ...r, printed: r.company, company, options: options || [] } : r);
 
+/** A company still standing in the packing box ("TAS 10'S") goes to the company box, with its whole name where that is known.
+ *  Lines with nothing to move come back as they were. */
+async function separated(list) {
+  const moved = list.map((r) => (companyAndPack(r.pack) ? { ...mend(r), printed: r.company ? r.printed : null } : r));
+  const ask = moved.filter((r, i) => r !== list[i] && r.printed === null);
+  if (!ask.length) return moved;
+  const data = await asked(ask);
+  const by = new Map(ask.map((r, i) => [r.key, companied(r, data.companies[i], data.company_options?.[i])]));
+  return moved.map((r) => by.get(r.key) || r);
+}
+
 /** A list the admin left half done: their choices stay, what the medicine list says about each is fetched again. */
 function freshen(r, hit) {
   if (!r.match) return hit.match ? looked(r, hit) : r;
@@ -116,6 +127,14 @@ export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, 
     } catch { /* looked up once more before saving */ }
   };
 
+  const splitPack = async (r) => {
+    if (!companyAndPack(r.pack)) return;
+    try {
+      const [now] = await separated([r]);
+      setRows((rs) => rs.map((x) => (x.key === r.key && x.pack === r.pack && x.company === r.company ? { ...x, company: now.company, pack: now.pack, printed: now.printed, options: now.options, check: now.check } : x)));
+    } catch { /* done once more on Save */ }
+  };
+
   const chosen = (rows || []).filter((r) => r.include && r.name.trim());
   const undecided = chosen.filter((r) => !r.match && r.twin);
   const askSupplier = !supplier && supNear.length > 0;
@@ -127,7 +146,10 @@ export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, 
     setSaving(true);
     try {
       if (!(await stillPending(id))) { toast.message("This challan was already saved or removed."); changed.current = null; onClose(); return; }
-      const stale = chosen.filter((r) => !r.match && r.looked !== r.name);
+      const items = await separated(chosen);
+      const tidy = new Map(items.map((r) => [r.key, r]));
+      setRows((rs) => rs.map((r) => tidy.get(r.key) || r));
+      const stale = items.filter((r) => !r.match && r.looked !== r.name);
       if (stale.length) {
         const data = await asked(stale);
         const by = new Map(stale.map((r, i) => [r.key, looked(r, data.items[i])]));
@@ -138,7 +160,7 @@ export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, 
         supplier_id: supplier && supplier !== NEW ? supplier : null,
         supplier_name: supplier === NEW ? readName.trim() : "",
         printed_name: supplier && supplier === sameAs ? readName.trim() : "",
-        items: chosen.map((r) => ({ medicine_id: r.match?.id || null, name: r.name.trim(), company: r.company.trim(), printed_company: r.match && !r.replace ? "" : r.printed || "", pack: r.pack.trim(), mrp: String(r.mrp).trim(), replace: !!r.match && r.replace, make_default: !!r.match && r.makeDefault })),
+        items: items.map((r) => ({ medicine_id: r.match?.id || null, name: r.name.trim(), company: r.company.trim(), printed_company: r.match && !r.replace ? "" : r.printed || "", pack: r.pack.trim(), mrp: String(r.mrp).trim(), replace: !!r.match && r.replace, make_default: !!r.match && r.makeDefault })),
       });
       const said = [`${data.added} new medicine${data.added === 1 ? "" : "s"} added`, data.replaced && `${data.replaced} replaced`, data.mrp_changed && `${data.mrp_changed} MRP${data.mrp_changed === 1 ? "" : "s"} changed`].filter(Boolean).join(", ");
       changed.current = null;
@@ -205,7 +227,7 @@ export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, 
                             <input value={r.name} onChange={(e) => set(r.key, { name: e.target.value, match: null, near: [], twin: false, replace: false, makeDefault: false, check: r.check.filter((c) => c !== "name") })} onBlur={() => lookAgain(r)}
                               placeholder="Medicine name" aria-label="Medicine name" className={`${field} col-span-2 sm:col-span-1 font-medium ${r.check.includes("name") ? "border-[#C98A1B]" : ""}`} data-testid="challan-name" />
                             <CompanyInput value={r.company} onChange={(company) => set(r.key, { company })} aria-label={`Company of ${label}`} className={field} wrapClassName="col-span-2 sm:col-span-1 min-w-0" testid="challan-company" />
-                            <input value={r.pack} onChange={(e) => set(r.key, { pack: e.target.value, check: r.check.filter((c) => c !== "pack") })} placeholder="Packing" aria-label={`Packing of ${label}`} className={`${field} ${r.check.includes("pack") ? "border-[#C98A1B]" : ""}`} />
+                            <input value={r.pack} onChange={(e) => set(r.key, { pack: e.target.value, check: r.check.filter((c) => c !== "pack") })} onBlur={() => splitPack(r)} placeholder="Packing" aria-label={`Packing of ${label}`} className={`${field} ${r.check.includes("pack") ? "border-[#C98A1B]" : ""}`} />
                             <input value={r.mrp} onChange={(e) => set(r.key, { mrp: e.target.value, check: r.check.filter((c) => c !== "mrp") })} inputMode="decimal" placeholder="MRP ₹" aria-label={`MRP of ${label}`}
                               className={`${field} text-right tabular-nums ${badMrp(r) ? "border-[#B04A3A]" : r.check.includes("mrp") ? "border-[#C98A1B]" : ""}`} data-testid="challan-mrp" />
                           </div>

@@ -89,13 +89,12 @@ class Companies:
         s, brand = _letters(as_printed), self.brands.get(self._brand(medicine), {}) if self._brand(medicine) else {}
         if not s:  # not printed or not read: who makes the other medicines of this name?
             return "", [self.name[k] for k in sorted(brand, key=brand.get, reverse=True)[:3]]
-        known = _letters(self.learned.get(s, ""))
-        if known in self.name:
-            return self.name[known], []
-        if len(s) < 2:
-            return as_printed, []
         words = re.findall(r"[a-z0-9]+", as_printed.lower())
-        fits = {k: f for k in self.name if (f := self._fits(s, words, k))}
+        fits = {k: f for k in self.name if (f := self._fits(s, words, k))} if len(s) >= 2 else {}
+        # Who makes this very medicine comes before the admin's last choice: "AB" is Abbott on one line, Abbvie on the next
+        known = _letters(self.learned.get(s, ""))
+        if known in self.name and len([k for k in brand if k in fits and k != s]) != 1:
+            return self.name[known], []
         order = sorted(fits, key=lambda k: (k not in brand, fits[k], -self.uses[k]))
         options = [self.name[k] for k in order if k != s][:4]
         if not order:
@@ -105,7 +104,7 @@ class Companies:
         longer = [k for k in order if fits[k] < 3 and k != s]
         if s in self.name:  # also a company by itself, unless that is only an earlier cut-short one
             best = longer[0] if longer and self.uses[longer[0]] >= 10 * self.uses[s] and len(s) >= 4 else s
-        elif len(same_brand) == 1 and len(s) >= 3:
+        elif len(same_brand) == 1:
             best = same_brand[0]
         elif longer and len(s) >= 3:
             top = min(fits[k] for k in longer)

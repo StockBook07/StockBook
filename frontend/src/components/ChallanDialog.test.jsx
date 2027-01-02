@@ -180,3 +180,18 @@ test("a company cut short: filled in where sure, else chosen once for all its li
   await open([of("LEVIPIL", "SUN PH")], draft);
   expect(companies()).toEqual(["Own choice"]); // what was typed before stays
 });
+
+test("a company still in the packing box moves to the company box on leaving it, and on Save without leaving it", async () => {
+  const plain = mockLook;
+  mockLook = (b) => ({ ...plain(b), companies: b.companies.map((c) => (c === "TAS" ? "Tasmed" : c)), company_options: b.companies.map((c) => (c === "AB" ? ["Abbott", "Abbvie"] : [])) });
+  await open([item("MAGNIRAX", "50.00"), item("PROMOTAZ", "60.00"), item("PLAIN", "70.00"), { ...item("OWN", "80.00"), company: "Cipla" }]);
+  const pack = (i) => rows()[i].querySelector('input[placeholder="Packing"]');
+  const line = (i) => [rows()[i].querySelector('[data-testid="challan-company"]').value, pack(i).value];
+  await type(pack(1), "AB 10'S");
+  await act(async () => { pack(1).focus(); pack(1).blur(); });
+  expect(line(1)).toEqual(["AB", "10"]);
+  expect(button("Abbott")).toBeTruthy();
+  await type(pack(0), "TAS 10'S"); await type(pack(2), "SYRUP 100 ML"); await type(pack(3), "TAS 10");
+  await click(el("challan-save"));
+  expect(saves()[0].items.map((i) => [i.company, i.pack, i.printed_company])).toEqual([["Tasmed", "10", "TAS"], ["AB", "10", "AB"], ["", "SYRUP 100 ML", ""], ["Cipla", "10", "Cipla"]]);
+});

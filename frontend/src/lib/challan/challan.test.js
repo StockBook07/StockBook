@@ -124,7 +124,7 @@ test("company and packing printed so close that they were read as one", () => {
   expect(read("SUN PH105")).toEqual(["SUN PH", "105", false]); // 10'S or 105: to be looked at
   expect(read("SUN PHIO S")).toEqual(["SUN PH", "10", false]);
   expect(read("SUN PH")).toEqual(["SUN PH", "", false]);       // the packing was not read
-  for (const t of ["", "10 S", "IX15", "STRIP10", "TAB 10", "TABLETS 10", "100 ML", "VIAL", "6 IN15", "1X15 TAB"]) expect(companyAndPack(t)).toBeNull();
+  for (const t of ["", "10 S", "IX15", "STRIP10", "TAB 10", "TABLETS 10", "100 ML", "VIAL", "6 IN15", "1X15 TAB", "SYRUP 100 ML", "DROPS 15ML", "CREAM 20GM", "PEN 3ML", "COMBI PACK", "1 DOZEN", "INHALER 200MD"]) expect(companyAndPack(t)).toBeNull();
   expect(packOf("10'S")).toBe("10");
   for (const col of ["PACK", "MFD"]) {
     const r = parseChallan(bend([...top, ...ITEMS, ...line(480, { SN: "3", "ITEM NAME": "MAGNIRAX FORTE", [col]: "TASMED10 S", EXPIRY: "08/28", RATE: "150.00", "M.R.P.": "196.88" })]));
