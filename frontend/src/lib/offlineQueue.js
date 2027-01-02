@@ -461,6 +461,8 @@ export function sendOrKeep(method, url, data, params, more = {}) {
   return onTheWay.get(text);
 }
 async function sendOrKeepOnce(method, url, data, params, { seen, about: said, first = false } = {}) {
+  // Money carries the moment it was written down, so that the server can tell the right day even if this phone's clock is wrong
+  if (method === "post" && url.startsWith("/credit/")) data = { ...writtenNow(), ...data };
   const action = { method, url, data: data ?? null, params: params ?? null, ...(seen ? { seen } : {}) };
   const who = startWork();
   if (!who) return (await api.request({ method, url, data, params, seen, noRetry: true })).data; // nobody to keep it for

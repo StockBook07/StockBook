@@ -378,3 +378,19 @@ test("sent lately: the last 10 of this person only, none of another login's", as
   q.setQueueOwner(MOHAN);
   expect(q.recentlySent()).toEqual([]);
 });
+
+test("money written without internet keeps the moment it was written, also when it is sent after midnight", async () => {
+  const { serverSaid } = require("./phoneClock");
+  serverSaid("Sun, 27 Dec 2026 18:20:00 GMT");
+  api.request.mockRejectedValue(offline());
+  const pay = () => q.sendOrKeep("post", "/credit/entries", { customer_id: "c", kind: "got", amount: 50, date: "2026-12-27" }, undefined, { about: "Sita", first: true });
+  await Promise.all([pay(), pay()]); // pressed twice: one entry
+  const kept1 = q.pending().map((e) => e.action.data);
+  expect(kept1).toHaveLength(1);
+  expect(kept1[0]).toMatchObject({ amount: 50, date: "2026-12-27", seen_server: "2026-12-27T18:20:00.000Z", seen_phone: "2026-12-27T18:20:00.000Z" });
+  expect(kept1[0].noted_at).toBeTruthy();
+  later(20 * 60 * 1000); // 00:10 in India, the next day
+  api.request.mockClear(); api.request.mockResolvedValue({ data: {} });
+  await q.flush();
+  expect(api.request.mock.calls.map(([c]) => c.data)).toEqual(kept1); // the same words and times as when it was written
+});

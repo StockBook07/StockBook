@@ -40,7 +40,10 @@ api.interceptors.request.use((config) => {
   if (config.seen) config.headers["X-Stockbook-Seen"] = encodeURIComponent(JSON.stringify(config.seen)); // see conflict.js
   giveKey(config);
   // The change's own key: sent again after a lost answer, the server knows it and doesn't do it twice
-  if (config.changeKey) config.headers["X-Stockbook-Change"] = config.changeKey;
+  if (config.changeKey) {
+    config.headers["X-Stockbook-Change"] = config.changeKey;
+    config.headers["X-Stockbook-Sent"] = new Date().toISOString(); // this phone's clock now: shows how wrong it is (entry_times.py)
+  }
   if (config.checked) config.headers["X-Stockbook-Checked"] = "1"; // very old: a person looked and wants it sent
   if (config._again) config.headers["X-Stockbook-Again"] = "1"; // may be saved already: only for a server that can tell
   const device = deviceId();

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, Plus, ReceiptText, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
+import { paise, typedPrice } from "../lib/money";
 import { api, formatApiError } from "../lib/api";
 import { companyAndPack } from "../lib/challan/challanParse";
 import { keepDraft, removeChallan, stillPending } from "../lib/challan/pending";
@@ -12,8 +13,8 @@ const option = "px-2.5 py-1 rounded-full border border-[#D9E6E3] bg-white text-[
 const NEW = "new-supplier";
 let nextKey = 1;
 const emptyRow = () => ({ key: nextKey++, include: true, name: "", company: "", pack: "", mrp: "", check: [], strip: "", match: null, near: [], twin: false, looked: "", replace: false, makeDefault: false });
-const money = (v) => { const n = Number(String(v || "").replace(/,/g, "")); return v !== "" && Number.isFinite(n) ? n.toFixed(2) : ""; };
-const badMrp = (r) => !!String(r.mrp).trim() && !/^\d{1,6}(\.\d{1,2})?$/.test(String(r.mrp).trim().replace(/,/g, ""));
+const money = (v) => { const t = typedPrice(v); return t === null ? "" : (paise(t) / 100).toFixed(2); };
+const badMrp = (r) => !!String(r.mrp).trim() && !/^\d{1,6}(\.\d{1,2})?$/.test(typedPrice(r.mrp) || "");
 
 const asked = (list, extra = {}) => api.post("/medicines/challan/look", { names: list.map((r) => r.name), companies: list.map((r) => r.company), ...extra }).then((r) => r.data);
 const looked = (r, hit) => ({ ...r, match: hit.match, near: hit.near, twin: hit.twin, looked: r.name });

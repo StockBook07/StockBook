@@ -1,5 +1,6 @@
 import React from "react";
 import { saveDownload } from "../lib/device";
+import { shopDay } from "../lib/phoneClock";
 
 // Small shared pieces for the pharmacy pages (customers, H1 register, expiry, reports)
 export const input = "w-full h-11 px-3 rounded-xl border border-[#D9E6E3] bg-white text-sm text-[#1A2E2C] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30";
@@ -51,10 +52,8 @@ export const shortDate = (s) => {
   } catch { return s; }
 };
 
-export const todayStr = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
+/** The shop's day in India, by the server's clock where it is known: not the phone's own date, which can be wrong. */
+export const todayStr = shopDay;
 
 export const money = (n) => (n == null ? "" : `₹${Math.abs(Number(n)).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`);
 
