@@ -213,6 +213,50 @@ def test_bills_since_the_first_day_of_the_books(w, dates, tries):
     assert w.tally.names().count("Heads") == 2          # found once, remembered
 
 
+def spans(w, name):
+    """(first day, last day) of each such question."""
+    return [w.tally.days(q) for q in w.tally.asked if f"StockbookRead{name}<" in q]
+
+
+def test_tally_looks_through_few_days_at_a_time(w):
+    w.one.books = "20170401"
+    for n in range(60, 72):
+        w.one.bill(n, item=f"OLD {n}", date=f"{2017 + n % 6}0510")
+    w.install()
+    w.start(w.one)
+    assert w.q("SELECT COUNT(*) FROM tally_bills") == [(24,)], w.log()
+    assert all(int(b) - int(a) < 300 and a[:4] == b[:4] for a, b in spans(w, "Bills")), spans(w, "Bills")
+
+    # automatic: only the last months are looked through ...
+    w.auto(True)
+    w.sync()
+    w.tally.names()
+    w.one.bill(60, item="OLD CHANGED", date="20170510")
+    w.one.bill(80, item="NEWEST")
+    w.later()
+    w.run()
+    assert [a >= "20250101" for a, _ in spans(w, "Heads")] == [True], w.log()
+    assert w.q("SELECT COUNT(*) FROM purchase_lines WHERE item = 'NEWEST'") == [(1,)]
+    assert w.q("SELECT COUNT(*) FROM purchase_lines WHERE item = 'OLD CHANGED'") == [(0,)]
+    # ... and the change in an old bill comes with the next look at all years
+    w.sync()
+    assert w.q("SELECT COUNT(*) FROM purchase_lines WHERE item = 'OLD CHANGED'") == [(1,)], w.log()
+
+
+def test_a_bill_whose_day_changed_meanwhile_still_comes(w):
+    w.install()
+    w.act(w.one, "choose")
+    real = w.tally.answer
+
+    def moves(q):
+        if "StockbookReadBills" in q:
+            w.one.bills[3]["date"] = "20260415"
+        return real(q)
+    w.tally.answer = moves
+    w.run()
+    assert w.company(w.one)["count"]["bills"] == 12, w.log()
+
+
 def test_a_first_sync_that_broke_off_goes_on_by_itself(w):
     w.install()
     w.auto(False)
@@ -349,10 +393,10 @@ def test_a_new_version_comes_only_when_it_starts(w, monkeypatch):
 
     def offer(data, version):
         monkeypatch.setattr(server, "_agent_script", lambda which=server.AGENT_FILE: (data, version) if which == server.CONNECTOR_FILE else real(which))
-    offer(first.replace(b'$ConnectorVersion = "2"', b'$ConnectorVersion = "9"') + b"\nfunction {", "9")
+    offer(first.replace(b'$ConnectorVersion = "3"', b'$ConnectorVersion = "9"') + b"\nfunction {", "9")
     w.run()
     assert file.read_bytes() == first and "did not start" in w.log()
-    good = first.replace(b'$ConnectorVersion = "2"', b'$ConnectorVersion = "9"')
+    good = first.replace(b'$ConnectorVersion = "3"', b'$ConnectorVersion = "9"')
     offer(good, "9")
     w.run()
     assert file.read_bytes() == good, w.log()
@@ -420,5 +464,22 @@ def test_the_first_version_gets_no_work_before_its_update(w):
     w.act(w.one, "choose")
     ask = lambda v: requests.post(w.url + "/api/tally/agent", json={"event": "check", "protocol": 6, "version": v}, headers={"X-Stockbook-Key": w.key}).json()  # noqa: E731
     first = ask("1")
-    assert first["companies"] == [] and first["request"] is None and first["script_version"] == "2"
+    assert first["companies"] == [] and first["request"] is None and first["script_version"] == "3"
     assert ask("2")["request"] == "new"          # what was asked for waits for the new version
+
+
+def test_a_count_goes_on_soon_after_tally_was_busy(w):
+    w.install()
+    w.auto(False)
+    w.act(w.one, "choose")
+    f = w.dir / "stockbook-connector.ps1"
+    good = f.read_bytes()
+    f.write_bytes(good.replace(b"$SlowSeconds = 3.0", b"$SlowSeconds = -1.0"))
+    w.run()
+    assert w.company(w.one)["count"] is None and "TALLY_SLOW" in w.log()
+    last = re.search(r"(?m)^last=(.*?)\r?$", (w.dir / "state.txt").read_text(encoding="utf-8"))[1]
+    assert 20 * 60 < time.time() - time.mktime(time.strptime(last, "%Y-%m-%d %H:%M:%S")) < 27 * 60
+    f.write_bytes(good)
+    w.later(31)
+    w.run()
+    assert w.company(w.one)["count"]["bills"] == 12, w.log()
