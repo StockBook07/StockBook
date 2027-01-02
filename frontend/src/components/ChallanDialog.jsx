@@ -14,7 +14,7 @@ const NEW = "new-supplier";
 let nextKey = 1;
 const emptyRow = () => ({ key: nextKey++, include: true, name: "", company: "", pack: "", mrp: "", check: [], strip: "", match: null, near: [], twin: false, looked: "", replace: false, makeDefault: false });
 const money = (v) => { const t = typedPrice(v); return t === null ? "" : (paise(t) / 100).toFixed(2); };
-const badMrp = (r) => !!String(r.mrp).trim() && !/^\d{1,6}(\.\d{1,2})?$/.test(String(r.mrp).trim().replace(/,/g, ""));
+const badMrp = (r) => !!String(r.mrp).trim() && !/^\d{1,6}(\.\d{1,2})?$/.test(typedPrice(r.mrp) || "");
 
 const asked = (list, extra = {}) => api.post("/medicines/challan/look", { names: list.map((r) => r.name), companies: list.map((r) => r.company), ...extra }).then((r) => r.data);
 const looked = (r, hit) => ({ ...r, match: hit.match, near: hit.near, twin: hit.twin, looked: r.name });

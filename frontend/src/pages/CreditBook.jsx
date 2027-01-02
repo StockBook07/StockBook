@@ -155,7 +155,7 @@ function CustomerSheet({ id, onClose, onChanged }) {
             <form onSubmit={addEntry} className="mt-3 rounded-2xl bg-[#F5FAF9] p-3.5 space-y-2" data-testid="credit-entry-form">
               <input className={input} inputMode="decimal" autoFocus placeholder="Amount (₹)" value={amount} onChange={(e) => setAmount(e.target.value)} data-testid="credit-amount" />
               <input className={input} placeholder={kind === "gave" ? "What for? e.g. BP medicines" : "Note (optional), e.g. cash / UPI"} value={note} onChange={(e) => setNote(e.target.value)} data-testid="credit-note" />
-              <button type="submit" disabled={busy || !(parseFloat(amount) > 0)} className={`${primaryBtn} w-full`} data-testid="credit-entry-save">
+              <button type="submit" disabled={busy || !amount.trim()} className={`${primaryBtn} w-full`} data-testid="credit-entry-save">
                 {kind === "gave" ? "Add to credit" : "Save payment"}
               </button>
             </form>
