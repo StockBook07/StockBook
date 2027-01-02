@@ -393,10 +393,10 @@ def test_a_new_version_comes_only_when_it_starts(w, monkeypatch):
 
     def offer(data, version):
         monkeypatch.setattr(server, "_agent_script", lambda which=server.AGENT_FILE: (data, version) if which == server.CONNECTOR_FILE else real(which))
-    offer(first.replace(b'$ConnectorVersion = "3"', b'$ConnectorVersion = "9"') + b"\nfunction {", "9")
+    offer(first.replace(b'$ConnectorVersion = "4"', b'$ConnectorVersion = "9"') + b"\nfunction {", "9")
     w.run()
     assert file.read_bytes() == first and "did not start" in w.log()
-    good = first.replace(b'$ConnectorVersion = "3"', b'$ConnectorVersion = "9"')
+    good = first.replace(b'$ConnectorVersion = "4"', b'$ConnectorVersion = "9"')
     offer(good, "9")
     w.run()
     assert file.read_bytes() == good, w.log()
@@ -464,7 +464,7 @@ def test_the_first_version_gets_no_work_before_its_update(w):
     w.act(w.one, "choose")
     ask = lambda v: requests.post(w.url + "/api/tally/agent", json={"event": "check", "protocol": 6, "version": v}, headers={"X-Stockbook-Key": w.key}).json()  # noqa: E731
     first = ask("1")
-    assert first["companies"] == [] and first["request"] is None and first["script_version"] == "3"
+    assert first["companies"] == [] and first["request"] is None and first["script_version"] == "4"
     assert ask("2")["request"] == "new"          # what was asked for waits for the new version
 
 
@@ -483,3 +483,65 @@ def test_a_count_goes_on_soon_after_tally_was_busy(w):
     w.later(31)
     w.run()
     assert w.company(w.one)["count"]["bills"] == 12, w.log()
+
+
+class Relay:
+    """Passes connections on to the server; those whose number is in `lost` are cut without an answer."""
+    def __init__(self, port):
+        self.to, self.n, self.lost = port, 0, lambda n: False
+        self.s = socket.create_server(("127.0.0.1", 0))
+        self.port = self.s.getsockname()[1]
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        while True:
+            try:
+                a, _ = self.s.accept()
+            except OSError:
+                return
+            self.n += 1
+            if self.lost(self.n):
+                a.recv(100)
+                a.close()
+                continue
+            b = socket.create_connection(("127.0.0.1", self.to))
+            for x, y in ((a, b), (b, a)):
+                threading.Thread(target=self.copy, args=(x, y), daemon=True).start()
+
+    def copy(self, x, y):
+        try:
+            while got := x.recv(65536):
+                y.sendall(got)
+        except OSError:
+            pass
+        finally:
+            for z in (x, y):
+                try:
+                    z.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+
+def test_a_lost_connection_is_tried_again(w):
+    relay = Relay(w.port)
+    w.url = f"http://127.0.0.1:{relay.port}"
+    w.install()
+    w.auto(False)
+    w.act(w.one, "choose")
+    relay.n, relay.lost = 0, lambda n: n in (1, 4, 5)        # one and two cuts after each other
+    w.run()
+    assert w.company(w.one)["count"]["bills"] == 12, w.log()
+    assert w.log().count("trying again") == 3
+
+    # gone for longer: said in plain words, and the count goes on 5 minutes later
+    w.act(w.one, "off")
+    w.act(w.one, "choose")
+    w.later()
+    relay.n, relay.lost = 0, lambda n: 3 <= n <= 5
+    w.run()
+    assert w.company(w.one)["count"] is None, w.log()
+    assert "connection of the shop computer was lost" in w.c.get("/api/tally/settings", headers=w.a).text
+    w.later(31)
+    w.run()
+    assert w.company(w.one)["count"]["bills"] == 12, w.log()
+    relay.s.close()
