@@ -7,13 +7,17 @@ import { undoToast } from "../lib/undo";
 import SupplierPicker from "../components/SupplierPicker";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { Plus, Search, Upload, ClipboardPaste, Pencil, Trash2, X, FileUp, ReceiptText, CheckSquare, Copy, AlertTriangle } from "lucide-react";
+import { Plus, Search, Upload, ClipboardPaste, Pencil, Trash2, X, FileUp, ReceiptText, CheckSquare, Copy, AlertTriangle, Pill } from "lucide-react";
 import CompanyInput from "../components/CompanyInput";
 import AddChallans from "../components/AddChallans";
 import { useChallans } from "../lib/challan/pending";
 import { capFirst } from "../lib/text";
 import { editOnDoubleClick } from "../lib/dblclick";
 import { useFindParam } from "../lib/findParam";
+import MedName, { FormBadge } from "../components/MedName";
+import MedicineForms from "../components/MedicineForms";
+import FormInput from "../components/FormInput";
+import { compose, splitName } from "../lib/medForm";
 
 const PAGE = 500;
 
@@ -25,10 +29,11 @@ export default function MedicineDatabase() {
   useFindParam((v) => { setQ(v); setQText(v); }); // opened from the one search box
   const [showForm, setShowForm] = useState(false);
   const [showPaste, setShowPaste] = useState(false);
+  const [showForms, setShowForms] = useState(false); // the forms (TAB, SYRUP…) out of the names
   const [showChallan, setShowChallan] = useState(false);
   const pendingChallans = useChallans().list.length;
   const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState({ name: "", company: "", default_supplier_id: "", other_supplier_ids: [], pack: "", mrp: "", salt: "", h1: false });
+  const [form, setForm] = useState({ title: "", form: "", company: "", default_supplier_id: "", other_supplier_ids: [], pack: "", mrp: "", salt: "", h1: false });
   const [mrps, setMrps] = useState([]); // MRP history of the medicine being edited (newest first)
   const [pasteText, setPasteText] = useState("");
   const [saltPaste, setSaltPaste] = useState(null); // text of the "Paste salts" box (null = closed)
@@ -143,7 +148,7 @@ export default function MedicineDatabase() {
   useEffect(() => {
     const onKey = (e) => {
       const typing = e.target.closest && e.target.closest("input, textarea, select, [contenteditable=true]");
-      if (typing || showForm || showPaste || showTally) return;
+      if (typing || showForm || showForms || showPaste || showTally) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); selectAllLoaded(); }
       else if (e.key === "Escape") clearSelection();
     };
@@ -253,10 +258,10 @@ export default function MedicineDatabase() {
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
 
-  const openNew = () => { setEditing(null); setMrps([]); setForm({ name: "", company: "", default_supplier_id: "", other_supplier_ids: [], pack: "", mrp: "", salt: "", h1: false }); setShowForm(true); };
+  const openNew = () => { setEditing(null); setMrps([]); setForm({ title: "", form: "", company: "", default_supplier_id: "", other_supplier_ids: [], pack: "", mrp: "", salt: "", h1: false }); setShowForm(true); };
   const openEdit = (m) => {
     setEditing(m);
-    setForm({ name: m.name, company: m.company || "", default_supplier_id: m.default_supplier_id || "", other_supplier_ids: m.other_supplier_ids || [],
+    setForm({ title: m.title ?? m.name, form: m.form || "", company: m.company || "", default_supplier_id: m.default_supplier_id || "", other_supplier_ids: m.other_supplier_ids || [],
       pack: m.pack || "", mrp: m.mrp || "", salt: m.salt || "", h1: !!m.h1 });
     setMrps([]);
     if (m.mrp_count) api.get(`/medicines/${m.id}/mrps`).then((r) => setMrps(r.data)).catch(() => {});
@@ -283,6 +288,9 @@ export default function MedicineDatabase() {
   const submit = async (e) => {
     e.preventDefault();
     const { salt, h1, ...rest } = form;
+    // The full name (Tally's) changes only when the name itself does
+    const was = editing && (editing.title ?? editing.name);
+    rest.name = editing && form.title.trim() === was ? editing.name : compose(form.title.trim(), form.form);
     const body = { ...rest, default_supplier_id: form.default_supplier_id || null };
     const saltChanged = (salt || "").trim() !== (editing?.salt || "") || !!h1 !== !!editing?.h1;
     const saveSalt = (id) => (saltChanged ? api.put("/medicines-salt", { medicine_id: id, salt: salt || "", h1 }, editing ? { seen: seenOf(editing, "salt", "h1") } : undefined) : Promise.resolve());
@@ -290,7 +298,7 @@ export default function MedicineDatabase() {
       if (editing) {
         // Change the row where it is (it doesn't jump to another place in the list)
         await saveSalt(editing.id);
-        const { data } = await api.put(`/medicines/${editing.id}`, body, { seen: seenOf(editing, "name", "company", "default_supplier_id", "other_supplier_ids", "pack", "mrp") });
+        const { data } = await api.put(`/medicines/${editing.id}`, body, { seen: seenOf({ ...editing, form: editing.form || "" }, "name", "form", "company", "default_supplier_id", "other_supplier_ids", "pack", "mrp") });
         data.salt = (salt || "").trim().split(/\s+/).join(" "); data.h1 = !!h1;
         setMedicines((list) => list.map((x) => (x.id === editing.id ? { ...x, ...data } : x)));
         refreshCounts();
@@ -382,9 +390,9 @@ export default function MedicineDatabase() {
   const filtered = !!q || show !== "all";
   const tableRows = useMemo(() => (
 loading ? (
-                <tr><td colSpan={7} className="px-6 py-10 text-center text-[#5B6F6B]">Loading…</td></tr>
+                <tr><td colSpan={8} className="px-6 py-10 text-center text-[#5B6F6B]">Loading…</td></tr>
               ) : medicines.length === 0 ? (
-                <tr><td colSpan={7} className="px-6 py-14 text-center text-[#5B6F6B]">
+                <tr><td colSpan={8} className="px-6 py-14 text-center text-[#5B6F6B]">
                   {filtered ? "Nothing matches." : "No medicines yet. Import from Tally or add one manually."}
                 </td></tr>
               ) : (
@@ -402,7 +410,7 @@ loading ? (
                         className="w-4 h-4 accent-[#0F766E] cursor-pointer" />
                     </td>
                     <td className="px-2 md:px-6 py-3 text-[#1A2E2C] font-medium break-words text-sm md:text-base">
-                      {m.name}
+                      {m.title ?? m.name}<span className="md:hidden"><FormBadge form={m.form} /></span>
                       {m.company && <div className="md:hidden text-xs font-normal text-[#5B6F6B] mt-0.5">{m.company}</div>}
                       {(m.salt || m.h1) && (
                         <div className="text-xs font-normal text-[#0F766E] mt-0.5">
@@ -415,6 +423,7 @@ loading ? (
                         </div>
                       )}
                     </td>
+                    <td className="hidden md:table-cell px-3 py-3 text-[#115E59] font-medium whitespace-nowrap" data-testid={`form-${m.id}`}>{m.form || "—"}</td>
                     <td className="hidden md:table-cell px-6 py-3 text-[#5B6F6B]">{m.company || "—"}</td>
                     <td className="hidden lg:table-cell px-3 py-3 text-[#1A2E2C] whitespace-nowrap">{m.pack || "—"}</td>
                     <td className="hidden lg:table-cell px-3 py-3 text-[#1A2E2C] whitespace-nowrap text-right tabular-nums">
@@ -525,6 +534,10 @@ loading ? (
             className="pill-btn inline-flex items-center gap-1.5 px-4 py-1.5 text-sm border border-[#D9E6E3] bg-white text-[#1A2E2C] hover:bg-[#EAF3F1]">
             <Copy size={13} /> Find duplicates
           </button>
+          <button data-testid="medicine-forms-btn" onClick={() => setShowForms(true)}
+            className="pill-btn inline-flex items-center gap-1.5 px-4 py-1.5 text-sm border border-[#D9E6E3] bg-white text-[#1A2E2C] hover:bg-[#EAF3F1]">
+            <Pill size={13} /> Medicine forms
+          </button>
           <button data-testid="recently-deleted-btn" onClick={openDeleted}
             className="pill-btn inline-flex items-center gap-1.5 px-4 py-1.5 text-sm border border-dashed border-[#B7CBC7] bg-white text-[#5B6F6B] hover:bg-[#EAF3F1]">
             <Trash2 size={13} /> Recently deleted
@@ -557,6 +570,7 @@ loading ? (
                     className="w-4 h-4 accent-[#0F766E] cursor-pointer" />
                 </th>
                 <th className="px-2 md:px-6 py-3 text-xs uppercase tracking-wider text-[#5B6F6B] font-medium">Medicine</th>
+                <th className="hidden md:table-cell px-3 py-3 text-xs uppercase tracking-wider text-[#5B6F6B] font-medium">Form</th>
                 <th className="hidden md:table-cell px-6 py-3 text-xs uppercase tracking-wider text-[#5B6F6B] font-medium">Company</th>
                 <th className="hidden lg:table-cell px-3 py-3 text-xs uppercase tracking-wider text-[#5B6F6B] font-medium">Packing</th>
                 <th className="hidden lg:table-cell px-3 py-3 text-xs uppercase tracking-wider text-[#5B6F6B] font-medium text-right">MRP</th>
@@ -711,10 +725,14 @@ loading ? (
               <button type="button" onClick={() => setShowForm(false)} className="p-2 rounded-full hover:bg-[#EAF3F1]"><X size={18} /></button>
             </div>
             <div className="space-y-4">
-              <div>
-                <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-2">Name</label>
-                <input data-testid="medicine-name-input" required value={form.name} onChange={(e) => setForm({ ...form, name: capFirst(e.target.value) })}
-                  className="w-full px-4 py-3 rounded-xl bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40" />
+              <div className="grid grid-cols-[minmax(0,1fr)_6.5rem] gap-3">
+                <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] -mb-1" htmlFor="medicine-name">Name</label>
+                <span className="text-xs uppercase tracking-wider text-[#5B6F6B] -mb-1">Form</span>
+                <input id="medicine-name" data-testid="medicine-name-input" required value={form.title} onChange={(e) => setForm({ ...form, title: capFirst(e.target.value) })}
+                  onBlur={() => { const s = splitName(form.title); if (!editing && s.form && (!form.form || form.form === s.form)) setForm({ ...form, title: s.title, form: s.form, pack: form.pack || s.pack }); }}
+                  className="w-full min-w-0 px-4 py-3 rounded-xl bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40" />
+                <FormInput data-testid="medicine-form-input" value={form.form} onChange={(v) => setForm((f) => ({ ...f, form: v }))} className="w-full px-3 py-3 rounded-xl" />
+                {editing && editing.title != null && editing.name !== form.title && <p className="col-span-2 -mt-1 text-xs text-[#5B6F6B] [overflow-wrap:anywhere]">Full name (as in Tally): {editing.name}</p>}
               </div>
               <div>
                 <label className="block text-xs uppercase tracking-wider text-[#5B6F6B] mb-2">Company</label>
@@ -800,6 +818,7 @@ loading ? (
         </div>
       )}
 
+      {showForms && <MedicineForms onClose={() => setShowForms(false)} onChanged={() => { quietReload(); }} />}
       {dupes && (
         <div className="fixed inset-0 z-40 flex items-end sm:items-center justify-center bg-[#1A2E2C]/40 backdrop-blur-sm px-0 sm:px-4" data-testid="duplicates-dialog">
           <div className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#D9E6E3] max-w-2xl w-full flex flex-col max-h-[95vh]">
@@ -848,7 +867,7 @@ loading ? (
                             <input type="radio" name={`keep-${g.key}`} checked={keep} onChange={() => setChoice(g.key, { keep: m.id })}
                               className="mt-1 accent-[#0F766E]" data-testid={`dup-keep-${m.id}`} title="Keep this one" />
                             <div className="min-w-0 flex-1">
-                              <div className={`text-sm font-medium [overflow-wrap:anywhere] ${merging ? "text-[#7E928E] line-through decoration-[#B7CBC7]" : "text-[#1A2E2C]"}`}>{m.name}</div>
+                              <div className={`text-sm font-medium [overflow-wrap:anywhere] ${merging ? "text-[#7E928E] line-through decoration-[#B7CBC7]" : "text-[#1A2E2C]"}`}><MedName name={m.name} id={m.id} /></div>
                               <div className="text-[0.6875rem] text-[#5B6F6B] mt-0.5">
                                 {[m.company, m.default_supplier_name ? `Supplier: ${m.default_supplier_name}` : "No supplier",
                                   m.other_suppliers?.length ? `also ${m.other_suppliers.join(", ")}` : "",

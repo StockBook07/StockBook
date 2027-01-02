@@ -9,6 +9,7 @@
   supplier never sees another supplier's ticks. The admin sees the ticks on the board ("Can bring").
 - The admin keeps a short list of visiting suppliers (Settings) so they are one tap away on the Desk.
 """
+import med_form
 import secrets
 import shops
 import sqlite3
@@ -129,10 +130,10 @@ def make_router(d) -> APIRouter:
         sup = _supplier(conn, supplier_id)
         d["carry_forward"](conn)
         mine = {x["log_id"] for x in conn.execute("SELECT log_id FROM log_offers WHERE supplier_id = ?", (sup["id"],))}
-        items = [{"id": x["id"], "name": x["medicine_name"], "company": x["company"] or "", "required": x["order_qty"] or "",
+        items = [{"id": x["id"], "name": x["med_title"], "form": x["med_form"], "company": x["company"] or "", "required": x["order_qty"] or "",
                   "mine": x["id"] in mine}
-                 for x in conn.execute("SELECT id, medicine_name, company, order_qty FROM logs "
-                                       "WHERE date = ? AND ordered_supplier_id IS NULL", (d["today"](),))]
+                 for x in med_form.show(conn, conn.execute("SELECT id, medicine_name, company, order_qty FROM logs "
+                                       "WHERE date = ? AND ordered_supplier_id IS NULL", (d["today"](),)).fetchall())]
         items.sort(key=lambda x: d["natural_key"](x["name"]))
         return {"name": sup["name"], "items": items}
 
@@ -221,10 +222,10 @@ def make_router(d) -> APIRouter:
         conn.execute("UPDATE supplier_links SET opened_at = ? WHERE supplier_id = ?", (_now(), sup["id"]))
         mine = {x["log_id"] for x in conn.execute("SELECT log_id FROM log_offers WHERE supplier_id = ?", (sup["id"],))}
         listed = {x["log_id"] for x in conn.execute("SELECT log_id FROM log_suppliers WHERE supplier_id = ?", (sup["id"],))}
-        items = [{"id": x["id"], "name": x["medicine_name"], "company": x["company"] or "", "required": x["order_qty"] or "",
+        items = [{"id": x["id"], "name": x["med_title"], "form": x["med_form"], "company": x["company"] or "", "required": x["order_qty"] or "",
                   "mine": x["id"] in mine, "your_list": x["id"] in listed}
-                 for x in conn.execute("SELECT id, medicine_name, company, order_qty FROM logs "
-                                       "WHERE date = ? AND ordered_supplier_id IS NULL", (d["today"](),))]
+                 for x in med_form.show(conn, conn.execute("SELECT id, medicine_name, company, order_qty FROM logs "
+                                       "WHERE date = ? AND ordered_supplier_id IS NULL", (d["today"](),)).fetchall())]
         items.sort(key=lambda x: (not x["your_list"], d["natural_key"](x["name"])))
         return {"shop": d["shop_name"](conn), "supplier": sup["name"], "date": d["today"](), "items": items}
 

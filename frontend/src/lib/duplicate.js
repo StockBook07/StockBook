@@ -1,5 +1,6 @@
 import { api } from "./api";
 import { askConfirm } from "../components/ConfirmDialog";
+import { medText } from "./medIndex";
 
 /**
  * Before noting an item: if the same medicine is already on today's list (not ordered yet), ask first.
@@ -21,7 +22,7 @@ export async function checkAlreadyNoted({ medicineId, name, quantity, isAdmin, o
   const canChange = (isAdmin || d.mine) && qty && qty !== (d.quantity || "");
   const who = d.mine ? "you" : d.added_by_name || "someone";
   const ans = await askConfirm(
-    `${d.medicine_name} is already on today's list (Qty ${d.quantity || "—"}, noted by ${who}).`,
+    `${medText(d.medicine_name, d.medicine_id)} is already on today's list (Qty ${d.quantity || "—"}, noted by ${who}).`,
     canChange
       ? { title: "Already noted", yes: `Change Qty to ${qty}`, other: "Note again", no: "Don't add" }
       : { title: "Already noted", yes: "Note again", no: "Don't add" },
@@ -42,7 +43,7 @@ async function alreadyNotedFor(supplier, found, logs, qty) {
   const where = here ? `${supplier.name}'s list` : listsOf(d).length ? `${listsOf(d).map((s) => s.name).join(", ")}'s list` : "today's list";
   const change = here ? newQty && `Change Qty to ${newQty}` : newQty ? `Move it here, Qty ${newQty}` : "Move it here";
   const ans = await askConfirm(
-    `${d.medicine_name} is already in ${where} (Qty ${d.quantity || "—"}).`,
+    `${medText(d.medicine_name, d.medicine_id)} is already in ${where} (Qty ${d.quantity || "—"}).`,
     change ? { title: "Already noted", yes: change, other: "Note again", no: "Don't add" }
       : { title: "Already noted", yes: "Note again", no: "Don't add" },
   );

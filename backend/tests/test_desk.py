@@ -45,7 +45,7 @@ def test_desk_login(tmp_path, monkeypatch):
         # A supplier's page: today's items still to order, nothing about suppliers
         lst = c.get("/api/desk/items", params={"supplier_id": ram}, headers=k).json()
         assert lst["name"] == "Ramesh Pharma" and [x["name"] for x in lst["items"]] == ["Dolo 650", "Pan 40"]
-        assert set(lst["items"][0]) == {"id", "name", "company", "required", "mine"} and lst["items"][0]["required"] == "10 strips"
+        assert set(lst["items"][0]) == {"id", "name", "form", "company", "required", "mine"} and lst["items"][0]["required"] == "10 strips"
         assert "Kishoram" not in str(lst)
 
         # Ramesh ticks Dolo; Gupta's page doesn't show Ramesh's tick

@@ -5,6 +5,7 @@ import { ArrowLeft, Check, Lock, LockOpen, LogOut, Search, X } from "lucide-reac
 import { smartMatch } from "../lib/search";
 import { useAuth } from "../context/AuthContext";
 import OfflineSign from "../components/OfflineSign";
+import { FormBadge } from "../components/MedName";
 
 const KEY = "sb-desk"; // { id, name, locked } — survives a reload, so a locked screen stays locked
 const readState = () => { try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch { return null; } };
@@ -118,7 +119,7 @@ function SupplierList({ sel, onBack, setLocked }) {
     }
   };
 
-  const shown = useMemo(() => (items || []).filter((x) => !q.trim() || smartMatch(x.name, q) || smartMatch(x.company, q)), [items, q]);
+  const shown = useMemo(() => (items || []).filter((x) => !q.trim() || smartMatch(`${x.name} ${x.form || ""}`, q) || smartMatch(x.company, q)), [items, q]);
 
   return (
     <div className="min-h-screen bg-[#F5FAF9] text-[#1A2E2C]">
@@ -163,7 +164,7 @@ function SupplierList({ sel, onBack, setLocked }) {
                   {it.mine && <Check size={24} strokeWidth={3} />}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="text-xl font-semibold leading-snug [overflow-wrap:anywhere]">{it.name}</div>
+                  <div className="text-xl font-semibold leading-snug [overflow-wrap:anywhere]">{it.name}<FormBadge form={it.form} /></div>
                   {(it.company || it.required) && (
                     <div className="mt-1 text-base text-[#5B6F6B]">
                       {it.company}{it.company && it.required ? " · " : ""}{it.required && <span>Required: <b className="text-[#1A2E2C]">{it.required}</b></span>}

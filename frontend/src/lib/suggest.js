@@ -5,6 +5,7 @@ import { searchKey, searchWords } from "./search";
 import { searchMedicines, soundsLike } from "./medIndex";
 import { toLatin } from "./voiceParse";
 import { heardAs } from "./heard";
+import { splitName } from "./medForm";
 
 const NEAR_MAX = 6;
 
@@ -23,7 +24,7 @@ function hasWords(m, words) {
  * list; here they are told apart. Sounds-alike names from this device come before them.
  */
 export function withNear(q, found) {
-  const words = searchWords(q);
+  const words = searchWords(splitName(q).title); // the form ("Tab") only says which come first
   const sure = [], nearly = [];
   for (const m of found || []) (hasWords(m, words) ? sure : nearly).push(m);
   if (sure.length >= 8 || !enoughForNear(q)) return [...sure, ...nearly.map((m) => ({ ...m, near: true }))];

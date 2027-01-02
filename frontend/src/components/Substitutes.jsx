@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { Repeat } from "lucide-react";
+import MedName from "./MedName";
 
 /** "Same salt" medicines for one medicine (a substitute to offer the customer), with Tally stock when known.
  *  Shows nothing when the medicine has no salt saved. */
@@ -21,7 +22,7 @@ export default function Substitutes({ medicineId, name }) {
       <div className="flex items-center gap-1.5 text-[#0F766E] font-medium"><Repeat size={13} /> Same salt ({res.salt}){inStock.length ? " — in stock:" : ":"}</div>
       <div className="mt-1 leading-relaxed">
         {shown.map((x, i) => (
-          <span key={x.id}>{i > 0 && ", "}<b>{x.name}</b>{x.stock != null && <span className="text-[#5B6F6B]"> ({+Number(x.stock).toFixed(1)})</span>}</span>
+          <span key={x.id}>{i > 0 && ", "}<b><MedName name={x.name} id={x.id} /></b>{x.stock != null && <span className="text-[#5B6F6B]"> ({+Number(x.stock).toFixed(1)})</span>}</span>
         ))}
         {res.items.length > shown.length && <span className="text-[#5B6F6B]"> and {res.items.length - shown.length} more</span>}
       </div>

@@ -8,6 +8,7 @@ import { useAuth } from "../context/AuthContext";
 import { useLiveRefresh } from "../lib/live";
 import { quickUndoToast } from "../lib/undo";
 import { PageHeader, Card, Field, input, primaryBtn, lightBtn, shortDate, todayStr, downloadCsv } from "../components/PageBits";
+import MedName from "../components/MedName";
 
 const thisMonth = () => todayStr().slice(0, 7);
 const monthName = (m) => {
@@ -103,7 +104,7 @@ export default function H1Register() {
                     <td className="px-3 py-2">{x.patient}</td>
                     <td className="px-3 py-2">{x.address}</td>
                     <td className="px-3 py-2">{x.doctor}</td>
-                    <td className="px-3 py-2 font-medium">{x.medicine_name}</td>
+                    <td className="px-3 py-2 font-medium"><MedName name={x.medicine_name} id={x.medicine_id} /></td>
                     <td className="px-3 py-2">{x.quantity}</td>
                     <td className="px-3 py-2">{x.batch}</td>
                     <td className="px-3 py-2">{x.bill_no}</td>

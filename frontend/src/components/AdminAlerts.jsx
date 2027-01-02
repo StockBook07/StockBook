@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { api } from "../lib/api";
 import { beep, notify, setBackgroundAlerts } from "../lib/device";
 import { useAuth } from "../context/AuthContext";
+import { medText } from "../lib/medIndex";
 
 // For admins, on every page: checks every 20 seconds for items the team just noted.
 // URGENT items ring and show a phone/computer notification; others show a small message.
@@ -28,14 +29,14 @@ export default function AdminAlerts() {
         window.dispatchEvent(new Event("stockbook-new-items"));
         const urgent = items.filter((i) => i.urgent);
         if (urgent.length) {
-          const text = urgent.map((i) => `${i.medicine_name} (${i.quantity || "—"}) — ${i.added_by_name}`).join("\n");
+          const text = urgent.map((i) => `${medText(i.medicine_name, i.medicine_id)} (${i.quantity || "—"}) — ${i.added_by_name}`).join("\n");
           beep();
-          notify(urgent.length === 1 ? "URGENT: " + urgent[0].medicine_name : `${urgent.length} URGENT items`, text);
-          toast.error(`URGENT: ${urgent.map((i) => i.medicine_name).join(", ")}`, { duration: 15000 });
+          notify(urgent.length === 1 ? "URGENT: " + medText(urgent[0].medicine_name) : `${urgent.length} URGENT items`, text);
+          toast.error(`URGENT: ${urgent.map((i) => medText(i.medicine_name)).join(", ")}`, { duration: 15000 });
         }
         const normal = items.filter((i) => !i.urgent);
         if (normal.length) {
-          toast(`New: ${normal.slice(0, 3).map((i) => i.medicine_name).join(", ")}${normal.length > 3 ? ` +${normal.length - 3}` : ""}`, { duration: 5000 });
+          toast(`New: ${normal.slice(0, 3).map((i) => medText(i.medicine_name)).join(", ")}${normal.length > 3 ? ` +${normal.length - 3}` : ""}`, { duration: 5000 });
         }
       } catch { /* offline for a moment */ }
     };

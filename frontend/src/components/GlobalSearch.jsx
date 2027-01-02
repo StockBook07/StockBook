@@ -4,6 +4,8 @@ import { useNavigate } from "react-router-dom";
 import { Search, X, PillBottle, ClipboardList, Truck, Wallet, ShoppingBag, Undo2 } from "lucide-react";
 import { api } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
+import MedName from "./MedName";
+import { medText } from "../lib/medIndex";
 
 const enc = encodeURIComponent;
 
@@ -68,19 +70,19 @@ function SearchScreen({ onClose }) {
   const home = admin ? "/admin" : "/employee";
   const groups = res && !res.error ? [
     { key: "medicines", title: "Medicines", icon: PillBottle, rows: res.medicines.map((m) => ({
-      id: m.id, main: m.name, sub: [m.company, m.supplier].filter(Boolean).join(" · "),
+      id: m.id, main: <MedName name={m.name} id={m.id} />, sub: [m.company, m.supplier].filter(Boolean).join(" · "),
       to: admin ? `/admin/medicines?find=${enc(m.name)}` : `/employee?find=${enc(m.name)}` })) },
     { key: "items", title: "Noted lately", icon: ClipboardList, rows: res.items.map((l) => ({
-      id: l.id, main: l.medicine_name, sub: [l.quantity && `Qty ${l.quantity}`, dayLabel(l.date), l.status === "ordered" && "Ordered", l.added_by_name].filter(Boolean).join(" · "),
+      id: l.id, main: <MedName name={l.medicine_name} id={l.medicine_id} />, sub: [l.quantity && `Qty ${l.quantity}`, dayLabel(l.date), l.status === "ordered" && "Ordered", l.added_by_name].filter(Boolean).join(" · "),
       to: `${home}?find=${enc(l.medicine_name)}${admin ? `&date=${l.date}` : ""}` })) },
     { key: "suppliers", title: "Suppliers", icon: Truck, rows: res.suppliers.map((s) => ({
       id: s.id, main: s.name, sub: s.phone || "", to: `/admin?supplier=${enc(s.name)}` })) },
     { key: "customers", title: "Credit book", icon: Wallet, rows: res.customers.map((c) => ({
       id: c.id, main: c.name, sub: c.phone || "", to: `/credit?open=${enc(c.id)}` })) },
     { key: "orders", title: "Customer orders", icon: ShoppingBag, rows: res.orders.map((o) => ({
-      id: o.id, main: `${o.medicine_name} — ${o.customer}`, sub: o.status === "arrived" ? "Arrived, to be given" : "Waiting", to: "/customers" })) },
+      id: o.id, main: `${medText(o.medicine_name, o.medicine_id)} — ${o.customer}`, sub: o.status === "arrived" ? "Arrived, to be given" : "Waiting", to: "/customers" })) },
     { key: "returns", title: "Return lists", icon: Undo2, rows: res.returns.map((r) => ({
-      id: r.id, main: r.medicine_name, sub: [r.quantity, r.supplier_name].filter(Boolean).join(" · "), to: `/returns?find=${enc(r.medicine_name)}` })) },
+      id: r.id, main: <MedName name={r.medicine_name} id={r.medicine_id} />, sub: [r.quantity, r.supplier_name].filter(Boolean).join(" · "), to: `/returns?find=${enc(r.medicine_name)}` })) },
   ].filter((g) => g.rows.length) : [];
   const first = groups[0]?.rows[0];
 
