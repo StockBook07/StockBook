@@ -444,6 +444,12 @@ def add_login(value: str, shop_id: int, user_id: str, replace: bool = False):
             conn.execute("INSERT OR IGNORE INTO logins (login, shop_id, user_id) VALUES (?, ?, ?)", (key, int(shop_id), user_id))
 
 
+def logins_missing(names) -> list:
+    """Those of these login names that are not in the shared list yet."""
+    with accounts() as conn:
+        return [n for n in names if login_key(n) and not conn.execute("SELECT 1 FROM logins WHERE login = ?", (login_key(n),)).fetchone()]
+
+
 def remove_logins(shop_id: int, user_id: str, keep: tuple = ()):
     keep_keys = {login_key(k) for k in keep if k}
     with accounts() as conn:

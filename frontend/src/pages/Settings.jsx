@@ -5,6 +5,7 @@ import SupplierPicker from "../components/SupplierPicker";
 import CompaniesCard from "../components/CompaniesCard";
 import HealthAlertsCard from "../components/HealthAlertsCard";
 import GmailBackupCard from "../components/GmailBackupCard";
+import DataExportCard from "../components/DataExportCard";
 import BackupPasswordCard from "../components/BackupPasswordCard";
 import GmailAccountCard from "../components/GmailAccountCard";
 import SettingsSection, { SettingsSearch, SettingsGroup } from "../components/SettingsSection";
@@ -688,6 +689,7 @@ export default function Settings() {
         {/* Nightly backup into Gmail */}
         <GmailBackupCard />
         <BackupPasswordCard />
+        <DataExportCard />
 
         {/* Health checks + email alerts */}
         {owner && <HealthAlertsCard />}
