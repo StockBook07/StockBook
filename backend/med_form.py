@@ -81,9 +81,18 @@ def split(name: Optional[str]) -> Split:
 
 
 # ---------- In the database ----------
+_READY: set = set()  # shop files known to have a place for it: asked at every search, so not read from the disk each time
+
+
 def ready(conn) -> bool:
     """A database that could not be updated (see migrations.py) has no place for it yet."""
-    return any(r[1] == "form" for r in conn.execute("PRAGMA table_info(medicines)"))
+    file = getattr(conn, "file", None)
+    if file in _READY:
+        return True
+    found = conn.execute("SELECT 1 FROM pragma_table_info('medicines') WHERE name = 'form'").fetchone() is not None
+    if found and file and not conn.in_transaction:
+        _READY.add(file)
+    return found
 
 
 def split_new(conn, medicine_id: str, again: bool = False):

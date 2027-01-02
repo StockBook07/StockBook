@@ -429,6 +429,7 @@ def smart_match(column: str, q: str) -> tuple:
 class StockConn(sqlite3.Connection):
     """A database connection that remembers the last activity it logged (to attach what changed to it)."""
     last_activity: Optional[int] = None
+    file: Optional[str] = None
 
     def commit(self):
         changed = self.total_changes
@@ -445,7 +446,9 @@ _preparing = threading.local()
 def connect() -> sqlite3.Connection:
     if _SHOPS_WAITING and shops.current() in _SHOPS_WAITING and getattr(_preparing, "sid", None) != shops.current():
         _prepare_shop(shops.current())
-    conn = sqlite3.connect(str(shop_db()), timeout=15, check_same_thread=False, factory=StockConn)
+    file = str(shop_db())
+    conn = sqlite3.connect(file, timeout=15, check_same_thread=False, factory=StockConn)
+    conn.file = file
     # INSERT OR REPLACE also records the row it replaced (for Undo)
     conn.execute("PRAGMA recursive_triggers=ON")
     conn.row_factory = sqlite3.Row
@@ -4314,6 +4317,9 @@ def _forget_index(folder: Path):
         _index_forgotten[key] = _index_forgotten.get(key, 0) + 1
         _FUZZY.pop(key, None)
         _index_used.pop(key, None)
+        med_form._READY.discard(key)
+        for admin in (True, False):
+            _names_sent.pop((key, admin), None)
 
 
 def _warm_index(sid: int):
@@ -4407,19 +4413,44 @@ def medicine_names(v: str = "", user: dict = Depends(get_current_user), conn: sq
     ver = "-".join(str(x) for x in _med_signature(conn)) + f"-{BUILD_ID}-{shops.current()}{'a' if admin else 'e'}"
     if v == ver:
         return {"v": ver, "same": True}
-    split = "title, form, pack" if med_form.ready(conn) else "NULL, NULL, NULL"
-    # How it is split, as short as it can be: nothing = not split, 1 = as the rules in the app say, else [name, form, packing]
-    items = []
-    for mid, name, company, sup, title, form, pack in json.loads(
-            _all_medicines(conn, f"id, name, company, {'default_supplier_id' if admin else 'NULL'}, {split}")):
-        m = [mid, name, company] + ([sup] if admin or title is not None else [])
-        if title is not None:
-            s = med_form.split(name)
-            own = med_form.parts(name, title, form, pack)
-            m.append(1 if s.sure and own == s[:3] else list(own))
-        items.append(m)
     # Sent as it is: FastAPI would first look at every single word of it, far slower for a big shop
-    return Response(json.dumps({"v": ver, "items": items}, ensure_ascii=False, separators=(",", ":")), media_type="application/json")
+    return Response(f'{{"v":{json.dumps(ver)},"items":{_names_text(conn, ver, admin)}}}', media_type="application/json")
+
+
+_names_sent: "OrderedDict" = OrderedDict()  # (shop file, admin) -> (version, list): the shop's other phones get the same one
+NAMES_KEPT_CHARS = 12_000_000
+_names_making = threading.Lock()
+
+
+def _names_text(conn: sqlite3.Connection, ver: str, admin: bool) -> str:
+    supplier = ", default_supplier_id" if admin else ""
+    if not med_form.ready(conn) or not conn.execute("SELECT EXISTS (SELECT 1 FROM medicines WHERE title IS NOT NULL)").fetchone()[0]:
+        return _all_medicines(conn, "id, name, company" + supplier)
+    key = (str(shop_db()), admin)
+    with _names_making:  # one at a time: the shop's other phones then get the same one, and searches are not crowded out
+        with _index_guard:
+            forgotten, kept = _index_forgotten.get(key[0], 0), _names_sent.get(key)
+        if kept and kept[0] == ver:
+            return kept[1]
+        text = json.dumps([_name_sent(*m) for m in json.loads(_all_medicines(conn, "id, name, company, title, form, pack" + supplier))],
+                          ensure_ascii=False, separators=(",", ":"))
+        with _index_guard:
+            if _index_forgotten.get(key[0], 0) == forgotten and not conn.in_transaction:
+                _names_sent[key] = (ver, text)
+                _names_sent.move_to_end(key)
+                while sum(len(t) for _, t in _names_sent.values()) > NAMES_KEPT_CHARS:
+                    _names_sent.popitem(last=False)
+    return text
+
+
+def _name_sent(mid, name, company, title, form, pack, *supplier) -> list:
+    """How it is split, as short as it can be: nothing = not split, 1 = as the rules in the app say, else [name, form, packing]."""
+    m = [mid, name, company, *supplier]
+    if title is None:
+        return m
+    s = med_form.split(name)
+    own = med_form.parts(name, title, form, pack)
+    return m + ([] if supplier else [None]) + [1 if s.sure and own == s[:3] else list(own)]
 
 
 @api_router.get("/medicines/suggest")

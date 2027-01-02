@@ -55,3 +55,9 @@ The processor fills up first, not memory or the database. Beyond that point noth
 - Gmail backups go out one shop after another at 12 AM and 12 PM: with hundreds of shops the last ones are hours later.
 - One server, one process: when it is down, all shops are down. The next step for growth is a stronger server, then a second one.
 - Before any promise of numbers: the same test on a server like the live one, for hours, with real internet in between.
+
+## With the medicine Form box (2 Jan 2027, 100 registered, 200 phones, one full processor)
+Names and forms apart made each search ask for the table's columns and the name list slow to make: searches went from 25 to
+about 600 ms. Both changed. Names not split yet: 27 / 252 ms and 67% processor, as before. All names split: the first 20 to 30
+seconds after a restart, when every phone loads its list at once, a search takes 1 to 2.5 s; after that 66% processor as before.
+Over the whole minute: 58 / 1,918 ms, no errors, memory 309 MB (about 100 MB more).

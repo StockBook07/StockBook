@@ -234,3 +234,27 @@ def test_every_minute_only_shops_with_something_switched_on_are_opened(shop, mon
         looked.clear()
         server._each_shop(server._gbackup_shop, remember_off=True)
         assert looked == [sids[1]]
+
+
+def test_the_split_name_list_is_made_once_and_always_fresh(shop, monkeypatch):
+    c, a, server = shop
+    one = c.post("/api/medicines", json={"name": "ROSUVAS-10MG (10TAB)"}, headers=a).json()
+    c.post("/api/medicines", json={"name": "DOLO 650"}, headers=a)
+    made, real = [], server._name_sent
+    monkeypatch.setattr(server, "_name_sent", lambda *m: made.append(m[1]) or real(*m))
+    first = c.get("/api/medicines/names", headers=a).json()
+    assert c.get("/api/medicines/names", headers=a).json() == first and len(made) == 2  # the second phone: the same one
+    assert c.put(f"/api/medicines/{one['id']}", json={"name": "ROSUVAS-10MG (10TAB)", "title": "ROSUVAS 10", "form": "CAP"}, headers=a).status_code == 200
+    after = {m[0]: m for m in c.get("/api/medicines/names", headers=a).json()["items"]}
+    assert after[one["id"]][4][:2] == ["ROSUVAS 10", "CAP"]
+
+
+def test_searching_does_not_look_up_the_columns_each_time(shop):
+    c, a, server = shop
+    c.post("/api/medicines", json={"name": "DOLO 650"}, headers=a)
+    asked = []
+    with server.open_db() as conn:
+        server.med_form.ready(conn)
+        conn.set_trace_callback(asked.append)
+        assert server._suggest_medicines("dolo", False, {"role": "admin"}, conn)
+    assert asked and not [q for q in asked if "table_info" in q]
