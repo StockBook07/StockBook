@@ -80,6 +80,8 @@ import notebook
 import shops
 import secretbox
 import backup_lock
+import med_form
+import med_forms
 import migrations
 import entry_times
 import conflicts
@@ -387,7 +389,18 @@ def same_key_medicine(conn: sqlite3.Connection, name: str) -> Optional[sqlite3.R
     if not k:
         return None
     return conn.execute("SELECT id, name, company, default_supplier_id FROM medicines WHERE sbkey(name) = ? "
-                        "ORDER BY default_supplier_id IS NULL, rowid LIMIT 1", (k,)).fetchone()
+                        "ORDER BY default_supplier_id IS NULL, rowid LIMIT 1", (k,)).fetchone() or _same_title(conn, name)
+
+
+def _same_title(conn: sqlite3.Connection, name: str, pack: str = "") -> Optional[sqlite3.Row]:
+    """"Rosuvas 10mg TAB" typed = "ROSUVAS-10MG (10TAB)" in the list: the same name and form, when only one fits."""
+    s = med_form.split(name)
+    if not s.form or not med_form.ready(conn):
+        return None
+    pack = pack or s.pack
+    found = conn.execute("SELECT * FROM medicines WHERE form = ? AND sbkey(title) = ?", (s.form, search_key(s.title))).fetchall()
+    found = [m for m in found if not pack or not m["pack"] or m["pack"] == pack]
+    return found[0] if len(found) == 1 else None
 
 
 _NUM_RE = re.compile(r"\d+|[^\W\d_]+")  # runs of digits / of letters (spaces, dashes, brackets don't count)
@@ -1427,11 +1440,16 @@ class MedicineIn(BaseModel):
     other_supplier_ids: Optional[List[str]] = None
     pack: Optional[str] = None  # packing, e.g. "15" (None = leave as it is)
     mrp: Optional[str] = None   # new MRP; the old one stays in the MRP history (None = leave as it is)
+    # The name without its form, and the form (TAB, SYRUP...). None = an older app, which knows only the full name.
+    title: Optional[str] = None
+    form: Optional[str] = None
 
 
 class MedicineOut(BaseModel):
     id: str
-    name: str
+    name: str  # the full name, as Tally has it
+    title: Optional[str] = None  # shown instead of it, with the form apart (None = not split yet)
+    form: Optional[str] = None
     company: Optional[str] = ""
     default_supplier_id: Optional[str] = None
     default_supplier_name: Optional[str] = None
@@ -3397,10 +3415,14 @@ def merge_supplier(supplier_id: str, payload: SupplierMerge, admin: dict = Depen
 
 # ---------- Medicines ----------
 MEDICINE_SELECT = """
-SELECT m.id, m.name, m.company, m.default_supplier_id, s.name AS default_supplier_name, m.pack, m.mrp, m.salt, m.h1,
+SELECT m.id, m.name, {form} m.company, m.default_supplier_id, s.name AS default_supplier_name, m.pack, m.mrp, m.salt, m.h1,
        (SELECT COUNT(*) FROM medicine_mrps h WHERE h.medicine_id = m.id) AS mrp_count
 FROM medicines m LEFT JOIN suppliers s ON s.id = m.default_supplier_id
 """
+
+
+def _medicine_select(conn: sqlite3.Connection) -> str:
+    return MEDICINE_SELECT.replace("{form}", "m.title, m.form," if med_form.ready(conn) else "NULL AS title, NULL AS form,")
 
 
 def _supplier_links(conn: sqlite3.Connection, medicine_ids: List[str]) -> dict:
@@ -3485,15 +3507,15 @@ def _board_follows_medicine(conn: sqlite3.Connection, mid: str, old_default: Opt
 
 
 def _get_medicine(conn: sqlite3.Connection, medicine_id: str) -> Optional[dict]:
-    m = row(conn.execute(MEDICINE_SELECT + " WHERE m.id = ?", (medicine_id,)).fetchone())
+    m = row(conn.execute(_medicine_select(conn) + " WHERE m.id = ?", (medicine_id,)).fetchone())
     return _with_other_suppliers(conn, [m])[0] if m else None
 
 
-def _medicine_where(q: Optional[str], show: Optional[str]) -> tuple:
+def _medicine_where(q: Optional[str], show: Optional[str], forms: bool = False) -> tuple:
     """WHERE clause for the medicine list: search text and All / Unassigned / With supplier."""
     parts, params = [], []
     if q and search_words(q):
-        by_name, p1 = smart_match("m.name", q)
+        by_name, p1 = smart_match("m.name || ' ' || COALESCE(m.title, '') || ' ' || COALESCE(m.form, '')" if forms else "m.name", q)
         by_company, p2 = smart_match("m.company", q)
         parts.append(f"(({by_name}) OR ({by_company}))")
         params += p1 + p2
@@ -3511,10 +3533,10 @@ def _medicine_where(q: Optional[str], show: Optional[str]) -> tuple:
 @api_router.get("/medicines", response_model=List[MedicineOut])
 def list_medicines(response: Response, q: Optional[str] = None, show: Optional[str] = None, limit: int = 500, offset: int = 0,
                    _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
-    where, params = _medicine_where(q, show)
+    where, params = _medicine_where(q, show, med_form.ready(conn))
     total = conn.execute("SELECT COUNT(*) FROM medicines m" + where, params).fetchone()[0]
     response.headers["X-Total-Count"] = str(total)
-    sql = MEDICINE_SELECT + where + " ORDER BY m.name COLLATE NOCASE LIMIT ? OFFSET ?"
+    sql = _medicine_select(conn) + where + " ORDER BY m.name COLLATE NOCASE LIMIT ? OFFSET ?"
     return _with_other_suppliers(conn, rows(conn.execute(sql, params + [max(1, min(limit, 20000)), max(0, offset)])))
 
 
@@ -3535,7 +3557,7 @@ class MedicineSelection(BaseModel):
 
 def _selected_ids(conn: sqlite3.Connection, sel: MedicineSelection) -> List[str]:
     if sel.all_matching:
-        where, params = _medicine_where(sel.q, sel.show)
+        where, params = _medicine_where(sel.q, sel.show, med_form.ready(conn))
         return [r[0] for r in conn.execute("SELECT m.id FROM medicines m" + where, params)]
     return list(dict.fromkeys(i for i in sel.ids if i))
 
@@ -3660,7 +3682,7 @@ def _medicine_weight(conn: sqlite3.Connection, ids: List[str]) -> dict:
 def _ranked_group(conn: sqlite3.Connection, ids: List[str]) -> tuple:
     """(medicines with the best one to keep first, different companies?)"""
     meds = _with_other_suppliers(conn, rows(conn.execute(
-        MEDICINE_SELECT + f" WHERE m.id IN ({','.join('?' * len(ids))})", ids)))
+        _medicine_select(conn) + f" WHERE m.id IN ({','.join('?' * len(ids))})", ids)))
     w = _medicine_weight(conn, [m["id"] for m in meds])
     for m in meds:
         m.update(w[m["id"]])
@@ -4099,10 +4121,28 @@ def _all_medicines(conn: sqlite3.Connection, columns: str = "id, name, company")
     return conn.execute(f"SELECT json_group_array(json_array({columns})) FROM medicines").fetchone()[0]
 
 
+def _search_list(conn: sqlite3.Connection):
+    """(id, name to search in, company) of every medicine."""
+    split = ", title, form" if med_form.ready(conn) else ""
+    return ((mid, _search_name(name, *more), company) for mid, name, company, *more in json.loads(_all_medicines(conn, "id, name, company" + split)))
+
+
+def _search_name(name: str, title: Optional[str] = None, form: Optional[str] = None) -> str:
+    """The full name, and what an admin put in the Name and Form boxes when that is not in it."""
+    missing = [more for more in (title, form) if more and more not in name]
+    if not missing:
+        return name
+    key, out = _plain_key(name), name
+    for more in missing:
+        if _plain_key(more) not in key:
+            out += " " + more
+    return out
+
+
 def _index_build(conn: sqlite3.Connection, sig: tuple, old: Optional[dict]) -> dict:
     """The shop's names ready for searching. Medicines that didn't change since `old` are taken over as they are."""
     before = {e[2]: e for e in old["names"]} if old else {}
-    rows_now = json.loads(_all_medicines(conn))
+    rows_now = _search_list(conn)
     keys = {e[5]: (e[1], e[5]) for e in old["names"]} if old else {}  # company -> (key, company): one copy, shared by its medicines
     names, added, gone = [], [], []
     for mid, name, company in rows_now:
@@ -4253,7 +4293,7 @@ def _names_with(conn: sqlite3.Connection, part: str):
     """(name key, company key, id, sort order) of the medicines with `part` in their name or company."""
     if not _search_directly(conn):
         return (e[:4] for e in _fuzzy_index(conn)["names"] if part in e[0] or part in e[1])
-    keys = ((_plain_key(name), _plain_key(company), mid, name) for mid, name, company in json.loads(_all_medicines(conn)))
+    keys = ((_plain_key(name), _plain_key(company), mid, name) for mid, name, company in _search_list(conn))
     return ((nk, ck, mid, natural_key(name)) for nk, ck, mid, name in keys if part in nk or part in ck)
 
 
@@ -4262,7 +4302,7 @@ def _words_near(conn: sqlite3.Connection, typed: List[str]) -> dict:
     if not _search_directly(conn):
         return _fuzzy_index(conn, words=True)["words"]
     first, mid = {c for t in typed for c in t[:2]}, {t[1:3] for t in typed if len(t) >= 3}
-    return _index_words(((_plain_key(name), "", mid, None, name) for mid, name in json.loads(_all_medicines(conn, "id, name"))),
+    return _index_words(((_plain_key(name), "", mid, None, name) for mid, name, _ in _search_list(conn)),
                         lambda w: w[0] in first or w[1:3] in mid)
 
 
@@ -4367,9 +4407,19 @@ def medicine_names(v: str = "", user: dict = Depends(get_current_user), conn: sq
     ver = "-".join(str(x) for x in _med_signature(conn)) + f"-{BUILD_ID}-{shops.current()}{'a' if admin else 'e'}"
     if v == ver:
         return {"v": ver, "same": True}
-    # Sent as the database made it: FastAPI would first look at every single word of it, far slower for a big shop
-    items = _all_medicines(conn, "id, name, company" + (", default_supplier_id" if admin else ""))
-    return Response(f'{{"v":{json.dumps(ver)},"items":{items}}}', media_type="application/json")
+    split = "title, form, pack" if med_form.ready(conn) else "NULL, NULL, NULL"
+    # How it is split, as short as it can be: nothing = not split, 1 = as the rules in the app say, else [name, form, packing]
+    items = []
+    for mid, name, company, sup, title, form, pack in json.loads(
+            _all_medicines(conn, f"id, name, company, {'default_supplier_id' if admin else 'NULL'}, {split}")):
+        m = [mid, name, company] + ([sup] if admin or title is not None else [])
+        if title is not None:
+            s = med_form.split(name)
+            own = med_form.parts(name, title, form, pack)
+            m.append(1 if s.sure and own == s[:3] else list(own))
+        items.append(m)
+    # Sent as it is: FastAPI would first look at every single word of it, far slower for a big shop
+    return Response(json.dumps({"v": ver, "items": items}, ensure_ascii=False, separators=(",", ":")), media_type="application/json")
 
 
 @api_router.get("/medicines/suggest")
@@ -4394,9 +4444,13 @@ def _search_speed_line() -> dict:
 def _suggest_medicines(q: str, returns: bool, user: dict, conn: sqlite3.Connection):
     if not q.strip():
         return []
+    typed = med_form.split(q)
+    if typed.form:  # "Tab Rosuvas 10": looked for by its name, the tablets first
+        q = typed.title
     words = search_words(q)
     if not words:
         return []
+    cols = "id, name, company, default_supplier_id, " + ("title, form" if med_form.ready(conn) else "NULL AS title, NULL AS form")
     whole = search_key(q)
     # Every typed word somewhere in the name (or in the company), searched in the list kept in memory.
     # Names starting with what was typed first, then names containing it; each group number-wise A to Z.
@@ -4405,15 +4459,17 @@ def _suggest_medicines(q: str, returns: bool, user: dict, conn: sqlite3.Connecti
             for nk, ck, mid, order in _names_with(conn, longest)
             if all(w in nk for w in words) or all(w in ck for w in words))
     best = [h[3] for h in heapq.nsmallest(SUGGEST_LIMIT, hits)]
-    got = {r["id"]: r for r in _rows_in(conn, "SELECT id, name, company, default_supplier_id FROM medicines WHERE id IN ({marks})", best)} if best else {}
+    got = {r["id"]: r for r in _rows_in(conn, "SELECT " + cols + " FROM medicines WHERE id IN ({marks})", best)} if best else {}
     found = [got[m] for m in best if m in got]
     if len(found) < 8:  # few or none: add names spelt nearly the same (typing mistakes)
         have = {f["id"] for f in found}
         near = {m: d for m, d in fuzzy_medicine_ids(conn, q).items() if m not in have}
         if near:
-            ranked = _rows_in(conn, "SELECT id, name, company, default_supplier_id FROM medicines WHERE id IN ({marks})", list(near))
+            ranked = _rows_in(conn, "SELECT " + cols + " FROM medicines WHERE id IN ({marks})", list(near))
             ranked.sort(key=lambda r: (near[r["id"]], natural_key(r["name"])))  # fewest mistakes first, then A to Z
             found += ranked[: 15 - len(found)]
+    if typed.form:
+        found.sort(key=lambda f: (f["form"] if f["title"] is not None else med_form.split(f["name"]).form) != typed.form)
     # Employees never see supplier info
     if user.get("role") != "admin":
         for f in found:
@@ -4517,12 +4573,27 @@ def _return_details(conn: sqlite3.Connection, ids: List[str]) -> dict:
     return out
 
 
+def _typed_form(title: str, form: str) -> tuple:
+    """(name, form, packing) from the two boxes. A form still standing in the name box goes to its own."""
+    title, form = clean_med_name(title), med_form.one_form(form)
+    s = med_form.split(title)
+    if s.sure and s.form and form in ("", s.form):
+        return s.title, s.form, s.pack
+    return title, form, ""
+
+
 @api_router.post("/medicines", response_model=MedicineOut)
 def create_medicine(payload: MedicineIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     name = clean_med_name(payload.name)
+    if payload.form is not None:  # the form came in its own box: the full name has it at the end
+        title, form, pack = _typed_form(payload.title or payload.name, payload.form)
+        name = med_form.compose(title, form)
+        payload.pack = payload.pack or pack
     if not name:
         raise HTTPException(status_code=400, detail="Name required")
     twin = same_key_medicine(conn, name)
+    if twin and search_key(twin["name"]) != search_key(name):
+        twin = _same_title(conn, name, _clean_pack(payload.pack))  # another packing is another medicine
     company = (payload.company or "").strip().lower()
     if twin and (not company or not twin["company"] or twin["company"].strip().lower() == company):
         raise HTTPException(status_code=409, detail=f"{twin['name']} is already in the medicine list")
@@ -4532,6 +4603,9 @@ def create_medicine(payload: MedicineIn, admin: dict = Depends(require_admin), c
         "INSERT INTO medicines (id, name, company, default_supplier_id, default_manual) VALUES (?, ?, ?, ?, ?)",
         (mid, name, (payload.company or "").strip(), payload.default_supplier_id, 1 if payload.default_supplier_id else 0),
     )
+    med_form.split_new(conn, mid)
+    if payload.form is not None and med_form.ready(conn):
+        conn.execute("UPDATE medicines SET title = ?, form = ? WHERE id = ?", (title, form, mid))
     _link_supplier(conn, mid, payload.default_supplier_id)
     if payload.other_supplier_ids is not None:
         _set_other_suppliers(conn, mid, payload.default_supplier_id, payload.other_supplier_ids)
@@ -4599,7 +4673,7 @@ def delete_medicine_mrp(medicine_id: str, mrp_id: int, admin: dict = Depends(req
     return _get_medicine(conn, medicine_id)
 
 
-MEDICINE_LABELS = {"name": "Name", "company": "Company", "default_supplier_id": "Default supplier", "other_supplier_ids": "Also from",
+MEDICINE_LABELS = {"name": "Name", "form": "Form", "company": "Company", "default_supplier_id": "Default supplier", "other_supplier_ids": "Also from",
                    "pack": "Packing", "mrp": "MRP"}
 
 
@@ -4629,9 +4703,11 @@ def _combine_medicine(conn: sqlite3.Connection, admin: dict, saw: dict, medicine
         new["pack"] = _clean_pack(payload.pack)
     if payload.mrp is not None:
         new["mrp"] = _clean_mrp(payload.mrp)
+    if payload.form is not None:
+        new["form"], now["form"] = payload.form, now["form"] or ""
     ok = conflicts.combine(conn, log_activity, admin, saw, now["name"], now, new, MEDICINE_LABELS, show=_supplier_names(conn),
                            money=("mrp",), rec=f"medicine:{medicine_id}")
-    left = {f: (None if f in ("other_supplier_ids", "pack", "mrp") else now[f]) for f in new if f not in ok}
+    left = {f: (None if f in ("other_supplier_ids", "pack", "mrp", "form") else now[f]) for f in new if f not in ok}
     return payload.model_copy(update={"name": name, **left})
 
 
@@ -4640,9 +4716,23 @@ def update_medicine(medicine_id: str, payload: MedicineIn, admin: dict = Depends
     name = clean_med_name(payload.name)
     if not name:
         raise HTTPException(status_code=400, detail="Name required")
-    before = conn.execute("SELECT default_supplier_id, default_manual FROM medicines WHERE id = ?", (medicine_id,)).fetchone()
+    before = conn.execute("SELECT * FROM medicines WHERE id = ?", (medicine_id,)).fetchone()
     if not before:
         raise HTTPException(status_code=404, detail="Not found")
+    title = None
+    if payload.form is not None and med_form.ready(conn):
+        was = before["name"] if before["title"] is None else before["title"]
+        title = clean_med_name(payload.title or payload.name)
+        if before["title"] is None and not payload.form and title == was:
+            title, payload.form, name = None, None, before["name"]  # not split yet, and nobody did it now
+        else:
+            title, payload.form, pack = _typed_form(title, payload.form)
+            payload.pack = payload.pack or pack or payload.pack
+            # Only a new name changes the full name; a corrected form leaves the one Tally knows
+            same = search_key(title) in (search_key(was), search_key(med_form.split(before["name"]).title))
+            name = before["name"] if same else med_form.compose(title, payload.form)
+    else:
+        payload.form = None
     if saw or payload.mrp is not None:
         payload = _combine_medicine(conn, admin, saw, medicine_id, payload, name)
         name = payload.name
@@ -4654,6 +4744,10 @@ def update_medicine(medicine_id: str, payload: MedicineIn, admin: dict = Depends
         "UPDATE medicines SET name = ?, company = ?, default_supplier_id = ?, default_manual = ? WHERE id = ?",
         (name, (payload.company or "").strip(), payload.default_supplier_id, manual, medicine_id),
     )
+    if title is not None and payload.form is not None:
+        conn.execute("UPDATE medicines SET title = ?, form = ? WHERE id = ?", (title, payload.form, medicine_id))
+    elif title is None and name != before["name"]:  # an older app gave it another name
+        med_form.split_new(conn, medicine_id, again=True)
     _link_supplier(conn, medicine_id, payload.default_supplier_id)
     if payload.other_supplier_ids is not None:
         _set_other_suppliers(conn, medicine_id, payload.default_supplier_id, payload.other_supplier_ids)
@@ -4799,6 +4893,7 @@ def _import_rows(conn: sqlite3.Connection, triples: list) -> dict:
             mid, current = new_id(), None
             conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, ?, NULL)",
                          (mid, it["name"], it["company"]))
+            med_form.split_new(conn, mid)
             keys.add(it["name"], mid)
             result["added"] += 1
         for sid in ids:
@@ -5081,6 +5176,7 @@ def _record_tally_bills(conn: sqlite3.Connection, bills: list, result: dict, tou
             if not mid:
                 mid = new_id()
                 conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, '', NULL)", (mid, item))
+                med_form.split_new(conn, mid)
                 keys.add(item, mid)
                 result["new_medicines"] += 1
             existed = conn.execute(
@@ -5153,6 +5249,7 @@ def _add_stock_items(conn: sqlite3.Connection, items, gentle: bool = False) -> i
         if name and not keys.get(name) and not _is_deleted_name(conn, name):
             mid = new_id()
             conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id) VALUES (?, ?, '', NULL)", (mid, name))
+            med_form.split_new(conn, mid)
             keys.add(name, mid)
             added += 1
         if gentle and n % GENTLE_BATCH_ITEMS == 0:
@@ -5641,6 +5738,8 @@ def create_log(payload: LogCreate, user: dict = Depends(get_current_user), conn:
     if med is None:
         # Try an exact (case-insensitive) name match
         med = conn.execute("SELECT * FROM medicines WHERE name = ? COLLATE NOCASE LIMIT 1", (name,)).fetchone()
+        if med is None:  # "Tab Rosuvas 10": the name and the form of one in the list
+            med = _same_title(conn, name)
     medicine_id, company, supplier_id = None, "", None
     supplier_ids = []
     typed_company = " ".join((payload.company or "").split())[:80]
@@ -5810,6 +5909,7 @@ def _learn_supplier(conn: sqlite3.Connection, log: dict, supplier_id: str) -> tu
         medicine_id = new_id()
         conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id, default_manual) VALUES (?, ?, ?, ?, 1)",
                      (medicine_id, name, log.get("company") or "", supplier_id))
+        med_form.split_new(conn, medicine_id)
         became_default = True
     _link_supplier(conn, medicine_id, supplier_id)
     conn.execute("UPDATE logs SET medicine_id = ? WHERE id = ?", (medicine_id, log["id"]))
@@ -6296,6 +6396,7 @@ def _learn_return_item(conn: sqlite3.Connection, r: dict, user: Optional[dict]) 
         mid = new_id()
         conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id, default_manual) VALUES (?, ?, ?, ?, 1)",
                      (mid, name, company, sid))
+        med_form.split_new(conn, mid)
         out = {"new": True, "default": True}
     else:
         return None
@@ -6803,7 +6904,7 @@ def _xml_text(t: str) -> str:
 
 
 def returns_docx(title: str, subtitle: str, items: list, show_dates: bool = True, qr: str = "") -> bytes:
-    """A small Word file: heading, then a table Quantity | Item Name | MRP with bold headings (no total),
+    """A small Word file: heading, then a table Quantity | Item Name | Form | MRP with bold headings (no total),
     the items under the day they were noted (show_dates=False: one plain list). qr: the web address in the QR code at the top left."""
     def run(text, bold=False, size=None):
         props = ("<w:b/>" if bold else "") + (f'<w:sz w:val="{size}"/>' if size else "")
@@ -6813,18 +6914,18 @@ def returns_docx(title: str, subtitle: str, items: list, show_dates: bool = True
         ppr = f'<w:pPr><w:jc w:val="{align}"/></w:pPr>' if align else ""
         return f"<w:p>{ppr}{run(text, bold, size)}</w:p>"
 
-    widths = (1800, 5400, 1800)
+    widths = (1700, 4300, 1400, 1600)
 
     def cell(text, width, bold=False, align=None, shade=False):
         tcpr = f'<w:tcW w:w="{width}" w:type="dxa"/>' + ('<w:shd w:val="clear" w:color="auto" w:fill="EEF1EE"/>' if shade else "")
         return f"<w:tc><w:tcPr>{tcpr}</w:tcPr>{para(text, bold, None, align)}</w:tc>"
 
     def table_row(values, bold=False, shade=False):
-        aligns = (None, None, "right")
+        aligns = (None, None, None, "right")
         return "<w:tr>" + "".join(cell(v, w, bold, a, shade) for v, w, a in zip(values, widths, aligns)) + "</w:tr>"
 
     def day_row(day):  # "4 December 2026" across the whole table, above that day's items
-        return (f'<w:tr><w:tc><w:tcPr><w:tcW w:w="{sum(widths)}" w:type="dxa"/><w:gridSpan w:val="3"/>'
+        return (f'<w:tr><w:tc><w:tcPr><w:tcW w:w="{sum(widths)}" w:type="dxa"/><w:gridSpan w:val="4"/>'
                 f'<w:shd w:val="clear" w:color="auto" w:fill="F6F6F4"/></w:tcPr>{para(day, True)}</w:tc></w:tr>')
 
     border = '<w:{0} w:val="single" w:sz="6" w:space="0" w:color="999999"/>'
@@ -6832,8 +6933,8 @@ def returns_docx(title: str, subtitle: str, items: list, show_dates: bool = True
     table = ('<w:tbl><w:tblPr><w:tblW w:w="9000" w:type="dxa"/><w:tblBorders>' + borders + "</w:tblBorders>"
              '<w:tblCellMar><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr>'
              "<w:tblGrid>" + "".join(f'<w:gridCol w:w="{w}"/>' for w in widths) + "</w:tblGrid>"
-             + table_row(("Quantity", "Item Name", "MRP"), bold=True, shade=True)
-             + "".join((day_row(day) if day else "") + "".join(table_row((r.get("quantity") or "-", r.get("medicine_name") or "", r.get("mrp") or "-"))
+             + table_row(("Quantity", "Item Name", "Form", "MRP"), bold=True, shade=True)
+             + "".join((day_row(day) if day else "") + "".join(table_row((r.get("quantity") or "-", *return_links.name_and_form(r), r.get("mrp") or "-"))
                                               for r in group)
                        for day, group in return_days(items, show_dates))
              + "</w:tbl>")
@@ -6899,7 +7000,7 @@ def return_days(items: list, show_dates: bool = True) -> list:
 
 
 def returns_pdf(title: str, subtitle: str, items: list, show_dates: bool = True, qr: str = "") -> bytes:
-    """A tiny PDF (a few KB): heading, then a table Quantity | Item Name | MRP with bold headings, no total.
+    """A tiny PDF (a few KB): heading, then a table Quantity | Item Name | Form | MRP with bold headings, no total.
     show_dates=False leaves out the day headings. qr: the web address in the QR code at the top left.
     Uses the PDF's built-in Helvetica (nothing embedded) and compressed pages to keep the file small."""
     buf = io.BytesIO()
@@ -6909,21 +7010,21 @@ def returns_pdf(title: str, subtitle: str, items: list, show_dates: bool = True,
     right = ParagraphStyle("right", parent=cell, alignment=2)
     esc = lambda t: (t or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     day_style = ParagraphStyle("day", fontName="Helvetica-Bold", fontSize=10.5, leading=13)
-    data, day_rows = [["Quantity", "Item Name", "MRP"]], []
+    data, day_rows = [["Quantity", "Item Name", "Form", "MRP"]], []
     for day, group in return_days(items, show_dates):  # a heading row for each day the items were noted
         if day:
             day_rows.append(len(data))
-            data.append([Paragraph(esc(day), day_style), "", ""])
-        data += [[Paragraph(esc(r.get("quantity") or "-"), cell), Paragraph(esc(r.get("medicine_name") or ""), cell),
+            data.append([Paragraph(esc(day), day_style), "", "", ""])
+        data += [[Paragraph(esc(r.get("quantity") or "-"), cell), *(Paragraph(esc(x), cell) for x in return_links.name_and_form(r)),
                   Paragraph(esc(r.get("mrp") or "-"), right)] for r in group]
     width = A4[0] - 3 * cm
-    table = Table(data, colWidths=[width * 0.2, width * 0.6, width * 0.2], repeatRows=1)
+    table = Table(data, colWidths=[width * 0.18, width * 0.47, width * 0.18, width * 0.17], repeatRows=1)
     table.setStyle(TableStyle([
         ("FONT", (0, 0), (-1, 0), "Helvetica-Bold", 11),
         ("FONT", (0, 1), (-1, -1), "Helvetica", 10.5),
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#EEF1EE")),
         ("GRID", (0, 0), (-1, -1), 0.6, colors.HexColor("#999999")),
-        ("ALIGN", (2, 0), (2, -1), "RIGHT"),
+        ("ALIGN", (3, 0), (3, -1), "RIGHT"),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
     ] + [x for n in day_rows for x in (("SPAN", (0, n), (-1, n)), ("BACKGROUND", (0, n), (-1, n), colors.HexColor("#F6F6F4")))]))
@@ -6955,6 +7056,7 @@ def _returns_for_export(conn: sqlite3.Connection, payload: ReturnExport):
     items = rows(conn.execute(f"SELECT * FROM returns WHERE id IN ({marks}) ORDER BY created_at, id", ids))
     if not items:
         raise HTTPException(status_code=404, detail="Not found")
+    items = med_form.show(conn, items)
     supplier = items[0]["supplier_name"] or "No supplier"
     safe = re.sub(r"[^A-Za-z0-9]+", "-", supplier).strip("-") or "list"
     return items, f"Return List — {supplier}", entry_times.shop_now().strftime("%d %b %Y"), f"return-list-{safe}"
@@ -6972,7 +7074,7 @@ def _return_list_file(kind: str, payload: ReturnExport, request: Request, admin:
 def _return_qr(kind, payload, request, admin, conn, items, title, subtitle, name) -> str:
     """Keeps a copy of the list as printed; returns the web address for its QR code."""
     copy = {"title": title, "subtitle": subtitle, "name": name, "show_dates": payload.show_dates,
-            "items": [{k: r[k] or "" for k in ("quantity", "medicine_name", "mrp", "created_at")} for r in items]}
+            "items": [{k: r[k] or "" for k in ("quantity", "medicine_name", "med_title", "med_form", "mrp", "created_at")} for r in items]}
     token = return_links.make(conn, "print" if payload.for_print else kind, items[0]["supplier_name"] or "", copy,
                               [r["id"] for r in items], admin["name"])
     return f"{str(request.base_url).rstrip('/')}{return_links.PATH}{token}"
@@ -7482,13 +7584,13 @@ def export_text(date: Optional[str] = None, supplier_id: Optional[str] = None, _
         ordered += len(items) - len(todo)
         if not todo:
             continue
-        items = todo
+        items = med_form.show(conn, todo)
         count += len(items)
         lines.append(f"*{sup_name}*")
         for i, it in enumerate(items, 1):
             comp = f" ({it['company']})" if it.get("company") else ""
             order = (it.get("order_qty") or "").strip()
-            lines.append(f"{i}. {it['medicine_name']}{comp}" + (f" — {order}" if order else ""))
+            lines.append(f"{i}. {med_form.as_text(it)}{comp}" + (f" — {order}" if order else ""))
         lines.append("")
     return {"text": "\n".join(lines), "count": count, "ordered": ordered}
 
@@ -7496,7 +7598,7 @@ def export_text(date: Optional[str] = None, supplier_id: Optional[str] = None, _
 @api_router.get("/logs/export/pdf")
 def export_pdf(date: Optional[str] = None, supplier_id: Optional[str] = None, _: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     d = date or today_str()
-    grouped = _grouped_logs(conn, d, supplier_id)
+    grouped = [(sup, med_form.show(conn, items)) for sup, items in _grouped_logs(conn, d, supplier_id)]
 
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=1.5 * cm, bottomMargin=1.5 * cm, leftMargin=1.5 * cm, rightMargin=1.5 * cm)
@@ -7510,13 +7612,13 @@ def export_pdf(date: Optional[str] = None, supplier_id: Optional[str] = None, _:
         # Still to order first; items already ordered after them, in grey
         todo = [it for it in items if not it.get("ordered_supplier_id")]
         done = [it for it in items if it.get("ordered_supplier_id")]
-        data = [["#", "Medicine", "Company", "Qty left", "Required"]]
+        data = [["#", "Medicine", "Form", "Company", "Qty left", "Required"]]
         for i, it in enumerate(todo + done, 1):
             req = it.get("order_qty") or ""
             if it.get("ordered_supplier_id"):
                 req = (req + " — " if req else "") + "Ordered"
-            data.append([str(i), it["medicine_name"], it.get("company", ""), it.get("quantity", ""), req])
-        t = Table(data, colWidths=[1 * cm, 7 * cm, 4 * cm, 3 * cm, 3 * cm])
+            data.append([str(i), it["med_title"], it["med_form"], it.get("company", ""), it.get("quantity", ""), req])
+        t = Table(data, colWidths=[1 * cm, 6 * cm, 2.6 * cm, 3.4 * cm, 2.5 * cm, 2.5 * cm])
         grey = [("TEXTCOLOR", (0, len(todo) + 1), (-1, -1), colors.HexColor("#7E928E"))] if done else []
         t.setStyle(TableStyle(grey + [
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0F766E")),
@@ -10145,6 +10247,10 @@ api_router.include_router(challan.make_router({
     "search_key": search_key, "clean_name": clean_med_name, "clean_company": clean_company, "name_key": _name_key, "loose_key": loose_key,
     "same_medicine": same_key_medicine, "fuzzy": fuzzy_medicine_ids, "remember_price": _remember_price, "put_settings": _put_settings,
     "quick_undo": lambda aid, user: _quick_undo_token(aid, user),
+}))
+api_router.include_router(med_forms.make_router({
+    "get_db": get_db, "require_admin": require_admin, "get_current_user": get_current_user, "log_activity": log_activity,
+    "search_key": search_key, "clean_name": clean_med_name, "backup": lambda: _backup_shop(),
 }))
 api_router.include_router(notebook.make_router({
     "get_db": get_db, "get_current_user": get_current_user, "require_admin": _admin_or_master, "log_activity": log_activity,

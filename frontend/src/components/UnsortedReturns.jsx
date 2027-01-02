@@ -19,6 +19,9 @@ import { useLiveRefresh } from "../lib/live";
 import CompanyInput from "./CompanyInput";
 import { capFirst } from "../lib/text";
 import { editOnDoubleClick } from "../lib/dblclick";
+import MedName from "./MedName";
+import { medText } from "../lib/medIndex";
+import NameForm from "./NameForm";
 
 const UNSORTED = "unsorted";
 const emptyForm = { medicine_id: null, medicine_name: "", company: "", quantity: "", pack: "", mrp: "" };
@@ -102,7 +105,7 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
       setForm(emptyForm);
       setFormKey((k) => k + 1);
       focusStep(poolFormRef, 1); // next item: back to QTY
-      toast.success(`${data.medicine_name} added`);
+      toast.success(`${medText(data.medicine_name, data.medicine_id)} added`);
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
     finally { setAdding(false); }
   };
@@ -222,7 +225,7 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
       <div className="grid grid-cols-6 sm:grid-cols-12 gap-2 p-3 bg-[#F5FAF9]" data-testid="pool-edit"
         onKeyDown={(e) => { if (e.key === "Enter" && !e.defaultPrevented && e.target.tagName === "INPUT") { e.preventDefault(); saveEdit(); } }}>
         <QtyInput kind="return" value={editing.quantity} onChange={(v) => setEditing((x) => ({ ...x, quantity: v }))} placeholder="QTY" wrapClassName="col-span-2 sm:col-span-2" className={inputCls} aria-label="QTY" testid="pool-edit-qty" />
-        <input value={editing.medicine_name} onChange={(e) => setEditing((x) => ({ ...x, medicine_name: capFirst(e.target.value) }))} placeholder="Item name" className={`${inputCls} col-span-4 sm:col-span-4`} aria-label="Item name" />
+        <NameForm value={editing.medicine_name} onChange={(v) => setEditing((x) => ({ ...x, medicine_name: v }))} placeholder="Item name" wrapClassName="col-span-6 sm:col-span-4" formClassName="rounded-xl" className={inputCls} aria-label="Item name" />
         <CompanyInput value={editing.company || ""} onChange={(v) => setEditing((x) => ({ ...x, company: v }))} wrapClassName="col-span-6 sm:col-span-2" className={inputCls} testid="pool-edit-company" />
         <input value={editing.pack} onChange={(e) => setEditing((x) => ({ ...x, pack: e.target.value }))} placeholder="Packing" className={`${inputCls} col-span-3 sm:col-span-2`} aria-label="Packing" />
         <input value={editing.mrp} onChange={(e) => setEditing((x) => ({ ...x, mrp: e.target.value }))} placeholder="MRP" inputMode="decimal" className={`${inputCls} col-span-3 sm:col-span-2`} aria-label="MRP" />
@@ -249,7 +252,7 @@ export default function UnsortedReturns({ isAdmin, suppliers, onCount, onSaved }
                 className="mt-0.5 w-[18px] h-[18px] shrink-0 accent-[#0F766E]" data-testid={`pool-tick-${i.id}`} />
             )}
             <div className="min-w-0 flex-1">
-              <div className="text-sm font-medium text-[#1A2E2C] break-words">{i.medicine_name}</div>
+              <div className="text-sm font-medium text-[#1A2E2C] break-words"><MedName name={i.medicine_name} id={i.medicine_id} /></div>
               <div className="text-xs text-[#5B6F6B]">{details(i) || "No quantity / MRP"}{i.added_by_name ? ` · by ${i.added_by_name}` : ""}</div>
               {isAdmin && !inBucket && i.suggested_name && (
                 <button type="button" onClick={() => assign([i.id], i.suggested_name)} data-testid={`pool-suggest-${i.id}`}

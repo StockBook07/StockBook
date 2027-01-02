@@ -113,7 +113,7 @@ export function useVoiceBoxes({ formRef, form, setForm, steps, onPick, onHeard }
       if (box) theirs.current.add(box);
       const field = FIELDS.find((x) => String(steps[x]) === e.target?.dataset?.step);
       if (!field) return;
-      const before = now.current[field] || "", value = e.target.value;
+      const before = (field === "medicine_name" ? e.target.dataset.shown : null) ?? (now.current[field] || ""), value = e.target.value; // the form stands in a box of its own
       const whole = value.length - before.length >= 2 || e.nativeEvent?.inputType === "insertFromPaste"
         || (value.length > 1 && !!value && !value.startsWith(before) && !before.startsWith(value) && Math.abs(value.length - before.length) !== 1);
       if (burst.current && burst.current.field === field) clearTimeout(burst.current.timer);

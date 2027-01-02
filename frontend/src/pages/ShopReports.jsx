@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { addMoney, lineProblem } from "../lib/money";
 import { Download, ChevronDown, ChevronRight, Check } from "lucide-react";
 import { PageHeader, Card, Tabs, lightBtn, primaryBtn, input, shortDate, downloadCsv, money } from "../components/PageBits";
+import MedName from "../components/MedName";
 
 function LostSales() {
   const [days, setDays] = useState(30);
@@ -88,7 +89,7 @@ function CreditForm({ s, onDone }) {
         {s.credit_pending.map((x) => (
           <li key={x.id} className="flex items-center gap-2 py-1.5">
             <input type="checkbox" className="h-4 w-4 accent-[#0F766E]" checked={ids.has(x.id)} onChange={() => flip(x.id)} />
-            <span className="text-[#1A2E2C]">{x.medicine_name}</span>
+            <span className="text-[#1A2E2C]"><MedName name={x.medicine_name} id={x.medicine_id} /></span>
             <span className="text-xs text-[#5B6F6B]">{x.quantity}{x.mrp && ` · MRP ${x.mrp}`} · returned {shortDate(x.returned_at)}
               {x.value === null && <b className="ml-1 font-medium text-[#B04A3A]">{lineProblem(x)}, not counted</b>}</span>
           </li>

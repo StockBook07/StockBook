@@ -9,12 +9,14 @@ import { sortNatural } from "./sort";
 import { soundMatches } from "./soundMatch";
 import { heardAs } from "./heard";
 import { toLatin } from "./voiceParse";
+import { splitName } from "./medForm";
 
 let companies = [], companiesOf = null; // made from `rows` when first needed
 let rows = null;      // [{ id, name, company, default_supplier_id, nk, ck }] in number-wise A to Z order
 let version = "";
 let loading = null;
 let lastCheck = 0;
+let byId = null, byKey = null; // made from `rows` when first needed
 let login = 0; // goes up when the login changes: an answer asked for by the login before is thrown away
 const storeKey = () => "sb-meds"; // the version says whose list it is (admin lists also have the usual supplier)
 
@@ -23,7 +25,13 @@ function build(items) {
   const names = sortNatural([...byName.keys()]);
   const order = new Map(names.map((n, i) => [n, i]));
   return items
-    .map((it) => ({ id: it[0], name: it[1], company: it[2] || "", default_supplier_id: it[3] || null, nk: searchKey(it[1]), ck: searchKey(it[2] || ""), o: order.get(it[1]) }))
+    .map((it) => {
+      const s = it[4] === 1 ? splitName(it[1]) : it[4] ? { title: it[4][0], form: it[4][1], pack: it[4][2] } : null; // null: not split yet
+      let nk = searchKey(it[1]);
+      for (const more of s ? [searchKey(s.title), searchKey(s.form)] : []) if (!nk.includes(more)) nk += more;
+      return { id: it[0], name: it[1], company: it[2] || "", default_supplier_id: it[3] || null, nk, ck: searchKey(it[2] || ""), o: order.get(it[1]),
+        ...(s ? { title: s.title, form: s.form, fpack: s.pack } : {}) };
+    })
     .sort((a, b) => a.o - b.o);
 }
 
@@ -33,6 +41,39 @@ function loadSaved() {
     const saved = JSON.parse(localStorage.getItem(storeKey()) || "null");
     if (saved && saved.v && Array.isArray(saved.items)) { rows = build(saved.items); version = saved.v; }
   } catch { /* nothing saved, or too big: fetched below */ }
+}
+
+// Screens that show medicine names are drawn again when the list changes (components/MedName.jsx)
+const watchers = new Set();
+let drawn = 0;
+const changed = () => { byId = byKey = null; drawn += 1; watchers.forEach((f) => f()); };
+export const watchMedicines = (f) => { watchers.add(f); return () => watchers.delete(f); };
+export const medicinesDrawn = () => drawn;
+
+/** Name, form and packing (when it came out of the name) of a medicine or suggestion, to show apart. */
+export function partsOf(m) {
+  if (m.title === undefined || m.title === null) return { title: m.name, form: "", pack: "" };
+  return { title: m.title, form: m.form || "", pack: m.fpack ?? splitName(m.name).pack };
+}
+
+/** The same for a name written in an entry: as the medicine list has it, else by the rules. */
+export function medParts(name, id) {
+  loadSaved();
+  if (rows && !byId) {
+    byId = new Map(rows.map((r) => [r.id, r]));
+    byKey = new Map();
+    for (const r of rows) { const k = searchKey(r.name); if (!byKey.has(k)) byKey.set(k, r); }
+  }
+  const key = searchKey(name);
+  const mine = id && byId?.get(id);
+  const m = mine && searchKey(mine.name) === key ? mine : byKey?.get(key); // renamed since: the entry keeps its own name
+  return m ? partsOf(m) : splitName(name);
+}
+export const formText = ({ form, pack }) => [form, /^\d+$/.test(pack || "") ? `${pack}'s` : pack].filter(Boolean).join(" ");
+/** One line for messages and questions: "ROSUVAS-10MG TAB 10's". */
+export function medText(name, id) {
+  const p = medParts(name || "", id);
+  return [p.title, formText(p)].filter(Boolean).join(" ");
 }
 
 /** Bring the list up to date (quietly; at most every few seconds unless forced). */
@@ -47,6 +88,7 @@ export function refreshMedicines(force = false) {
       if (mine !== login || data.same || !Array.isArray(data.items)) return;
       rows = build(data.items);
       version = data.v;
+      changed();
       try { localStorage.setItem(storeKey(), JSON.stringify({ v: data.v, items: data.items })); } catch { /* full: kept in memory only */ }
     })
     .catch(() => { /* offline or an older server: the server search is used */ })
@@ -62,12 +104,18 @@ export function forgetMedicines() {
   version = "";
   loading = null;
   lastCheck = 0;
+  changed();
 }
 
 /** Matches for what was typed, or null when the list isn't on this device yet. */
 export function searchMedicines(q, limit = 150) {
   loadSaved();
   if (!rows) return null;
+  const typed = splitName(q); // "Tab Rosuvas 10": looked for by its name, the tablets first
+  if (typed.form) {
+    const found = searchMedicines(typed.title, 150).map((m) => [m, (m.title === undefined ? splitName(m.name).form : m.form) === typed.form]);
+    return [...found.filter((x) => x[1]), ...found.filter((x) => !x[1])].slice(0, limit).map((x) => x[0]);
+  }
   const words = searchWords(q);
   if (!words.length) return [];
   const whole = searchKey(q);
@@ -82,13 +130,18 @@ export function searchMedicines(q, limit = 150) {
   }
   return starts.concat(inside, rest).slice(0, limit).map(plain);
 }
-const plain = ({ id, name, company, default_supplier_id }) =>
-  (default_supplier_id ? { id, name, company, default_supplier_id } : { id, name, company });
+const plain = ({ id, name, company, default_supplier_id, title, form, fpack }) => ({
+  id, name, company, ...(default_supplier_id ? { default_supplier_id } : {}), ...(title === undefined ? {} : { title, form, fpack }),
+});
 
 /** Names that sound like what was typed or dictated ("In detail 40" -> INDITEL 40), the closest first. */
 export function soundsLike(q, limit = 5) {
   loadSaved();
-  return rows ? soundMatches(q, rows, limit, { known: heardAs(q) }).map(plain) : [];
+  if (!rows) return [];
+  const typed = splitName(q);
+  const found = soundMatches(typed.title, rows, limit, { known: heardAs(typed.title) }).map(plain);
+  const same = (m) => (m.title === undefined ? splitName(m.name).form : m.form) === typed.form;
+  return typed.form ? [...found.filter(same), ...found.filter((m) => !same(m))] : found;
 }
 
 /**

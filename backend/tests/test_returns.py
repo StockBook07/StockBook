@@ -184,7 +184,7 @@ def test_delete_whole_list_and_word_export(tmp_path, monkeypatch):
         r = c.post("/api/returns/export/docx", json={"ids": ids}, headers=a)
         assert r.status_code == 200 and "return-list-KESHO-RAM-SONS.docx" in r.headers["content-disposition"]
         doc = zipfile.ZipFile(io.BytesIO(r.content)).read("word/document.xml").decode()
-        assert "<w:tbl>" in doc and "Quantity" in doc and "Item Name" in doc and "REJOINT-T TAB" in doc
+        assert "<w:tbl>" in doc and "Quantity" in doc and "Item Name" in doc and ">REJOINT-T<" in doc and ">TAB<" in doc
         assert "KESHO RAM &amp; SONS" in doc and "Total" not in doc and "2,761.58" not in doc
         # Small PDF with the same table, no total
         r = c.post("/api/returns/export/pdf", json={"ids": ids}, headers=a)

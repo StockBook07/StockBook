@@ -113,7 +113,7 @@ def test_shops_are_kept_apart(tmp_path, monkeypatch):
         assert link.startswith("2.")
         r = c.get(f"/api/link/{link}")
         assert r.status_code == 200 and r.json()["shop"] == "Sharma Medical"
-        assert any(i["name"] == "Sharma Only Syrup" for i in r.json()["items"])
+        assert any((i["name"], i["form"]) == ("Sharma Only", "SYRUP") for i in r.json()["items"])
         r = c.get(f"/api/link/{link}", headers=a)  # opened on the owner's own browser: still the right shop
         assert r.status_code == 200 and r.json()["shop"] == "Sharma Medical"
 

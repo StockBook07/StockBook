@@ -3,6 +3,8 @@ import { X, Trash2 } from "lucide-react";
 import { api, formatApiError } from "../lib/api";
 import { askConfirm } from "./ConfirmDialog";
 import { toast } from "sonner";
+import MedName from "./MedName";
+import { medText } from "../lib/medIndex";
 
 // Full-screen view of a medicine photo attached to an entry.
 // The photo is fetched with the login token, so it never needs a public link.
@@ -32,7 +34,7 @@ export default function PhotoViewer({ log, onClose, canDelete = false, onDeleted
 
   const [deleting, setDeleting] = useState(false);
   const del = async () => {
-    if (!(await askConfirm(`Delete the photo of ${log.medicine_name}? The item stays, only the photo goes.`, { title: "Delete photo?", yes: "Delete" }))) return;
+    if (!(await askConfirm(`Delete the photo of ${medText(log.medicine_name, log.medicine_id)}? The item stays, only the photo goes.`, { title: "Delete photo?", yes: "Delete" }))) return;
     setDeleting(true);
     try {
       await api.delete(`/logs/${log.id}/photo`);
@@ -47,7 +49,7 @@ export default function PhotoViewer({ log, onClose, canDelete = false, onDeleted
       <div className="relative max-w-3xl w-full" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between text-white mb-3">
           <div>
-            <div className="font-medium">{log.medicine_name}</div>
+            <div className="font-medium"><MedName name={log.medicine_name} id={log.medicine_id} /></div>
             <div className="text-xs opacity-75">Photo by {log.added_by_name}</div>
           </div>
           <div className="flex items-center gap-1">

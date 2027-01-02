@@ -42,6 +42,9 @@ import { editOnDoubleClick } from "../lib/dblclick";
 import { useFindParam } from "../lib/findParam";
 import { useIsPhone } from "../lib/phone";
 import PhoneBoard, { MenuLine, UNASSIGNED } from "../components/PhoneBoard";
+import MedName from "../components/MedName";
+import { medText } from "../lib/medIndex";
+import NameForm from "../components/NameForm";
 
 const SEP = "__"; // draggable id = <logId>__<supplierId | unassigned>
 
@@ -319,11 +322,10 @@ function EditLogDialog({ initial, onSave, onCancel, onRates }) {
           className="mt-1 w-full px-4 py-3 rounded-xl bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40"
         />
         <label className="block mt-4 text-xs text-[#5B6F6B]">Medicine name</label>
-        <input
-          data-testid="edit-log-name"
+        <NameForm testid="edit-log-name" wrapClassName="mt-1" formClassName="py-3 rounded-xl"
           value={editing.medicine_name}
-          onChange={(e) => { const v = capFirst(e.target.value); setEditing((ed) => ({ ...ed, medicine_name: v })); }}
-          className="mt-1 w-full px-4 py-3 rounded-xl bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40"
+          onChange={(v) => setEditing((ed) => ({ ...ed, medicine_name: v }))}
+          className="w-full px-4 py-3 rounded-xl bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40"
         />
         <label className="block mt-4 text-xs text-[#5B6F6B]">Quantity required (goes in the WhatsApp list)</label>
         <QtyInput
@@ -648,7 +650,7 @@ export default function AdminHome() {
       }
       const names = ids.map(supplierName).join(", ");
       undoToast(learned
-        ? `${log.medicine_name}: remembered — next time it goes to ${supplierName(ids[0])} by itself${ids.length > 1 ? ` (also from ${ids.slice(1).map(supplierName).join(", ")})` : ""}`
+        ? `${medText(log.medicine_name, log.medicine_id)}: remembered — next time it goes to ${supplierName(ids[0])} by itself${ids.length > 1 ? ` (also from ${ids.slice(1).map(supplierName).join(", ")})` : ""}`
         : `Also added to ${names}`, undos, () => load(true));
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
@@ -672,7 +674,7 @@ export default function AdminHome() {
     try {
       const { data } = await api.put(`/logs/${log.id}/assign`, { supplier_id: to, from_supplier_id: from, remember: true, forget_from: true }, { seen: listsOf(log) });
       replaceLog(data);
-      undoToast(`${log.medicine_name} sent to ${supplierName(to)} — from now on it goes there by itself`, data.undo, () => load(true));
+      undoToast(`${medText(log.medicine_name, log.medicine_id)} sent to ${supplierName(to)} — from now on it goes there by itself`, data.undo, () => load(true));
     } catch (err) {
       replaceLog(prev);
       toast.error(formatApiError(err.response?.data?.detail));
@@ -687,7 +689,7 @@ export default function AdminHome() {
       const { data } = await api.delete(`/logs/${log.id}/suppliers/${sid}`);
       if (data.deleted) setLogs((p) => p.filter((l) => l.id !== log.id));
       else replaceLog(data);
-      undoToast(data.deleted ? `${log.medicine_name} deleted` : `Removed from ${supplierName(sid)}'s list`, data.undo, () => load(true));
+      undoToast(data.deleted ? `${medText(log.medicine_name, log.medicine_id)} deleted` : `Removed from ${supplierName(sid)}'s list`, data.undo, () => load(true));
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
     }
@@ -716,8 +718,8 @@ export default function AdminHome() {
       replaceLog(data);
       if ((data.category || "") !== (cat || "")) {
         const kept = CATEGORIES.find((c) => c.id === data.category)?.label;
-        toast.info(`${log.medicine_name} stays in ${kept} — ${data.suppliers?.[0]?.name || "its supplier"} doesn't deal in ${label}. Change "Deals in" in the Supplier Database if needed.`);
-      } else undoToast(`${log.medicine_name} moved to ${label}`, data.undo, () => load(true));
+        toast.info(`${medText(log.medicine_name, log.medicine_id)} stays in ${kept} — ${data.suppliers?.[0]?.name || "its supplier"} doesn't deal in ${label}. Change "Deals in" in the Supplier Database if needed.`);
+      } else undoToast(`${medText(log.medicine_name, log.medicine_id)} moved to ${label}`, data.undo, () => load(true));
     } catch (err) {
       toast.error(formatApiError(err.response?.data?.detail));
       load(true);
@@ -915,7 +917,7 @@ export default function AdminHome() {
                 {tick}
                 <div className="min-w-0 flex-1">
                   <div data-testid={`item-name-${key}`} className="text-base font-medium leading-snug [overflow-wrap:anywhere] line-through decoration-[#5B6F6B] text-[#5B6F6B]">
-                    {log.medicine_name}
+                    <MedName name={log.medicine_name} id={log.medicine_id} />
                   </div>
                   <div className="mt-0.5 text-[0.8125rem] text-[#5B6F6B]">
                     {crossed ? (
@@ -939,7 +941,7 @@ export default function AdminHome() {
                       </span>
                     ) : null}
                     <div data-testid={`item-name-${key}`} className="text-[1.1875rem] font-semibold leading-snug text-[#1A2E2C] [overflow-wrap:anywhere]">
-                      {log.medicine_name}
+                      <MedName name={log.medicine_name} id={log.medicine_id} />
                     </div>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5">
                       <SectionSwitch id={log.category} onChange={(cat) => changeSection(log, cat)} testid={`-${key}`} />
@@ -1194,7 +1196,7 @@ export default function AdminHome() {
                 <li key={l.id}>
                   <button type="button" onClick={() => showCard(l)} data-testid={`board-found-${l.id}`}
                     className="w-full text-left px-4 py-3 hover:bg-[#F5FAF9]">
-                    <div className="text-[1.0625rem] font-medium text-[#1A2E2C] [overflow-wrap:anywhere]">{l.medicine_name}</div>
+                    <div className="text-[1.0625rem] font-medium text-[#1A2E2C] [overflow-wrap:anywhere]"><MedName name={l.medicine_name} id={l.medicine_id} /></div>
                     <div className="mt-1 flex flex-wrap items-center gap-1.5 text-sm">
                       {(l.suppliers || []).length === 0 && <span className="px-2.5 py-0.5 rounded-full bg-[#F7E9E4] text-[#B04A3A]">Not in any supplier list</span>}
                       {(l.suppliers || []).map((sp) => (
@@ -1244,7 +1246,7 @@ export default function AdminHome() {
                   <tr key={l.id} className="border-t border-[#D9E6E3]" data-testid={`list-row-${l.id}`}
                     onDoubleClick={editOnDoubleClick(() => openEdit(l))}>
                     <td className="px-4 py-3">
-                      <div className="font-medium text-[#1A2E2C]">{l.medicine_name}</div>
+                      <div className="font-medium text-[#1A2E2C]"><MedName name={l.medicine_name} id={l.medicine_id} /></div>
                       {l.company && <div className="text-xs text-[#5B6F6B]">{l.company}</div>}
                       <div className="flex items-center gap-1.5 mt-1">
                         <SectionSwitch id={l.category} onChange={(cat) => changeSection(l, cat)} testid={`-list-${l.id}`} />

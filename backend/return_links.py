@@ -110,6 +110,11 @@ a{{display:block;text-align:center;text-decoration:none;font-weight:600;padding:
         **SAFE, "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"})
 
 
+def name_and_form(r: dict) -> tuple:
+    """Copies of lists printed before forms were apart have only the full name."""
+    return (r["med_title"], r.get("med_form") or "") if r.get("med_title") else (r.get("medicine_name") or "", "")
+
+
 def excel(copy: dict, days: list) -> bytes:
     from openpyxl import Workbook
     from openpyxl.styles import Font
@@ -118,10 +123,10 @@ def excel(copy: dict, days: list) -> bytes:
     sheet.title = "Return List"
     dated = any(day for day, _ in days)
     out = [["Date noted"] if dated else []]
-    out[0] += ["Quantity", "Item Name", "MRP"]
+    out[0] += ["Quantity", "Item Name", "Form", "MRP"]
     for day, group in days:
         for r in group:
-            out.append(([day] if dated else []) + [r["quantity"], r["medicine_name"], r["mrp"]])
+            out.append(([day] if dated else []) + [r["quantity"], *name_and_form(r), r["mrp"]])
     for y, line in enumerate(out, 1):
         for x, value in enumerate(line, 1):
             c = sheet.cell(y, x)
@@ -136,7 +141,7 @@ def excel(copy: dict, days: list) -> bytes:
                 c.data_type = "s"  # a name starting with "=" stays text, never a formula
             if y == 1:
                 c.font = Font(bold=True)
-    for letter, width in zip("ABCD", (18, 14, 44, 12) if dated else (14, 44, 12)):
+    for letter, width in zip("ABCDE", (18, 14, 40, 14, 12) if dated else (14, 40, 14, 12)):
         sheet.column_dimensions[letter].width = width
     sheet.freeze_panes = "A2"
     buf = io.BytesIO()

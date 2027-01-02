@@ -33,7 +33,8 @@ MED, SUP, WHO = "The medicine", "The supplier", "Name of the person who wrote it
 # file -> (table, what it is, {column: (kind, what it is, file it points to or None)})
 FILES = {
     "medicines": ("medicines", "Medicine database", {
-        "id": (ID, "The medicine's identifier", None), "name": (TEXT, "Name", None), "company": (TEXT, "Company", None),
+        "id": (ID, "The medicine's identifier", None), "name": (TEXT, "Full name, as Tally has it", None), "title": (TEXT, "Name without the form (empty: not split yet)", None),
+        "form": (TEXT, "Form: TAB, SYRUP...", None), "company": (TEXT, "Company", None),
         "default_supplier_id": (ID, "Usual supplier", "suppliers"),
         "default_manual": (YES_NO, "The usual supplier was chosen by hand", None),
         "pack": (TEXT, "Packing", None), "mrp": (PRICE, "MRP", None), "salt": (TEXT, "Salt", None),
@@ -151,6 +152,7 @@ LEFT_OUT = {
     "settings": "holds keys and passwords of connected services", "return_links": SECRET, "supplier_links": SECRET, "return_qr_lists": INSIDE,
     "logs.client_id": INSIDE, "logs.noted_at": INSIDE, "logs.noted_at_phone": INSIDE, "logs.sent_at_phone": INSIDE,
     "activity": "free text about people and logins; " + COPY, "deleted_logs": "deleted records; " + COPY, "deleted_medicines": "deleted records; " + COPY,
+    "form_moved": INSIDE,
     "undo_rows": INSIDE, "done_changes": INSIDE, "money_conflicts": INSIDE, "desk_suppliers": INSIDE, "med_version": INSIDE,
     "schema_migrations": INSIDE, "sqlite_sequence": INSIDE, "hq_shops": INSIDE, "tally_choice": INSIDE, "tally_companies": INSIDE,
     "tally_counted": INSIDE, "tally_jobs": "messages to Tally; " + COPY,

@@ -7,6 +7,10 @@ import { searchMedicines, refreshMedicines } from "../lib/medIndex";
 import { enoughForNear, withNear } from "../lib/suggest";
 import { rememberHeard } from "../lib/heard";
 import { loginNumber } from "../lib/savedCopy";
+import { splitName } from "../lib/medForm";
+import { useNameForm } from "../lib/useNameForm";
+import { MedParts } from "./MedName";
+import FormInput from "./FormInput";
 
 // Answers already fetched: going back (backspace) or typing the same thing again is instant.
 // Kept only briefly, and forgotten after any save, so a medicine added a moment ago
@@ -38,6 +42,10 @@ api.interceptors.response.use((res) => {
   return res;
 });
 
+/**
+ * The name box with its suggestions, and the small Form box beside it. value / onChange / onSelect carry the full
+ * name ("ROSUVAS-10MG (10TAB)", or "Rosuvas 10 TAB" when typed): that is what everything recognises a medicine by.
+ */
 export default function MedicineAutocomplete({
   value, onChange, onSelect, testid = "medicine-input",
   placeholder = "Start typing a medicine or company…", compact = false, autoFocus = false,
@@ -48,6 +56,8 @@ export default function MedicineAutocomplete({
   enterKeyHint,
   chosen = null, // the name already chosen some other way (said by voice): the list stays closed for it
 }) {
+  const { box, put, moveForm } = useNameForm(value, onChange);
+  const inForm = useRef(false); // typing in the Form box: the list stays closed
   const [suggestions, setSuggestions] = useState([]);
   const [shown, setShown] = useState(40); // rows drawn so far (more while scrolling): typing stays smooth on phones
   useEffect(() => { refreshMedicines(); }, []); // the medicine list on this device, for instant suggestions
@@ -78,7 +88,7 @@ export default function MedicineAutocomplete({
     picked.current = null;
     const key = (returns ? "r:" : "") + value.trim().toLowerCase();
     // Names that only sound or are spelt nearly like it are never highlighted by themselves (-1): Enter must not take one
-    const show = (data) => { setSuggestions(data); setOpen(true); setHighlight(data[0]?.near ? -1 : 0); setShown(40); };
+    const show = (data) => { setSuggestions(data); setOpen(!inForm.current); setHighlight(data[0]?.near ? -1 : 0); setShown(40); };
     const hit = cached(key);
     if (hit) { show(hit); return; }
     // Instant: searched on this device. The server is asked too only for what it adds:
@@ -100,7 +110,7 @@ export default function MedicineAutocomplete({
         remember(key, data);
         if (!cancel) {
           setSuggestions(data);
-          setOpen(true);
+          setOpen(!inForm.current);
           const at = data.findIndex((m) => m.id === pointed.current); // the one the arrow keys are on stays chosen
           setHighlight(at >= 0 ? at : data[0]?.near ? -1 : 0);
           if (!local) setShown(40);
@@ -122,7 +132,7 @@ export default function MedicineAutocomplete({
 
   const pick = ({ near, ...s }) => {
     picked.current = s.name;
-    if (near) { rememberHeard(value, s.name); forgetSuggestions(); } // heard like this again: this one first
+    if (near) { rememberHeard(splitName(value).title, s.name); forgetSuggestions(); } // heard like this again: this one first
     onSelect(s);
     setOpen(false);
     // Suggestions found on this device have no MRP or packing: get them for the chosen medicine
@@ -149,7 +159,7 @@ export default function MedicineAutocomplete({
     }
     if (data.length && !data[0].near) pick(data[0]);
     else if (data.length && asking !== value) { setSuggestions(data); setHighlight(-1); setOpen(true); setAsking(value); }
-    else onEnter(typed);
+    else onEnter(moveForm());
   };
 
   const handleKey = (e) => {
@@ -179,22 +189,38 @@ export default function MedicineAutocomplete({
 
   return (
     <div ref={wrapRef} className="relative">
+      <div className="flex gap-1.5">
       <input
         data-testid={testid}
+        data-shown={box.title}
         autoFocus={autoFocus}
         type="text"
         enterKeyHint={enterKeyHint || (onEnter ? "next" : undefined)}
         data-step={step}
-        value={value}
-        onChange={(e) => onChange(capFirst(e.target.value))} // first letter capital on its own
+        value={box.title}
+        onChange={(e) => put(capFirst(e.target.value), box.form)} // first letter capital on its own
+        onBlur={() => { if (picked.current !== value) moveForm(); }}
         onFocus={() => { picked.current = null; if (value) setOpen(suggestions.length > 0); }} // back in the box (Esc/Backspace): Enter picks again
         onKeyDown={handleKey}
         placeholder={placeholder}
-        className={`w-full bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40 focus:border-[#0F766E] ${
+        className={`flex-1 w-full min-w-0 bg-white border border-[#D9E6E3] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40 focus:border-[#0F766E] ${
           compact ? "px-4 py-2.5 text-[0.9375rem] rounded-xl" : "px-5 py-4 text-lg rounded-2xl"
         }`}
         autoComplete="off"
       />
+      <FormInput value={box.form} onChange={(f) => put(box.title, f)} data-testid={`${testid}-form`}
+        onFocus={() => { inForm.current = true; setOpen(false); }}
+        onBlurCapture={() => { inForm.current = false; }}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter") return;
+          const next = step && [...(e.currentTarget.form?.querySelectorAll("[data-step]") || [])].find((x) => Number(x.dataset.step) > Number(step));
+          if (!next && !onEnter) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (next) next.focus(); else if (value.trim()) enterNow();
+        }}
+        className={compact ? "w-[5.25rem] shrink-0 px-2 py-2.5 text-[0.8125rem] rounded-xl" : "w-[5.5rem] shrink-0 px-2.5 py-4 text-sm rounded-2xl"} />
+      </div>
       {open && suggestions.length > 0 && (
         <ul
           ref={listRef}
@@ -222,7 +248,7 @@ export default function MedicineAutocomplete({
               onMouseEnter={() => { if (!s.near) { setHighlight(i); pointed.current = s.id; } }} // a mouse resting there must not make Enter take a sound-alike
             >
               <div className="min-w-0">
-                <div className="font-medium text-[#1A2E2C]">{s.name}</div>
+                <div className="font-medium text-[#1A2E2C]"><MedParts m={s} /></div>
                 {s.company && <div className="text-xs text-[#5B6F6B] mt-0.5">{s.company}</div>}
               </div>
               {(s.pack || s.last_mrp) && (

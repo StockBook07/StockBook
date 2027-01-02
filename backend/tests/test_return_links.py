@@ -63,7 +63,7 @@ def test_qr_opens_only_that_list(tmp_path, monkeypatch):
         assert "Return List — GARG" in page and "Stockbook" not in page and "SECRET OTHER" not in page and "CHANGED LATER" not in page
         assert set(re.findall(r'<a [^>]*href="([^"]+)"', page)) == {f"{at}/pdf", f"{at}/docx", f"{at}/xlsx"}
         sheet = load_workbook(io.BytesIO(c.get(f"{at}/xlsx").content)).active
-        assert [[x.value for x in line] for line in sheet.iter_rows()] == [["Quantity", "Item Name", "MRP"], ["2", "CROCIN <b>&", 9], ["2", "=1+1", 9]]
+        assert [[x.value for x in line] for line in sheet.iter_rows()] == [["Quantity", "Item Name", "Form", "MRP"], ["2", "CROCIN <b>&", None, 9], ["2", "=1+1", None, 9]]
         assert sheet["B3"].data_type == "s"
         assert c.get(f"{at}/exe").status_code == 404
 

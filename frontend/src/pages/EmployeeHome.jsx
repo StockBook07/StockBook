@@ -25,6 +25,7 @@ import CompanyInput from "../components/CompanyInput";
 import Substitutes from "../components/Substitutes";
 import { editOnDoubleClick } from "../lib/dblclick";
 import { useFindParam } from "../lib/findParam";
+import MedName from "../components/MedName";
 
 // One section of the employee screen: Ethical / Generic / Ayurvedic / Veterinary / Homeopathic / Surgical / Milk & Cereals
 function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onScan, onToggleUrgent, onEdit, backTo }) {
@@ -72,7 +73,7 @@ function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onS
         {waiting.map((w, i) => (
           <li key={`w${i}`} data-testid="waiting-log" className="flex items-center justify-between gap-2 border border-dashed border-[#B7CBC7] rounded-xl px-3 py-2.5 bg-[#F5FAF9]">
             <div className="min-w-0">
-              <div className="font-medium text-[#1A2E2C] text-sm leading-snug break-words">{w.body.medicine_name}</div>
+              <div className="font-medium text-[#1A2E2C] text-sm leading-snug break-words"><MedName name={w.body.medicine_name} id={w.body.medicine_id} /></div>
               <div className="text-xs text-[#5B6F6B] mt-0.5">Qty left: {w.body.quantity || "—"}{w.photo_lost ? " · photo not saved" : ""}</div>
             </div>
             <span className="inline-flex items-center gap-1 text-[0.625rem] text-[#8A6D3B] shrink-0" title="Saved on this phone. It will be sent when the internet is back.">
@@ -90,7 +91,7 @@ function CategoryColumn({ cat, logs, waiting, onPick, onRemove, onViewPhoto, onS
             <div className="min-w-0">
               <div className="font-medium text-[#1A2E2C] text-sm leading-snug break-words">
                 {l.urgent && urgentOn ? <span className="inline-block mr-1.5 px-1.5 py-0.5 rounded bg-[#B04A3A] text-white text-[0.5625rem] font-bold uppercase tracking-wider align-middle">Urgent</span> : null}
-                {l.medicine_name}
+                <MedName name={l.medicine_name} id={l.medicine_id} />
               </div>
               <div className="text-xs text-[#5B6F6B] mt-0.5">
                 Qty left: <span className="text-[#1A2E2C]">{l.quantity || "—"}</span>
@@ -346,7 +347,7 @@ export default function EmployeeHome() {
                 return (
                   <li key={l.id} className="flex items-center gap-3 px-4 py-3" data-testid={`found-${l.id}`}>
                     <button type="button" onClick={() => showInList(l)} className="min-w-0 flex-1 text-left">
-                      <div className="font-medium text-[#1A2E2C] leading-snug break-words">{l.medicine_name}</div>
+                      <div className="font-medium text-[#1A2E2C] leading-snug break-words"><MedName name={l.medicine_name} id={l.medicine_id} /></div>
                       <div className="mt-0.5 text-xs text-[#5B6F6B] flex flex-wrap items-center gap-x-1.5 gap-y-1">
                         <span className="px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: c.bg, color: c.color }}>{c.label}</span>
                         <span>Qty left: <span className="text-[#1A2E2C]">{l.quantity || "—"}</span></span>
@@ -363,7 +364,7 @@ export default function EmployeeHome() {
               {foundWaiting.map((w, i) => (
                 <li key={`fw${i}`} className="flex items-center gap-3 px-4 py-3">
                   <div className="min-w-0 flex-1">
-                    <div className="font-medium text-[#1A2E2C] leading-snug break-words">{w.body.medicine_name}</div>
+                    <div className="font-medium text-[#1A2E2C] leading-snug break-words"><MedName name={w.body.medicine_name} id={w.body.medicine_id} /></div>
                     <div className="mt-0.5 text-xs text-[#8A6D3B] inline-flex items-center gap-1"><CloudOff size={12} /> Saved on this phone, waiting for the internet</div>
                   </div>
                 </li>

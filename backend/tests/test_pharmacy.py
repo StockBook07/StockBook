@@ -224,10 +224,10 @@ def test_names_for_phone_search_and_quiet_agent(tmp_path, monkeypatch):
         sid = c.post("/api/suppliers", json={"name": "Kishoram Agencies"}, headers=a).json()["id"]
         c.post("/api/medicines", json={"name": "Dolo 650", "company": "Micro", "default_supplier_id": sid}, headers=a)
         full = c.get("/api/medicines/names", headers=a).json()
-        assert full["items"][0][1:] == ["Dolo 650", "Micro", sid]
+        assert full["items"][0][1:] == ["Dolo 650", "Micro", sid, 1]
         assert c.get("/api/medicines/names", params={"v": full["v"]}, headers=a).json() == {"v": full["v"], "same": True}
         emp = c.get("/api/medicines/names", headers=e).json()
-        assert emp["items"][0][1:] == ["Dolo 650", "Micro"] and emp["v"] != full["v"]  # employees never get supplier info
+        assert emp["items"][0][1:] == ["Dolo 650", "Micro", None, 1] and emp["v"] != full["v"]  # employees never get supplier info
         c.post("/api/medicines", json={"name": "Pan 40"}, headers=a)
         assert "items" in c.get("/api/medicines/names", params={"v": full["v"]}, headers=a).json()
         # The Tally computer checking in doesn't make every screen fetch its lists again

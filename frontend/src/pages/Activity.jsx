@@ -9,6 +9,8 @@ import { CategoryBadge } from "../lib/categories";
 import { smartMatch } from "../lib/search";
 import { useFeatures } from "../lib/features";
 import { askConfirm } from "../components/ConfirmDialog";
+import MedName from "../components/MedName";
+import { medText } from "../lib/medIndex";
 
 const box = "h-4 w-4 accent-[#B04A3A] cursor-pointer align-middle";
 
@@ -187,7 +189,7 @@ function Trash() {
   const restore = async (it) => {
     try {
       const { data } = await api.post(`/trash/${it.id}/restore`);
-      toast.success(`${it.medicine_name} is back${data.date ? ` (on ${data.date})` : ""}`);
+      toast.success(`${medText(it.medicine_name, it.medicine_id)} is back${data.date ? ` (on ${data.date})` : ""}`);
       setItems((p) => p.filter((x) => x.id !== it.id));
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
@@ -232,7 +234,7 @@ function Trash() {
                     aria-label="Select" data-testid={`trash-tick-${it.id}`} /></td>
                   <td className="px-4 py-2.5">
                     <div className="font-medium text-[#1A2E2C]">
-                      {it.urgent && urgentOn ? <AlertTriangle size={13} className="inline text-[#B04A3A] mr-1 -mt-0.5" /> : null}{it.medicine_name}
+                      {it.urgent && urgentOn ? <AlertTriangle size={13} className="inline text-[#B04A3A] mr-1 -mt-0.5" /> : null}<MedName name={it.medicine_name} id={it.medicine_id} />
                     </div>
                     {it.category && <div className="mt-1"><CategoryBadge id={it.category} /></div>}
                   </td>

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { Check, RefreshCw, Search, X } from "lucide-react";
 import { api, formatApiError } from "../lib/api";
+import { FormBadge } from "../components/MedName";
 
 /** What a supplier sees from their link (no login): today's medicines the shop needs; tick what you can bring. */
 export default function SupplierLinkPage() {
@@ -32,7 +33,7 @@ export default function SupplierLinkPage() {
   const shown = useMemo(() => {
     if (!data) return [];
     const w = q.trim().toLowerCase();
-    return w ? data.items.filter((x) => `${x.name} ${x.company}`.toLowerCase().includes(w)) : data.items;
+    return w ? data.items.filter((x) => `${x.name} ${x.form || ""} ${x.company}`.toLowerCase().includes(w)) : data.items;
   }, [data, q]);
   const ticked = data ? data.items.filter((x) => x.mine).length : 0;
   const yours = shown.filter((x) => x.your_list);
@@ -58,7 +59,7 @@ export default function SupplierLinkPage() {
           {it.mine && <Check size={16} />}
         </span>
         <span className="flex-1 min-w-0">
-          <span className="block text-[1.0625rem] font-semibold text-[#1A2E2C] [overflow-wrap:anywhere]">{it.name}</span>
+          <span className="block text-[1.0625rem] font-semibold text-[#1A2E2C] [overflow-wrap:anywhere]">{it.name}<FormBadge form={it.form} /></span>
           <span className="block text-sm text-[#5B6F6B]">{[it.company, it.required && `Need: ${it.required}`].filter(Boolean).join(" · ")}</span>
         </span>
         <span className={`text-xs font-medium ${it.mine ? "text-[#1F6B3B]" : "text-[#5B6F6B]"}`}>{it.mine ? "Can bring" : "Tap if you have it"}</span>

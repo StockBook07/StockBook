@@ -25,6 +25,7 @@ SHOP_LINKS = (
     Link("medicine_suppliers", "medicine_id", "medicines"),
     Link("medicine_suppliers", "supplier_id", "suppliers"),
     Link("medicine_mrps", "medicine_id", "medicines"),
+    Link("form_moved", "medicine_id", "medicines"),
     Link("supplier_aliases", "supplier_id", "suppliers"),
     Link("logs", "supplier_id", "suppliers"),
     Link("logs", "ordered_supplier_id", "suppliers"),

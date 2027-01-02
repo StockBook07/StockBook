@@ -5,6 +5,7 @@ The admin checks the list, and only what they approved is sent to /medicines/cha
 as one Activity that can be undone.
 """
 import json
+import med_form
 import money
 import re
 import secrets
@@ -198,6 +199,8 @@ def make_router(d) -> APIRouter:
             conn.execute("DELETE FROM deleted_medicines WHERE name_key = ?", (d["name_key"](name),))  # wanted again
         conn.execute("UPDATE medicines SET name = ?, company = ? WHERE id = ?",
                      (name, d["clean_company"](it.company) if it.company.strip() else m["company"], m["id"]))
+        if name != m["name"]:
+            med_form.split_new(conn, m["id"], again=True)
 
     def _make_default(conn, m, sid: str):
         """The old default supplier stays under "Also available from"; items on today's board follow."""
@@ -298,6 +301,7 @@ def make_router(d) -> APIRouter:
                 conn.execute("DELETE FROM deleted_medicines WHERE name_key = ?", (d["name_key"](name),))  # wanted again
                 conn.execute("INSERT INTO medicines (id, name, company, default_supplier_id, default_manual) VALUES (?, ?, ?, ?, ?)",
                              (mid, name, d["clean_company"](it.company), sid, 1 if sid else 0))
+                med_form.split_new(conn, mid)
                 d["remember_price"](conn, mid, mrp, it.pack, admin, "Challan photo")
             d["link_supplier"](conn, mid, sid)
         _learn(conn, p.items)
