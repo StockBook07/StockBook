@@ -76,7 +76,7 @@ def test_added_renamed_and_deleted_show_at_once(tmp_path, monkeypatch):
         mid = c.post("/api/medicines", json={"name": "BETADINE OINTMENT"}, headers=a).json()["id"]
         assert names("betadine") == ["BETADINE OINTMENT"] and names("betadien") == ["BETADINE OINTMENT"]
         with server.open_db() as conn:
-            conn.execute("UPDATE medicines SET name = 'SOFRAMYCIN CREAM' WHERE id = ?", (mid,))
+            conn.execute("UPDATE medicines SET name = 'SOFRAMYCIN CREAM', title = 'SOFRAMYCIN', form = 'CREAM' WHERE id = ?", (mid,))
         assert names("betadine") == [] and names("soframycin") == ["SOFRAMYCIN CREAM"] and names("soframicyn") == ["SOFRAMYCIN CREAM"]
         with server.open_db() as conn:
             conn.execute("DELETE FROM medicines WHERE id = ?", (mid,))

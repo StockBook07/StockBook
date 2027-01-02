@@ -29,6 +29,8 @@ import ReturnLinksSheet from "../components/ReturnLinksSheet";
 import { lineProblem, lineTotal, typedCount } from "../lib/money";
 import { useVoiceBoxes } from "../lib/useVoiceBoxes";
 import { groupReturns, NO_SUPPLIER } from "../lib/returnGroups";
+import MedName from "../components/MedName";
+import { medText } from "../lib/medIndex";
 
 const emptyForm = { supplier_name: "", medicine_id: null, medicine_name: "", company: "", quantity: "", mrp: "", pack: "" };
 
@@ -138,7 +140,7 @@ function ReturnAddForm({ isAdmin, suppliers, onAdded }) {
       forgetReturnSuggestions();
       setNewList(false);
       if (data) onAdded(data, newList);
-      if (data) toast.success(isAdmin ? `Added to ${data.supplier_name || "the list"}` : `${data.medicine_name} added to List ${data.list_no}`);
+      if (data) toast.success(isAdmin ? `Added to ${data.supplier_name || "the list"}` : `${medText(data.medicine_name, data.medicine_id)} added to List ${data.list_no}`);
       // Keep the supplier: usually several items go back to the same party
       setForm({ ...emptyForm, supplier_name: data?.supplier_name || form.supplier_name });
       setFormKey((k) => k + 1);
@@ -364,7 +366,7 @@ export default function ReturnsPage() {
       const { data } = await api.delete(`/returns/${r.id}`, { seen: seenOf(r, "status", ...RETURN_SEEN) });
       setItems((p) => p.filter((x) => x.id !== r.id));
       load(true);
-      toast.success(`${r.medicine_name} removed`, {
+      toast.success(`${medText(r.medicine_name, r.medicine_id)} removed`, {
         duration: 8000,
         action: { label: "Undo", onClick: async () => { await api.post("/returns/status", { ids: [r.id], status: data.previous || "pending" }); load(); } },
       });
@@ -552,7 +554,7 @@ export default function ReturnsPage() {
               onDoubleClick={tab === "pending" && canChange(r) ? editOnDoubleClick(() => { const [qty, pack] = splitQty(r.quantity); setEditing({ ...r, seen: seenOf(r, ...RETURN_SEEN), quantity: qty, pack }); }) : undefined}>
               <td className="px-4 py-2 text-[#1A2E2C] whitespace-nowrap">{r.quantity || "—"}</td>
               <td className="px-2 py-2">
-                <div className="font-medium text-[#1A2E2C] [overflow-wrap:anywhere]">{r.medicine_name}</div>
+                <div className="font-medium text-[#1A2E2C] [overflow-wrap:anywhere]"><MedName name={r.medicine_name} id={r.medicine_id} /></div>
                 {r.company && <div className="text-xs text-[#5B6F6B] [overflow-wrap:anywhere]">{r.company}</div>}
                 <div className="text-[0.6875rem] text-[#8BA09B]">
                   by {r.added_by_name}{tab === "returned" && r.returned_at ? ` · returned ${new Date(r.returned_at).toLocaleDateString()}` : ""}
@@ -584,7 +586,7 @@ export default function ReturnsPage() {
           onAdded={(data) => {
             setReveal(data.id);
             setItems((p) => [...p, data]);
-            toast.success(`${data.medicine_name} added to ${isAdmin ? data.supplier_name || "the list" : `List ${data.list_no}`}`);
+            toast.success(`${medText(data.medicine_name, data.medicine_id)} added to ${isAdmin ? data.supplier_name || "the list" : `List ${data.list_no}`}`);
           }} />
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 rounded-b-2xl border-t border-[#D9E6E3] bg-[#EAF3F1]/50">
@@ -630,7 +632,7 @@ export default function ReturnsPage() {
                   <button type="button" onClick={() => showRow(f)} data-testid={`returns-found-${r.id}`}
                     className="w-full text-left flex items-start gap-3 px-4 py-2.5 hover:bg-[#F5FAF9]">
                     <div className="min-w-0 flex-1">
-                      <div className="font-medium text-[#1A2E2C] [overflow-wrap:anywhere]">{r.medicine_name}</div>
+                      <div className="font-medium text-[#1A2E2C] [overflow-wrap:anywhere]"><MedName name={r.medicine_name} id={r.medicine_id} /></div>
                       <div className="text-xs text-[#5B6F6B] mt-0.5">
                         {r.quantity || "—"}{r.mrp ? ` · MRP ${r.mrp}` : ""}{r.created_at ? ` · ${new Date(r.created_at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : ""}{r.added_by_name ? ` · by ${r.added_by_name}` : ""}
                       </div>

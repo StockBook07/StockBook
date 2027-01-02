@@ -24,6 +24,7 @@ import time
 from datetime import datetime, timezone
 from typing import Callable, List, NamedTuple, Optional
 
+import med_forms
 import tally_choice
 
 logger = logging.getLogger("stockbook.migrations")
@@ -113,6 +114,17 @@ def _change_details(conn: sqlite3.Connection):
                  "by_id TEXT NOT NULL, by_name TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (record, field))")
 
 
+def _medicine_form(conn: sqlite3.Connection):
+    """The form (TAB, SYRUP...) apart from the name, see med_form.py. Medicines already here keep NULL: not split yet.
+    The search list on the phones is renewed when one changes too."""
+    add_column(conn, "medicines", "title", "TEXT")
+    add_column(conn, "medicines", "form", "TEXT")
+    conn.execute(med_forms.TABLE)
+    conn.execute("DROP TRIGGER IF EXISTS med_version_u")
+    conn.execute("CREATE TRIGGER med_version_u AFTER UPDATE OF name, company, default_supplier_id, title, form, pack ON medicines "
+                 "BEGIN UPDATE med_version SET n = n + 1; END")
+
+
 STEPS: List[Step] = [
     Step(1, "baseline", _baseline),
     Step(2, "entry_times", _entry_times, tuple(("logs", c) for c, _ in LOG_TIME_COLUMNS)),
@@ -121,6 +133,7 @@ STEPS: List[Step] = [
     Step(5, "tally_choice", _tally_choice, (("tally_bills", "company"), ("tally_bills", "gone_at"), ("tally_choice", "state"), ("tally_counted", "key"))),
     Step(6, "change_details", _change_details, (("done_changes", "user_id"), ("done_changes", "action"),
                                                 ("done_changes", "body_hash"), ("money_conflicts", "record"))),
+    Step(7, "medicine_form", _medicine_form, (("medicines", "title"), ("medicines", "form"), ("form_moved", "medicine_id"))),
 ]
 LATEST = STEPS[-1].version
 

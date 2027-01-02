@@ -11,6 +11,7 @@ jest.mock("../lib/offlineQueue", () => ({
   othersWaiting: () => 0, unknownOwner: () => 0, recentlySent: () => [], reviewUnknown: () => [],
 }));
 jest.mock("../lib/savedCopy", () => ({ isShowingSaved: () => mockSaved }));
+jest.mock("../lib/medIndex", () => ({ medText: (name) => name || "" }));
 jest.mock("../lib/keyboard", () => ({ useKeyboardOpen: () => false }));
 jest.mock("../context/AuthContext", () => ({ useAuth: () => ({ user: mockUser }) }));
 const mockUser = { id: "u1", role: "employee" };

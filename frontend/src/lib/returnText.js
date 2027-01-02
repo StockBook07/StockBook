@@ -1,3 +1,5 @@
+import { medText } from "./medIndex";
+
 const KEY = "stockbook-returns-dates";
 
 /** Should a printed / shared return list show the day each item was noted? Remembered on this device; off at first. */
@@ -24,7 +26,7 @@ export function dayLabel(k) {
 /** The list as a message (Copy, WhatsApp): heading, party in bold, then "qty  item  mrp" per line.
  * showDates: the items under the day they were noted; otherwise only today's date at the top. */
 export function returnText(supplier, items, showDates = false, today = new Date()) {
-  const line = (r) => [r.quantity, r.medicine_name, r.mrp].filter((x) => String(x || "").trim()).join("  ");
+  const line = (r) => [r.quantity, medText(r.medicine_name, r.medicine_id), r.mrp].filter((x) => String(x || "").trim()).join("  ");
   const lines = ["Return List", `*${supplier}*`];
   const days = byDay(items);
   if (showDates) days.forEach(([day, rows]) => lines.push("", `*${dayLabel(day)}*`, ...rows.map(line)));

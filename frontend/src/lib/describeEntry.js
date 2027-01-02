@@ -1,9 +1,10 @@
 import { rupees } from "./money";
+import { medText } from "./medIndex";
 
 /** One line for an entry that waits on this phone (or was refused): what it is about. */
 export function describeEntry(e) {
   if (e.body) {
-    const name = e.body.medicine_name || "Note";
+    const name = medText(e.body.medicine_name) || "Note";
     if (e.log_id) return `Photo of ${name}`;
     return `${name}${e.body.quantity ? ` · left ${e.body.quantity}` : ""}${e.photo || e.photo_kept ? " · with photo" : ""}`;
   }
@@ -12,9 +13,9 @@ export function describeEntry(e) {
   const url = a.url || "";
   if (url === "/credit/entries") return `${d.kind === "got" ? "Payment" : "Credit"} of ₹${rupees(d.amount)} · ${e.about || "customer"}`;
   if (url === "/credit/customers") return `New credit customer ${d.name}${d.amount ? ` · owes ₹${rupees(d.amount)}` : ""}`;
-  if (url === "/customer-orders") return `Customer order · ${d.medicine_name} for ${d.customer}`;
-  if (url === "/returns") return `Return · ${d.medicine_name}${d.quantity ? ` · ${d.quantity}` : ""}`;
-  const name = e.about || d.medicine_name;
+  if (url === "/customer-orders") return `Customer order · ${medText(d.medicine_name)} for ${d.customer}`;
+  if (url === "/returns") return `Return · ${medText(d.medicine_name)}${d.quantity ? ` · ${d.quantity}` : ""}`;
+  const name = e.about || medText(d.medicine_name);
   const what = (text) => (name ? `${name} · ${text.toLowerCase()}` : text);
   if (url.startsWith("/customer-orders/") && d.status) return what(`Mark as ${d.status}`);
   if (url.startsWith("/customer-orders/") && d.told) return what("Told the customer");

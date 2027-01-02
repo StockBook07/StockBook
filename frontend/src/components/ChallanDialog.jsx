@@ -8,6 +8,9 @@ import { companyAndPack } from "../lib/challan/challanParse";
 import { keepDraft, removeChallan, stillPending } from "../lib/challan/pending";
 import { quickUndoToast } from "../lib/undo";
 import SupplierPicker from "./SupplierPicker";
+import MedName from "./MedName";
+import NameForm from "./NameForm";
+import { medText } from "../lib/medIndex";
 
 const field = "w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-[#D9E6E3] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30";
 const option = "px-2.5 py-1 rounded-full border border-[#D9E6E3] bg-white text-[#1A2E2C]";
@@ -253,9 +256,9 @@ export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, 
                         <input type="checkbox" checked={r.include} onChange={(e) => set(r.key, { include: e.target.checked })} aria-label={`Save ${label}`} className="mt-1.5 w-5 h-5 accent-[#0F766E] shrink-0" />
                         <div className="flex-1 min-w-0">
                           {r.strip && <img src={r.strip} alt="This line on the challan" className="mb-2 max-h-14 max-w-full rounded border border-[#D9E6E3] bg-white" />}
-                          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-[minmax(0,1fr)_8rem_5rem_6.5rem]">
-                            <input value={r.name} onChange={(e) => set(r.key, { name: e.target.value, match: null, near: [], twin: false, replace: false, makeDefault: false, check: r.check.filter((c) => c !== "name") })} onBlur={() => lookAgain(r)}
-                              placeholder="Medicine name" aria-label="Medicine name" className={`${field} col-span-2 sm:col-span-1 font-medium ${r.check.includes("name") ? "border-[#C98A1B]" : ""}`} data-testid="challan-name" />
+                          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-[minmax(0,1fr)_7.5rem_4.5rem_6rem]">
+                            <NameForm value={r.name} onChange={(name) => set(r.key, { name, match: null, near: [], twin: false, replace: false, makeDefault: false, check: r.check.filter((c) => c !== "name") })} onDone={() => lookAgain(r)}
+                              placeholder="Medicine name" aria-label="Medicine name" wrapClassName="col-span-2 sm:col-span-1" formClassName="rounded-lg" className={`${field} font-medium ${r.check.includes("name") ? "border-[#C98A1B]" : ""}`} testid="challan-name" />
                             <CompanyInput value={r.company} onChange={(company) => set(r.key, { company })} aria-label={`Company of ${label}`} className={field} wrapClassName="col-span-2 sm:col-span-1 min-w-0" testid="challan-company" />
                             <input value={r.pack} onChange={(e) => set(r.key, { pack: e.target.value, check: r.check.filter((c) => c !== "pack") })} onBlur={() => splitPack(r)} placeholder="Packing" aria-label={`Packing of ${label}`} className={`${field} ${r.check.includes("pack") ? "border-[#C98A1B]" : ""}`} />
                             <input value={r.mrp} onChange={(e) => set(r.key, { mrp: e.target.value, check: r.check.filter((c) => c !== "mrp") })} inputMode="decimal" placeholder="MRP ₹" aria-label={`MRP of ${label}`}
@@ -269,11 +272,11 @@ export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, 
                           )}
                           {(!r.match || r.replace) && !!r.printed && r.company.toLowerCase() !== r.printed.toLowerCase() && <p className="mt-1 text-xs text-[#5B6F6B]">Company on the challan: {r.printed}</p>}
                           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-                            {r.match && !r.replace && <span className="inline-flex items-center gap-1 text-[#115E59]"><Check size={12} /> Already in list{r.match.name !== r.name ? `: ${r.match.name}` : ""}</span>}
+                            {r.match && !r.replace && <span className="inline-flex items-center gap-1 text-[#115E59]"><Check size={12} /> Already in list{r.match.name !== r.name && <>: <MedName name={r.match.name} id={r.match.id} /></>}</span>}
                             {r.match && !r.replace && r.match.name !== r.name.trim() && r.name.trim() && <button type="button" onClick={() => set(r.key, { replace: true })} className={option}>Replace with new</button>}
                             {r.match && r.replace && (
                               <span className="inline-flex flex-wrap items-center gap-1.5 font-medium text-[#1A2E2C]" data-testid="challan-replace">
-                                <span><s>{r.match.name}</s> → {r.name}</span>
+                                <span><s><MedName name={r.match.name} id={r.match.id} /></s> → <MedName name={r.name} /></span>
                                 <button type="button" onClick={() => set(r.key, { replace: false })} className={option}>Keep old</button>
                               </span>
                             )}
@@ -282,7 +285,7 @@ export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, 
                             {!r.match && r.name.trim() && !r.twin && <span className="text-[#0F766E]">New medicine</span>}
                             {!r.match && r.twin && (
                               <span className="inline-flex flex-wrap items-center gap-1.5 text-[#7A5A10]">
-                                Is this {r.near[0].name}?{r.near[0].default_supplier_name ? ` Assigned to ${r.near[0].default_supplier_name}.` : ""}
+                                Is this <MedName name={r.near[0].name} id={r.near[0].id} />?{r.near[0].default_supplier_name ? ` Assigned to ${r.near[0].default_supplier_name}.` : ""}
                                 <button type="button" onClick={() => set(r.key, { match: r.near[0] })} className="px-2.5 py-1 rounded-full bg-[#0F766E] text-white font-medium">Same medicine</button>
                                 <button type="button" onClick={() => set(r.key, { match: r.near[0], replace: true })} className={option}>Replace old with new</button>
                                 <button type="button" onClick={() => set(r.key, { twin: false, near: [] })} className="px-2.5 py-1 rounded-full border border-[#D9E6E3] bg-white text-[#1A2E2C]">Add as new</button>
@@ -291,7 +294,7 @@ export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, 
                             {!r.match && !r.twin && r.near.length > 0 && (
                               <span className="inline-flex flex-wrap items-center gap-1.5 text-[#5B6F6B]">
                                 Or already in list as
-                                {r.near.map((n) => <button key={n.id} type="button" onClick={() => set(r.key, { match: n })} className="px-2.5 py-1 rounded-full border border-[#0F766E] bg-white text-[#0F766E] font-medium">{n.name}</button>)}
+                                {r.near.map((n) => <button key={n.id} type="button" onClick={() => set(r.key, { match: n })} className="px-2.5 py-1 rounded-full border border-[#0F766E] bg-white text-[#0F766E] font-medium"><MedName name={n.name} id={n.id} /></button>)}
                               </span>
                             )}
                             {r.check.length > 0 && <span className="inline-flex items-center gap-1 text-[#B04A3A]"><AlertTriangle size={12} /> Not sure of the {r.check.map((c) => ({ name: "name", mrp: "MRP", pack: "packing" }[c])).join(" and ")}. Please check</span>}
@@ -323,7 +326,7 @@ export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, 
             {question && (
               <div role="alertdialog" aria-labelledby="challan-ask-title" className="px-4 sm:px-6 py-4 border-t-2 border-[#0F766E] bg-[#F5FAF9] shrink-0 max-h-[60vh] overflow-y-auto" data-testid="challan-company-ask">
                 <h3 id="challan-ask-title" className="font-serif text-lg text-[#1A2E2C]">Which company is {question.printed}?</h3>
-                <p className="mt-0.5 text-sm text-[#5B6F6B]">{question.rows.slice(0, 4).map((r) => r.name).join(", ")}{question.rows.length > 4 ? ` and ${question.rows.length - 4} more` : ""}</p>
+                <p className="mt-0.5 text-sm text-[#5B6F6B]">{question.rows.slice(0, 4).map((r) => medText(r.name)).join(", ")}{question.rows.length > 4 ? ` and ${question.rows.length - 4} more` : ""}</p>
                 <div className="mt-3 flex flex-wrap gap-2">
                   {question.options.map((c) => <button key={c} type="button" onClick={() => answer(c)} className="px-4 py-2 rounded-full bg-[#0F766E] text-white text-sm font-medium">{c}</button>)}
                 </div>

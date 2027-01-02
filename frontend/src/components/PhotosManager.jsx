@@ -3,6 +3,7 @@ import { api, formatApiError } from "../lib/api";
 import { askConfirm } from "./ConfirmDialog";
 import { toast } from "sonner";
 import { Trash2, ImageOff } from "lucide-react";
+import MedName from "./MedName";
 
 const kb = (n) => (n >= 2 ** 20 ? `${(n / 2 ** 20).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 const day = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
@@ -80,7 +81,7 @@ export default function PhotosManager({ onChanged }) {
               className="w-[18px] h-[18px] shrink-0 accent-[#0F766E]" />
             <Thumb file={p.file} />
             <div className="min-w-0 flex-1 text-sm">
-              <div className="font-medium text-[#1A2E2C] [overflow-wrap:anywhere]">{p.medicine_name || "Photo"}</div>
+              <div className="font-medium text-[#1A2E2C] [overflow-wrap:anywhere]">{p.medicine_name ? <MedName name={p.medicine_name} /> : "Photo"}</div>
               <div className="text-xs text-[#5B6F6B]">
                 {day(p.noted_at || p.at)}{p.added_by_name ? ` · by ${p.added_by_name}` : ""} · {kb(p.size)}
               </div>

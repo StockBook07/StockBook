@@ -7,6 +7,7 @@ import { Search, Check, AlertTriangle, History as HistoryIcon, BarChart3 } from 
 import { CategoryBadge, categoryById } from "../lib/categories";
 import DateField from "../components/DateField";
 import { useFeatures } from "../lib/features";
+import MedName from "../components/MedName";
 
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return iso(d); };
@@ -211,7 +212,7 @@ export default function HistoryPage() {
                         <td className="px-4 py-2.5 whitespace-nowrap text-[#5B6F6B]">{l.date}</td>
                         <td className="px-4 py-2.5">
                           <div className="font-medium text-[#1A2E2C]">
-                            {l.urgent && urgentOn ? <AlertTriangle size={13} className="inline text-[#B04A3A] mr-1 -mt-0.5" /> : null}{l.medicine_name}
+                            {l.urgent && urgentOn ? <AlertTriangle size={13} className="inline text-[#B04A3A] mr-1 -mt-0.5" /> : null}<MedName name={l.medicine_name} id={l.medicine_id} />
                           </div>
                           {l.category && <div className="mt-1"><CategoryBadge id={l.category} /></div>}
                         </td>

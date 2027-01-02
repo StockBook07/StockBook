@@ -5,6 +5,7 @@ import Sheet from "./Sheet";
 import SupplierPicker from "./SupplierPicker";
 import { api, formatApiError } from "../lib/api";
 import { AMOUNT_UNCLEAR, rupees, shortDate, typedAmount } from "../lib/money";
+import { medText } from "../lib/medIndex";
 
 /** The small line on a board card: cheapest known rate for this item. */
 export function BestRate({ rates, onOpen, testid }) {
@@ -59,7 +60,7 @@ export default function RatesSheet({ item, suppliers, listed = [], onClose, onAd
   const box = "px-3.5 py-2.5 rounded-xl border border-[#D9E6E3] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/30";
 
   return (
-    <Sheet open={!!item} onClose={onClose} title={`Rates · ${name}`} testid="rates-sheet">
+    <Sheet open={!!item} onClose={onClose} title={`Rates · ${medText(name, item?.medicine_id)}`} testid="rates-sheet">
       <p className="text-sm text-[#5B6F6B] -mt-2 mb-4">The last rate from each supplier, cheapest first. Rates come from Tally bills, or type a quote below.
         A scheme like 10+1 (one free with ten) makes each piece cheaper.</p>
       {!data ? <p className="text-sm text-[#5B6F6B]">Loading…</p> : data.rates.length === 0 ? (

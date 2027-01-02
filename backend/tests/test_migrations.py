@@ -25,6 +25,7 @@ def _old_db(path, n=50):
     # init_db makes these before the steps run
     c.execute("CREATE TABLE purchase_lines (bill_key TEXT NOT NULL, line INTEGER NOT NULL)")
     c.execute("CREATE TABLE tally_bills (key TEXT PRIMARY KEY, imported_at TEXT NOT NULL)")
+    c.execute("CREATE TABLE medicines (id TEXT PRIMARY KEY, name TEXT NOT NULL, company TEXT DEFAULT '', default_supplier_id TEXT, pack TEXT DEFAULT '')")
     c.executemany("INSERT INTO logs VALUES (?, ?, '2026-12-20', '2026-12-20T05:00:00+00:00')", [(str(i), f"Med {i}") for i in range(n)])
     c.commit()
     return c

@@ -17,6 +17,8 @@ import { CATEGORIES } from "../lib/categories";
 import { quickUndoToast } from "../lib/undo";
 import Sheet, { EmptyState } from "../components/Sheet";
 import { PageHeader, Card, Tabs, Field, input, primaryBtn, lightBtn, shortDate, todayStr } from "../components/PageBits";
+import MedName from "../components/MedName";
+import { medText } from "../lib/medIndex";
 
 const wa = (phone) => (phone && phone.length === 10 ? "91" + phone : phone || "");
 
@@ -75,7 +77,7 @@ function Orders() {
   useLiveRefresh(load);
   const change = async (o, body, msg) => {
     try {
-      const data = await sendOrKeep("patch", `/customer-orders/${o.id}`, body, undefined, { seen: seenOf(o, "status"), about: `${o.medicine_name} for ${o.customer}`, first: true });
+      const data = await sendOrKeep("patch", `/customer-orders/${o.id}`, body, undefined, { seen: seenOf(o, "status"), about: `${medText(o.medicine_name, o.medicine_id)} for ${o.customer}`, first: true });
       if (!data) { setItems((p) => p.map((x) => (x.id === o.id ? { ...x, ...(body.status ? { status: body.status } : {}) } : x))); return; }
       if (msg) toast.success(msg);
       load();
@@ -83,7 +85,7 @@ function Orders() {
     catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
   };
   const tell = (o) => {
-    const text = `Hello ${o.customer}, your medicine ${o.medicine_name}${o.quantity ? ` (${o.quantity})` : ""} has arrived. Please collect it from the shop.`;
+    const text = `Hello ${o.customer}, your medicine ${medText(o.medicine_name, o.medicine_id)}${o.quantity ? ` (${o.quantity})` : ""} has arrived. Please collect it from the shop.`;
     openExternal(whatsappUrl(wa(o.phone), signed(text)));
     change(o, { told: true });
   };
@@ -112,7 +114,7 @@ function Orders() {
           <Card key={o.id} className={o.status === "arrived" ? "border-[#0F766E]" : ""} data-testid="order-row">
             <div className="flex items-start gap-2">
               <div className="min-w-0">
-                <div className="font-medium text-[#1A2E2C]">{o.medicine_name}{o.quantity && <span className="text-[#5B6F6B] font-normal"> · {o.quantity}</span>}</div>
+                <div className="font-medium text-[#1A2E2C]"><MedName name={o.medicine_name} id={o.medicine_id} />{o.quantity && <span className="text-[#5B6F6B] font-normal"> · {o.quantity}</span>}</div>
                 <div className="text-sm text-[#1A2E2C]">{o.customer}{o.phone && <span className="text-[#5B6F6B]"> · {o.phone}</span>}</div>
                 <div className="text-xs text-[#5B6F6B] mt-1">
                   {shortDate(o.created_at)} by {o.added_by_name}{o.advance && <> · advance ₹{o.advance}</>}{o.note && <> · {o.note}</>}

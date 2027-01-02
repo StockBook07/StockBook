@@ -6,10 +6,13 @@ import { noteMany, keptText } from "../lib/offlineQueue";
 import { CATEGORIES } from "../lib/categories";
 import { parsePastedList, splitItems } from "../lib/pasteList";
 import { searchKey } from "../lib/search";
-import { refreshMedicines, searchMedicines } from "../lib/medIndex";
+import { medText, partsOf, refreshMedicines, searchMedicines } from "../lib/medIndex";
 import { suggestHere, withNear } from "../lib/suggest";
 import { rememberHeard } from "../lib/heard";
 import { shrinkPhoto } from "../lib/photo";
+import { splitName } from "../lib/medForm";
+import NameForm from "./NameForm";
+import { MedParts } from "./MedName";
 
 // Is "Notebook photo to list" turned on (the admin saved a Gemini key in Settings)? Asked once per page load.
 let notebookReady = null;
@@ -70,7 +73,15 @@ export function PasteListButton({ onAdded, needSection = false, className = "" }
   );
 }
 
-const inList = (name) => (searchMedicines(name, 5) || []).find((m) => searchKey(m.name) === searchKey(name)) || null;
+/** The medicine of the list with this name; "Rosuvas 10mg TAB" is also "ROSUVAS-10MG (10TAB)" when only one fits. */
+const inList = (name) => {
+  const found = searchMedicines(name, 20) || [];
+  const exact = found.find((m) => searchKey(m.name) === searchKey(name));
+  const s = splitName(name);
+  if (exact || !s.form) return exact || null;
+  const same = found.map((m) => [m, partsOf(m)]).filter(([, p]) => p.form === s.form && searchKey(p.title) === searchKey(s.title) && (!s.pack || !p.pack || p.pack === s.pack));
+  return same.length === 1 ? same[0][0] : null;
+};
 
 /** While writing or speaking: for the line the cursor is in, the medicines each of its names may be. */
 function LineSuggestions({ text, at, known, onUse }) {
@@ -99,7 +110,7 @@ function LineSuggestions({ text, at, known, onUse }) {
           <span className="basis-full text-xs"><span className="font-medium" data-no-translate>{it.name}</span> · <span>Did you mean</span></span>
           {it.found.map((m) => (
             <button key={m.id} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => onUse(it, m)} data-testid={`paste-line-use-${m.id}`}
-              className="px-3 py-1.5 rounded-full bg-[#0F766E] text-white text-sm font-medium hover:bg-[#115E59]">{m.name}</button>
+              className="px-3 py-1.5 rounded-full bg-[#0F766E] text-white text-sm font-medium hover:bg-[#115E59]"><MedParts m={m} /></button>
           ))}
         </div>
       ))}
@@ -212,7 +223,7 @@ export default function PasteListDialog({ onClose, onAdded, needSection, initial
       // Only the ones that didn't go in stay ticked, so pressing Add again never adds the others twice
       const left = new Set(refused.map((r) => r.name));
       setRows((rs) => rs.map((r) => (left.has((r.match?.name || r.name).trim()) ? r : { ...r, include: false })));
-      toast.error(`Added ${sent}. Not added: ${refused.map((r) => `${r.name}: ${r.reason}`).join("; ")}`, { duration: 12000 });
+      toast.error(`Added ${sent}. Not added: ${refused.map((r) => `${medText(r.name)}: ${r.reason}`).join("; ")}`, { duration: 12000 });
       return;
     }
     if (sent) toast.success(`Added ${sent} item${sent === 1 ? "" : "s"} to today's list`);
@@ -270,8 +281,8 @@ export default function PasteListDialog({ onClose, onAdded, needSection, initial
                       <input type="checkbox" checked={r.include} onChange={(e) => set(r.key, { include: e.target.checked })} aria-label="Add this item"
                         className="mt-2 w-5 h-5 accent-[#0F766E] shrink-0" />
                       <div className="flex-1 min-w-0 grid gap-1.5 sm:grid-cols-[minmax(0,1fr)_7rem_9rem]">
-                        <input value={r.match ? r.match.name : r.name} onChange={(e) => set(r.key, { name: e.target.value, match: null, suggestions: suggestHere(e.target.value, FOUND) })}
-                          aria-label="Item name" className={`${field} font-medium`} data-testid={`paste-name-${r.key}`} />
+                        <NameForm value={r.match ? r.match.name : r.name} onChange={(name) => set(r.key, { name, match: null, suggestions: suggestHere(name, FOUND) })} onDone={() => { const m = r.match || inList(r.name); if (m && !r.match) set(r.key, { match: m }); }}
+                          aria-label="Item name" className={`${field} font-medium`} formClassName="rounded-lg" testid={`paste-name-${r.key}`} />
                         <input value={r.qty} onChange={(e) => set(r.key, { qty: e.target.value })} placeholder="Qty left" aria-label="Quantity left" className={field} />
                         <select value={r.section || ""} onChange={(e) => set(r.key, { section: e.target.value || null })} aria-label="Section"
                           className={`${field} ${needSection && !r.section && !section && r.include ? "border-[#B04A3A]" : ""}`}>
@@ -288,12 +299,12 @@ export default function PasteListDialog({ onClose, onAdded, needSection, initial
                           <span>Did you mean</span>
                           {r.suggestions.map((m, i) => (
                             <button key={m.id} type="button" onClick={() => { if (m.near) rememberHeard(r.name, m.name); set(r.key, { match: m }); }} data-testid={`paste-use-${r.key}${i ? `-${i}` : ""}`}
-                              className="px-2.5 py-1 rounded-full bg-[#0F766E] text-white font-medium">{m.name}</button>
+                              className="px-2.5 py-1 rounded-full bg-[#0F766E] text-white font-medium"><MedParts m={m} /></button>
                           ))}
                         </span>
                       )}
                       {!r.match && same && (
-                        <button type="button" onClick={() => set(r.key, { match: same })} className="text-[#115E59] underline">Link to {same.name}</button>
+                        <button type="button" onClick={() => set(r.key, { match: same })} className="text-[#115E59] underline">Link to <MedParts m={same} /></button>
                       )}
                       {!r.match && !r.suggestions.length && <span className="text-[#7A5A10]">New medicine (not in your list yet)</span>}
                       {r.check && <span className="inline-flex items-center gap-1 text-[#B04A3A]"><AlertTriangle size={12} /> Not read clearly — please check</span>}

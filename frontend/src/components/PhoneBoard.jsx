@@ -4,6 +4,7 @@ import Sheet from "./Sheet";
 import QtyInput from "./QtyInput";
 import LateNote from "./LateNote";
 import { SectionSwitch } from "../lib/categories";
+import { medText } from "../lib/medIndex";
 
 export const UNASSIGNED = "unassigned";
 const round = "w-11 h-11 inline-flex items-center justify-center rounded-full text-[#5B6F6B] active:bg-[#D9E6E3] disabled:opacity-30";
@@ -22,7 +23,7 @@ export function MenuLine({ icon: Icon, children, danger = false, ...rest }) {
 function RequiredBox({ log, onSave, testid, className = "" }) {
   const [typed, setTyped] = useState(null); // null = not being changed: show what is saved
   return (
-    <QtyInput name="order_qty" kind="order" testid={testid} aria-label={`Required, ${log.medicine_name}`}
+    <QtyInput name="order_qty" kind="order" testid={testid} aria-label={`Required, ${medText(log.medicine_name, log.medicine_id)}`}
       value={typed ?? (log.order_qty || "")} onChange={setTyped} placeholder="qty"
       onBlur={() => { if (typed !== null) onSave(log, typed.trim()); setTyped(null); }}
       onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
@@ -77,7 +78,7 @@ export default function PhoneBoard({ columns, suppliers, pins, urgentOn, hideOrd
           {sid ? (
             <label className="shrink-0 self-stretch flex items-center pl-4 pr-3 cursor-pointer">
               <input type="checkbox" checked={here} onChange={() => a.toggleOrdered(log, sid)} data-testid={`order-check-${key}`}
-                aria-label={`Ordered, ${log.medicine_name}`} className="w-5 h-5 accent-[#0F766E]" />
+                aria-label={`Ordered, ${medText(log.medicine_name, log.medicine_id)}`} className="w-5 h-5 accent-[#0F766E]" />
             </label>
           ) : <span className="w-4 shrink-0" />}
           <button type="button" onClick={tap} aria-expanded={on} data-testid={`item-${key}`}
