@@ -128,3 +128,8 @@ def test_money_written_without_internet_keeps_its_day(shop, monkeypatch, noted, 
     with server.open_db() as conn:
         detail = conn.execute("SELECT details FROM activity WHERE action = 'Credit book: gave on credit'").fetchone()[0]
     assert detail == "₹7 — Late" + (f" {words}" if words else "")
+
+
+def test_challan_prices_follow_the_same_rule():
+    import challan
+    assert [challan._plain(x) for x in ("₹1,250.50", ".5", "20.", "1,5", "12/15", ".", "")] == ["1250.50", "0.5", "20", "", "", "", ""]

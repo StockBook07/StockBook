@@ -5,6 +5,7 @@ The admin checks the list, and only what they approved is sent to /medicines/cha
 as one Activity that can be undone.
 """
 import json
+import money
 import re
 import secrets
 import sqlite3
@@ -81,6 +82,12 @@ def near_suppliers(name: str, known: List[dict]) -> List[dict]:
         if score >= 0.8:
             found.append((-score, s["name"], s["id"]))
     return [{"id": i, "name": n} for _, n, i in sorted(found)[:3]]
+
+
+def _plain(mrp: str) -> str:
+    """"₹1,250.50" -> "1250.50"; "" when missing or unclear (the same rule as everywhere: money.py)."""
+    p = money.typed_price(mrp)
+    return "" if p is None else f"{p:f}"
 
 
 def make_router(d) -> APIRouter:
@@ -160,7 +167,7 @@ def make_router(d) -> APIRouter:
         for it, name in items:
             if not it.medicine_id and not name:
                 raise HTTPException(status_code=400, detail="A medicine has no name")
-            if it.mrp.strip() and not re.fullmatch(r"\d{1,6}(\.\d{1,2})?", it.mrp.strip().replace(",", "")):
+            if it.mrp.strip() and not re.fullmatch(r"\d{1,6}(\.\d{1,2})?", _plain(it.mrp)):
                 raise HTTPException(status_code=400, detail=f"The MRP of {name or 'a medicine'} is not a number")
         sid = p.supplier_id or None
         if sid and not conn.execute("SELECT 1 FROM suppliers WHERE id = ?", (sid,)).fetchone():
@@ -174,7 +181,7 @@ def make_router(d) -> APIRouter:
             raise HTTPException(status_code=400, detail="Two lines replace the same medicine. Keep only one of them.")
         added = prices = known = replaced = defaults = 0
         for it, name in items:
-            mrp = it.mrp.strip().replace(",", "")
+            mrp = _plain(it.mrp)
             if it.medicine_id:
                 m = conn.execute("SELECT * FROM medicines WHERE id = ?", (it.medicine_id,)).fetchone()
                 if not m:
