@@ -141,6 +141,7 @@ def test_a_database_without_the_step_still_works(s):
             conn.execute(f"DROP TRIGGER {t}")
         conn.execute("ALTER TABLE medicines DROP COLUMN title")
         conn.execute("ALTER TABLE medicines DROP COLUMN form")
+    s.server.med_form._READY.clear()  # a running server never loses a column; this one starts without it
     assert s.post("/api/medicines", json={"name": "Dolo TAB", "title": "Dolo", "form": "TAB"}, headers=s.a).status_code == 200
     assert set(s.meds("tab")) == {"PAN 40 TAB", "Dolo TAB"}
     assert s.get("/api/medicines/suggest", params={"q": "pan tab"}, headers=s.a).json()[0]["name"] == "PAN 40 TAB"

@@ -244,9 +244,9 @@ def test_the_split_name_list_is_made_once_and_always_fresh(shop, monkeypatch):
     monkeypatch.setattr(server, "_name_sent", lambda *m: made.append(m[1]) or real(*m))
     first = c.get("/api/medicines/names", headers=a).json()
     assert c.get("/api/medicines/names", headers=a).json() == first and len(made) == 2  # the second phone: the same one
-    assert c.put(f"/api/medicines/{one['id']}", json={"name": "ROSUVAS-10MG (10TAB)", "title": "ROSUVAS 10", "form": "CAP"}, headers=a).status_code == 200
+    assert c.put(f"/api/medicines/{one['id']}", json={"name": "ROSUVAS-10MG (10TAB)", "title": "ROSUVAS-10MG", "form": "CAP"}, headers=a).status_code == 200
     after = {m[0]: m for m in c.get("/api/medicines/names", headers=a).json()["items"]}
-    assert after[one["id"]][4][:2] == ["ROSUVAS 10", "CAP"]
+    assert after[one["id"]][4][:2] == ["ROSUVAS-10MG", "CAP"]
 
 
 def test_searching_does_not_look_up_the_columns_each_time(shop):
