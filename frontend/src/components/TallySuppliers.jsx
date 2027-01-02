@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Users, ChevronDown } from "lucide-react";
+import { Users, ChevronDown, Trash2 } from "lucide-react";
 import { api, formatApiError } from "../lib/api";
 import SupplierPicker from "./SupplierPicker";
 
@@ -46,22 +46,30 @@ export default function TallySuppliers({ refresh, onChange }) {
       : { action: { label: "Undo", onClick: () => send({ action: "undo", party: x.party }) } });
   };
 
+  const remove = async (x) => {
+    if (!window.confirm(`Delete "${x.name}"?\n\nIt ${x.id ? "is removed from" : "will not be added to"} Stockbook, and its Tally bills are not used here. Nothing changes in Tally.\n\nIf you have this supplier under another name, use Merge instead.`)) return;
+    if (await send({ action: "delete", party: x.party, id: x.id })) toast.success(`${x.name} deleted`);
+  };
+  const back = async (x) => { if (await send({ action: "undo", party: x.party })) toast.success(`${x.name} is back. Its bills come with the next sync.`); };
+
   if (!list.length) return null;
+  const fresh = list.filter((x) => !x.deleted);
+  const gone = list.filter((x) => x.deleted);
   return (
     <div className="mt-3 rounded-2xl border border-[#D9E6E3] p-4" data-testid="tally-suppliers">
       <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} data-testid="tally-suppliers-open"
         className="w-full min-h-[40px] flex items-center gap-2 text-left text-sm font-medium text-[#1A2E2C]">
         <Users size={16} className="shrink-0" />
-        <span className="flex-1">New suppliers from Tally ({list.length})</span>
+        <span className="flex-1">New suppliers from Tally ({fresh.length})</span>
         <ChevronDown size={16} className={`shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       {open && (
         <>
-          <p className="text-xs text-[#5B716D]">
+          {fresh.length > 0 && <p className="text-xs text-[#5B716D]">
             These names are not in Stockbook. If one is a supplier you already have, merge it, so you don't get it twice. Its Tally bills then go to your supplier.
-          </p>
+          </p>}
           <ul className="mt-2 divide-y divide-[#E6EFED]">
-            {list.map((x) => {
+            {fresh.map((x) => {
               const key = x.id || x.party;
               const like = suppliers.find((s) => s.id === x.like);
               const now = edit?.key === key ? edit : null;
@@ -93,12 +101,25 @@ export default function TallySuppliers({ refresh, onChange }) {
                       <button type="button" disabled={busy} onClick={() => save(x, x.name)} className={like ? light : main}>Save as new</button>
                       <button type="button" disabled={busy} onClick={() => setEdit({ key, how: "name", name: x.name })} className={light}>Edit name</button>
                       <button type="button" disabled={busy} onClick={() => setEdit({ key, how: "merge", into: "" })} className={light}>{like ? "Merge with another" : "Merge"}</button>
+                      <button type="button" disabled={busy} onClick={() => remove(x)}
+                        className={`${btn} inline-flex items-center gap-1.5 border border-[#EBCFC7] bg-white text-[#B04A3A] hover:bg-[#FBEFEC]`}><Trash2 size={14} /> Delete</button>
                     </div>
                   )}
                 </li>
               );
             })}
           </ul>
+          {gone.length > 0 && (
+            <div className="mt-3 border-t border-[#E6EFED] pt-3" data-testid="tally-suppliers-deleted">
+              <div className="text-xs text-[#5B716D]">Deleted suppliers. Their Tally bills are not used.</div>
+              {gone.map((x) => (
+                <div key={x.party} className="mt-2 flex items-center justify-between gap-2">
+                  <span className="min-w-0 break-words text-sm text-[#5B716D]">{x.name}</span>
+                  <button type="button" disabled={busy} onClick={() => back(x)} className={`${light} shrink-0`}>Bring back</button>
+                </div>
+              ))}
+            </div>
+          )}
         </>
       )}
     </div>

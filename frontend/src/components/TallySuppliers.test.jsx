@@ -64,3 +64,17 @@ test("merging one that a sync already added asks first", async () => {
   expect(window.confirm).toHaveBeenCalled();
   expect(mockPost).not.toHaveBeenCalled();
 });
+
+test("delete asks first, and a deleted one can be brought back", async () => {
+  await show([{ id: "", party: "ZED", name: "ZED", like: "" }, { id: "", party: "OLD ONE", name: "OLD ONE", like: "", deleted: true }]);
+  expect(box.textContent).toContain("New suppliers from Tally (1)");
+  window.confirm = jest.fn(() => false);
+  await press(" Delete");
+  expect(mockPost).not.toHaveBeenCalled();
+  window.confirm = jest.fn(() => true);
+  mockPost.mockResolvedValue({ data: [{ id: "", party: "ZED", name: "ZED", like: "", deleted: true }] });
+  await press(" Delete");
+  expect(mockPost).toHaveBeenLastCalledWith("/tally/new-suppliers", { action: "delete", party: "ZED", id: "" });
+  await press("Bring back");
+  expect(mockPost).toHaveBeenLastCalledWith("/tally/new-suppliers", { action: "undo", party: "ZED" });
+});
