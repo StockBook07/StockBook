@@ -1,3 +1,5 @@
+import sqlite3
+
 from fastapi.testclient import TestClient
 
 from tests.test_categories_photos_sync import make_app, logins
@@ -136,3 +138,44 @@ def test_replace_and_default_supplier(tmp_path, monkeypatch):
         assert c.post(url, headers=a, json={"items": both}).status_code == 400
         assert c.post(url, headers=a, json={"items": [{"medicine_id": vaso, "name": "PAN-40", "replace": True}]}).status_code == 409
         assert lst() == before
+
+
+def test_company_cut_short_on_the_paper(tmp_path, monkeypatch):
+    server = make_app(tmp_path, monkeypatch)
+    with TestClient(server.app) as c:
+        a, e, m = logins(c)
+        with sqlite3.connect(tmp_path / "stockbook.db") as conn:
+            rows = [("Sun Pharma", 60), ("SUN PHARMA", 5), ("Sun Phytochem", 3), ("Tasmed", 6), ("Taskmate Labs", 5), ("Glenmark", 9),
+                    ("Dr Reddys", 8), ("Glaxo Smith Kline", 7), ("Novartis", 4), ("SUN PH", 2)]
+            n = 0
+            for company, count in rows:
+                for _ in range(count):
+                    n += 1
+                    conn.execute("INSERT INTO medicines (id, name, company) VALUES (?, ?, ?)", (f"x{n}", f"Q{chr(97 + n % 26)}{chr(97 + n // 26)}zo {n}", company))
+            conn.execute("INSERT INTO medicines (id, name, company) VALUES ('lev', 'LEVIPIL 500', 'Sun Pharma')")
+            conn.execute("INSERT INTO medicines (id, name, company) VALUES ('mag', 'MAGNIRAX PLUS', 'Tasmed')")
+            conn.commit()
+
+        def look(printed, name="NEWONE 10"):
+            r = c.post("/api/medicines/challan/look", headers=a, json={"names": [name], "companies": [printed]}).json()
+            return r["companies"][0], r["company_options"][0]
+        assert look("SUN PH")[0] == "Sun Pharma"      # also where "SUN PH" itself was saved from an earlier challan
+        assert look("UNPH")[0] == "Sun Pharma"        # the first letter was not read
+        assert look("GLEN") == ("Glenmark", [])
+        assert look("DR REDD")[0] == "Dr Reddys"
+        assert look("SNOVARTI")[0] == "Novartis"
+        assert look("TAS") == ("TAS", ["Tasmed", "Taskmate Labs"])          # two fit: asked, not guessed
+        assert look("TAS", "MAGNIRAX FORTE")[0] == "Tasmed"                 # it makes the other Magnirax
+        assert look("GSK") == ("GSK", ["Glaxo Smith Kline"])
+        assert look("", "LEVIPIL 750MG") == ("", ["Sun Pharma"])            # not printed: only suggested
+        assert look("ZYDUS") == ("ZYDUS", []) and look("") == ("", [])
+
+        # The admin's choice is known next time, unless the lines of one challan disagree
+        def save(*items):
+            assert c.post("/api/medicines/challan", headers=a, json={"items": [
+                {"name": n, "company": co, "printed_company": p} for n, co, p in items]}).status_code == 200
+        save(("AAAB 1", "Taskmate Labs", "TAS"), ("AAAC 2", "Glaxo Smith Kline", "GSK"), ("AAAD 3", "Tasmed", "GSK"))
+        assert look("TAS") == ("Taskmate Labs", [])
+        assert look("GSK")[0] == "GSK"
+        save(("AAAE 4", "Tasmed", "TAS"))
+        assert look("TAS") == ("Tasmed", [])

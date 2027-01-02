@@ -29,6 +29,7 @@ class ItemIn(BaseModel):
     medicine_id: Optional[str] = None  # already in the list: this one; None = a new medicine
     name: str = Field("", max_length=120)
     company: str = Field("", max_length=80)
+    printed_company: str = Field("", max_length=80)  # as the paper has it: known next time
     pack: str = Field("", max_length=40)
     mrp: str = Field("", max_length=20)
     replace: bool = False       # the one in the list becomes this one: name, company, packing, MRP and default supplier
@@ -42,18 +43,76 @@ class SaveIn(BaseModel):
     items: List[ItemIn] = Field(max_length=MAX_ITEMS)
 
 
-def full_company(short: str, known: List[str]) -> str:
-    """Bills print companies cut short ("NOVARTI", "GLEN"): the one known company that begins so, else as printed."""
-    s = " ".join((short or "").split())
-    for t in (s, s[1:] if s[:1] in "Ss" else ""):  # a 9 of the code before it is sometimes read as S
-        k = t.lower()
-        if len(k) < 3:
-            continue
-        same = [c for c in known if c.lower() == k]
-        hits = same or [c for c in known if c.lower().startswith(k)]
-        if len({h.lower() for h in hits}) == 1:
-            return hits[0]
-    return s
+def _letters(t: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", (t or "").lower())
+
+
+class Companies:
+    """Bills print companies cut short ("SUN PH", "NOVARTI"). Finds the whole name among the shop's own companies:
+    filled in where there is no real doubt, else a few to choose from."""
+
+    def __init__(self, conn: sqlite3.Connection, learned: dict):
+        spell, self.brands = {}, {}
+        for r in conn.execute("SELECT name, company FROM medicines WHERE company != ''"):
+            c, k = " ".join(r["company"].split()), _letters(r["company"])
+            if not k:
+                continue
+            spell.setdefault(k, {}).setdefault(c, 0)
+            spell[k][c] += 1
+            self.brands.setdefault(self._brand(r["name"]), {}).setdefault(k, 0)
+            self.brands[self._brand(r["name"])][k] += 1
+        self.name = {k: max(v, key=v.get) for k, v in spell.items()}  # one company, whatever its capitals and spaces
+        self.uses = {k: sum(v.values()) for k, v in spell.items()}
+        self.learned = learned
+
+    @staticmethod
+    def _brand(name: str) -> str:
+        w = re.findall(r"[a-z]+", (name or "").lower())
+        return w[0] if w and len(w[0]) >= 4 else ""
+
+    def _fits(self, s: str, words: List[str], k: str) -> int:
+        """0 = not at all; 1 = the name begins so; 2 = so but for one letter at the start; 3 = its first letters, or nearly so."""
+        full = re.findall(r"[a-z0-9]+", self.name[k].lower())
+        if k.startswith(s) or (len(words) > 1 and len(words) <= len(full) and all(f.startswith(w) for w, f in zip(words, full))):
+            return 1
+        if len(s) >= 4 and (k[1:].startswith(s) or (len(s) >= 5 and k.startswith(s[1:]))):
+            return 2
+        if len(s) >= 3 and "".join(f[0] for f in full).startswith(s):
+            return 3
+        if len(s) >= 5 and SequenceMatcher(None, s, k[:len(s)], autojunk=False).ratio() >= 0.8:
+            return 3
+        return 0
+
+    def guess(self, printed: str, medicine: str = ""):
+        """-> (company to fill in, others to choose from)"""
+        as_printed = " ".join((printed or "").split())
+        s, brand = _letters(as_printed), self.brands.get(self._brand(medicine), {}) if self._brand(medicine) else {}
+        if not s:  # not printed or not read: who makes the other medicines of this name?
+            return "", [self.name[k] for k in sorted(brand, key=brand.get, reverse=True)[:3]]
+        known = _letters(self.learned.get(s, ""))
+        if known in self.name:
+            return self.name[known], []
+        if len(s) < 2:
+            return as_printed, []
+        words = re.findall(r"[a-z0-9]+", as_printed.lower())
+        fits = {k: f for k in self.name if (f := self._fits(s, words, k))}
+        order = sorted(fits, key=lambda k: (k not in brand, fits[k], -self.uses[k]))
+        options = [self.name[k] for k in order if k != s][:4]
+        if not order:
+            return as_printed, []
+        best = None
+        same_brand = [k for k in order if k in brand and k != s]
+        longer = [k for k in order if fits[k] < 3 and k != s]
+        if s in self.name:  # also a company by itself, unless that is only an earlier cut-short one
+            best = longer[0] if longer and self.uses[longer[0]] >= 10 * self.uses[s] and len(s) >= 4 else s
+        elif len(same_brand) == 1 and len(s) >= 3:
+            best = same_brand[0]
+        elif longer and len(s) >= 3:
+            top = min(fits[k] for k in longer)
+            rank = sorted((k for k in longer if fits[k] == top), key=self.uses.get, reverse=True)
+            if len(rank) == 1 or (len(s) >= 4 and self.uses[rank[0]] >= 5 * self.uses[rank[1]]):
+                best = rank[0]
+        return (self.name[best], [o for o in options if o != self.name[best]]) if best else (as_printed, options)
 
 
 # Words that many suppliers share: they say nothing about which one it is
@@ -86,6 +145,28 @@ def near_suppliers(name: str, known: List[dict]) -> List[dict]:
 def make_router(d) -> APIRouter:
     r = APIRouter()
     get_db, admin_dep, log, new_id = d["get_db"], d["require_admin"], d["log_activity"], d["new_id"]
+
+    def _learned(conn) -> dict:
+        """{letters of a company as printed: the company the admin gave it}"""
+        r = conn.execute("SELECT value FROM settings WHERE key = 'challan_companies'").fetchone()
+        try:
+            return json.loads(r["value"]) if r and r["value"] else {}
+        except ValueError:
+            return {}
+
+    def _learn(conn, items: List[ItemIn]):
+        """What the admin made of a printed company, if it was the same on every line of the challan."""
+        seen = {}
+        for it in items:
+            k = _letters(it.printed_company)
+            if len(k) >= 2 and it.company.strip():
+                seen.setdefault(k, set()).add(d["clean_company"](it.company))
+        new = {k: c for k, v in seen.items() if len(v) == 1 for c in v if _letters(c) != k}
+        old = _learned(conn)
+        if any(old.get(k) != c for k, c in new.items()):
+            for k in new:
+                old.pop(k, None)
+            d["put_settings"](conn, {"challan_companies": json.dumps(dict(list({**old, **new}.items())[-1000:]))})
 
     def _view(conn, mid: str) -> dict:
         m = conn.execute(
@@ -146,8 +227,10 @@ def make_router(d) -> APIRouter:
             twins = by_loose.get(loose, []) if loose else []
             ids = twins or sorted((f := d["fuzzy"](conn, name)), key=f.get)
             out.append({"match": None, "near": [_view(conn, i) for i in ids[:3]], "twin": bool(twins)})
-        known = [x[0] for x in conn.execute("SELECT DISTINCT company FROM medicines WHERE company != ''")]
-        return {"supplier_id": sid, "supplier_near": near_sup, "supplier_read": read, "items": out, "companies": [full_company(c, known) for c in p.companies]}
+        known = Companies(conn, _learned(conn))
+        guesses = [known.guess(c, p.names[i] if i < len(p.names) else "") for i, c in enumerate(p.companies)]
+        return {"supplier_id": sid, "supplier_near": near_sup, "supplier_read": read, "items": out, "companies": [g[0] for g in guesses],
+                "company_options": [g[1] for g in guesses]}
 
     @r.post("/medicines/challan")
     def save(p: SaveIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
@@ -207,6 +290,7 @@ def make_router(d) -> APIRouter:
                              (mid, name, d["clean_company"](it.company), sid, 1 if sid else 0))
                 d["remember_price"](conn, mid, mrp, it.pack, admin, "Challan photo")
             d["link_supplier"](conn, mid, sid)
+        _learn(conn, p.items)
         who = conn.execute("SELECT name FROM suppliers WHERE id = ?", (sid,)).fetchone()["name"] if sid else "no supplier"
         aid = log(conn, admin, "Added medicines from a challan", f"{who}: {added} new, {prices} MRP changed, {known} already in the list"
                   + (f", {replaced} replaced" if replaced else "") + (f", {defaults} default supplier changed" if defaults else ""))
