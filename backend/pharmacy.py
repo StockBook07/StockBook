@@ -15,6 +15,7 @@
 import conflicts
 import entry_times
 import json
+import money
 import re
 import sqlite3
 import tally_choice
@@ -815,7 +816,7 @@ def make_router(d) -> APIRouter:
         out = {}
         for sid, name in sups.items():
             due = dues.pop(key(name), None)
-            out[sid] = {"supplier_id": sid, "name": name, "due": due["amount"] if due else None, "credit_pending": [], "credit_value": 0.0}
+            out[sid] = {"supplier_id": sid, "name": name, "due": due["amount"] if due else None, "credit_pending": [], "credit_value": 0.0, "not_counted": 0}
         for x in dues.values():  # ledgers in Tally without a supplier here
             sid = d["find_supplier"](conn, x["ledger"])
             if sid and sid in out and out[sid]["due"] is None:
@@ -825,12 +826,15 @@ def make_router(d) -> APIRouter:
                               " AND returned_at >= ?", ((entry_times.shop_now().date() - timedelta(days=365)).isoformat(),)):
             if x["supplier_id"] in out:
                 o = out[x["supplier_id"]]
-                o["credit_pending"].append(dict(x))
-                o["credit_value"] += d["return_value"](x["mrp"], x["quantity"])
+                p = money.line_paise(x["mrp"], x["quantity"])  # None: no MRP, or a text that can't be read for sure
+                o["credit_pending"].append({**dict(x), "value": None if p is None else money.rupees(p)})
+                o["credit_value"] = money.rupees(money.paise(o["credit_value"]) + (p or 0))
+                o["not_counted"] += p is None
         rows = [o for o in out.values() if o["due"] or o["credit_pending"]]
         rows.sort(key=lambda o: (-abs(o["due"] or 0), d["natural_key"](o["name"])))
         updated = conn.execute("SELECT MAX(updated_at) FROM supplier_dues WHERE company = ?", (current_company(conn),)).fetchone()[0]
-        return {"suppliers": rows, "dues_updated": updated or ""}
+        # Tally's plus and minus are not checked yet (the Tally audit): the app must not call the dues a sure total
+        return {"suppliers": rows, "dues_updated": updated or "", "dues_checked": False}
 
     @r.post("/returns-credit")
     def credit_note(p: CreditIn, admin: dict = Depends(admin_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):

@@ -26,6 +26,7 @@ import CompanyInput from "../components/CompanyInput";
 import { editOnDoubleClick } from "../lib/dblclick";
 import { useFindParam } from "../lib/findParam";
 import ReturnLinksSheet from "../components/ReturnLinksSheet";
+import { lineProblem, lineTotal, typedCount } from "../lib/money";
 import { useVoiceBoxes } from "../lib/useVoiceBoxes";
 import { groupReturns, NO_SUPPLIER } from "../lib/returnGroups";
 
@@ -39,19 +40,20 @@ const GROUP_STEPS = { quantity: 1, medicine_name: 2, company: 3, pack: 4, mrp: 5
 const FORM_STEPS = { quantity: 2, medicine_name: 3, company: 4, pack: 5, mrp: 6 };
 const packCls = "w-full px-3 py-2 rounded-lg bg-white border border-[#D9E6E3] text-sm focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40";
 
-/** "2*15" → 2, "2pc" → 2, "2 strip" → 2; no number typed counts as 1. */
 const RETURN_SEEN = ["supplier_name", "medicine_name", "company", "quantity", "mrp"];
-function qtyCount(q) {
-  const m = String(q || "").match(/\d+(\.\d+)?/);
-  return m ? parseFloat(m[0]) : 1;
-}
-function mrpValue(mrp) {
-  const n = parseFloat(String(mrp || "").replace(/,/g, "").replace(/[^\d.]/g, ""));
-  return Number.isFinite(n) ? n : 0;
-}
-const lineAmount = (r) => qtyCount(r.quantity) * mrpValue(r.mrp);
-const listTotal = (items) => items.reduce((sum, r) => sum + lineAmount(r), 0);
 const money = (n) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** A list's total at MRP. What can't be counted for sure is said, never guessed. */
+function ListTotal({ items, className = "" }) {
+  const { amount, notCounted } = lineTotal(items);
+  return (
+    <>
+      <span className={className}>₹{money(amount)}</span>
+      {notCounted > 0 && <span className="block text-[0.6875rem] font-normal text-[#B04A3A]" data-testid="return-not-counted">
+        {notCounted} item{notCounted === 1 ? "" : "s"} not counted</span>}
+    </>
+  );
+}
 
 /** Small add-row at the bottom of a supplier's card: keeps adding to that party. */
 function GroupAddRow({ supplier, listNo, listId, onAdded, onClose }) {
@@ -558,9 +560,10 @@ export default function ReturnsPage() {
               </td>
               <td className="px-2 py-2 text-right text-[#1A2E2C] whitespace-nowrap">
                 {r.mrp || "—"}
-                {mrpValue(r.mrp) > 0 && qtyCount(r.quantity) !== 1 && (
-                  <div className="text-[0.6875rem] text-[#8BA09B]">× {qtyCount(r.quantity)} = {money(lineAmount(r))}</div>
-                )}
+                {lineProblem(r) ? <div className="text-[0.6875rem] text-[#B04A3A]" data-testid="return-problem">{lineProblem(r)}</div>
+                  : typedCount(r.quantity) !== "1" && (
+                    <div className="text-[0.6875rem] text-[#8BA09B]">× {typedCount(r.quantity)} = {money(lineTotal([r]).amount)}</div>
+                  )}
               </td>
               <td className="pr-2 sm:pr-3 py-1.5 whitespace-nowrap text-right">
                 {tab === "pending" && canChange(r) && (
@@ -592,7 +595,7 @@ export default function ReturnsPage() {
         ) : <span />}
         <div className="text-sm text-[#1A2E2C]" data-testid={`return-total-${id}`}>
           <span className="text-[0.6875rem] uppercase tracking-wider text-[#5B6F6B] mr-2">Total amount</span>
-          <span className="font-semibold">₹{money(listTotal(list))}</span>
+          <ListTotal items={list} className="font-semibold" />
         </div>
       </div>
     </>
@@ -726,7 +729,7 @@ export default function ReturnsPage() {
                     </span>
                     <span className="shrink-0 text-right text-xs text-[#5B6F6B] leading-snug">
                       <span className="block">{all.length} item{all.length === 1 ? "" : "s"}</span>
-                      <span className="block font-semibold text-[#1A2E2C]">₹{money(listTotal(all))}</span>
+                      <ListTotal items={all} className="block font-semibold text-[#1A2E2C]" />
                     </span>
                     <ChevronDown size={20} className={`shrink-0 text-[#0F766E] ${isOpen ? "rotate-180" : ""}`} />
                   </button>
@@ -758,7 +761,7 @@ export default function ReturnsPage() {
                         <span className="block text-sm font-semibold text-[#1A2E2C]">{l.listNo ? `List ${l.listNo} · ` : ""}{dayLabel(l.day)}</span>
                         {l.returnedAt && <span className="block text-xs text-[#5B6F6B]">Returned {new Date(l.returnedAt).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}</span>}
                       </span>
-                      <span className="shrink-0 text-xs text-[#5B6F6B]">{l.items.length} item{l.items.length === 1 ? "" : "s"} · ₹{money(listTotal(l.items))}</span>
+                      <span className="shrink-0 text-xs text-[#5B6F6B]">{l.items.length} item{l.items.length === 1 ? "" : "s"} · <ListTotal items={l.items} /></span>
                       <ChevronDown size={18} className={`shrink-0 text-[#0F766E] ${open.has(l.key) ? "rotate-180" : ""}`} />
                     </button>
                     {open.has(l.key) && listBody(supplier, l, `${supplier}-${i + 1}`, true)}
