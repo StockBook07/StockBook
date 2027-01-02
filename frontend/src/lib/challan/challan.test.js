@@ -115,11 +115,16 @@ test("another bill peeping out from behind does not give the supplier", () => {
 });
 
 test("company and packing printed so close that they were read as one", () => {
-  expect(companyAndPack("SUN PH10 S")).toEqual({ company: "SUN PH", pack: "10" });
-  expect(companyAndPack("TASMED10'S")).toEqual({ company: "TASMED", pack: "10" });
-  expect(companyAndPack("CIPLA 1X15 TAB")).toEqual({ company: "CIPLA", pack: "15" });
-  expect(companyAndPack("ABBOTT 100ML")).toEqual({ company: "ABBOTT", pack: "100ML" });
-  for (const t of ["", "10 S", "IX15", "STRIP10", "TAB 10", "100 ML", "SUN PH", "6 IN15"]) expect(companyAndPack(t)).toBeNull();
+  const read = (t) => { const r = companyAndPack(t); return r && [r.company, r.pack, r.sure]; };
+  for (const [t, company, pack] of [["SUN PH10 S", "SUN PH", "10"], ["TASMED10'S", "TASMED", "10"], ["CIPLA 1X15 TAB", "CIPLA", "15"], ["ABBOTT 100ML", "ABBOTT", "100ML"],
+    ["SUN PH10 5", "SUN PH", "10"], ["SUN PHI0 S", "SUN PH", "10"], ["SUN PH1O'S", "SUN PH", "10"], ["SUN PH.10'S.", "SUN PH", "10"], ["TASMED*10\"S", "TASMED", "10"],
+    ["TASMED10 TA", "TASMED", "10"], ["J&J10 S", "J&J", "10"], ["Sun Ph15 s", "Sun Ph", "15"], ["INTAS-10X10", "INTAS", "10"], ["10 S SUN PH", "SUN PH", "10"], ["1X15 TAB CIPLA", "CIPLA", "15"], ["TORRENT15'S TAB", "TORRENT", "15"]]) {
+    expect([t, ...read(t)]).toEqual([t, company, pack, true]);
+  }
+  expect(read("SUN PH105")).toEqual(["SUN PH", "105", false]); // 10'S or 105: to be looked at
+  expect(read("SUN PHIO S")).toEqual(["SUN PH", "10", false]);
+  expect(read("SUN PH")).toEqual(["SUN PH", "", false]);       // the packing was not read
+  for (const t of ["", "10 S", "IX15", "STRIP10", "TAB 10", "TABLETS 10", "100 ML", "VIAL", "6 IN15", "1X15 TAB", "SYRUP 100 ML", "DROPS 15ML", "CREAM 20GM", "PEN 3ML", "COMBI PACK", "1 DOZEN", "INHALER 200MD"]) expect(companyAndPack(t)).toBeNull();
   expect(packOf("10'S")).toBe("10");
   for (const col of ["PACK", "MFD"]) {
     const r = parseChallan(bend([...top, ...ITEMS, ...line(480, { SN: "3", "ITEM NAME": "MAGNIRAX FORTE", [col]: "TASMED10 S", EXPIRY: "08/28", RATE: "150.00", "M.R.P.": "196.88" })]));
