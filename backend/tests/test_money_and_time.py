@@ -1,4 +1,5 @@
 """Batch 4.5: exact money and the shop's day."""
+import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,7 +26,6 @@ def shop(tmp_path, monkeypatch):
 def test_rounding():
     assert [money.round_to(x) for x in (1.005, 2.675, -1.005, 0.125, None, "nan", float("inf"))] == [1.01, 2.68, -1.01, 0.13, 0, 0, 0]
     assert [money.paise(x) for x in (0.29, 1.15, 19.99, 1000000)] == [29, 115, 1999, 100000000]
-    assert money.line_paise("₹1,250.50", "2.5 strips") == 312625 and money.line_paise("10", "") == 1000 and money.line_paise("", "3") == 0
     assert credit.money(1234567.5) == "12,34,567.50" and credit.money(-0.29) == "-0.29"
 
 
@@ -52,7 +52,7 @@ def test_credit_book_adds_up_to_the_paisa(shop):
 
 def test_prices_typed(shop):
     _, _, server = shop
-    assert [server._clean_mrp(x) for x in ("₹1,250.5", "1.005", "nan", "1e5", "", "as per bill")] == ["1250.50", "1.01", "nan", "1e5", "", "as per bill"]
+    assert [server._clean_mrp(x) for x in ("₹1,250.5", "1.005", ".5", "1,5", "12/15", "nan", "1e5", "", ".")] == ["1250.50", "1.01", "0.50", "1,5", "12/15", "nan", "1e5", "", "."]
 
 
 @pytest.mark.parametrize("utc, day", [("2026-12-31T18:29:59", "2026-12-31"), ("2026-12-31T18:30:00", "2027-01-01")])
@@ -80,3 +80,51 @@ def test_gmail_backup_at_midnight_in_india(shop, utc, last_ok, due):
     _, _, server = shop
     now = datetime.fromisoformat(utc).replace(tzinfo=timezone.utc).astimezone(entry_times.SHOP_ZONE)
     assert server._gbackup_due({"gbackup_on": "1", "gbackup_last_ok": last_ok + "+00:00", "gbackup_last_try": ""}, now) is due
+
+
+TYPED = json.loads((Path(__file__).parent / "typed_numbers.json").read_text(encoding="utf-8"))  # the app's own test reads it too
+
+
+def test_typed_numbers_mean_the_same_here_and_in_the_app():
+    wrong = [(t, n) for read, kind in ((money.typed_price, "price"), (money.typed_count, "count")) for t, n in TYPED[kind]
+             if read(t) != (None if n is None else money.Decimal(n))]
+    assert wrong == [] and [x for x in TYPED["line"] if money.line_paise(x[0], x[1]) != x[2]] == []
+
+
+def test_credit_waiting_says_what_it_could_not_count(shop):
+    c, a, server = shop
+    sup = c.post("/api/suppliers", json={"name": "Kishoram"}, headers=a).json()["id"]
+    for name, qty, mrp in (("Good", ".5", "33.33"), ("Dot", "2", "."), ("None", "2", ""), ("Plus", "10+1", "20")):
+        assert c.post("/api/returns", json={"supplier_id": sup, "supplier_name": "Kishoram", "medicine_name": name, "quantity": qty, "mrp": mrp}, headers=a).status_code == 200
+    with server.open_db() as conn:
+        conn.execute("UPDATE returns SET status = 'returned', returned_at = ?", (entry_times.utc_now().isoformat(),))
+        check = data_check.money_check(conn)["returns"]
+    rep = c.get("/api/reports/suppliers", headers=a).json()
+    row = rep["suppliers"][0]
+    assert row["credit_value"] == 16.67 and row["not_counted"] == 3 and rep["dues_checked"] is False
+    assert {x["medicine_name"]: (x["mrp"], x["value"]) for x in row["credit_pending"]} == {
+        "Good": ("33.33", 16.67), "Dot": (".", None), "None": ("", None), "Plus": ("20.00", None)}  # the dot stays as it was typed
+    assert (check["items"], check["no MRP"], check["MRP unclear"], check["quantity unclear"]) == (4, 1, 1, 1)
+
+
+@pytest.mark.parametrize("noted, server_then, phone_then, sent, day, words", [
+    # written 23:50 on 31 December without internet, sent 00:10 in India: it belongs to the 31st
+    ("2026-12-31T18:20:00Z", "2026-12-31T18:00:00Z", "2026-12-31T18:00:00Z", "2026-12-31T18:40:00Z", "2026-12-31", "(dated 2026-12-31)"),
+    # the same on a phone that is a year ahead: its clock is corrected, and what it said is noted
+    ("2027-12-31T18:20:00Z", "2026-12-31T18:00:00Z", "2027-12-31T18:00:00Z", "2027-12-31T18:40:00Z", "2026-12-31", "(dated 2026-12-31)"),
+    # written at 00:05 in India, sent at once: today, nothing to say
+    ("2026-12-31T18:35:00Z", "2026-12-31T18:00:00Z", "2026-12-31T18:00:00Z", "2026-12-31T18:40:00Z", "2027-01-01", ""),
+    # the clock was changed after the last contact: the best guess, and the log says it is one
+    ("2026-12-20T10:00:00Z", "2026-12-31T18:00:00Z", "2026-12-31T18:00:00Z", None, "2027-01-01", "(the phone said 2026-12-20, the phone's clock could not be checked)"),
+])
+def test_money_written_without_internet_keeps_its_day(shop, monkeypatch, noted, server_then, phone_then, sent, day, words):
+    c, a, server = shop
+    monkeypatch.setattr(entry_times, "utc_now", lambda: datetime(2026, 12, 31, 18, 40, tzinfo=timezone.utc))
+    cid = c.post("/api/credit/customers", json={"name": "Late"}, headers=a).json()["id"]
+    said = {"2026-12-31T18:35:00Z": "2027-01-01"}.get(noted, noted[:10] if "12-20" in noted else "2026-12-31")
+    got = c.post("/api/credit/entries", json={"customer_id": cid, "kind": "gave", "amount": 7, "date": said, "noted_at": noted, "seen_server": server_then,
+                                              "seen_phone": phone_then}, headers={**a, **({"X-Stockbook-Sent": sent} if sent else {})})
+    assert got.status_code == 200 and got.json()["history"][0]["date"] == day
+    with server.open_db() as conn:
+        detail = conn.execute("SELECT details FROM activity WHERE action = 'Credit book: gave on credit'").fetchone()[0]
+    assert detail == "₹7 — Late" + (f" {words}" if words else "")

@@ -4,7 +4,7 @@ import { Plus, Trash2, Check } from "lucide-react";
 import Sheet from "./Sheet";
 import SupplierPicker from "./SupplierPicker";
 import { api, formatApiError } from "../lib/api";
-import { rupees, shortDate } from "../lib/money";
+import { AMOUNT_UNCLEAR, rupees, shortDate, typedAmount } from "../lib/money";
 
 /** The small line on a board card: cheapest known rate for this item. */
 export function BestRate({ rates, onOpen, testid }) {
@@ -42,10 +42,12 @@ export default function RatesSheet({ item, suppliers, listed = [], onClose, onAd
   const save = async (e) => {
     e.preventDefault();
     if (!sup) { toast.error("Choose a supplier"); return; }
+    const typed = typedAmount(rate);
+    if (typed === null) { toast.error(AMOUNT_UNCLEAR); return; }
     setBusy(true);
     try {
       const { data: d } = await api.post("/rates", { medicine_id: item.medicine_id || null, medicine_name: name, supplier_id: sup,
-        rate: parseFloat(rate), scheme });
+        rate: typed, scheme });
       setData(d); setSup(""); setRate(""); setScheme(""); toast.success("Rate saved"); onChanged?.();
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
     finally { setBusy(false); }

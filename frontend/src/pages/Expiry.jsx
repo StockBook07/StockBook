@@ -66,6 +66,7 @@ export default function Expiry() {
   const all = items.length > 0 && chosen.length === items.length;
   const today = todayStr();
   const expired = items.filter((x) => x.expiry < today);
+  const noRate = items.filter((x) => !x.rate || (x.qty ?? x.bought_qty) == null).length;
   const value = (list) => addMoney(list.map((x) => (x.rate || 0) * (x.qty ?? x.bought_qty ?? 0)));
 
   const mark = async (action, list = chosen) => {
@@ -134,7 +135,7 @@ export default function Expiry() {
         {data && (
           <p className="mb-3 text-sm text-[#5B6F6B]" data-testid="expiry-summary">
             {items.length} batch{items.length === 1 ? "" : "es"}{expired.length > 0 && <>, <b className="text-[#B04A3A]">{expired.length} already expired</b></>}
-            {value(items) > 0 && <> · worth about {money(value(items))} at purchase rate</>}
+            {value(items) > 0 && <> · worth about {money(value(items))} at purchase rate{noRate > 0 && ` (${noRate} without a rate or quantity not counted)`}</>}
             {data.have_stock ? <> · shelf stock from Tally{data.stock_updated && <> ({shortDate(data.stock_updated)})</>}</>
               : data.have_batches && <> · Tally's stock hasn't come yet, so these are batches bought in the last 18 months</>}
           </p>

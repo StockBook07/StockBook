@@ -13,7 +13,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 
 SCHEMA = """
@@ -77,6 +77,10 @@ class CustomerIn(BaseModel):
     note: str = ""
     amount: Optional[float] = None  # what they already owe: saved together with the customer, or not at all
     date: Optional[str] = None
+    # When it was written, for what arrives later than that (see entry_times.py)
+    noted_at: Optional[str] = None
+    seen_server: Optional[str] = None
+    seen_phone: Optional[str] = None
 
 
 class CustomerPatch(BaseModel):
@@ -91,6 +95,9 @@ class EntryIn(BaseModel):
     amount: float
     note: str = ""
     date: Optional[str] = None
+    noted_at: Optional[str] = None
+    seen_server: Optional[str] = None
+    seen_phone: Optional[str] = None
 
 
 def make_router(d) -> APIRouter:
@@ -131,28 +138,39 @@ def make_router(d) -> APIRouter:
             "SELECT * FROM credit_entries WHERE customer_id = ? ORDER BY date DESC, created_at DESC", (cid,))]
         return c
 
-    def _day(s: Optional[str]) -> str:
-        today = entry_times.shop_now().date().strftime("%Y-%m-%d")
-        if not s:
-            return today
-        try:  # a day that hasn't come yet is a phone with a wrong clock: money is never dated ahead
-            return min(datetime.strptime(s[:10], "%Y-%m-%d").strftime("%Y-%m-%d"), today)
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Date must look like 2026-12-31")
+    def _day(p, sent: Optional[str]):
+        """The day this money belongs to, and what to say about it in the activity log when it isn't simply today.
+        A wrong phone clock never moves money to another day without a word about it."""
+        now = entry_times.utc_now()
+        today = said = entry_times.shop_day(now)
+        if p.date:
+            try:
+                said = datetime.strptime(p.date[:10], "%Y-%m-%d").strftime("%Y-%m-%d")
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Date must look like 2026-12-31")
+        day, sure = min(said, today), said <= today  # money is never dated ahead
+        if p.noted_at:
+            w = entry_times.work_out(now, p.noted_at, sent, p.seen_server, p.seen_phone)
+            day, sure = w.noted_day, w.time_check in ("verified", "corrected")
+        about = [f"dated {day}"] if day != today else []  # e.g. written without internet and sent the next day
+        if said != day:
+            about.append(f"the phone said {said}")
+        if about and not sure:
+            about.append("the phone's clock could not be checked")
+        return day, f" ({', '.join(about)})" if about else ""
 
-    def _new_entry(conn, user: dict, c, kind: str, amount: Optional[float], note: str, date: Optional[str]):
+    def _new_entry(conn, user: dict, c, kind: str, p, note: str, sent: Optional[str]):
         if kind not in ("gave", "got"):
             raise HTTPException(status_code=400, detail="Choose Gave on credit or Got payment")
-        amount = exact.round_to(amount)
+        amount = exact.round_to(p.amount)
         if not (0 < amount <= MAX_AMOUNT):
             raise HTTPException(status_code=400, detail="Type the amount, e.g. 450")
-        day = _day(date)
+        day, about = _day(p, sent)
         conn.execute("INSERT INTO credit_entries (id, customer_id, kind, amount, note, date, created_at, by_id, by_name)"
                      " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                      (new_id(), c["id"], kind, amount, (note or "").strip()[:200], day, _now(), user["id"], user["name"]))
         what = "gave on credit" if kind == "gave" else "got payment"
-        late = "" if day == _day(None) else f" (dated {day})"  # e.g. written without internet and sent the next day
-        log(conn, user, f"Credit book: {what}", f"₹{money(amount)} — {c['name']}{late}")
+        log(conn, user, f"Credit book: {what}", f"₹{money(amount)} — {c['name']}{about}")
 
     @r.get("/credit")
     def list_credit(_: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
@@ -167,7 +185,7 @@ def make_router(d) -> APIRouter:
         return _detail(conn, cid)
 
     @r.post("/credit/customers")
-    def add_customer(p: CustomerIn, user: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def add_customer(p: CustomerIn, sent: Optional[str] = Header(None, alias="X-Stockbook-Sent"), user: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         name = " ".join((p.name or "").split())[:80]
         if not name:
             raise HTTPException(status_code=400, detail="Type the customer's name")
@@ -180,7 +198,7 @@ def make_router(d) -> APIRouter:
                      (cid, name, phone, (p.note or "").strip()[:200], _now(), user["name"]))
         log(conn, user, "Credit book: new customer", name)
         if p.amount:
-            _new_entry(conn, user, {"id": cid, "name": name}, "gave", p.amount, "", p.date)
+            _new_entry(conn, user, {"id": cid, "name": name}, "gave", p, "", sent)
         return _detail(conn, cid)
 
     @r.patch("/credit/customers/{cid}")
@@ -218,9 +236,9 @@ def make_router(d) -> APIRouter:
         return {"ok": True, "quick_undo": quick_undo(aid, user)}
 
     @r.post("/credit/entries")
-    def add_entry(p: EntryIn, user: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    def add_entry(p: EntryIn, sent: Optional[str] = Header(None, alias="X-Stockbook-Sent"), user: dict = Depends(staff_dep), conn: sqlite3.Connection = Depends(get_db, scope="function")):
         c = _customer(conn, p.customer_id)
-        _new_entry(conn, user, c, p.kind, p.amount, p.note, p.date)
+        _new_entry(conn, user, c, p.kind, p, p.note, sent)
         return _detail(conn, c["id"])
 
     @r.delete("/credit/entries/{eid}")

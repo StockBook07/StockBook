@@ -6037,8 +6037,8 @@ class ReturnStatusIn(BaseModel):
 
 
 def _clean_mrp(v: Optional[str]) -> str:
-    v = (v or "").strip().replace("₹", "").replace(",", "").strip()
-    price = money.typed_price(v)
+    v = (v or "").strip()
+    price = money.typed_price(v)  # what can't be read stays as typed, and isn't counted in totals
     return f"{money.round_to(price):.2f}" if price is not None else v[:20]
 
 
@@ -9687,10 +9687,6 @@ def _note_on_board(conn, user, medicine_id, name, quantity, category):
     return log["id"]
 
 
-def _return_value(mrp, quantity) -> float:
-    return money.rupees(money.line_paise(mrp, quantity))
-
-
 def _check_agent_key(conn, request: Request):
     if not _tally_key(conn, request.headers.get("X-Stockbook-Key")):
         raise HTTPException(status_code=401, detail="Wrong or missing Tally upload key")
@@ -9806,7 +9802,7 @@ def tally_agent_script(request: Request, conn: sqlite3.Connection = Depends(get_
 api_router.include_router(pharmacy.make_router({
     "get_db": get_db, "get_current_user": get_current_user, "require_admin": require_admin,
     "log_activity": log_activity, "new_id": new_id, "search_key": search_key, "natural_key": natural_key,
-    "find_supplier": _find_supplier, "note_on_board": _note_on_board, "return_value": _return_value,
+    "find_supplier": _find_supplier, "note_on_board": _note_on_board,
     "check_agent_key": _check_agent_key, "wake_agent": lambda conn: None, "script_version": lambda: _agent_script()[1],
     "quick_undo": lambda aid, user: _quick_undo_token(aid, user),
 }))

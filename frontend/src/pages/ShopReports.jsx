@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import AppShell from "../components/AppShell";
 import { api, formatApiError } from "../lib/api";
 import { toast } from "sonner";
-import { addMoney } from "../lib/money";
+import { addMoney, lineProblem } from "../lib/money";
 import { Download, ChevronDown, ChevronRight, Check } from "lucide-react";
 import { PageHeader, Card, Tabs, lightBtn, primaryBtn, input, shortDate, downloadCsv, money } from "../components/PageBits";
 
@@ -89,7 +89,8 @@ function CreditForm({ s, onDone }) {
           <li key={x.id} className="flex items-center gap-2 py-1.5">
             <input type="checkbox" className="h-4 w-4 accent-[#0F766E]" checked={ids.has(x.id)} onChange={() => flip(x.id)} />
             <span className="text-[#1A2E2C]">{x.medicine_name}</span>
-            <span className="text-xs text-[#5B6F6B]">{x.quantity}{x.mrp && ` · MRP ${x.mrp}`} · returned {shortDate(x.returned_at)}</span>
+            <span className="text-xs text-[#5B6F6B]">{x.quantity}{x.mrp && ` · MRP ${x.mrp}`} · returned {shortDate(x.returned_at)}
+              {x.value === null && <b className="ml-1 font-medium text-[#B04A3A]">{lineProblem(x)}, not counted</b>}</span>
           </li>
         ))}
       </ul>
@@ -113,16 +114,19 @@ function Suppliers() {
   const rows = data?.suppliers || [];
   const totalDue = addMoney(rows.map((x) => Math.abs(x.due || 0)));
   const totalCredit = addMoney(rows.map((x) => x.credit_value));
+  const notCounted = rows.reduce((n, x) => n + (x.not_counted || 0), 0);
   return (
     <>
       <p className="mb-4 text-sm text-[#5B6F6B] max-w-3xl">
-        How much you owe each supplier (from Tally) and the items you returned whose credit note hasn't come yet. When a credit note arrives,
+        Each supplier's balance (from Tally) and the items you returned whose credit note hasn't come yet. When a credit note arrives,
         open the supplier and tick what it covers.
       </p>
       {data && (
         <p className="mb-3 text-sm text-[#1A2E2C]" data-testid="suppliers-summary">
-          {totalDue > 0 && <>Total owed: <b>{money(totalDue)}</b>{data.dues_updated && <span className="text-[#5B6F6B]"> (Tally, {shortDate(data.dues_updated)})</span>} · </>}
-          Credit notes pending: <b>{money(totalCredit)}</b> at MRP
+          {totalDue > 0 && <>Supplier balances in Tally: <b>{money(totalDue)}</b>{data.dues_updated && <span className="text-[#5B6F6B]"> ({shortDate(data.dues_updated)})</span>}
+            {!data.dues_checked && <b className="font-medium text-[#B04A3A]" data-testid="dues-unverified"> not verified</b>} · </>}
+          Credit notes pending: <b>{money(totalCredit)}</b> at MRP{notCounted > 0 && <b className="font-medium text-[#B04A3A]" data-testid="credit-not-counted"> ({notCounted} item{notCounted === 1 ? "" : "s"} not counted: MRP or quantity missing or unclear)</b>}
+          {totalDue > 0 && !data.dues_checked && <span className="block text-xs text-[#5B6F6B] mt-1">Advances and dues are not told apart yet, so this total can be too high. Check the balance in Tally before you pay.</span>}
           {!data.dues_updated && <span className="block text-xs text-[#5B6F6B] mt-1">Supplier balances come with the next Tally sync (the Tally computer needs the newest upload script).</span>}
         </p>
       )}
@@ -134,8 +138,8 @@ function Suppliers() {
               {s.credit_pending.length ? (open === s.supplier_id ? <ChevronDown size={16} /> : <ChevronRight size={16} />) : <span className="w-4" />}
               <span className="font-medium text-[#1A2E2C]">{s.name}</span>
               <span className="ml-auto text-sm text-right">
-                {s.due != null && <span className="block">Owe <b>{money(s.due)}</b></span>}
-                {s.credit_pending.length > 0 && <span className="block text-xs text-[#B04A3A]">{s.credit_pending.length} returned item{s.credit_pending.length > 1 ? "s" : ""} waiting for credit · {money(s.credit_value)}</span>}
+                {s.due != null && <span className="block">Tally balance <b>{money(s.due)}</b></span>}
+                {s.credit_pending.length > 0 && <span className="block text-xs text-[#B04A3A]">{s.credit_pending.length} returned item{s.credit_pending.length > 1 ? "s" : ""} waiting for credit · {money(s.credit_value)}{s.not_counted > 0 && `, ${s.not_counted} not counted`}</span>}
               </span>
             </button>
             {open === s.supplier_id && <CreditForm s={s} onDone={() => { setOpen(null); load(); }} />}

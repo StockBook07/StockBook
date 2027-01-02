@@ -12,7 +12,7 @@ import { api, formatApiError } from "../lib/api";
 import { useLiveRefresh } from "../lib/live";
 import { whatsappUrl, openExternal } from "../lib/device";
 import { dailyNow } from "../lib/daily";
-import { rupees } from "../lib/money";
+import { AMOUNT_UNCLEAR, rupees, typedAmount, typedPrice } from "../lib/money";
 import { askConfirm } from "../components/ConfirmDialog";
 import { quickUndoToast } from "../lib/undo";
 import { useAuth } from "../context/AuthContext";
@@ -35,9 +35,10 @@ function NewCustomer({ open, onClose, onSaved }) {
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
   const save = async (e) => {
     e.preventDefault();
+    if (f.amount.trim() && typedPrice(f.amount) === null) { toast.error(AMOUNT_UNCLEAR); return; }
     setBusy(true);
     try {
-      const amt = parseFloat(f.amount);
+      const amt = typedAmount(f.amount);
       const data = await sendOrKeep("post", "/credit/customers", { name: f.name, phone: f.phone, note: f.note, ...(amt > 0 ? { amount: amt, date: shopDay() } : {}) },
         undefined, { about: f.name, first: true });
       if (!data) { onSaved(null); return; } // no internet: kept on this phone
@@ -77,11 +78,13 @@ function CustomerSheet({ id, onClose, onChanged }) {
   const done = (data, msg) => { setC(data); onChanged(); if (msg) toast.success(msg); };
   const addEntry = async (e) => {
     e.preventDefault();
+    const amt = typedAmount(amount);
+    if (amt === null) { toast.error(AMOUNT_UNCLEAR); return; }
     setBusy(true);
     try {
-      const data = await sendOrKeep("post", "/credit/entries", { customer_id: id, kind, amount: parseFloat(amount), note, date: shopDay() },
+      const data = await sendOrKeep("post", "/credit/entries", { customer_id: id, kind, amount: amt, note, date: shopDay() },
         undefined, { about: c.name, first: true });
-      if (data) done(data, kind === "gave" ? `₹${rupees(amount)} added to ${data.name}'s credit` : `Payment of ₹${rupees(amount)} saved`);
+      if (data) done(data, kind === "gave" ? `₹${rupees(amt)} added to ${data.name}'s credit` : `Payment of ₹${rupees(amt)} saved`);
       setKind(""); setAmount(""); setNote("");
     } catch (err) { toast.error(formatApiError(err.response?.data?.detail)); }
     finally { setBusy(false); }

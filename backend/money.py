@@ -33,17 +33,35 @@ def rupees(p: int) -> float:
     return float(Decimal(int(p)) / 100)
 
 
+# Typed numbers. The app reads them by the same rules (frontend/src/lib/money.js); tests/typed_numbers.json holds both to it.
+_NUM = r"((?:\d{1,2}(?:,\d{2})*,\d{3}|\d{1,3}(?:,\d{3})+|\d{1,9})(?:\.\d{0,6})?|\.\d{1,6})"  # 20, .5, 1,250.50, 1,23,456
+_PRICE = re.compile(r"(?:₹|rs\.?|inr)?\s*" + _NUM + r"\s*(?:/-)?", re.I | re.ASCII)
+_COUNT = re.compile(_NUM + r"\s*[^\d+/&×*,-]*", re.I | re.ASCII)  # "2", "2.5 strips"
+_PACKED = re.compile(_NUM + r"\s*(?:x\s*\d|[^\d+/&×*,-]*\sx\s*\d|[^\d+/&×*,-]*[×*]\s*[^\s+,&×*])[^+,&×*]*", re.I | re.ASCII)  # "2×10", "2 strips × 10"
+_MEASURE = re.compile(_NUM + r"\s*(?:ml|mg|gm?|gms|kg|l|ltr|litres?)\.?", re.I | re.ASCII)  # "100 ml" doesn't say how many
+
+_TIMES = re.compile(r"[×*]|(?<![a-z])x\s*(?=\d)", re.I)  # "2×10×10" can be read in two ways
+
+
 def typed_price(text: Optional[str]) -> Optional[Decimal]:
-    """A price somebody typed ("₹1,250.5"), or None when it isn't a plain number."""
-    t = re.sub(r"[₹,\s]", "", text or "")
-    return Decimal(t) if re.fullmatch(r"\d{1,12}(\.\d*)?|\.\d+", t, re.ASCII) else None
+    """A price somebody typed ("₹1,250.5", ".5"), or None when it is missing or can be read in more than one way."""
+    m = _PRICE.fullmatch((text or "").strip())
+    return Decimal(m.group(1).replace(",", "")) if m else None
 
 
-def line_paise(price, quantity) -> int:
-    """The price in a text times the first number in the quantity ("2.5 strips" -> 2.5; none -> 1)."""
-    p = re.search(r"\d+(?:\.\d+)?|\.\d+", (price or "").replace(",", ""), re.ASCII)
-    q = re.search(r"\d+(?:\.\d+)?", quantity or "", re.ASCII)
-    return paise(Decimal(p.group(0) if p else 0) * Decimal(q.group(0) if q else 1))
+def typed_count(text: Optional[str]) -> Optional[Decimal]:
+    """How many: "2.5 strips" is 2.5, "2×10" is 2 (packs of 10), nothing typed is 1. None when unclear ("10+1", "1/2", "strip")."""
+    t = (text or "").strip()
+    if not t:
+        return Decimal(1)
+    m = None if _MEASURE.fullmatch(t) or len(_TIMES.findall(t)) > 1 else _COUNT.fullmatch(t) or _PACKED.fullmatch(t)
+    return Decimal(m.group(1).replace(",", "")) if m else None
+
+
+def line_paise(price, quantity) -> Optional[int]:
+    """Price x quantity in paise. None when either can't be read or there is no price: such a line is shown, never guessed."""
+    p, q = typed_price(price), typed_count(quantity)
+    return None if not p or q is None else paise(p * q)
 
 
 # In SQL: a stored amount in whole paise

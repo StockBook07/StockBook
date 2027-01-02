@@ -5,7 +5,6 @@ numbers or other content, so the result can be shared.
 Nothing here repairs or deletes: what to do with a broken link is decided by a person first. SQLite's own foreign keys
 stay off until every shop's report is clean, because switching them on would refuse ordinary work on old records."""
 import money
-import re
 import sqlite3
 from pathlib import Path
 from typing import List, NamedTuple, Optional
@@ -108,15 +107,21 @@ def money_check(conn: sqlite3.Connection) -> dict:
         out["credit book"] = {"amounts": _one(conn, "SELECT COUNT(*) FROM credit_entries"), "not in whole paise": odd, "balances that differ": customers,
                               "total differs by paise": abs(sum(whole.values()) - money.paise(round(sum(old.values()), 2)))}
     if "returns" in tables:
-        n = unread = part = 0
+        r = {"items": 0, "no MRP": 0, "MRP unclear": 0, "quantity unclear": 0, "quantity with a fraction (was counted without it)": 0}
         for mrp, qty in conn.execute("SELECT mrp, quantity FROM returns"):
-            n += 1
-            unread += bool((mrp or "").strip()) and money.typed_price(mrp) is None
-            part += bool(re.match(r"\s*\d+\.\d*[1-9]", qty or ""))
-        out["returns"] = {"items": n, "price not a number": unread, "quantity with a fraction (was counted without it)": part}
+            count = money.typed_count(qty)
+            r["items"] += 1
+            r["no MRP"] += not (mrp or "").strip()
+            r["MRP unclear"] += bool((mrp or "").strip()) and not money.typed_price(mrp)
+            r["quantity unclear"] += count is None
+            r["quantity with a fraction (was counted without it)"] += count is not None and count % 1 != 0
+        out["returns"] = r
     if "purchase_lines" in tables:
         out["purchase lines"] = {"lines": _one(conn, "SELECT COUNT(*) FROM purchase_lines"),
                                  "amount not in whole paise": sum(money.dec(r[0]) * 100 % 1 != 0 for r in conn.execute("SELECT amount FROM purchase_lines WHERE amount IS NOT NULL"))}
+    if "supplier_dues" in tables:  # plus and minus aren't checked against Tally yet: no total is called right here
+        out["supplier dues from Tally (signs not verified)"] = {
+            n: _one(conn, f"SELECT COUNT(*) FROM supplier_dues WHERE amount {op} 0") for n, op in (("above 0", ">"), ("below 0", "<"), ("zero", "="))}
     return out
 
 
