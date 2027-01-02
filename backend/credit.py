@@ -140,7 +140,8 @@ def make_router(d) -> APIRouter:
 
     def _day(p, sent: Optional[str]):
         """The day this money belongs to, and what to say about it in the activity log when it isn't simply today.
-        A wrong phone clock never moves money to another day without a word about it."""
+        A wrong phone clock never moves money to another day without a word about it, and a day that could not be
+        checked is always noted, also when it comes out as today."""
         now = entry_times.utc_now()
         today = said = entry_times.shop_day(now)
         if p.date:
@@ -148,14 +149,14 @@ def make_router(d) -> APIRouter:
                 said = datetime.strptime(p.date[:10], "%Y-%m-%d").strftime("%Y-%m-%d")
             except ValueError:
                 raise HTTPException(status_code=400, detail="Date must look like 2026-12-31")
-        day, sure = min(said, today), said <= today  # money is never dated ahead
+        day, sure = min(said, today), said == today  # money is never dated ahead; another day without a time can't be checked
         if p.noted_at:
             w = entry_times.work_out(now, p.noted_at, sent, p.seen_server, p.seen_phone)
             day, sure = w.noted_day, w.time_check in ("verified", "corrected")
-        about = [f"dated {day}"] if day != today else []  # e.g. written without internet and sent the next day
+        about = [f"dated {day}"] if day != today or not sure else []  # e.g. written without internet and sent the next day
         if said != day:
             about.append(f"the phone said {said}")
-        if about and not sure:
+        if not sure:
             about.append("the phone's clock could not be checked")
         return day, f" ({', '.join(about)})" if about else ""
 

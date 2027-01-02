@@ -29,4 +29,4 @@ One set of rules in `backend/money.py` and `frontend/src/lib/money.js`; `backend
   phone it is `shopDay()`, by the server's clock as last seen. Moments are stored in UTC.
 - Money written without internet carries the phone's clock and the last time the phone and the server talked; the server works
   out the true day (`entry_times.py`). It is never dated ahead. When the day isn't today's, differs from what the phone said, or
-  could not be checked, the activity log says so.
+  could not be checked, the activity log always says so, also when the day comes out as today.

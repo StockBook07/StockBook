@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
+import conflicts  # noqa: E402
 import credit  # noqa: E402
 import data_check  # noqa: E402
 import entry_times  # noqa: E402
@@ -115,13 +116,19 @@ def test_credit_waiting_says_what_it_could_not_count(shop):
     # written at 00:05 in India, sent at once: today, nothing to say
     ("2026-12-31T18:35:00Z", "2026-12-31T18:00:00Z", "2026-12-31T18:00:00Z", "2026-12-31T18:40:00Z", "2027-01-01", ""),
     # the clock was changed after the last contact: the best guess, and the log says it is one
-    ("2026-12-20T10:00:00Z", "2026-12-31T18:00:00Z", "2026-12-31T18:00:00Z", None, "2027-01-01", "(the phone said 2026-12-20, the phone's clock could not be checked)"),
+    ("2026-12-20T10:00:00Z", "2026-12-31T18:00:00Z", "2026-12-31T18:00:00Z", None, "2027-01-01", "(dated 2027-01-01, the phone said 2026-12-20, the phone's clock could not be checked)"),
+    # no earlier contact to compare with, and it comes out as today: the log still says it isn't certain
+    ("2026-12-31T18:35:00Z", None, None, "2026-12-31T18:40:00Z", "2027-01-01", "(dated 2027-01-01, the phone's clock could not be checked)"),
+    # the phone sent a time that can't be read
+    ("yesterday", None, None, "2026-12-31T18:40:00Z", "2027-01-01", "(dated 2027-01-01, the phone said 2026-12-31, the phone's clock could not be checked)"),
+    # only a day, no time: another day than today can't be checked
+    (None, None, None, None, "2026-12-31", "(dated 2026-12-31, the phone's clock could not be checked)"),
 ])
 def test_money_written_without_internet_keeps_its_day(shop, monkeypatch, noted, server_then, phone_then, sent, day, words):
     c, a, server = shop
     monkeypatch.setattr(entry_times, "utc_now", lambda: datetime(2026, 12, 31, 18, 40, tzinfo=timezone.utc))
     cid = c.post("/api/credit/customers", json={"name": "Late"}, headers=a).json()["id"]
-    said = {"2026-12-31T18:35:00Z": "2027-01-01"}.get(noted, noted[:10] if "12-20" in noted else "2026-12-31")
+    said = {"2026-12-31T18:35:00Z": "2027-01-01"}.get(noted, noted[:10] if "12-20" in (noted or "") else "2026-12-31")
     got = c.post("/api/credit/entries", json={"customer_id": cid, "kind": "gave", "amount": 7, "date": said, "noted_at": noted, "seen_server": server_then,
                                               "seen_phone": phone_then}, headers={**a, **({"X-Stockbook-Sent": sent} if sent else {})})
     assert got.status_code == 200 and got.json()["history"][0]["date"] == day
@@ -133,3 +140,29 @@ def test_money_written_without_internet_keeps_its_day(shop, monkeypatch, noted, 
 def test_challan_prices_follow_the_same_rule():
     import challan
     assert [challan._plain(x) for x in ("₹1,250.50", ".5", "20.", "1,5", "12/15", ".", "")] == ["1250.50", "0.5", "20", "", "", "", ""]
+
+
+def test_unclear_old_returns_are_only_told_about(shop):
+    c, a, server = shop
+    sup = c.post("/api/suppliers", json={"name": "Kishoram"}, headers=a).json()["id"]
+    for name, qty in (("Dot", "2"), ("Slash", "1"), ("None", "2"), ("Plus", "10+1")):
+        assert c.post("/api/returns", json={"supplier_id": sup, "supplier_name": "Kishoram", "medicine_name": name, "quantity": qty}, headers=a).status_code == 200
+    def everything():
+        with server.open_db() as conn:
+            return [tuple(r) for r in conn.execute("SELECT * FROM returns ORDER BY id")]
+
+    with server.open_db() as conn:  # as an older app had left them
+        for name, mrp in (("Dot", "."), ("Slash", "12/15"), ("Plus", "20")):
+            conn.execute("UPDATE returns SET mrp = ?, status = 'returned', returned_at = ? WHERE medicine_name = ?", (mrp, entry_times.utc_now().isoformat(), name))
+        rid = conn.execute("SELECT id FROM returns WHERE medicine_name = 'Slash'").fetchone()[0]
+        conn.execute("UPDATE returns SET status = 'pending', returned_at = NULL WHERE id = ?", (rid,))  # a returned one can't be edited
+    before = everything()
+    for page in ("/api/returns", "/api/reports/suppliers", "/api/credit"):
+        assert c.get(page, headers=a).status_code == 200
+    with server.open_db() as conn:
+        data_check.money_check(conn)
+    server.init_db()  # as when the app starts again
+    assert everything() == before
+    assert c.put(f"/api/returns/{rid}", json={"quantity": "3"}, headers={**a, conflicts.HEADER: json.dumps({"quantity": "1", "mrp": "12/15"})}).status_code == 200  # another field is changed: the MRP stays
+    with server.open_db() as conn:
+        assert tuple(conn.execute("SELECT quantity, mrp FROM returns WHERE id = ?", (rid,)).fetchone()) == ("3", "12/15")
