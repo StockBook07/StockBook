@@ -115,6 +115,7 @@
         { "title": "See every logged-in phone", "text": "See which phone or computer each person is logged in on. Log one out, or block a lost or old phone.", "new": true },
         { "title": "Live on every device", "text": "A change on one phone shows on every phone and computer instantly." },
         { "title": "Automatic backups", "text": "A full copy goes to your own Gmail every 12 hours." },
+        { "title": "Take your data with you", "text": "Download all your records as files that open in Excel, any time you like.", "new": true },
         { "title": "Looks after itself", "text": "Checks itself every few hours, emails you if something is wrong, and updates by itself." },
         { "title": "Help and WhatsApp support", "text": "Simple answers inside the app, and one tap to message or call for help.", "new": true },
         { "title": "Send your feedback", "text": "Tell us what you like or what to make better, straight from the app.", "new": true },

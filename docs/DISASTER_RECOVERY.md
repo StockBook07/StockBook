@@ -112,3 +112,15 @@ Do this once now, and once a year:
   above was run on synthetic data only).
 - Key recovery test from the pen drive (section 7), by the owner.
 - Failure emails for the off-site copy arrive with the Batch 4 release.
+
+## Measured with made-up data (2 January 2027)
+`server-setup/recovery-rehearsal.sh` on a cloud test computer: about 100 shops, 200 photos, 217 MB.
+- Locked off-site copy made and sent (to a receiver on the same computer): 7.6 s.
+- Everything back on an empty server from the locked file, every database checked, logged in: about 6 s.
+  All 200 photos and the login key came back exactly as they were.
+- **RTO** (time until it works again): these seconds are only the machine's part. Getting a new server, the download, the address
+  (DNS), the certificate and the person doing it come on top. Plan for hours until it was rehearsed on a second real server.
+- **RPO** (what can be lost): off-site copy every night, so up to 24 hours; with the Gmail backup on, up to 12 hours.
+- Moving to another provider uses the same file: nothing in it belongs to Oracle. Only the upload link of the off-site copy does.
+- A restore in the app puts photos back before the database, so one that is stopped on the way never leaves entries without photos.
+- Not done: a restore of the real shop's data on a second server (needs the owner's approval).

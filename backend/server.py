@@ -66,6 +66,7 @@ import gmail_backup
 import monitor
 import updater
 import app_features
+import export_data
 import upkeep
 import pharmacy
 import desk
@@ -936,6 +937,7 @@ SECURITY_ACTIONS = (
     "Logged out everywhere", "Looked at a computer key", "Made a new computer key", "Removed a computer key",
     "Made the GitHub access key", "Set the Gmail app password", "Removed the Gmail app password",
     "Changed Gmail backup", "Changed alert email settings", "Set up Stockbook Master", "Restored a backup",
+    "Exported the shop's data", "Exported the shop's data with customers' phone numbers",
 )
 SECURITY_KEEP_DAYS = 366
 
@@ -8722,7 +8724,59 @@ def backup_download(request: Request, conn: sqlite3.Connection = Depends(get_db,
                              "X-Stockbook-Locked": "1" if locked else "0"})
 
 
+class DataExportIn(BaseModel):
+    customer_phones: bool = False
+    admin_password: str = ""
+
+
+_data_export_making = threading.Lock()  # one at a time on the whole server: it reads a shop's whole database
+
+
+@api_router.post("/export/data")
+def export_shop_data(p: DataExportIn, request: Request, admin: dict = Depends(require_admin),
+                     conn: sqlite3.Connection = Depends(get_db, scope="function")):
+    """The shop's records as open .csv files in a .zip (export_data.py). Customers' phone numbers and addresses
+    only when the owner asks for them and types their own password; each export is noted in Activity."""
+    if p.customer_phones:
+        _check_admin_password(request, admin, p.admin_password, conn)
+    if not _data_export_making.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail="Another export is being made just now. Please try again in a minute.")
+    try:
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        shop = {"id": shops.current(), "name": _get_settings(conn, ["shop_name"])["shop_name"] or (shops.get(shops.current()) or {}).get("name") or ""}
+        reader = connect()  # its own: all files show the same moment
+        try:
+            out, manifest = export_data.make(reader, shop, now.isoformat(), BUILD_ID, p.customer_phones)
+        finally:
+            reader.close()
+    finally:
+        _data_export_making.release()
+    log_activity(conn, admin, "Exported the shop's data with customers' phone numbers" if p.customer_phones else "Exported the shop's data",
+                 f"{manifest['records']} records in {len(manifest['files'])} files")
+    size = out.seek(0, 2)
+    out.seek(0)
+
+    def parts():
+        with out:
+            while chunk := out.read(1 << 18):
+                yield chunk
+    return StreamingResponse(parts(), media_type="application/zip", headers={
+        "Content-Disposition": f"attachment; filename=stockbook-data-{entry_times.shop_now():%Y-%m-%d_%H%M}.zip",
+        "Content-Length": str(size), "Cache-Control": "no-store"})
+
+
 BACKUP_LOCK_KEYS = ("backup_lock_key", "backup_lock_salt", "backup_lock_set_at")
+
+
+def _put_photos_back(photos: dict, added: list):
+    shop_photos().mkdir(parents=True, exist_ok=True)
+    for name, data in photos.items():
+        target = shop_photos() / Path(name).name
+        if not target.exists():
+            part = target.with_name(target.name + ".part")
+            part.write_bytes(data)
+            os.replace(part, target)  # never half a photo under its real name
+            added.append(target)
 
 
 @api_router.post("/backup/restore")
@@ -8788,20 +8842,22 @@ def backup_restore(file: UploadFile = File(...), password: str = Form(""), admin
             nonlocal me_before, lock_before
             me_before, lock_before = to_carry_over()
             return backup.keep_current(shop_db(), shop_photos(), DATA_DIR if own is None else shop_dir(), own)
+        # Photos first: a restore stopped on the way never leaves entries without their photo. Until the database
+        # follows they are only files nobody looks at; the photos that are here are never touched.
+        added = []
         try:
+            try:
+                _put_photos_back(photos, added)
+            except OSError as e:
+                raise backup.NotKept(str(e))
             backup.replace_data(shop_db(), db_file, keep)
-        except backup.NotKept as e:
+        except backup.NotKept as e:  # the database is as it was: take the added photos away again
+            for f in added:
+                f.unlink(missing_ok=True)
             logger.error("Restore stopped: %s", e)
             raise HTTPException(status_code=500, detail="Today's data could not be saved safely first, so nothing was changed. "
                                                         "The server's disk may be full. Please ask for help.")
         _something_saved()
-    shop_photos().mkdir(parents=True, exist_ok=True)
-    for name, data in photos.items():
-        target = shop_photos() / Path(name).name
-        if not target.exists():
-            part = target.with_name(target.name + ".part")
-            part.write_bytes(data)
-            os.replace(part, target)  # never half a photo under its real name
     init_db()  # bring an older backup up to date
     _forget_index(shop_dir())
     with open_db() as conn:
