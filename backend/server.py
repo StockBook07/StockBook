@@ -4968,10 +4968,17 @@ def _record_tally_bills(conn: sqlite3.Connection, bills: list, result: dict, tou
     known_suppliers = {r["name"].lower() for r in conn.execute("SELECT name FROM suppliers")}
     now = datetime.now(timezone.utc).isoformat()
     keys = MedicineKeys(conn)
+    skip = tally_choice.skipped(conn) if company else {}
     for bill in bills:
         if company and tally_choice.same_old_bill(conn, bill):
             conn.execute("UPDATE tally_bills SET company = ? WHERE key = ?", (company, bill.key))  # it was here already
         bill.key = tally_choice.bill_key(conn, bill.key, company)
+        if company:
+            if _alias_key(bill.party) in skip and not _known_supplier(conn, bill.party):  # deleted from the new suppliers
+                conn.execute("INSERT INTO tally_bills (key, imported_at, company, gone_at) VALUES (?, ?, ?, 'skip')"
+                             " ON CONFLICT(key) DO UPDATE SET gone_at = 'skip'", (bill.key, now, company))
+                continue
+            conn.execute("DELETE FROM tally_bills WHERE key = ? AND gone_at = 'skip'", (bill.key,))
         pharmacy.save_purchase_lines(conn, bill, search_key)  # batches, expiry, free qty (also for bills seen before)
         if conn.execute("SELECT 1 FROM tally_bills WHERE key = ?", (bill.key,)).fetchone():
             result["bills_already_imported"] += 1
@@ -8336,10 +8343,15 @@ class TallyCompanyIn(BaseModel):
     action: str                     # choose | approve | off
 
 
+def _companies_listing(conn: sqlite3.Connection) -> dict:
+    skip = tally_choice.skipped(conn)
+    return tally_choice.listing(conn, lambda conn, name: _alias_key(name) in skip or _known_supplier(conn, name))
+
+
 @api_router.get("/tally/companies")
 def get_tally_companies(_: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """The companies seen in Tally, which ones are chosen, and what was counted in them."""
-    return tally_choice.listing(conn, _known_supplier)
+    return _companies_listing(conn)
 
 
 @api_router.put("/tally/companies")
@@ -8366,7 +8378,7 @@ def put_tally_company(p: TallyCompanyIn, admin: dict = Depends(require_admin), c
         _put_settings(conn, {"tally_agent_request": "new", "tally_agent_requested_at": datetime.now(timezone.utc).isoformat()})
     _put_settings(conn, {"tally_refused": ""})
     log_activity(conn, admin, text, p.name)
-    return tally_choice.listing(conn, _known_supplier)
+    return _companies_listing(conn)
 
 
 def _like_supplier(name: str, suppliers: list) -> Optional[str]:
@@ -8384,19 +8396,22 @@ def _like_supplier(name: str, suppliers: list) -> Optional[str]:
 
 def _new_tally_suppliers(conn: sqlite3.Connection) -> list:
     """Suppliers from Tally an admin should look at: names a count found that Stockbook doesn't know (id ''), and
-    suppliers a sync added. like: the supplier here that it probably is."""
-    found = {_alias_key(p): {"id": "", "party": p, "name": p} for _, p in tally_choice.parties(conn) if not _known_supplier(conn, p)}
+    suppliers a sync added. like: the supplier here that it probably is. deleted: an admin doesn't want it."""
+    skip = {k: p for k, p in tally_choice.skipped(conn).items() if not _known_supplier(conn, p)}
+    found = {_alias_key(p): {"id": "", "party": p, "name": p} for _, p in tally_choice.parties(conn)
+             if _alias_key(p) not in skip and not _known_supplier(conn, p)}
     out = list(found.values()) + [{k: r[k] for k in ("id", "party", "name")} for r in tally_choice.added(conn)]
     if out:
         new = {x["id"] for x in out}
         old = [s for s in rows(conn.execute("SELECT id, name FROM suppliers")) if s["id"] not in new]
         for x in out:
             x["like"] = _like_supplier(x["name"], old) or ""
+    out += [{"id": "", "party": p, "name": p, "like": "", "deleted": True} for p in skip.values()]
     return sorted(out, key=lambda x: natural_key(x["name"]))
 
 
 class TallySupplierIn(BaseModel):
-    action: str                     # save | merge | undo
+    action: str                     # save | merge | delete | undo
     party: str = ""                 # the name in Tally, for one that is not in Stockbook yet
     id: str = ""                    # the supplier a sync added
     name: str = ""                  # save: the name to keep it under
@@ -8411,8 +8426,13 @@ def get_tally_new_suppliers(_: dict = Depends(require_admin), conn: sqlite3.Conn
 @api_router.post("/tally/new-suppliers")
 def decide_tally_supplier(p: TallySupplierIn, admin: dict = Depends(require_admin), conn: sqlite3.Connection = Depends(get_db, scope="function")):
     """Save a new supplier from Tally (under another name if wanted), or say which supplier it really is. Tally's own
-    name is remembered, so its bills go there. undo: takes back a merge made before the sync."""
+    name is remembered, so its bills go there. delete: it is not wanted here, and neither are its bills.
+    undo: takes back a delete, or a merge made before the sync."""
     party, name = " ".join(p.party.split()), " ".join(p.name.split())
+    if p.action == "undo" and _alias_key(party) in tally_choice.skipped(conn):
+        tally_choice.unskip_party(conn, _alias_key(party))
+        log_activity(conn, admin, "Brought back a supplier from Tally", party)
+        return _new_tally_suppliers(conn)
     if p.id:
         if p.id not in {r["id"] for r in tally_choice.added(conn)}:
             raise HTTPException(status_code=404, detail="This supplier is not on the list any more")
@@ -8443,6 +8463,14 @@ def decide_tally_supplier(p: TallySupplierIn, admin: dict = Depends(require_admi
         else:
             _remember_old_name(conn, party, p.into_id)
             log_activity(conn, admin, "Merged suppliers", f"{party} → {kept['name']}")
+    elif p.action == "delete":
+        if p.id:
+            party = next(r["party"] for r in tally_choice.added(conn) if r["id"] == p.id)
+            delete_supplier(p.id, admin, {}, conn)
+            tally_choice.looked_at(conn, p.id)
+        else:
+            log_activity(conn, admin, "Deleted supplier", party)
+        tally_choice.skip_party(conn, _alias_key(party), party, _alias_key)
     elif p.action == "undo" and not p.id:
         conn.execute("DELETE FROM supplier_aliases WHERE name_key = ?", (_alias_key(party),))
         log_activity(conn, admin, "Took back a supplier merge", party)

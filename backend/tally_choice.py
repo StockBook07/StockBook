@@ -28,7 +28,8 @@ TABLES = (
     " seen_at TEXT NOT NULL DEFAULT '', counted_at TEXT NOT NULL DEFAULT '', approved_at TEXT NOT NULL DEFAULT '',"
     " approved_by TEXT NOT NULL DEFAULT '')",
     # What a count found; emptied when the company is switched on or counted again. Only the rows of kind 'added'
-    # (suppliers a sync added, until an admin has looked at them) stay.
+    # (suppliers a sync added, until an admin has looked at them) and 'skip' (suppliers an admin deleted from that
+    # list: their bills don't come in and are noted with tally_bills.gone_at = 'skip') stay.
     "CREATE TABLE IF NOT EXISTS tally_counted (company TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL,"
     " info TEXT NOT NULL DEFAULT '', PRIMARY KEY (company, kind, key)) WITHOUT ROWID",
 )
@@ -117,7 +118,7 @@ def same_old_bill(conn: sqlite3.Connection, bill) -> bool:
 
 # ---------- Counting ----------
 def _forget_count(conn: sqlite3.Connection, company: str):
-    conn.execute("DELETE FROM tally_counted WHERE company = ? AND kind != 'added'", (company,))
+    conn.execute("DELETE FROM tally_counted WHERE company = ? AND kind NOT IN ('added', 'skip')", (company,))
 
 
 def old_count(conn: sqlite3.Connection, company: str) -> bool:
@@ -143,6 +144,27 @@ def added(conn: sqlite3.Connection) -> list:
 
 def looked_at(conn: sqlite3.Connection, supplier_id: str):
     conn.execute("DELETE FROM tally_counted WHERE kind = 'added' AND key = ?", (supplier_id,))
+
+
+def skipped(conn: sqlite3.Connection) -> dict:
+    """Suppliers from Tally an admin deleted: {key: name in Tally}."""
+    if not ready(conn):
+        return {}
+    return {r["key"]: r["info"] for r in conn.execute("SELECT key, info FROM tally_counted WHERE kind = 'skip'")}
+
+
+def skip_party(conn: sqlite3.Connection, key: str, party: str, key_of):
+    """From now on nothing of this supplier comes in, and its bills that are here are no longer used."""
+    conn.execute("INSERT OR REPLACE INTO tally_counted (company, kind, key, info) VALUES ('', 'skip', ?, ?)", (key, party))
+    names = [r["party"] for r in conn.execute("SELECT DISTINCT party FROM purchase_lines") if key_of(r["party"]) == key]
+    conn.executemany("UPDATE tally_bills SET gone_at = 'skip' WHERE company != '' AND key IN"
+                     " (SELECT bill_key FROM purchase_lines WHERE party = ?)", [(n,) for n in names])
+
+
+def unskip_party(conn: sqlite3.Connection, key: str):
+    """Its bills are forgotten, so the next full list (each night, or Sync now) finds them missing and reads them again."""
+    conn.execute("DELETE FROM tally_counted WHERE kind = 'skip' AND key = ?", (key,))
+    conn.execute("DELETE FROM tally_bills WHERE gone_at = 'skip'")
 
 
 def add_count(conn: sqlite3.Connection, company: str, kind: str, rows):
@@ -245,7 +267,7 @@ def check_list(conn: sqlite3.Connection, company: str, bills: list) -> dict:
     first, last = (min(days), max(days)) if days else ("9", "")
     gone = [r["key"] for g, r in have.items() if not r["gone_at"] and
             (listed[g] if g in listed else bool(r["day"]) and first <= r["day"] <= last)]
-    back = [r["key"] for g, r in have.items() if r["gone_at"] and listed.get(g) is False]
+    back = [r["key"] for g, r in have.items() if r["gone_at"] and r["gone_at"] != "skip" and listed.get(g) is False]
     missing = [g for g, off in listed.items() if not off and g not in have]
     if len(gone) > max(5, len(have) // 20):
         return {"gone": 0, "held": len(gone), "missing": missing}

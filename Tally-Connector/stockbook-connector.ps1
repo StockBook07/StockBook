@@ -22,7 +22,7 @@ param(
     [switch]$NoTask                  # for the tests: do not make the scheduled task
 )
 $ErrorActionPreference = "Stop"
-$ConnectorVersion = "2"
+$ConnectorVersion = "3"
 $Protocol = 6
 $Self = $MyInvocation.MyCommand.Path
 $Here = Split-Path -Parent $Self
@@ -231,13 +231,19 @@ function Assert-ReadOnly([string]$body) {
 
 # The days the bills are asked for: from the first day of the books. Without days it understands, Tally silently gives
 # only the period that is open on its screen. How it wants them written differs, see Find-Dates.
+# From / To: fewer days than that. Tally looks through every bill of the days asked for, so a year at once is slow.
 $script:Dates = 1
+$script:From = $null
+$script:To = $null
 function Bill-Days {
+    $a = $script:Company.books; $b = (Get-Date).Date.AddYears(1)
+    if ($script:From -ne $null) { $a = $script:From }
+    if ($script:To -ne $null) { $b = $script:To }
     $en = [Globalization.CultureInfo]::InvariantCulture
     $how = 'd-MMM-yyyy'; $type = ' TYPE="Date"'
     if ($script:Dates -eq 2) { $how = 'yyyyMMdd' }
     if ($script:Dates -ge 3) { $type = '' }
-    return "<SVFROMDATE$type>" + $script:Company.books.ToString($how, $en) + "</SVFROMDATE><SVTODATE$type>" + (Get-Date).Date.AddYears(1).ToString($how, $en) + "</SVTODATE>"
+    return "<SVFROMDATE$type>" + $a.ToString($how, $en) + "</SVFROMDATE><SVTODATE$type>" + $b.ToString($how, $en) + "</SVTODATE>"
 }
 
 # above / below: only records whose change number is higher than above and lower than below (0 = no limit)
@@ -382,7 +388,9 @@ function Small-Bill($e, [string]$guid) {
 function Guid-Of($e) { $g = Txt $e "GUID"; if (-not $g) { $g = $e.GetAttribute("REMOTEID") }; return $g }
 
 # The list of purchase bills, without their items: changed after $above, or all (0)
+$script:DayOf = @{}              # change number -> day of the bill
 function Read-Heads([long]$above) {
+    $script:DayOf = @{}
     $h = New-Object System.Collections.ArrayList
     Read-Elements (Ask-Tally (New-Request "Heads" "Voucher" "Date,GUID,AlterID,IsCancelled,IsOptional" $above)) "VOUCHER" {
         param($e)
@@ -390,6 +398,7 @@ function Read-Heads([long]$above) {
         if ($n -gt $above -and $g) {
             $off = (Txt $e "ISCANCELLED") -eq "Yes" -or (Txt $e "ISOPTIONAL") -eq "Yes"
             $null = $h.Add(@{ alter = $n; guid = $g; off = $off; day = (Txt $e "DATE") })
+            $script:DayOf["$n"] = (Txt $e "DATE")
         }
     }
     return , $h
@@ -415,6 +424,27 @@ function Find-Dates($state, [string]$id) {
     Log "$($script:Company.name): books from $($script:Company.books.ToString('yyyyMMdd')), first bill $from, $most bills (dates $best)"
 }
 
+function Day-Of([long]$alter) {
+    $d = [datetime]::MinValue
+    if ([datetime]::TryParseExact([string]$script:DayOf["$alter"], "yyyyMMdd", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$d)) { return $d }
+    return $null
+}
+
+# Asks for the bills of this part: only in their own days ($near), or in all days
+function Ask-Bills([long[]]$part, [bool]$near) {
+    if ($near) {
+        foreach ($a in $part) {
+            $d = Day-Of $a
+            if ($d -eq $null) { $script:From = $null; $script:To = $null; break }
+            if ($script:From -eq $null -or $d -lt $script:From) { $script:From = $d }
+            if ($script:To -eq $null -or $d -gt $script:To) { $script:To = $d }
+        }
+    }
+    try { $q = New-Request "Bills" "Voucher" "Date,VoucherTypeName,VoucherNumber,PartyLedgerName,GUID,AlterID,IsCancelled,IsOptional,AllInventoryEntries,InventoryEntries,LedgerEntries" ($part[0] - 1) ($part[-1] + 1) }
+    finally { $script:From = $null; $script:To = $null }
+    return (Ask-Tally $q)
+}
+
 # Reads the bills with these change numbers, a few at a time, oldest change first, and sends each part.
 # A part that arrived is remembered by Stockbook, so a broken-off read goes on from there.
 function Read-Bills([long[]]$alters, [string]$what, [bool]$noAlter = $false) {
@@ -423,14 +453,22 @@ function Read-Bills([long[]]$alters, [string]$what, [bool]$noAlter = $false) {
     $script:Came = @{}
     while ($i -lt $todo.Count) {
         $part = @($todo[$i..([math]::Min($i + $size, $todo.Count) - 1)])
+        $d0 = Day-Of $part[0]                  # bills more than 2 months apart are asked for separately
+        for ($k = 1; $k -lt $part.Count; $k++) {
+            $d = Day-Of $part[$k]
+            if ($d0 -ne $null -and $d -ne $null -and [math]::Abs(($d - $d0).TotalDays) -gt 60) { $part = @($part[0..($k - 1)]); break }
+        }
         Progress ("{0}: {1} of {2}" -f $what, $i, $todo.Count)
         $want = @{}; foreach ($a in $part) { $want["$a"] = 1 }
         $x = New-Object System.Text.StringBuilder
-        $xml = Ask-Tally (New-Request "Bills" "Voucher" "Date,VoucherTypeName,VoucherNumber,PartyLedgerName,GUID,AlterID,IsCancelled,IsOptional,AllInventoryEntries,InventoryEntries,LedgerEntries" ($part[0] - 1) ($part[-1] + 1))
-        Read-Elements $xml "VOUCHER" {
-            param($e)
-            $a = "" + (To-Long (Txt $e "ALTERID"))
-            if ($want.ContainsKey($a) -and -not $script:Came.ContainsKey($a)) { $script:Came[$a] = 1; $null = $x.Append((Small-Bill $e (Guid-Of $e))) }
+        foreach ($near in @($true, $false)) {
+            Read-Elements (Ask-Bills ([long[]]$part) $near) "VOUCHER" {
+                param($e)
+                $a = "" + (To-Long (Txt $e "ALTERID"))
+                if ($want.ContainsKey($a) -and -not $script:Came.ContainsKey($a)) { $script:Came[$a] = 1; $null = $x.Append((Small-Bill $e (Guid-Of $e))) }
+            }
+            # One didn't come (its day was changed just now?): once more, in all days
+            if (-not @($part | Where-Object { -not $script:Came.ContainsKey("$_") }).Count) { break }
         }
         if ($x.Length) { $new += [int](Send-Data $x.ToString() $noAlter).bills_new }
         $i += $part.Count
@@ -516,7 +554,12 @@ function Sync($jobs, [string]$mode, [bool]$asked, [bool]$countOnly, $state) {
             $above = [long](From-Json ([System.Text.Encoding]::UTF8.GetString((Ask-Server "GET" "/tally/push-state$q")))).max_alter_id
         }
         if ($job.mode -eq "count" -or $asked -or $nightDue) { Read-Items }
-        $heads = Read-Heads $above
+        # All years are only looked through when asked, at night and for the first time. In between a sync looks at the
+        # last 13 months, so Tally is not held up; an older bill that was changed then comes at night.
+        $whole = $job.mode -eq "count" -or $asked -or $nightDue -or $above -eq 0
+        if (-not $whole) { $script:From = (Get-Date).Date.AddMonths(-13); if ($script:From -lt $co.books) { $script:From = $co.books } }
+        elseif ($job.mode -eq "on" -and $above -gt 0 -and $state["full|$id"] -and [long]$state["full|$id"] -lt $above) { $above = [long]$state["full|$id"] }
+        try { $heads = Read-Heads $above } finally { $script:From = $null }
         $use = @($heads | Where-Object { -not $_.off } | ForEach-Object { $_.alter })
         $label = "Reading bills from $($co.name)"
         if ($job.mode -eq "count") { $label = "Counting bills in $($co.name)" }
@@ -525,6 +568,7 @@ function Sync($jobs, [string]$mode, [bool]$asked, [bool]$countOnly, $state) {
         $top = $above
         foreach ($h in $heads) { if ($h.alter -gt $top) { $top = $h.alter } }
         if ($top -gt 0) { $alters[$co.name] = $top }
+        if ($whole -or -not $state["full|$id"]) { $state["full|$id"] = "$(if ($whole) { $top } else { $above })" }
         if ($nightDue -or $asked) {
             $new += Check-All-Bills
             $state["night|$id"] = (Get-Date).ToString("yyyy-MM-dd HH:mm")
@@ -602,6 +646,10 @@ function Main {
             $m = $_.Exception.Message
             Log "$m (line $($_.InvocationInfo.ScriptLineNumber))"
             $why = Plain-Why $m
+            if ($m -eq "TALLY_SLOW" -and $count.Count) {     # a count goes on after 5 minutes, not after half an hour
+                $state["last"] = (Get-Date).AddMinutes(5 - $AutoMinutes).ToString("yyyy-MM-dd HH:mm:ss")
+                Write-Pairs $StateFile $state
+            }
             if ($m -ne "STOPPED") {
                 if ($asked -eq "connect") { $null = Tell "tally" $why @{ tally_open = $false; open = @() } }
                 # Tally closed while nobody asked: not a problem, the next run tries again
