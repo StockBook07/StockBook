@@ -3,6 +3,7 @@ import { AlertTriangle, Check, Plus, ReceiptText, Trash2, X } from "lucide-react
 import { toast } from "sonner";
 import { paise, typedPrice } from "../lib/money";
 import { api, formatApiError } from "../lib/api";
+import CompanyInput from "./CompanyInput";
 import { companyAndPack } from "../lib/challan/challanParse";
 import { keepDraft, removeChallan, stillPending } from "../lib/challan/pending";
 import { quickUndoToast } from "../lib/undo";
@@ -12,7 +13,7 @@ const field = "w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-[#D9E6E3] b
 const option = "px-2.5 py-1 rounded-full border border-[#D9E6E3] bg-white text-[#1A2E2C]";
 const NEW = "new-supplier";
 let nextKey = 1;
-const emptyRow = () => ({ key: nextKey++, include: true, name: "", company: "", pack: "", mrp: "", check: [], strip: "", match: null, near: [], twin: false, looked: "", replace: false, makeDefault: false });
+const emptyRow = () => ({ key: nextKey++, include: true, name: "", company: "", pack: "", mrp: "", check: [], strip: "", match: null, near: [], twin: false, looked: "", printed: null, options: [], replace: false, makeDefault: false });
 const money = (v) => { const t = typedPrice(v); return t === null ? "" : (paise(t) / 100).toFixed(2); };
 const badMrp = (r) => !!String(r.mrp).trim() && !/^\d{1,6}(\.\d{1,2})?$/.test(typedPrice(r.mrp) || "");
 
@@ -21,8 +22,38 @@ const looked = (r, hit) => ({ ...r, match: hit.match, near: hit.near, twin: hit.
 
 /** Challans read before companyAndPack() was there wait in Pending with the company in the packing box. */
 function mend(r) {
-  const both = !r.company && companyAndPack(r.pack);
-  return both ? { ...r, ...both, check: r.check.filter((c) => c !== "pack"), mended: true } : r;
+  const both = companyAndPack(r.pack);
+  return both ? { ...r, company: r.company || both.company, pack: both.pack, check: [...r.check.filter((c) => c !== "pack"), ...(both.sure ? [] : ["pack"])] } : r;
+}
+
+/** The company as printed is mostly cut short ("SUN PH"): the server's answer is the whole name where it is sure, else a few
+ *  to choose from. printed: null = not asked yet, so what the admin chose before is never changed. */
+const companied = (r, company, options) => (r.printed === null ? { ...r, printed: r.company, company, options: options || [] } : r);
+
+/** A company still standing in the packing box ("TAS 10'S") goes to the company box, with its whole name where that is known.
+ *  Lines with nothing to move come back as they were. */
+async function separated(list) {
+  const moved = list.map((r) => (companyAndPack(r.pack) ? { ...mend(r), printed: r.company ? r.printed : null } : r));
+  const ask = moved.filter((r, i) => r !== list[i] && r.printed === null);
+  if (!ask.length) return moved;
+  const data = await asked(ask);
+  const by = new Map(ask.map((r, i) => [r.key, companied(r, data.companies[i], data.company_options?.[i])]));
+  return moved.map((r) => by.get(r.key) || r);
+}
+
+/** Companies cut so short that several fit ("AB"), still not decided: asked on Save, once for each short name.
+ *  each = the admin said that they differ: then once for each medicine. */
+function openCompanies(list, settled, each) {
+  const ask = new Map();
+  for (const r of list) {
+    if ((r.match && !r.replace) || !r.printed || r.company !== r.printed || !r.options.length || settled.has(r.key)) continue;
+    const k = each.has(r.printed) ? r.key : r.printed;
+    const q = ask.get(k) || { id: k, printed: r.printed, rows: [], options: [] };
+    q.rows.push(r);
+    q.options = [...new Set([...q.options, ...r.options])].slice(0, 6);
+    ask.set(k, q);
+  }
+  return [...ask.values()];
 }
 
 /** A list the admin left half done: their choices stay, what the medicine list says about each is fetched again. */
@@ -43,6 +74,10 @@ export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, 
   const [supplier, setSupplier] = useState("");
   const [supNear, setSupNear] = useState([]); // suppliers in the list with nearly the printed name: the admin says which
   const [sameAs, setSameAs] = useState("");   // the one the admin said it is
+  const [asking, setAsking] = useState(false); // Save was pressed while some companies are still not decided
+  const [settled, setSettled] = useState(() => new Set()); // lines left with the short name
+  const [each, setEach] = useState(() => new Set());       // short names asked about line by line
+  const [otherCo, setOtherCo] = useState("");
   const [saving, setSaving] = useState(false);
   const alive = useRef(true);
   const changed = useRef(null);               // changes not on the phone's disk yet
@@ -60,7 +95,8 @@ export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, 
       try {
         if (!old || list.length) {
           const data = await asked(list, { supplier: out.supplier, other_names: out.otherNames || [] });
-          list = list.map((r, i) => (old ? freshen(r.mended ? { ...r, company: data.companies[i] } : r, data.items[i]) : looked({ ...r, company: data.companies[i] }, data.items[i])));
+          list = list.map((r, i) => companied(r, data.companies[i], data.company_options?.[i]))
+            .map((r, i) => (old ? freshen(r, data.items[i]) : looked(r, data.items[i])));
           sid = data.supplier_id || ""; near = data.supplier_near || []; printed = data.supplier_read || printed;
         }
       } catch (err) {
@@ -93,12 +129,14 @@ export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, 
   }, [rows, supplier, sameAs]); // eslint-disable-line react-hooks/exhaustive-deps
   const close = async () => { if (saving) return; await keep(); onClose(); };
   useEffect(() => {
-    const onKey = (e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); close(); } };
+    const onKey = (e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); if (asking) setAsking(false); else close(); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
 
   const set = (key, patch) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  // Chosen once, it goes into every line of this challan that prints the same company
+  const chooseCompany = (r, company) => setRows((rs) => rs.map((x) => (x.key === r.key || (r.printed && x.printed === r.printed && x.company === x.printed) ? { ...x, company } : x)));
   // A corrected name is looked up again, so a medicine already in the list is never added twice
   const lookAgain = async (r) => {
     if (r.match && r.match.name === r.name) return;
@@ -107,6 +145,23 @@ export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, 
       const data = await asked([r]);
       setRows((rs) => rs.map((x) => (x.key === r.key && x.name === r.name ? looked(x, data.items[0]) : x)));
     } catch { /* looked up once more before saving */ }
+  };
+
+  const question = asking ? openCompanies((rows || []).filter((r) => r.include && r.name.trim()), settled, each)[0] : null;
+  const answer = (company) => {
+    const keys = new Set(question.rows.map((r) => r.key));
+    setOtherCo("");
+    if (company) setRows((rs) => rs.map((r) => (keys.has(r.key) ? { ...r, company } : r)));
+    if (!company || company === question.printed) setSettled((s) => new Set([...s, ...keys]));
+  };
+  // The last answer given, the save goes on by itself
+  useEffect(() => { if (asking && !question) { setAsking(false); save(); } }, [asking, question]); // eslint-disable-line react-hooks/exhaustive-deps
+  const splitPack = async (r) => {
+    if (!companyAndPack(r.pack)) return;
+    try {
+      const [now] = await separated([r]);
+      setRows((rs) => rs.map((x) => (x.key === r.key && x.pack === r.pack && x.company === r.company ? { ...x, company: now.company, pack: now.pack, printed: now.printed, options: now.options, check: now.check } : x)));
+    } catch { /* done once more on Save */ }
   };
 
   const chosen = (rows || []).filter((r) => r.include && r.name.trim());
@@ -120,18 +175,22 @@ export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, 
     setSaving(true);
     try {
       if (!(await stillPending(id))) { toast.message("This challan was already saved or removed."); changed.current = null; onClose(); return; }
-      const stale = chosen.filter((r) => !r.match && r.looked !== r.name);
+      const items = await separated(chosen);
+      const tidy = new Map(items.map((r) => [r.key, r]));
+      setRows((rs) => rs.map((r) => tidy.get(r.key) || r));
+      const stale = items.filter((r) => !r.match && r.looked !== r.name);
       if (stale.length) {
         const data = await asked(stale);
         const by = new Map(stale.map((r, i) => [r.key, looked(r, data.items[i])]));
         setRows((rs) => rs.map((r) => by.get(r.key) || r));
         if ([...by.values()].some((r) => r.match || r.twin)) { toast.message("Some of these are already in your list. Please check once more, then save."); return; }
       }
+      if (openCompanies(items, settled, each).length) { setAsking(true); return; }
       const { data } = await api.post("/medicines/challan", {
         supplier_id: supplier && supplier !== NEW ? supplier : null,
         supplier_name: supplier === NEW ? readName.trim() : "",
         printed_name: supplier && supplier === sameAs ? readName.trim() : "",
-        items: chosen.map((r) => ({ medicine_id: r.match?.id || null, name: r.name.trim(), company: r.company.trim(), pack: r.pack.trim(), mrp: String(r.mrp).trim(), replace: !!r.match && r.replace, make_default: !!r.match && r.makeDefault })),
+        items: items.map((r) => ({ medicine_id: r.match?.id || null, name: r.name.trim(), company: r.company.trim(), printed_company: r.match && !r.replace ? "" : r.printed || "", pack: r.pack.trim(), mrp: String(r.mrp).trim(), replace: !!r.match && r.replace, make_default: !!r.match && r.makeDefault })),
       });
       const said = [`${data.added} new medicine${data.added === 1 ? "" : "s"} added`, data.replaced && `${data.replaced} replaced`, data.mrp_changed && `${data.mrp_changed} MRP${data.mrp_changed === 1 ? "" : "s"} changed`].filter(Boolean).join(", ");
       changed.current = null;
@@ -197,11 +256,18 @@ export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, 
                           <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-[minmax(0,1fr)_8rem_5rem_6.5rem]">
                             <input value={r.name} onChange={(e) => set(r.key, { name: e.target.value, match: null, near: [], twin: false, replace: false, makeDefault: false, check: r.check.filter((c) => c !== "name") })} onBlur={() => lookAgain(r)}
                               placeholder="Medicine name" aria-label="Medicine name" className={`${field} col-span-2 sm:col-span-1 font-medium ${r.check.includes("name") ? "border-[#C98A1B]" : ""}`} data-testid="challan-name" />
-                            <input value={r.company} onChange={(e) => set(r.key, { company: e.target.value })} placeholder="Company" aria-label={`Company of ${label}`} className={`${field} col-span-2 sm:col-span-1`} />
-                            <input value={r.pack} onChange={(e) => set(r.key, { pack: e.target.value, check: r.check.filter((c) => c !== "pack") })} placeholder="Packing" aria-label={`Packing of ${label}`} className={`${field} ${r.check.includes("pack") ? "border-[#C98A1B]" : ""}`} />
+                            <CompanyInput value={r.company} onChange={(company) => set(r.key, { company })} aria-label={`Company of ${label}`} className={field} wrapClassName="col-span-2 sm:col-span-1 min-w-0" testid="challan-company" />
+                            <input value={r.pack} onChange={(e) => set(r.key, { pack: e.target.value, check: r.check.filter((c) => c !== "pack") })} onBlur={() => splitPack(r)} placeholder="Packing" aria-label={`Packing of ${label}`} className={`${field} ${r.check.includes("pack") ? "border-[#C98A1B]" : ""}`} />
                             <input value={r.mrp} onChange={(e) => set(r.key, { mrp: e.target.value, check: r.check.filter((c) => c !== "mrp") })} inputMode="decimal" placeholder="MRP ₹" aria-label={`MRP of ${label}`}
                               className={`${field} text-right tabular-nums ${badMrp(r) ? "border-[#B04A3A]" : r.check.includes("mrp") ? "border-[#C98A1B]" : ""}`} data-testid="challan-mrp" />
                           </div>
+                          {(!r.match || r.replace) && r.company === (r.printed || "") && r.options.length > 0 && (
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-[#5B6F6B]" data-testid="challan-company-options">
+                              {r.printed ? <span>Company <b className="text-[#1A2E2C]">{r.printed}</b> could be</span> : <span>Company could be</span>}
+                              {r.options.map((c) => <button key={c} type="button" onClick={() => chooseCompany(r, c)} className={option}>{c}</button>)}
+                            </div>
+                          )}
+                          {(!r.match || r.replace) && !!r.printed && r.company.toLowerCase() !== r.printed.toLowerCase() && <p className="mt-1 text-xs text-[#5B6F6B]">Company on the challan: {r.printed}</p>}
                           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
                             {r.match && !r.replace && <span className="inline-flex items-center gap-1 text-[#115E59]"><Check size={12} /> Already in list{r.match.name !== r.name ? `: ${r.match.name}` : ""}</span>}
                             {r.match && !r.replace && r.match.name !== r.name.trim() && r.name.trim() && <button type="button" onClick={() => set(r.key, { replace: true })} className={option}>Replace with new</button>}
@@ -254,7 +320,25 @@ export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, 
                 <button type="button" onClick={() => setRows((rs) => [...rs, emptyRow()])} data-testid="challan-add-line" className="pill-btn inline-flex items-center gap-1.5 px-4 py-2 border border-[#D9E6E3] text-sm hover:bg-[#EAF3F1]"><Plus size={14} /> Add a line</button>
               </div>
             </div>
-            <div className="px-4 sm:px-6 py-3 border-t border-[#EAF3F1] flex flex-wrap items-center gap-2">
+            {question && (
+              <div role="alertdialog" aria-labelledby="challan-ask-title" className="px-4 sm:px-6 py-4 border-t-2 border-[#0F766E] bg-[#F5FAF9] shrink-0 max-h-[60vh] overflow-y-auto" data-testid="challan-company-ask">
+                <h3 id="challan-ask-title" className="font-serif text-lg text-[#1A2E2C]">Which company is {question.printed}?</h3>
+                <p className="mt-0.5 text-sm text-[#5B6F6B]">{question.rows.slice(0, 4).map((r) => r.name).join(", ")}{question.rows.length > 4 ? ` and ${question.rows.length - 4} more` : ""}</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {question.options.map((c) => <button key={c} type="button" onClick={() => answer(c)} className="px-4 py-2 rounded-full bg-[#0F766E] text-white text-sm font-medium">{c}</button>)}
+                </div>
+                <div className="mt-3 flex gap-2">
+                  <CompanyInput value={otherCo} onChange={setOtherCo} placeholder="Another company" aria-label="Another company" className={field} wrapClassName="flex-1 min-w-0" testid="challan-company-other" />
+                  <button type="button" disabled={!otherCo.trim()} onClick={() => answer(otherCo.trim())} className="pill-btn px-4 py-1.5 border border-[#0F766E] text-[#0F766E] text-sm disabled:opacity-40">Use this</button>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {question.rows.length > 1 && <button type="button" onClick={() => setEach((s) => new Set([...s, question.printed]))} className="pill-btn px-4 py-2 border border-[#D9E6E3] bg-white text-sm">Not the same for all</button>}
+                  <button type="button" onClick={() => answer("")} className="pill-btn px-4 py-2 border border-[#D9E6E3] bg-white text-sm">Leave as {question.printed}</button>
+                  <button type="button" onClick={() => setAsking(false)} className="pill-btn px-4 py-2 border border-[#D9E6E3] bg-white text-sm">Back to list</button>
+                </div>
+              </div>
+            )}
+            {!question && <div className="px-4 sm:px-6 py-3 border-t border-[#EAF3F1] flex flex-wrap items-center gap-2">
               <span className="flex-1 min-w-[10rem] text-xs text-[#5B6F6B]" data-testid="challan-summary">
                 {askSupplier ? "Choose the supplier above first" : undecided.length ? `Choose what to do with the ${undecided.length} yellow line${undecided.length === 1 ? "" : "s"} that ask${undecided.length === 1 ? "s" : ""} "Is this…?"`
                   : `${fresh} new, ${changes} MRP change${changes === 1 ? "" : "s"}, ${chosen.length - fresh} already in list`}
@@ -262,7 +346,7 @@ export default function ChallanDialog({ id, work, more = 0, suppliers, onClose, 
               <button type="button" onClick={close} disabled={saving} data-testid="challan-keep" className="pill-btn px-4 py-2 border border-[#D9E6E3] text-sm hover:bg-[#EAF3F1]">Keep in pending</button>
               <button type="button" onClick={save} disabled={!chosen.length || saving || askSupplier || !!undecided.length || !!wrongMrp.length} data-testid="challan-save"
                 className="pill-btn px-5 py-2 bg-[#0F766E] text-white text-sm hover:bg-[#115E59] disabled:opacity-40">{saving ? "Saving…" : `Save ${chosen.length} medicine${chosen.length === 1 ? "" : "s"}${more ? " and next" : ""}`}</button>
-            </div>
+            </div>}
           </>
         )}
       </div>

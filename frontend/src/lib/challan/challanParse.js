@@ -105,15 +105,24 @@ export function packOf(text) {
 }
 
 const cleanPack = (p) => /^\d+ ?[A-Z]{0,4}$/.test(p);
-const PACK_WORD = /^(TABS?|CAPS?|STRIPS?|BOT|BOTTLE|BOX|PACK|PKT|VIAL|AMP|TUBE|JAR|SYP|INJ|PCS|KIT)\b/i;
-/** Company and packing printed so close that they were read as one: "SUN PH10 S" -> SUN PH and 10. null = not such a cell. */
+const PACK_WORD = /^(TAB|CAP|STRIP|BOT|BOX|PACK|PKT|VIAL|AMP|TUBE|JAR|SYP|SYR|INJ|PCS?|KIT|NOS?|QTY|EA|ML|GM|MG|MDI|UNIT|ROLL|SACHET|RESP|SYRUP|SUSP|DROP|PIECE|DOZEN|PAIR|PEN|CARTRIDGE|INHALER|SPRAY|CREAM|CRM|OINT|GEL|LOTION|SOAP|POWDER|PDR|LIQUID|LIQ|SOLUTION|SOL|RESPULE|ROTACAP|AMPULE|PATCH|COMBI|SET|TIN|CAN|CASE|CARTON|BAG|LARGE|SMALL|MEDIUM|ONE|PER|OF)(S|LETS?|SULES?|TLES?|ES|OULES?|ICAPS)?(?![A-Z])/i;
+const isCompany = (c, least) => !PACK_WORD.test(c) && c.replace(/[^A-Za-z]/g, "").length >= least;
+const NUMBER = "(?:[1-9Il|][\\dIl|]?\\s*[xX*×]\\s*)?(?:[Il|]0|[Il|]O(?=[\\s'’]*S\\b)|[1-9][\\dOIl|]{0,3})";
+const MARKS = "[\\s.,:;'’`´\"|*_-]*";
+const COMPANY_PACK = new RegExp(`^([A-Z][A-Z .,&'’/()-]*?)${MARKS}(${NUMBER})${MARKS}(?:S[\\s.]+(?=TAB|CAP))?([S5$]|TABS?|TA|CAPS?|CA|ML?|GMS?|G|MG|LT?|MDI?|PCS?|NOS?|N|VIAL|KIT|AMP)?\\.?$`, "i");
+const PACK_COMPANY = new RegExp(`^(${NUMBER})\\s*['’\`´"]*\\s*(?:(S|TABS?|CAPS?|ML|GMS?|G|MG|MDI?)\\b)?[\\s.,|]+([A-Z][A-Z .,&-]+)$`, "i");
+/** Company and packing printed so close that they were read as one: "SUN PH10 S" -> SUN PH and 10, also the other way
+ *  round, and a company alone in the packing column. sure = the packing needs no second look. null = not such a cell. */
 export function companyAndPack(text) {
   const t = (text || "").trim();
-  if (cleanPack(packOf(t))) return null;
-  const m = /^([A-Z][A-Z .&-]*[A-Z.])\s*((?:[\dIl|]{1,3}\s*[xX*×]\s*)?\d[\dO]*\s*['’`´]?\s*(?:S|TABS?|CAPS?|ML|GM?|MG|L)?)$/.exec(t);
-  if (!m || PACK_WORD.test(m[1]) || m[1].replace(/[^A-Z]/g, "").length < 3) return null;
-  const pack = packOf(m[2]);
-  return cleanPack(pack) ? { company: plainCompany(m[1]), pack } : null;
+  let m = PACK_COMPANY.exec(t), company, number, unit;
+  if (m && isCompany(m[3], 3)) [, number, unit, company] = m;
+  else if (cleanPack(packOf(t))) return null;
+  else if ((m = COMPANY_PACK.exec(t)) && isCompany(m[1], 2)) [, company, number, unit] = m;
+  else return !/\d/.test(t) && isCompany(t, 3) ? { company: plainCompany(t), pack: "", sure: false } : null;
+  const size = /^M$/i.test(unit || "") ? "ML" : /^(ML|GMS?|G|MG|LT?)$/i.test(unit || "") ? unit.toUpperCase() : "";
+  const pack = packOf(number) + size;
+  return { company: plainCompany(company), pack, sure: /\d/.test(t) && cleanPack(pack) && (!!size || Number(pack) < 100) }; // "105" may be 10'S
 }
 
 /** Letters that are easily mixed up standing where a number belongs: "IOMG", "S0MG", "4O". */
@@ -197,9 +206,10 @@ export function parseChallan(read) {
     if (gap || /(^| )[0O]( |$)/.test(name) || /\b0\.\d{4,}\b(?!%)/.test(name) || !name || name.replace(/[^A-Za-z]/g, "").length < 3 || Math.min(1, ...names.map((w) => w.low)) < 0.6 || oddNumber(name)) check.push("name");
     if (!mrp || r.low < 0.8 || (rate && rate > Number(mrp))) check.push("mrp");
     const packText = get("pack").map((w) => w.text).join(" "), companyText = get("company").map((w) => w.text).join(" ");
-    const both = (!packText || !companyText) && companyAndPack(packText || companyText);
-    const pack = both ? both.pack : packOf(packText), company = both ? both.company : plainCompany(companyText);
-    if (pack && !cleanPack(pack)) check.push("pack");
+    const both = companyAndPack(packText) || (!packText && /\d/.test(companyText) && companyAndPack(companyText)) || null;
+    const pack = both ? both.pack : packOf(packText), own = packText ? plainCompany(companyText) : "";
+    const company = both ? (own.length > 2 ? own : both.company) : plainCompany(companyText);
+    if (both ? !both.sure : pack && !cleanPack(pack)) check.push("pack");
     return { name, pack, mrp, company, check, box: { x: r.x, y: r.y, w: r.col === "gap" ? 0 : r.w, h: r.h },
       nameBox: names.length ? {
         l: Math.min(...names.map((w) => w.x - w.w / 2)), r: Math.max(...names.map((w) => w.x + w.w / 2)),

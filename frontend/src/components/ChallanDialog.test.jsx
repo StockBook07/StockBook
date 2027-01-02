@@ -10,7 +10,7 @@ jest.mock("../lib/challan/pending", () => ({
 jest.mock("../lib/undo", () => ({ quickUndoToast: () => {} }));
 jest.mock("../lib/api", () => ({
   formatApiError: (d) => (d ? String(d) : ""),
-  api: { post: (url, body) => { mockPosts.push([url, body]); return Promise.resolve({ data: url.endsWith("/look") ? mockLook(body) : { added: 1, mrp_changed: 1, already: 1 } }); } },
+  api: { get: async () => ({ data: [] }), interceptors: { response: { use: () => {} } }, post: (url, body) => { mockPosts.push([url, body]); return Promise.resolve({ data: url.endsWith("/look") ? mockLook(body) : { added: 1, mrp_changed: 1, already: 1 } }); } },
 }));
 const ChallanDialog = require("./ChallanDialog").default;
 
@@ -48,8 +48,8 @@ test("shows old and new MRP, marks doubtful lines, and saves only what is ticked
   await click(rows()[2].querySelector("input[type=checkbox]"));
   await click(el("challan-save"));
   expect(saves()).toEqual([{ supplier_id: null, supplier_name: "SAMPLE PHARMA", printed_name: "", items: [
-    { medicine_id: "m1", name: "DOLO 650", company: "", pack: "15", mrp: "33.50", replace: false, make_default: false },
-    { medicine_id: null, name: "PAN 40", company: "", pack: "15", mrp: "155.00", replace: false, make_default: false }] }]);
+    { medicine_id: "m1", name: "DOLO 650", company: "", printed_company: "", pack: "15", mrp: "33.50", replace: false, make_default: false },
+    { medicine_id: null, name: "PAN 40", company: "", printed_company: "", pack: "15", mrp: "155.00", replace: false, make_default: false }] }]);
   expect([saved, closed, mockThere]).toEqual([1, 0, false]); // the page opens the next one
 });
 
@@ -160,4 +160,67 @@ test("a challan already waiting with the company in the packing box is put right
     expect(rows()[0].textContent).not.toContain("Not sure of the packing");
     await act(async () => root.unmount()); root = createRoot(box);
   }
+});
+
+test("a company cut short: filled in where sure, else chosen once for all its lines; the choice is sent along", async () => {
+  const plain = mockLook;
+  mockLook = (b) => ({ ...plain(b), companies: b.companies.map((c) => (c === "SUN PH" ? "Sun Pharma" : c)), company_options: b.companies.map((c) => (c === "TAS" ? ["Tasmed", "Taskmate"] : [])) });
+  const of = (name, company) => ({ ...item(name, "50.00"), company });
+  await open([of("LEVIPIL", "SUN PH"), of("MAGNIRAX", "TAS"), of("PROMOTAZ", "TAS")]);
+  const companies = () => rows().map((r) => r.querySelector('[data-testid="challan-company"]').value);
+  expect(companies()).toEqual(["Sun Pharma", "TAS", "TAS"]);
+  expect(rows()[0].textContent).toContain("Company on the challan: SUN PH");
+  await click([...rows()[1].querySelectorAll("button")].find((b) => b.textContent === "Tasmed"));
+  expect(companies()).toEqual(["Sun Pharma", "Tasmed", "Tasmed"]);
+  expect(box.querySelector('[data-testid="challan-company-options"]')).toBeNull();
+  const draft = { supplier: "s1", sameAs: "", readName: "", rows: [{ ...of("LEVIPIL", "Own choice"), line: 0, include: true, match: null, near: [], twin: false, looked: "LEVIPIL", printed: "SUN PH", options: [] }] };
+  await click(el("challan-save"));
+  expect(saves()[0].items.map((i) => [i.company, i.printed_company])).toEqual([["Sun Pharma", "SUN PH"], ["Tasmed", "TAS"], ["Tasmed", "TAS"]]);
+  await act(async () => root.unmount()); root = createRoot(box);
+  await open([of("LEVIPIL", "SUN PH")], draft);
+  expect(companies()).toEqual(["Own choice"]); // what was typed before stays
+});
+
+test("a company still in the packing box moves to the company box on leaving it, and on Save without leaving it", async () => {
+  const plain = mockLook;
+  mockLook = (b) => ({ ...plain(b), companies: b.companies.map((c) => (c === "TAS" ? "Tasmed" : c)), company_options: b.companies.map((c) => (c === "AB" ? ["Abbott", "Abbvie"] : [])) });
+  await open([item("MAGNIRAX", "50.00"), item("PROMOTAZ", "60.00"), item("PLAIN", "70.00"), { ...item("OWN", "80.00"), company: "Cipla" }]);
+  const pack = (i) => rows()[i].querySelector('input[placeholder="Packing"]');
+  const line = (i) => [rows()[i].querySelector('[data-testid="challan-company"]').value, pack(i).value];
+  await type(pack(1), "AB 10'S");
+  await act(async () => { pack(1).focus(); pack(1).blur(); });
+  expect(line(1)).toEqual(["AB", "10"]);
+  expect(button("Abbott")).toBeTruthy();
+  await type(pack(0), "TAS 10'S"); await type(pack(2), "SYRUP 100 ML"); await type(pack(3), "TAS 10");
+  await click(el("challan-save"));
+  await click(button("Leave as AB"));
+  expect(saves()[0].items.map((i) => [i.company, i.pack, i.printed_company])).toEqual([["Tasmed", "10", "TAS"], ["AB", "10", "AB"], ["", "SYRUP 100 ML", ""], ["Cipla", "10", "Cipla"]]);
+});
+
+test("a short name that several companies share is asked on Save: once for all its lines, or line by line", async () => {
+  const plain = mockLook;
+  mockLook = (b) => ({ ...plain(b), company_options: b.companies.map((c) => (c === "AB" ? ["Abbott", "Abbvie"] : [])) });
+  const of = (name, company) => ({ ...item(name, "50.00"), company });
+  const list = [of("ONE", "AB"), of("TWO", "AB"), of("THREE", "Cipla"), of("DOLO 650", "AB")];
+  const ask = () => el("challan-company-ask");
+  await open(list);
+  await click(el("challan-save"));
+  expect(saves()).toEqual([]);
+  expect(ask().textContent).toContain("Which company is AB?ONE, TWO");
+  await click(button("Back to list"));
+  expect([ask(), saves().length]).toEqual([null, 0]);
+  await click(el("challan-save"));
+  await click([...ask().querySelectorAll("button")].find((b) => b.textContent === "Abbott"));
+  expect(saves()).toHaveLength(1);
+  expect(saves()[0].items.map((i) => i.company)).toEqual(["Abbott", "Abbott", "Cipla", "AB"]); // the last is in the list already: its company stays there
+  await act(async () => root.unmount()); root = createRoot(box); mockPosts = []; mockThere = true;
+  await open(list);
+  await click(el("challan-save"));
+  await click(button("Not the same for all"));
+  expect(ask().textContent).toContain("?ONE");
+  await click([...ask().querySelectorAll("button")].find((b) => b.textContent === "Abbvie"));
+  expect([saves().length, ask().textContent.includes("?TWO")]).toEqual([0, true]);
+  await type(el("challan-company-other"), "Abaris");
+  await click(button("Use this"));
+  expect(saves().map((b) => b.items.map((i) => i.company))).toEqual([["Abbvie", "Abaris", "Cipla", "AB"]]);
 });

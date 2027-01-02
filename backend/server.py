@@ -9926,7 +9926,7 @@ api_router.include_router(challan.make_router({
     "find_supplier": _find_supplier, "make_supplier": _get_or_create_supplier, "link_supplier": _link_supplier,
     "remember_name": _remember_old_name, "medicine_links": _medicine_links, "board_follows": _board_follows_medicine,
     "search_key": search_key, "clean_name": clean_med_name, "clean_company": clean_company, "name_key": _name_key, "loose_key": loose_key,
-    "same_medicine": same_key_medicine, "fuzzy": fuzzy_medicine_ids, "remember_price": _remember_price,
+    "same_medicine": same_key_medicine, "fuzzy": fuzzy_medicine_ids, "remember_price": _remember_price, "put_settings": _put_settings,
     "quick_undo": lambda aid, user: _quick_undo_token(aid, user),
 }))
 api_router.include_router(notebook.make_router({
