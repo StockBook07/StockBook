@@ -13,8 +13,8 @@ export function cardMatches(text, query) {
 
 /**
  * A Settings card that shows only its heading and a short description; the arrow on the left
- * opens it. Cards always start closed, and close again when you leave the app
- * (close it, or press the phone's home button).
+ * opens it. Cards start closed each time Settings is opened, and an opened card stays open until
+ * you close it or go to another page; minimising or switching windows must not close it.
  */
 export default function SettingsSection({ id, title, icon: Icon, desc, children, right, className = "mt-3", keywords = "" }) {
   const [open, setOpen] = useState(false);
@@ -33,14 +33,6 @@ export default function SettingsSection({ id, title, icon: Icon, desc, children,
     setHidden(!hit);
     if (hit && query.length >= 3) setOpen((was) => { if (!was) openedBySearch.current = true; return true; });
   }, [query, keywords]);
-  useEffect(() => {
-    const closeWhenLeft = () => {
-      // Not while a code from an email is being waited for: people leave the app to read that email
-      if (document.hidden && !headRef.current?.parentElement?.querySelector("[data-keep-open]")) setOpen(false);
-    };
-    document.addEventListener("visibilitychange", closeWhenLeft);
-    return () => document.removeEventListener("visibilitychange", closeWhenLeft);
-  }, []);
   return (
     <section className={`${className} bg-white rounded-2xl border border-[#D9E6E3] ${hidden ? "hidden" : ""}`} data-testid={id} data-settings-card={hidden ? "hidden" : "shown"}>
       <div className="flex items-start gap-2" ref={headRef}>
